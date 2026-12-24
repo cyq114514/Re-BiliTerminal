@@ -1,25 +1,155 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
-from check_offline_feed_log import audit
+from check_offline_feed_log import audit as audit_capture, READY as READY_MARKER, BEGIN, END, DRAIN as DRAIN_MARKER
+
+ROOT = Path(__file__).resolve().parents[2]
+CAPTURE_ID = "Ab12Cd"
+READY = READY_MARKER + ":" + CAPTURE_ID
+DRAIN = DRAIN_MARKER + ":" + CAPTURE_ID
+
+
+def audit(lines, status):
+    return audit_capture(lines, status, CAPTURE_ID)
 
 
 class OfflineFeedLogTest(unittest.TestCase):
     def test_actual_markers_and_native_pseudoprotocol(self):
-        result = audit(["RB_OFFLINE_PROOF_BEGIN", 'ijkmp_set_data_source(url="ijkmediadatasource:42")',
-                        "RB_OFFLINE_PROOF_END"])
+        result = audit([READY, BEGIN, 'ijkmp_set_data_source(url="ijkmediadatasource:42")',
+                        END, DRAIN], "ok")
         self.assertEqual(result["result"], "PASS")
         self.assertEqual(result["native_source_log_records"], 1)
+        self.assertEqual(result["captured_lines"], 3)
+        self.assertTrue(result["complete_window"])
+        self.assertEqual(result["marker_counts"], {"ready": 1, "begin": 1, "end": 1, "drain": 1})
 
     def test_private_path_and_basename_fail_without_echo(self):
         for leak in ["native /data/local/offline-feed-private-path-fixture/episode/video.mp4",
                      'ijkmp_set_data_source(url="video.mp4")']:
-            result = audit(["RB_OFFLINE_PROOF_BEGIN", leak, "RB_OFFLINE_PROOF_END"])
+            result = audit([READY, BEGIN, leak, END, DRAIN], "ok")
             self.assertEqual(result["result"], "FAIL")
+            self.assertNotIn(leak, json.dumps(result))
 
     def test_reject_incomplete_or_ambiguous_live_window(self):
-        for logs in [[], ["RB_OFFLINE_PROOF_BEGIN"], ["RB_OFFLINE_PROOF_END", "RB_OFFLINE_PROOF_BEGIN"],
-                     ["RB_OFFLINE_PROOF_BEGIN", "RB_OFFLINE_PROOF_BEGIN", "RB_OFFLINE_PROOF_END"]]:
-            with self.subTest(logs=logs), self.assertRaises(ValueError):
-                audit(logs)
+        for logs in [[], [READY, BEGIN, END], [BEGIN, END, DRAIN], [READY, DRAIN],
+                     [READY, BEGIN, DRAIN], [READY, END, BEGIN, DRAIN],
+                     [READY, BEGIN, DRAIN, END], [READY, BEGIN, BEGIN, END, DRAIN],
+                     [READY, BEGIN, END, END, DRAIN], [READY, READY, BEGIN, END, DRAIN],
+                     [READY, BEGIN, END, DRAIN, DRAIN], [READY, BEGIN + BEGIN, END, DRAIN]]:
+            with self.subTest(logs=logs):
+                result = audit(logs, "ok")
+                self.assertEqual(result["result"], "FAIL")
+                self.assertFalse(result["complete_window"])
+                self.assertEqual(result["raw_line_count"], len(logs))
+        self.assertEqual(audit([READY, BEGIN, BEGIN, DRAIN], "ok")["marker_counts"],
+                         {"ready": 1, "begin": 2, "end": 0, "drain": 1})
+
+    def test_reject_old_mismatched_and_duplicate_harness_sentinels(self):
+        old_ready, old_drain = READY_MARKER + ":old123", DRAIN_MARKER + ":old123"
+        for logs in [[old_ready, BEGIN, END, old_drain],
+                     [old_ready, BEGIN, END, DRAIN], [READY, BEGIN, END, old_drain],
+                     [old_ready, READY, BEGIN, END, DRAIN],
+                     [READY, BEGIN, END, old_drain, DRAIN],
+                     [READY, BEGIN, END, BEGIN, END, DRAIN],
+                     [READY + "X", BEGIN, END, DRAIN]]:
+            with self.subTest(logs=logs):
+                result = audit(logs, "ok")
+                self.assertEqual(result["result"], "FAIL")
+                self.assertFalse(result["complete_window"])
+
+    def test_capture_failure_cannot_pass_even_with_all_markers(self):
+        for stage in ["clear", "ready", "end", "drain", "reader", "invalid"]:
+            with self.subTest(stage=stage):
+                result = audit([READY, BEGIN, END, DRAIN], stage)
+                self.assertEqual(result["result"], "FAIL")
+                self.assertFalse(result["complete_window"])
+
+    def test_runner_summary_respects_enabled_lane_after_capture_cleanup(self):
+        # Execute the real summary condition under nounset, not a copy of it.
+        lines = (ROOT / "scripts/ui/run-on-device.sh").read_text().splitlines()
+        idx = [i for i, line in enumerate(lines) if "Offline cached feed private-path audit:" in line]
+        self.assertEqual(len(idx), 1)
+        block = "\n".join(lines[idx[0]-1:idx[0]+2])
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / "job-summary.md"
+            for enabled in ("false", "true"):
+                if report.exists():
+                    report.unlink()
+                prefix = ("set -euo pipefail; unset OFFLINE_LOG_PID; OFFLINE_CAPTURE_ENABLED=" + enabled +
+                          "; OFFLINE_PATH_EXIT=1; " + ("OFFLINE_LOG_PID=; " if enabled == "true" else ""))
+                subprocess.run(["bash", "-c", prefix + "\n" + block],
+                               env=dict(os.environ, REPORT=temp), check=True, capture_output=True)
+                self.assertEqual(report.exists(), enabled == "true")
+                if enabled == "true":
+                    self.assertIn("audit: exit 1; see offline-feed-path-audit.json", report.read_text())
+
+    def run_capture_stub(self, clear_fail=False):
+        # Host-only synthetic reader, no real adb/device/account or log records.
+        # Delay readiness and END (longer than the discarded fixed 0.2s sleep).
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            fake = directory / "adb"
+            fake.write_text("#!" + sys.executable + "\n" + r"""import os, sys, time
+from pathlib import Path
+f = Path(os.environ["STUB_LOG"])
+args = sys.argv[1:]
+if args == ["logcat", "-c"]:
+    if os.environ.get("STUB_CLEAR_FAIL") == "yes": sys.exit(1)
+    f.write_text("")
+elif args == ["logcat", "-v", "brief"]:
+    time.sleep(.4)
+    with f.open() as src:
+        while True:
+            line = src.readline()
+            if line:
+                print(line, end="", flush=True)
+            else:
+                time.sleep(.03)
+elif args[:6] == ["shell", "log", "-p", "i", "-t", "RBOfflineHarness"]:
+    with f.open("a") as out: out.write(args[6] + " \n")
+else:
+    sys.exit(3)
+""")
+            fake.chmod(0o700)
+            env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], RUNNER_TEMP=temp,
+                       STUB_LOG=str(directory / "log"), STUB_CLEAR_FAIL="yes" if clear_fail else "no")
+            script = """set -euo pipefail
+source scripts/ui/offline-feed-log-capture.sh
+trap offline_log_cleanup EXIT
+offline_log_start
+raw="$OFFLINE_LOG_RAW"
+if [[ "$STUB_CLEAR_FAIL" != yes ]]; then
+    test "$OFFLINE_CAPTURE_STATUS" = ok
+    grep -Fq "RB_OFFLINE_CAPTURE_READY:$OFFLINE_CAPTURE_ID" "$raw"
+    printf 'RB_OFFLINE_PROOF_BEGIN\nijkmp_set_data_source(url="ijkmediadatasource:42")\n' >> "$STUB_LOG"
+    (sleep 0.7; printf 'RB_OFFLINE_PROOF_END\n' >> "$STUB_LOG") &
+fi
+rc=0
+offline_log_finish "$RUNNER_TEMP/receipt.json" || rc=$?
+test ! -e "$raw"
+test -z "$OFFLINE_LOG_PID"
+exit "$rc"
+"""
+            run = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env,
+                                 capture_output=True, timeout=20)
+            receipt = json.loads((directory / "receipt.json").read_text())
+            return run.returncode, receipt
+
+    def test_live_capture_waits_for_ready_and_delayed_end(self):
+        code, evidence = self.run_capture_stub()
+        self.assertEqual(code, 0)
+        self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(evidence["native_source_log_records"], 1)
+
+    def test_failed_clear_never_claims_complete_capture(self):
+        code, evidence = self.run_capture_stub(clear_fail=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(evidence["capture_status"], "clear")
+        self.assertFalse(evidence["complete_window"])
 
 
 if __name__ == "__main__":

@@ -117,7 +117,7 @@ public class AccountManager {
 
     /** 同一事务写入活动凭证与切号快照。保持账号锁 -> 网络会话锁的顺序。 */
     private static boolean writeSession(WebSession session, boolean markSetup, boolean writeRefreshFlag,
-                                        boolean durable) {
+                                        boolean durable, boolean renewal) {
         List<AccountInfo> accounts = getAccounts();
         upsertSession(accounts, session, null);
         NetWorkUtil.bumpAccountGeneration();
@@ -134,6 +134,7 @@ public class AccountManager {
         if (durable) stored = editor.commit();
         else editor.apply();
         NetWorkUtil.updateWebHeaders();
+        NotifyHelper.onSessionChanged(renewal && stored);
         return stored;
     }
 
@@ -159,7 +160,7 @@ public class AccountManager {
         synchronized (lock) {
             synchronized (NetWorkUtil.class) {
                 if (generation != NetWorkUtil.getAccountGeneration()) return false;
-                return writeSession(issued, true, true, true);
+                return writeSession(issued, true, true, true, false);
             }
         }
     }
@@ -177,7 +178,7 @@ public class AccountManager {
                 }
                 String token = WebSession.normalizeToken(refreshToken);
                 if (token.isEmpty() && old.mid == mid) token = old.token;
-                writeSession(new WebSession(0, mid, old.cookies, token), true, true, false);
+                writeSession(new WebSession(0, mid, old.cookies, token), true, true, false, false);
                 return mid;
             }
         }
@@ -186,7 +187,7 @@ public class AccountManager {
     public static void importWebSession(WebSession imported) {
         synchronized (lock) {
             synchronized (NetWorkUtil.class) {
-                writeSession(imported, true, false, false);
+                writeSession(imported, true, false, false, false);
             }
         }
     }
@@ -199,7 +200,7 @@ public class AccountManager {
             synchronized (NetWorkUtil.class) {
                 WebSession active = currentWebSession();
                 if (!expected.matches(active) || issued.mid != active.mid) return RenewalCommit.STALE;
-                return writeSession(issued.mergeInto(active.cookies), false, false, true)
+                return writeSession(issued.mergeInto(active.cookies), false, false, true, true)
                         ? RenewalCommit.SAVED : RenewalCommit.STORAGE_ERROR;
             }
         }
@@ -232,6 +233,7 @@ public class AccountManager {
                         .apply();
                 WebViewCookieSync.clear();
                 NetWorkUtil.updateWebHeaders();
+                NotifyHelper.onSessionChanged(false);
                 return true;
             }
         }
@@ -282,7 +284,7 @@ public class AccountManager {
                 AccountInfo latest = getAccountByMid(account.mid);
                 if (latest == null) return;
                 writeSession(new WebSession(0, latest.mid, latest.cookies, latest.refreshToken),
-                        true, true, false);
+                        true, true, false, false);
             }
         }
     }

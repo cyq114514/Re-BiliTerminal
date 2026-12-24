@@ -315,6 +315,9 @@ public class SharedPreferencesUtil {
     public static final String MYSPACE_SHOW_LABELS = "myspace_show_labels";
     /** 有新消息时在应用内下方弹低遮挡悬浮胶囊（默认开）（通知与后台） */
     public static final String REFIX_MSG_BUBBLE = "refix_msg_bubble";
+    /** 未读消息增长时发系统通知栏提醒（默认关，需要系统通知权限）（通知与后台） */
+    // Prior removed feature must not silently reactivate stale historical opt-ins.
+    public static final String REFIX_NOTIFY_ENABLE = "refix_notify_enable_v2";
     /** 任意前台页面都能弹出的全局未读气泡（默认关；消息页自带气泡不受此键影响） */
     public static final String GLOBAL_UNREAD_BUBBLE_ENABLE = "global_unread_bubble_enable";
 

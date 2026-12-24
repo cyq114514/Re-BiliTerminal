@@ -38,6 +38,7 @@ import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 import com.google.android.material.card.MaterialCardView;
@@ -61,6 +62,8 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
     private List<OfficialSessionPreview> officialPreviews = Collections.emptyList();
     private Dialog officialDialog;
     private boolean loadingUnread;
+    private volatile boolean privateObservationForeground;
+    private volatile long privateObservationEpoch;
     /** 会话为空时的统一空态（两套布局同 id） */
     private View emptyTip;
     /** 旧版消息页样式：只影响布局与未读文案，其余逻辑两版共用 */
@@ -164,6 +167,7 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
     @Override
     protected void onResume() {
         super.onResume();
+        privateObservationForeground = true;
         ScreenCenterScroll.applyMessageTips(sessionsView);
         //首次 onResume 由 onCreate 的 loadUnread/loadSessions 负责；
         //从私信页返回时再拉一次，会话未读徽章立即消失。
@@ -212,6 +216,12 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
         officialDialog = builder.show();
     }
 
+    @Override protected void onPause() {
+        privateObservationForeground = false;
+        privateObservationEpoch++;
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         if (officialDialog != null) {
             officialDialog.dismiss();
@@ -228,21 +238,43 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
 
     /** 顶部三个未读数；与会话列表分开请求，任何一个失败不影响另一个。 */
     private void loadUnread() {
-        if (loadingUnread) return;
+        // The page owner remains fixed; each refresh captures the current login generation
+        // so normal same-account Cookie renewal does not permanently disable unread refresh.
+        final long requestAccount = inboxAccount;
+        final long requestGeneration = NetWorkUtil.getAccountGeneration();
+        if (loadingUnread || !NetWorkUtil.isCurrentReadAccount(requestAccount, requestGeneration)) return;
         loadingUnread = true;
+        final NotifyHelper.Observation notification = NotifyHelper.begin(
+                NotifyHelper.Kind.MESSAGE, requestAccount, requestGeneration, false);
+        final NotifyHelper.Observation privateNotification = NotifyHelper.begin(
+                NotifyHelper.Kind.PRIVATE, requestAccount, requestGeneration, false);
+        final long privateEpoch = privateObservationEpoch;
         CenterThreadPool.run(() -> {
             JSONObject stats = null;
             Exception error = null;
             try {
-                stats = MessageApi.getUnread();
+                stats = MessageApi.getUnreadForAccount(requestAccount, requestGeneration);
             } catch (Exception e) {
                 error = e;
             }
+            // 私信观察不阻塞互动角标/消息页首屏，放在 UI 回包提交之后。
             final JSONObject finalStats = stats;
             final Exception finalError = error;
             runOnUiThread(() -> {
                 loadingUnread = false;
-                if (!viewReady || isFinishing() || isDestroyed()) return;
+                if (!viewReady || isFinishing() || isDestroyed()
+                        || !NetWorkUtil.isCurrentReadAccount(requestAccount, requestGeneration)) return;
+                if (privateObservationForeground && privateEpoch == privateObservationEpoch
+                        && NotifyHelper.isCurrent(privateNotification)) {
+                    CenterThreadPool.run(() -> {
+                        if (!privateObservationForeground || privateEpoch != privateObservationEpoch) return;
+                        MessageApi.UnreadData count = MessageApi.fetchPrivateUnreadForNotification(privateNotification);
+                        if (count != null) runOnUiThread(() -> {
+                            if (privateObservationForeground && privateEpoch == privateObservationEpoch)
+                                MessageApi.publishPrivateUnreadForNotification(privateNotification, count);
+                        });
+                    });
+                }
                 if (finalError != null) {
                     MsgUtil.err(finalError);
                     return;
@@ -252,11 +284,13 @@ public class MessageActivity extends InstanceActivity implements ThemeManager.On
                     int replyCount = finalStats.optInt("reply", 0);
                     int likeCount = finalStats.optInt("like", 0);
                     int atCount = finalStats.optInt("at", 0);
+                    NotifyHelper.onUnreadObserved(notification, replyCount + likeCount + atCount);
                     applyUnreadCounts(replyCount, likeCount, atCount);
                 } catch (Exception e) {
                     MsgUtil.err(e);
                 }
             });
+
         });
     }
 

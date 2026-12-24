@@ -306,16 +306,17 @@ TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
 rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
 stage "run instrumentation: $TEST_CSV"
-adb logcat -c || true
 OFFLINE_PATH_EXIT=0
-OFFLINE_LOG_PID=
-OFFLINE_LOG_RAW=
+OFFLINE_CAPTURE_ENABLED=false
 if printf '%s\n' "${TEST_CLASSES[@]}" | grep -Fxq OfflineFeedPlaybackDeviceTest; then
-    # Live capture prevents a later long suite overwriting the early log ring.
+    # Same single live stream, synchronized before instrumentation and drained after.
     # This temporary raw log is NOT uploaded; only numeric audit receipt is retained.
-    OFFLINE_LOG_RAW=$(mktemp "${RUNNER_TEMP:-/tmp}/rebili-offline-feed-log.XXXXXX")
-    adb logcat -v brief > "$OFFLINE_LOG_RAW" 2>/dev/null &
-    OFFLINE_LOG_PID=$!
+    source scripts/ui/offline-feed-log-capture.sh
+    trap offline_log_cleanup EXIT
+    OFFLINE_CAPTURE_ENABLED=true
+    offline_log_start
+else
+    adb logcat -c || true
 fi
 set +e
 timeout 1200 adb shell am instrument -w -r \
@@ -325,13 +326,8 @@ timeout 1200 adb shell am instrument -w -r \
 INSTRUMENT_EXIT=$?
 set -e
 stage "instrumentation exit=$INSTRUMENT_EXIT"
-if [[ -n "$OFFLINE_LOG_PID" ]]; then
-    sleep 0.2
-    kill "$OFFLINE_LOG_PID" 2>/dev/null || true
-    wait "$OFFLINE_LOG_PID" 2>/dev/null || true
-    python3 -B scripts/ui/check_offline_feed_log.py "$OFFLINE_LOG_RAW" \
-        > "$REPORT/offline-feed-path-audit.json" || OFFLINE_PATH_EXIT=$?
-    rm -f "$OFFLINE_LOG_RAW"
+if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
+    offline_log_finish "$REPORT/offline-feed-path-audit.json" || OFFLINE_PATH_EXIT=$?
 fi
 
 stage "pull screenshots / reports / logcat"
@@ -389,7 +385,7 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
-if [[ -n "$OFFLINE_LOG_PID" ]]; then
+if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
 fi
 

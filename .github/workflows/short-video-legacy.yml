@@ -14,6 +14,7 @@ on:
       - 'app/src/main/java/**/LocalPlaybackPosition.java'
       - 'app/src/main/java/**/ShortVideoPagerAdapter.java'
       - 'scripts/ui/prepare-offline-feed-fixtures.sh'
+      - 'scripts/ui/offline-feed-log-capture.sh'
       - 'scripts/ui/check_offline_feed_log.py'
       - 'scripts/ui/test_check_offline_feed_log.py'
       - 'app/src/androidTest/java/**/KitkatWatchUiDeviceTest.java'
@@ -90,22 +91,17 @@ jobs:
               if ! verify_terminal "$out" "PASS short-media $c SDK 19"; then failed=1; fi
             done
           fi
+          source scripts/ui/offline-feed-log-capture.sh
+          trap offline_log_cleanup EXIT
           for shape in square round; do
             adb shell am force-stop "$app"
             out="$RUNNER_TEMP/short-result-offline-$shape"
             adb shell run-as "$app" rm -rf files/offline-feed-proof
-            adb logcat -c
-            raw_log="$RUNNER_TEMP/.offline-live-$shape"
-            adb logcat -v brief > "$raw_log" 2>/dev/null &
-            log_pid=$!
+            offline_log_start
             result=0
             timeout 180 adb shell am instrument -w -r -e suite offline-cache-feed -e shape "$shape" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out" || result=$?
-            sleep 0.2
-            kill "$log_pid" 2>/dev/null || true
-            wait "$log_pid" 2>/dev/null || true
             audit=0
-            python3 -B scripts/ui/check_offline_feed_log.py "$raw_log" > "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
-            rm -f "$raw_log"
+            offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
             # Export every actual proof available, including failure; do not stop after one
             # failed shape or treat a missing PNG as an achieved rendering result.

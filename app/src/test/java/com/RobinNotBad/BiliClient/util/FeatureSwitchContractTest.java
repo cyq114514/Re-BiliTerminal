@@ -134,6 +134,15 @@ public class FeatureSwitchContractTest {
                 "getBoolean(SharedPreferencesUtil.HOME_LONG_PRESS_MENU, false)");
     }
 
+    @Test
+    public void systemNotificationIsDeclaredAndConsumed() {
+        assertDeclaredAndConsumed(
+                "REFIX_NOTIFY_ENABLE",
+                "activity/settings/NotificationBackgroundSettingsActivity.java",
+                "util/NotifyHelper.java",
+                "getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false)");
+    }
+
     private static void assertDeclaredAndConsumed(String key, String settingRel,
                                                   String consumerRel, String readExpr) {
         String setting = readSource(settingRel);

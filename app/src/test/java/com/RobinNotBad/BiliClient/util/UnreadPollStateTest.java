@@ -4,6 +4,14 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class UnreadPollStateTest {
+    @Test public void validFirstAndFallingObservationsAreDistinguishedFromStale() {
+        UnreadPollState state = new UnreadPollState(10);
+        assertEquals(UnreadPollState.Result.OBSERVED, state.finishResult(state.begin(0, 1, 1), true, 1, 1, 5));
+        assertEquals(UnreadPollState.Result.OBSERVED, state.finishResult(state.begin(10, 1, 1), true, 1, 1, 1));
+        assertEquals(UnreadPollState.Result.INCREASED, state.finishResult(state.begin(20, 1, 1), true, 1, 1, 2));
+        assertEquals(UnreadPollState.Result.INVALID, state.finishResult(state.begin(30, 1, 1), true, 2, 2, 99));
+    }
+
     @Test public void rejectsOverlapAndDuplicateOlderFinish() {
         UnreadPollState state = new UnreadPollState(20_000);
         UnreadPollState.Ticket first = state.begin(0, 1, 1);

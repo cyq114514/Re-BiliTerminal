@@ -32,12 +32,13 @@ public final class GlobalUnreadBubble {
 
     private static final java.util.concurrent.Executor WORKER = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final UnreadPollState POLL = new UnreadPollState(CHECK_INTERVAL_MS);
-    private static WeakReference<Activity> resumedHost = new WeakReference<>(null);
+    private static volatile WeakReference<Activity> resumedHost = new WeakReference<>(null);
     private static SharedPreferences observedPrefs;
     private static final SharedPreferences.OnSharedPreferenceChangeListener PREFS = (prefs, key) -> {
         if (key == null || SharedPreferencesUtil.mid.equals(key)
                 || SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE.equals(key)
                 || SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE.equals(key)
+                || SharedPreferencesUtil.REFIX_NOTIFY_ENABLE.equals(key)
                 || SharedPreferencesUtil.REFIX_MSG_BUBBLE.equals(key)) {
             POLL.invalidate(true);
             dismiss();
@@ -63,13 +64,13 @@ public final class GlobalUnreadBubble {
 
     public static void onHostPaused(Activity host) {
         if (resumedHost.get() != host) return;
-        resumedHost.clear();
+        resumedHost = new WeakReference<>(null);
         POLL.invalidate(false);
         dismiss();
     }
 
     public static void onAppBackground() {
-        resumedHost.clear();
+        resumedHost = new WeakReference<>(null);
         POLL.invalidate(true);
         dismiss();
     }
@@ -79,7 +80,11 @@ public final class GlobalUnreadBubble {
                 && !(host instanceof MessageActivity)
                 && SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0) != 0
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, true)
-                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE, false)
+                && (bubbleEnabled() || SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_NOTIFY_ENABLE, false));
+    }
+
+    private static boolean bubbleEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE, false)
                 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.REFIX_MSG_BUBBLE, true);
     }
 
@@ -93,12 +98,17 @@ public final class GlobalUnreadBubble {
         UnreadPollState.Ticket ticket = POLL.begin(SystemClock.uptimeMillis(),
                 SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0), NetWorkUtil.getAccountGeneration());
         if (ticket == null) return;
-        WeakReference<Activity> requestHost = new WeakReference<>(host);
+        NotifyHelper.Observation feedNotification = NotifyHelper.begin(
+                NotifyHelper.Kind.MESSAGE, ticket.mid, ticket.accountGeneration, true);
+        NotifyHelper.Observation privateNotification = NotifyHelper.begin(
+                NotifyHelper.Kind.PRIVATE, ticket.mid, ticket.accountGeneration, true);
+        WeakReference<Activity> requestHost = resumedHost;
         Handler main = new Handler(Looper.getMainLooper());
         Runnable request = () -> {
             JSONObject result = null;
             try {
-                if (ticket.accountGeneration == NetWorkUtil.getAccountGeneration()) result = MessageApi.getUnread();
+                if (ticket.accountGeneration == NetWorkUtil.getAccountGeneration())
+                    result = MessageApi.getUnreadForAccount(ticket.mid, ticket.accountGeneration);
             } catch (Exception ignored) {
                 // 网络错误仍然释放这一轮，下一轮可以重试。
             } finally {
@@ -109,10 +119,25 @@ public final class GlobalUnreadBubble {
                     int like = stats == null ? 0 : stats.optInt("like", 0);
                     int at = stats == null ? 0 : stats.optInt("at", 0);
                     int total = reply + like + at;
-                    if (POLL.finish(ticket, enabled(visibleHost),
+                    UnreadPollState.Result outcome = POLL.finishResult(ticket, enabled(visibleHost),
                             SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0),
-                            NetWorkUtil.getAccountGeneration(), stats == null ? null : total)) {
-                        show(visibleHost, total, reply, like, at);
+                            NetWorkUtil.getAccountGeneration(), stats == null ? null : total);
+                    if (outcome != UnreadPollState.Result.INVALID) {
+                        NotifyHelper.onUnreadObserved(feedNotification, total);
+                        if (outcome == UnreadPollState.Result.INCREASED && bubbleEnabled())
+                            show(visibleHost, total, reply, like, at);
+                    }
+                    // The existing worker/foreground timer is reused. Check the host on the
+                    // main thread before scheduling an optional extra read; pause never starts a timer.
+                    if (enabled(visibleHost) && NotifyHelper.isCurrent(privateNotification)) {
+                        WORKER.execute(() -> {
+                            if (resumedHost != requestHost || requestHost.get() == null) return;
+                            MessageApi.UnreadData direct = MessageApi.fetchPrivateUnreadForNotification(privateNotification);
+                            if (direct != null) main.post(() -> {
+                                if (resumedHost == requestHost && enabled(requestHost.get()))
+                                    MessageApi.publishPrivateUnreadForNotification(privateNotification, direct);
+                            });
+                        });
                     }
                 });
             }
