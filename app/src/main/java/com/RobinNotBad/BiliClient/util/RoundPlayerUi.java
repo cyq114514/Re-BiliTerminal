@@ -6,9 +6,11 @@ import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
@@ -78,6 +80,9 @@ public final class RoundPlayerUi {
 
     /** 圆屏播放页封面旋转一圈的时长：匀速慢转，暂停/恢复保留当前角度 */
     public static final long COVER_SPIN_MS = 12000L;
+
+    /** 长按「更多」按钮进入排序设置的按住时长。 */
+    public static final long MORE_SORT_HOLD_MS = 5000L;
 
     /**
      * 圆屏歌词页手指竖直滑动的行数累积器（纯逻辑，便于单测）。
@@ -526,6 +531,54 @@ public final class RoundPlayerUi {
     public static void showVolumeDialog(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
         RoundSystemVolume.show(activity);
+    }
+
+    /**
+     * 给「更多」按钮挂「按住 {@link #MORE_SORT_HOLD_MS} 毫秒进入排序」：
+     * 短按仍走 OnClickListener（打开更多页）；按住满 5 秒触发 onHold 且不再触发短按；
+     * 手指移动超出触摸阈值视为滑动/取消，停止计时。
+     */
+    public static void attachLongHoldForSort(final View view, final Runnable onHold) {
+        if (view == null || onHold == null) return;
+        final int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+        final float[] down = new float[2];
+        final boolean[] fired = new boolean[1];
+        final Runnable trigger = () -> {
+            fired[0] = true;
+            view.setPressed(false);
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            onHold.run();
+        };
+        view.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    fired[0] = false;
+                    down[0] = ev.getRawX();
+                    down[1] = ev.getRawY();
+                    v.removeCallbacks(trigger);
+                    v.postDelayed(trigger, MORE_SORT_HOLD_MS);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (!fired[0]
+                            && (Math.abs(ev.getRawX() - down[0]) > slop
+                            || Math.abs(ev.getRawY() - down[1]) > slop)) {
+                        v.removeCallbacks(trigger);
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                    v.removeCallbacks(trigger);
+                    if (fired[0]) {
+                        v.cancelLongPress();
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(trigger);
+                    return false;
+                default:
+                    return false;
+            }
+        });
     }
 
     /**

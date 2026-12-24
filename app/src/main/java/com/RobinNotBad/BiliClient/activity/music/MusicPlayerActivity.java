@@ -24,6 +24,7 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.activity.settings.MusicPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
@@ -36,6 +37,7 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
@@ -251,7 +253,12 @@ public class MusicPlayerActivity extends BaseActivity {
             btnVolume.setOnLongClickListener(v -> { if (!playActionsAllowed()) return false; showFineGain(); return true; });
         }
         if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> { if (playActionsAllowed()) togglePlayMode(); });
-        if (btnMore != null) btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+        if (btnMore != null) {
+            btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+            //短按打开更多页；长按 5 秒进入本页「更多」菜单排序设置
+            RoundPlayerUi.attachLongHoldForSort(btnMore,
+                    () -> startActivity(new Intent(this, MusicPlayerMoreSortActivity.class)));
+        }
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
         if (pageMore != null) roundMorePage = new RoundMorePage(this, pageMore);
@@ -431,29 +438,31 @@ public class MusicPlayerActivity extends BaseActivity {
     private void showRoundMoreMenu() {
         if (roundMorePage == null) return;
         List<RoundMorePage.Item> items = new ArrayList<>();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lyric, "歌词页",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_LYRIC, R.drawable.icon_round_more_lyric, "歌词页",
                 () -> setRoundPage(1)));
-        items.add(new RoundMorePage.Item(R.drawable.icon_loop, "播放模式",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_PLAY_MODE, R.drawable.icon_loop, "播放模式",
                 playMode == 1 ? "单曲循环" : "列表循环",
                 () -> {
                     togglePlayMode();
                     setRoundPage(0);
                 }));
         int percent = RoundSystemVolume.currentPercent();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "音量",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_VOLUME, R.drawable.icon_round_volume, "音量",
                 percent < 0 ? "—" : percent + "%",
                 () -> {
                     setRoundPage(0);
                     RoundPlayerUi.showVolumeDialog(this);
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_GAIN, R.drawable.icon_round_volume, "无极调音",
                 Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
                     setRoundPage(0);
                     showFineGain();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭播放器",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.MUSIC_CLOSE, R.drawable.icon_round_more_close, "关闭播放器",
                 this::finish));
-        roundMorePage.setItems(items, 1);
+        items = PlayerMoreOrder.apply(PlayerMoreOrder.TARGET_MUSIC, items);
+        //默认聚焦「播放模式」；用户自定义顺序后再按 id 找回它的位置
+        roundMorePage.setItems(items, PlayerMoreOrder.indexOfId(items, PlayerMoreOrder.MUSIC_PLAY_MODE, 0));
         setRoundPage(2);
     }
 

@@ -112,4 +112,10 @@ public class RoundPlayerUiTest {
         //封面 12 秒转一圈，慢速匀速；改快会导致手表上眩晕、改慢失去旋转感
         assertEquals(12000L, RoundPlayerUi.COVER_SPIN_MS);
     }
+
+    @Test
+    public void moreButtonSortHoldIsFiveSeconds() {
+        //长按「更多」按钮 5 秒进入排序设置
+        assertEquals(5000L, RoundPlayerUi.MORE_SORT_HOLD_MS);
+    }
 }

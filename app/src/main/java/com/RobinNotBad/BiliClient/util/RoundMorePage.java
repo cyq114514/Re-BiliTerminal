@@ -51,16 +51,27 @@ public final class RoundMorePage {
         public final String label;
         public final String value;
         public final Runnable action;
+        /** 排序标识（见 {@link PlayerMoreOrder}）；未指定时为空串，不参与自定义排序 */
+        public final String id;
 
         public Item(int iconRes, String label, String value, Runnable action) {
+            this("", iconRes, label, value, action);
+        }
+
+        public Item(int iconRes, String label, Runnable action) {
+            this("", iconRes, label, "", action);
+        }
+
+        public Item(String id, int iconRes, String label, Runnable action) {
+            this(id, iconRes, label, "", action);
+        }
+
+        public Item(String id, int iconRes, String label, String value, Runnable action) {
+            this.id = id == null ? "" : id;
             this.iconRes = iconRes;
             this.label = label == null ? "" : label;
             this.value = value == null ? "" : value;
             this.action = action;
-        }
-
-        public Item(int iconRes, String label, Runnable action) {
-            this(iconRes, label, "", action);
         }
     }
 

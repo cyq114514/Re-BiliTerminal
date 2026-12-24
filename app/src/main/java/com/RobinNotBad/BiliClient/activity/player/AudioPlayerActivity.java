@@ -38,6 +38,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
@@ -49,6 +50,7 @@ import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PressFeedback;
+import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
 import com.RobinNotBad.BiliClient.util.RoundMorePage;
 import com.RobinNotBad.BiliClient.util.RoundVolumeOverlay;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
@@ -1386,7 +1388,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnVolume.setOnClickListener(v -> { if (playActionsAllowed()) RoundPlayerUi.showVolumeDialog(this); });
             btnVolume.setOnLongClickListener(v -> { if (!playActionsAllowed()) return false; showFineGain(); return true; });
         }
-        if (btnMore != null) btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+        if (btnMore != null) {
+            btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+            //短按打开更多页；长按 5 秒进入本页「更多」菜单排序设置
+            RoundPlayerUi.attachLongHoldForSort(btnMore,
+                    () -> startActivity(new Intent(this, AudioPlayerMoreSortActivity.class)));
+        }
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
         if (pageMore != null) roundMorePage = new RoundMorePage(this, pageMore);
@@ -1554,49 +1561,50 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (roundMorePage == null) return;
         final boolean toLyric = roundPage == 0;
         List<RoundMorePage.Item> items = new java.util.ArrayList<>();
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lyric,
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_LYRIC, R.drawable.icon_round_more_lyric,
                 toLyric ? "歌词页" : "播放页",
                 () -> setRoundPage(toLyric ? 1 : 0)));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_queue, "播放队列", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_QUEUE, R.drawable.icon_round_more_queue, "播放队列", () -> {
             setRoundPage(0);
             startActivity(new Intent(this, AudioQueueActivity.class));
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_speed, "播放倍速",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_SPEED, R.drawable.icon_round_more_speed, "播放倍速",
                 formatSpeed(AudioPlayerService.getSpeed()), () -> {
                     setRoundPage(0);
                     showSpeedDialog();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_effect, "听歌音效", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_EFFECT, R.drawable.icon_round_more_effect, "听歌音效", () -> {
             setRoundPage(0);
             startActivity(new Intent(this, AudioEffectActivity.class));
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_volume, "无极调音",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_GAIN, R.drawable.icon_round_volume, "无极调音",
                 Math.round(VolumeGainPanel.currentGain() * 100f) + "%", () -> {
                     setRoundPage(0);
                     showFineGain();
                 }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_timer, "定时关闭", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_TIMER, R.drawable.icon_round_more_timer, "定时关闭", () -> {
             setRoundPage(0);
             showSleepTimerDialog();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_ab, "A-B 复读", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_AB, R.drawable.icon_round_more_ab, "A-B 复读", () -> {
             setRoundPage(0);
             AudioPlayerService.cycleAbLoop();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_lock, "锁屏模式", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_LOCK, R.drawable.icon_round_more_lock, "锁屏模式", () -> {
             setRoundPage(0);
             enterLockScreen();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_export, "导出 MP3", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_EXPORT, R.drawable.icon_round_more_export, "导出 MP3", () -> {
             setRoundPage(0);
             exportCurrentMp3();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_stop, "停止并退出", () -> {
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_STOP, R.drawable.icon_round_more_stop, "停止并退出", () -> {
             AudioPlayerService.stopService(this);
             finish();
         }));
-        items.add(new RoundMorePage.Item(R.drawable.icon_round_more_close, "关闭页面",
+        items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_CLOSE, R.drawable.icon_round_more_close, "关闭页面",
                 this::finish));
+        items = PlayerMoreOrder.apply(PlayerMoreOrder.TARGET_AUDIO, items);
         roundMorePage.setItems(items, 0);
         setRoundPage(2);
     }
