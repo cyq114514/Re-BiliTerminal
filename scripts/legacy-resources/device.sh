@@ -34,9 +34,35 @@ adb start-server
 emulator -avd legacy-resources -port 5554 -memory "$ram" -cores 2 -no-window -noaudio -no-boot-anim \
     -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none "${args[@]}" >"$RUNNER_TEMP/legacy-emulator.log" 2>&1 &
 pid=$!
+# Base64 keeps the old ADB shell's CR/LF conversion away from the PNG bytes.
+# Use the debuggable synthetic APK's own storage, not an external volume.
+copy_menu_shot() {
+    local shot=$1 directory=${2:-menu-glyphs}
+    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" \
+        | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
+}
 cleanup() {
     rc=$?
     trap - EXIT
+    # Optional diagnostic only: the test writes this on a clean emulator only when
+    # the active window belongs to the synthetic app. Never hide the original exit.
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        local shot="menu-media-readiness-failure.png"
+        if timeout 5 adb shell run-as "$app" ls "files/menu-glyphs/$shot.b64" >/dev/null 2>&1; then
+            if ! copy_menu_shot "$shot"; then
+                printf 'Readiness screenshot could not be copied.\n' >&2
+            fi
+        fi
+    fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for phase in 100 180; do
+            local diagnostic="codename-$phase-readiness-failure.png"
+            if timeout 5 adb shell run-as "$app" ls "files/settings-acceptance/$diagnostic.b64" >/dev/null 2>&1; then
+                timeout 10 adb shell run-as "$app" cat "files/settings-acceptance/$diagnostic.b64" \
+                    | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$diagnostic" || :
+            fi
+        done
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
@@ -68,13 +94,35 @@ for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
 run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
-    adb shell am force-stop "$app"
-    if ((API >= 21)); then adb shell input keyevent 224; fi
-    adb shell input keyevent 82
+    if (( API == 28 )); then
+        # Match the proven settings runner; never send MENU to the foreground Wear shell.
+        adb shell input keyevent 224
+        adb shell wm dismiss-keyguard
+        adb shell am force-stop "$app"
+    else
+        adb shell am force-stop "$app"
+        if (( API >= 21 )); then adb shell input keyevent 224; fi
+        adb shell input keyevent 82
+    fi
     timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
-run_suite codename 100
-run_suite codename 180
+for scale in 100 180; do
+    run_suite codename "$scale"
+    for page in about page page-bottom; do
+        copy_menu_shot "codename-$scale-$page.png" settings-acceptance
+    done
+done
+# All original lanes and screenshots are now sealed. Only the new 1.8x menu
+# fixture starts with clean data to avoid leaking UI scale or account state.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite menu-glyphs 180
+for shape in square round; do
+    for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
+        file="menu-media-${shape}${variant}-180.png"
+        copy_menu_shot "$file"
+        test -s "legacy-evidence/$file"
+    done
+done
 printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

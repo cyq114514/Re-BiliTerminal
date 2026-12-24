@@ -407,6 +407,16 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request 
         stage "wallpaper fixture: FAILED (exit $FIXTURE_EXIT)"
     fi
 fi
+# One isolated 1.8x instrumentation process AFTER the ordinary suite and its
+# fixtures so a global density/configuration cache cannot affect unrelated tests.
+MENU_GLYPH_EXIT=0
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      ( "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone ) ]]; then
+    stage "menu glyphs: fresh process, actual high-scale glyph frames and taps"
+    bash scripts/ui/run-menu-glyph-fixture.sh "$PKG" "$TEST_PKG" "$REPORT" "$UI_ROUND" || MENU_GLYPH_EXIT=$?
+    printf '\n- Isolated menu glyphs (API %s): exit %s; see menu-glyphs/.\n' "$UI_API" "$MENU_GLYPH_EXIT" >> "$REPORT/job-summary.md"
+fi
 if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
+if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
 exit "$FIXTURE_EXIT"

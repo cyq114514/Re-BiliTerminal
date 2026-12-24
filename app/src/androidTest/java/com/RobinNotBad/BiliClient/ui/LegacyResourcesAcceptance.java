@@ -30,12 +30,22 @@ final class LegacyResourcesAcceptance {
         this.runner = runner;
     }
 
-    void run() {
+    static void seed(Instrumentation runner) {
         Context context = runner.getTargetContext();
+        // Exercise resources, not first-run consent. Match CodenameAcceptance's signed-out,
+        // explicitly opted-out fixture before SearchActivity or MenuActivity can show a notice.
+        runner.waitForIdleSync();
         require(context.getSharedPreferences("default", 0).edit().putBoolean("setup", true)
+                .putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
+                .putBoolean("usage_stats_enabled_v2", false).putBoolean("night_reminder_enable", false)
                 .putBoolean("disclaimer_shown", true).putBoolean("async_inflate_enable", false)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).putBoolean("update_check_on_start", false)
                 .putBoolean("tutorial_pager_SearchActivity", false).commit(), "preferences");
+    }
+
+    void run() {
+        seed(runner);
+        Context context = runner.getTargetContext();
         Activity activity = runner.startActivitySync(new Intent(context, SearchActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         runner.waitForIdleSync();
