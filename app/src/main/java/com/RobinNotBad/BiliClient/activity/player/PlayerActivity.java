@@ -2295,6 +2295,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     SharedPreferencesUtil.PLAYER_QOOKIE_CAP_ACTION, QookieHudView.CAP_EXIT));
             qookieHud.setBgAlpha(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.PLAYER_QOOKIE_BG_ALPHA, 100));
+            //按钮轨道半径（图纸单位，默认 135，夹取 135~150）
+            qookieHud.setOrbitUnits(SharedPreferencesUtil.getFloat(
+                    SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, QookieHudView.DORBIT));
             //直播态：右上详情/左下发弹幕/右下弹幕开关
             qookieHud.setLiveMode(isLiveMode);
             //分段跳转：分段数据异步加载，加载成功后由 loadViewPoints 置 true

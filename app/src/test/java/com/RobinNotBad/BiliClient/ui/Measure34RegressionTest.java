@@ -100,16 +100,17 @@ public class Measure34RegressionTest {
     @Test
     public void moreSlotSpacingEnlargedWithRadiusFloor() {
         String src = readSource("activity/player/QookieHudView.java");
-        //测36：整组槽位偏移半槽 +11.5°，默认按钮停在 ±11.5°（两槽中间），不与 ±38° 固定键重叠
-        assertTrue("槽位应偏移半槽、默认停在 ±11.5°",
-                src.contains("{-34.5f, -11.5f, 11.5f, 34.5f, 57.5f}"));
-        assertTrue("槽位间隔应保持 23°", src.contains("SLOT_STEP_DEG = 23f"));
+        //测36：整组槽位偏移半槽，默认按钮停在 ±10.5°（两槽中间），不与 ±38° 固定键重叠
+        //本轮：步距 23°→21°，空隙收紧但仍大于按钮直径不贴上
+        assertTrue("槽位应偏移半槽、默认停在 ±10.5°",
+                src.contains("{-31.5f, -10.5f, 10.5f, 31.5f, 52.5f}"));
+        assertTrue("槽位间隔应收紧为 21°", src.contains("SLOT_STEP_DEG = 21f"));
         //测35：判定区半径要有下限保底，避免渐隐角加大后无法滚动
         assertTrue("判定区半径应有保底", src.contains("SLOT_RADIUS_MIN"));
         assertTrue("判定区应用保底值", src.contains("Math.max(SLOT_RADIUS_MIN"));
-        //测35b：渐隐应从 23~28° 后移到 26~33°，按钮滚到更贴弧边才消失
-        assertTrue("渐隐起点应后移到 26°", src.contains("SLOT_FADE_START = 26f"));
-        assertTrue("渐隐终点应后移到 33°", src.contains("SLOT_FADE_END = 33f"));
+        //渐隐窗口随步距调整为 25~31°，滚到更贴弧边才消失
+        assertTrue("渐隐起点应为 25°", src.contains("SLOT_FADE_START = 25f"));
+        assertTrue("渐隐终点应为 31°", src.contains("SLOT_FADE_END = 31f"));
         assertTrue("渐隐应走可测的纯函数", src.contains("slotFadeAlpha(slotAngles[i]) * moreSlotCenterClearance(slot)"));
     }
 

@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.view.MotionEvent;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.SettingSchema;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -509,6 +511,116 @@ public class WheelMenuViewTest {
         }
     }
 
+    @Test
+    public void smallestRingSeparatesNeighborsAndMatchesSettings() {
+        float ring = WheelMenuView.BUTTON_RING_MIN;
+        double distance = 2 * ring * Math.sin(Math.PI / WheelMenuView.BUTTON_COUNT);
+        assertTrue("adjacent wheel buttons overlap", distance > 2 * WheelMenuView.BUTTON_R);
+        String ringKey = SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING;
+        String gapKey = SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS;
+        assertTrue(SettingSchema.accepts(ringKey, ring));
+        assertFalse(SettingSchema.accepts(ringKey, ring - 1));
+        assertTrue(SettingSchema.accepts(gapKey, WheelMenuView.LABEL_RADIUS_MIN));
+        assertFalse(SettingSchema.accepts(gapKey, WheelMenuView.LABEL_RADIUS_MIN - 1));
+    }
+
+    @Test
+    public void buttonRingClampedAndAppliesToGeometry() {
+        assertEquals(WheelMenuView.BUTTON_RING_MIN, WheelMenuView.clampButtonRing(1f), 0f);
+        assertEquals(WheelMenuView.BUTTON_RING_MAX, WheelMenuView.clampButtonRing(999f), 0f);
+        assertEquals(WheelMenuView.BUTTON_RING_DEFAULT, WheelMenuView.clampButtonRing(Float.NaN), 0f);
+        WheelMenuView v = viewWith(440, new ArrayList<>());
+        assertEquals(WheelMenuView.BUTTON_RING_DEFAULT, v.getButtonRing(), 0f);
+        v.setButtonRing(108f);
+        assertEquals(108f, v.getButtonRing(), 0f);
+        v.setButtonRing(120f);
+        assertEquals(WheelMenuView.BUTTON_RING_MAX, v.getButtonRing(), 0f);
+        // 改半径后命中跟随新轨道
+        WheelMenuView v2 = viewWith(440, new ArrayList<>());
+        v2.setButtonRing(108f);
+        float s = 440f / WheelMenuView.DESIGN * WheelMenuView.MENU_SCALE_BOOST;
+        float c = WheelMenuView.CENTER;
+        double a = Math.toRadians(WheelMenuView.START_ANGLE);
+        assertEquals("新轨道上的按钮应命中", 0,
+                v2.hitTest(c + (float) (108f * Math.cos(a)) * s, c + (float) (108f * Math.sin(a)) * s));
+        // 极值半径下按钮不越出圆屏、不压中心关闭键
+        assertTrue("最大轨道按钮不得越出圆屏",
+                WheelMenuView.BUTTON_RING_MAX + WheelMenuView.BUTTON_R < WheelMenuView.R_OUT);
+        assertTrue("最小轨道按钮不得压中心",
+                WheelMenuView.BUTTON_RING_MIN - WheelMenuView.BUTTON_R > WheelMenuView.CANCEL_R);
+    }
+
+    @Test
+    public void labelsStayInsideScreenAndOffButtonsAtAllSettingExtremes() {
+        for (float ring : new float[]{WheelMenuView.BUTTON_RING_MIN, WheelMenuView.BUTTON_RING_DEFAULT,
+                WheelMenuView.BUTTON_RING_MAX}) {
+            for (float gap : new float[]{WheelMenuView.LABEL_RADIUS_MIN, WheelMenuView.LABEL_RADIUS_MAX}) {
+                for (int i = 0; i < WheelMenuView.BUTTON_COUNT; i++) {
+                    float[] off = WheelMenuView.labelOffset(i, WheelMenuView.STYLE_WHEEL, gap, 0f, ring);
+                    float preferred = (float) Math.hypot(off[0], off[1]);
+                    float ux = off[0] / preferred, uy = off[1] / preferred;
+                    float outer = ring + WheelMenuView.BUTTON_R;
+                    float w = WheelMenuView.LABEL_MAX_W, h = WheelMenuView.LABEL_H;
+                    float fitted = WheelMenuView.fittedLabelRadius(preferred, outer, WheelMenuView.R_OUT, w, h, ux, uy);
+                    float fit = WheelMenuView.labelFitScale(fitted, outer, WheelMenuView.R_OUT, w, h, ux, uy);
+                    assertTrue(fit > 0f);
+                    assertTrue(Math.hypot(Math.abs(fitted * ux) + w * fit / 2f,
+                            Math.abs(fitted * uy) + h * fit / 2f) < WheelMenuView.R_OUT);
+                    assertTrue(fitted - (Math.abs(ux) * w + Math.abs(uy) * h) * fit / 2f > outer);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void measuredLabelsFitRoundScreenAtHighDensity() {
+        // All rotations, legacy gap values, and 240px high-density screens must
+        // keep the actual text corners in bounds without needlessly shrinking it.
+        for (float side : new float[]{240f, 360f, 480f}) {
+            float s = side / 440f * WheelMenuView.MENU_SCALE_BOOST;
+            for (float ring : new float[]{102f, 111f, 113f, 114f}) {
+                for (float gap : new float[]{8f, 10f, 12f, 18f}) {
+                    for (int angle = 0; angle < 360; angle += 15) {
+                        float ux = (float) Math.cos(Math.toRadians(angle));
+                        float uy = (float) Math.sin(Math.toRadians(angle));
+                        float pref = Math.min(ring + WheelMenuView.BUTTON_R
+                                + gap, WheelMenuView.LABEL_OUTER_MAX) * s;
+                        float outer = ring * s + Math.round(WheelMenuView.BUTTON_R * s);
+                        for (float fontSize : new float[]{6f, 10f, 18f}) {
+                            for (float density : new float[]{1f, 1.8f, 3f}) {
+                                float w = 2 * fontSize * density, h = fontSize * density;
+                                float fitted = WheelMenuView.fittedLabelRadius(pref, outer, side / 2, w, h, ux, uy);
+                                float fit = WheelMenuView.labelFitScale(fitted, outer, side / 2, w, h, ux, uy);
+                                assertTrue(fit > 0 && fit <= 1);
+                                double corner = Math.hypot(Math.abs(fitted * ux) + w * fit / 2,
+                                        Math.abs(fitted * uy) + h * fit / 2);
+                                assertTrue(corner < side / 2);
+                                float radial = (Math.abs(ux) * w + Math.abs(uy) * h) * fit / 2;
+                                assertTrue(fitted - radial > outer);
+                                // In the default 240px menu, the two-character label has
+                                // at least ~14 physical pixels available at every angle.
+                                if (side == 240f && ring == 111f && fontSize >= 10f)
+                                    assertTrue(w * fit >= 13.5f);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(1f, WheelMenuView.labelFitScale(160f, 145f, 180f, 12f, 8f, 0f, 1f), 0f);
+    }
+
+    @Test
+    public void legacyLabelRadiusValuesRemainReadableAndAccepted() {
+        String key = SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS;
+        for (float old : new float[]{8f, 9f, 10f}) {
+            assertTrue(SettingSchema.accepts(key, old));
+            WheelMenuView v = viewWith(240, new ArrayList<>());
+            v.setLabelRadius(old);
+            assertEquals(old, v.getLabelRadius(), 0f);
+        }
+    }
+
     // —— A3：名称低图层，先于按钮绘制 ——
     @Test
     public void labelsDrawnBeforeIcons() {
@@ -575,15 +687,15 @@ public class WheelMenuViewTest {
 
     /** 临时关闭界面动画，让 crownRoll 的旋转直接落终态以便精确断言；用完恢复 SP 引用。 */
     private static void withAnimationsDisabled(Runnable body) {
-        var prev = com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences;
+        var prev = SharedPreferencesUtil.sharedPreferences;
         var prefs = org.robolectric.RuntimeEnvironment.getApplication()
                 .getSharedPreferences("wheel_crown_test", android.content.Context.MODE_PRIVATE);
-        prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
-        com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prefs;
+        prefs.edit().putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
+        SharedPreferencesUtil.sharedPreferences = prefs;
         try {
             body.run();
         } finally {
-            com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prev;
+            SharedPreferencesUtil.sharedPreferences = prev;
         }
     }
 

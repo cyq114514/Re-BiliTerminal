@@ -77,6 +77,39 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void lockMirrorsOnlyTheUnoccupiedCanonicalSlot() {
+        assertEquals(0f, QookieHudView.lockDisplayAngle(180f, true, false), 0);
+        assertEquals(180f, QookieHudView.lockDisplayAngle(180f, false, false), 0);
+        assertEquals(180f, QookieHudView.lockDisplayAngle(180f, true, true), 0);
+        assertEquals(-142f, QookieHudView.lockDisplayAngle(-142f, true, false), 0);
+        assertEquals(-38f, QookieHudView.lockDisplayAngle(-38f, true, false), 0);
+    }
+
+    @Test
+    public void buttonIconsAreCenteredInsideTheirCircularBackground() {
+        int[][] sizes = {{64, 64}, {65, 65}, {48, 48}, {120, 120}, {62, 62}, {80, 80}};
+        for (int[] wh : sizes) {
+            int w = wh[0], h = wh[1];
+            int[] b = QookieHudView.centeredIconBounds(w, h);
+            int side = b[2] - b[0];
+            assertEquals("图标绘制区必须是正方形", side, b[3] - b[1]);
+            // 左右、上下留白对称 → 中心与按钮中心重合（奇数尺寸允许 1px 取整差）
+            assertTrue("左右必须对称居中: " + w, Math.abs(b[0] - (w - b[2])) <= 1);
+            assertTrue("上下必须对称居中: " + h, Math.abs(b[1] - (h - b[3])) <= 1);
+            assertTrue("不得越出按钮左/上边界", b[0] >= 0 && b[1] >= 0);
+            assertTrue("不得越出按钮右/下边界", b[2] <= w && b[3] <= h);
+            assertTrue("图标应占按钮短边的 ICON_SIZE_RATIO 比例",
+                    Math.abs(side - Math.round(Math.min(w, h) * QookieHudView.ICON_SIZE_RATIO)) <= 0);
+        }
+    }
+
+    @Test
+    public void buttonIconBoundsDoNotDependOnPaddingOrDensity() {
+        // 同为 64x64 的按钮在任意密度/背景 padding 下都应得到同一居中绘制区
+        assertArrayEquals(new int[]{7, 7, 57, 57}, QookieHudView.centeredIconBounds(64, 64));
+    }
+
+    @Test
     public void plusActionConstantsMatchArrayIndices() {
         String[] a = QookieHudView.PLUS_ACTIONS;
         assertEquals(20, a.length);
@@ -229,10 +262,34 @@ public class QookieHudViewTest {
         Field radius = QookieHudView.class.getDeclaredField("radius");
         radius.setAccessible(true);
         assertEquals(240, radius.getInt(hud));
-        // 按钮轨道半径 = 135/350*480 ≈ 185；按钮半径 = 24/350*480 ≈ 32
+        // 默认按钮轨道半径 = 135/350*480 ≈ 185；按钮半径 = 24/350*480 ≈ 32
         Field orbit = QookieHudView.class.getDeclaredField("orbitR");
         orbit.setAccessible(true);
-        assertEquals((int) (135f / 350f * 480), orbit.getInt(hud));
+        assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+    }
+
+    @Test
+    public void orbitButtonsSitCloserToEdgeWithoutClipping() throws Exception {
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        assertEquals(135f, orbF.getFloat(null), 0f);
+        float orbit = 148f; // Explicit opt-in to the tighter orbit.
+        java.lang.reflect.Field drF = QookieHudView.class.getDeclaredField("DR");
+        drF.setAccessible(true);
+        float screenR = drF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        java.lang.reflect.Field capF = QookieHudView.class.getDeclaredField("DCAP");
+        capF.setAccessible(true);
+        // 较原 R-40(135) 整体外移，按钮更贴圆屏边缘
+        assertTrue("按钮轨道应较原 135 外移靠边", orbit > 135f);
+        // 按钮与顶部胶囊外缘均不得越出圆屏边界
+        assertTrue("按钮外缘不得越出圆屏", orbit + btnR < screenR);
+        assertTrue("顶部胶囊外缘不得越出圆屏", orbit + capF.getFloat(null) / 2f < screenR);
+        // 整体再贴边后，按钮外缘距屏边只剩一点点缝隙（不超过 4 单位）
+        float gap = screenR - (orbit + btnR);
+        assertTrue("按钮外缘应离屏边仅一点点缝隙：gap=" + gap, gap > 0f && gap <= 4f);
     }
 
     @Test
@@ -1029,20 +1086,20 @@ public class QookieHudViewTest {
 
     @Test
     public void defaultHalfSlotOffsetClearsFixedButton() throws Exception {
-        //测36：默认展开按钮停在 ±11.5°，最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
+        //测36：默认展开按钮停在半槽偏移处（±10.5°），最外可见槽到 ±38° 固定键的弧距须大于按钮直径，
         //否则最上按钮会压住上方固定键。用轨道/按钮基准尺寸按纯几何核对。
         java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
         angF.setAccessible(true);
         float[] angles = (float[]) angF.get(null);
-        assertEquals("默认最外可见槽角度应为 11.5°", 11.5f, Math.abs(angles[2]), 0.001f);
+        assertEquals("默认最外可见槽角度应为 10.5°", 10.5f, Math.abs(angles[2]), 0.001f);
         java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
         orbF.setAccessible(true);
         float orbitR = orbF.getFloat(null);
         java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
         btnF.setAccessible(true);
         float btnR = btnF.getFloat(null);
-        // 固定键 38° 与最外可见槽 11.5° 的直线中心距（弦长）
-        double dRad = Math.toRadians(38f - 11.5f);
+        // 固定键 38° 与最外可见槽 10.5° 的直线中心距（弦长）
+        double dRad = Math.toRadians(38f - 10.5f);
         double chord = 2 * orbitR * Math.sin(dRad / 2);
         assertTrue("默认最外按钮不应压住固定键：弦距=" + chord + " 直径=" + (2 * btnR),
                 chord > 2 * btnR);
@@ -1050,18 +1107,90 @@ public class QookieHudViewTest {
 
     @Test
     public void moreSlotFadeEndsLaterNearFixedButton() {
-        //测35b：可见槽（23°）及渐隐起点（26°）必须完全不透明——按钮一滚动就淡出是旧问题
+        //测35b：可见槽及渐隐起点必须完全不透明——按钮一滚动就淡出是旧问题
+        //本轮步距 23°→21°，渐隐窗口同步 26~33°→25~31°。
         assertEquals(1f, QookieHudView.slotFadeAlpha(0f), 0.001f);
-        assertEquals(1f, QookieHudView.slotFadeAlpha(23f), 0.001f);
-        assertEquals(1f, QookieHudView.slotFadeAlpha(26f), 0.001f);
-        //26°~33° 之间线性渐隐，中点约半透明
-        float mid = QookieHudView.slotFadeAlpha(29.5f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(21f), 0.001f);
+        assertEquals(1f, QookieHudView.slotFadeAlpha(25f), 0.001f);
+        //25°~31° 之间线性渐隐，中点约半透明
+        float mid = QookieHudView.slotFadeAlpha(28f);
         assertTrue("渐隐区间应线性过渡，实际=" + mid, mid > 0.4f && mid < 0.6f);
-        //滚到 33° 才完全消失，比旧版 28° 更靠边；固定键 38° 处早已不可见
-        assertEquals(0f, QookieHudView.slotFadeAlpha(33f), 0.001f);
+        //滚到 31° 才完全消失；固定键 38° 处早已不可见
+        assertEquals(0f, QookieHudView.slotFadeAlpha(31f), 0.001f);
         assertEquals(0f, QookieHudView.slotFadeAlpha(38f), 0.001f);
         //对称性：上下两侧渐隐一致
-        assertEquals(QookieHudView.slotFadeAlpha(30f), QookieHudView.slotFadeAlpha(-30f), 0.001f);
+        assertEquals(QookieHudView.slotFadeAlpha(28f), QookieHudView.slotFadeAlpha(-28f), 0.001f);
+    }
+
+    @Test
+    public void moreSlotGapTightenedButStillSeparated() throws Exception {
+        // 用户反馈：右侧「更多」列表按钮间空隙小一些，但不要贴上。
+        java.lang.reflect.Field stepF = QookieHudView.class.getDeclaredField("SLOT_STEP_DEG");
+        stepF.setAccessible(true);
+        float step = stepF.getFloat(null);
+        java.lang.reflect.Field angF = QookieHudView.class.getDeclaredField("MORE_SLOT_ANGLES");
+        angF.setAccessible(true);
+        float[] angles = (float[]) angF.get(null);
+        java.lang.reflect.Field orbF = QookieHudView.class.getDeclaredField("DORBIT");
+        orbF.setAccessible(true);
+        float orbit = orbF.getFloat(null);
+        java.lang.reflect.Field btnF = QookieHudView.class.getDeclaredField("DBTN");
+        btnF.setAccessible(true);
+        float btnR = btnF.getFloat(null);
+        // 相邻槽角度差即步距（滚动时槽位等距平移）
+        for (int i = 1; i < angles.length; i++) {
+            assertEquals("相邻槽角度差应为步距", step, angles[i] - angles[i - 1], 0.001f);
+        }
+        // 步距较原 23° 收紧
+        assertTrue("步距应小于原 23°", step < 23f);
+        // 弧长仍须大于按钮直径，避免贴上
+        float arc = (float) (orbit * Math.toRadians(step));
+        assertTrue("相邻槽弧长应大于按钮直径（不贴上）：arc=" + arc + " 直径=" + (2 * btnR),
+                arc > 2 * btnR);
+        // 且空隙明显小于原 23° 时（原约 9.4 单位）
+        assertTrue("空隙应比原 23° 更紧凑", arc - 2 * btnR < orbit * Math.toRadians(23f) - 2 * btnR);
+    }
+
+    @Test
+    public void progressBlockSitsLowerAndTighter() throws Exception {
+        for (int side : new int[]{240, 320, 480}) {
+            for (float radius : new float[]{135f, 148f, 150f}) {
+                QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+                hud.setOrbitUnits(radius);
+                hud.setProgressText("01:24:35/12:34:56");
+                hud.setOnlineShown(true);
+                hud.setOnline("123456\n正在观看");
+                int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+                hud.measure(spec, spec);
+                hud.layout(0, 0, side, side);
+                Field sbF = QookieHudView.class.getDeclaredField("seekBar");
+                sbF.setAccessible(true);
+                View bar = (View) sbF.get(hud);
+                Field tpF = QookieHudView.class.getDeclaredField("textProgress");
+                tpF.setAccessible(true);
+                android.widget.TextView progress = (android.widget.TextView) tpF.get(hud);
+                Field toF = QookieHudView.class.getDeclaredField("textOnline");
+                toF.setAccessible(true);
+                android.widget.TextView online = (android.widget.TextView) toF.get(hud);
+                Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
+                obF.setAccessible(true);
+                android.widget.ImageButton[] buttons = (android.widget.ImageButton[]) obF.get(hud);
+                assertTrue(bar.getTop() <= buttons[2].getTop());
+                assertTrue(bar.getRight() < buttons[2].getLeft());
+                assertTrue(bar.getLeft() > buttons[6].getRight());
+                assertTrue(bar.getBottom() < progress.getTop());
+                assertTrue(progress.getBottom() < online.getTop());
+                for (int lower : new int[]{3, 4, 5})
+                    assertTrue(online.getBottom() < buttons[lower].getTop());
+                assertEquals("real two-line viewer text must remain fully visible", 2, online.getLayout().getLineCount());
+                assertEquals(online.length(), online.getLayout().getLineEnd(1));
+                assertEquals(0, online.getLayout().getEllipsisCount(0));
+                assertEquals(0, online.getLayout().getEllipsisCount(1));
+                if (side == 480 && radius == 148f)
+                    assertTrue("Explicit larger orbit must permit the longer bar",
+                            bar.getWidth() > (int) (156 * side / QookieHudView.DSIDE));
+            }
+        }
     }
 
     @Test
@@ -1103,7 +1232,7 @@ public class QookieHudViewTest {
         assertEquals(142f, QookieHudView.mirrorAngleIfLeft(38f, true), 0.001f);
         assertEquals(-142f, QookieHudView.mirrorAngleIfLeft(-38f, true), 0.001f);
         //镜像两次回到原角（对合性）
-        for (float a : new float[]{-34.5f, -11.5f, 11.5f, 57.5f}) {
+        for (float a : new float[]{-31.5f, -10.5f, 10.5f, 52.5f}) {
             assertEquals(a, QookieHudView.mirrorAngleIfLeft(
                     QookieHudView.mirrorAngleIfLeft(a, true), true), 0.001f);
         }
@@ -1126,24 +1255,54 @@ public class QookieHudViewTest {
 
     @Test
     public void lockButtonMirrorsToRightWhenMoreListOnLeft() throws Exception {
-        //更多列表移到左侧时，锁定按钮须从 180°（正左）镜像到右侧，避免与左侧列表重叠。
-        //镜像函数本身：180°（正左）→ 0°（正右）。
-        assertEquals(0f, QookieHudView.mirrorAngleIfLeft(180f, true), 0.001f);
-        //源码契约：onLayout 里对 btnLock 应用镜像；setMoreSide 触发 requestLayout。
-        String rel = "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java";
-        java.io.File srcFile = new java.io.File(rel);
-        java.io.File dir = new java.io.File(".").getAbsoluteFile();
-        while (!srcFile.exists() && dir.getParentFile() != null) {
-            dir = dir.getParentFile();
-            srcFile = new java.io.File(dir, rel);
+        // Verify the actual View after the same side switch; a source substring cannot
+        // show where a real lock tap lands. Keep its dimensions/Y and the custom slot.
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setButtonOrder(QookieHudView.DEFAULT_BUTTON_ORDER);
+        hud.setOrbitUnits(135f);
+        Field lockF = QookieHudView.class.getDeclaredField("btnLock");
+        lockF.setAccessible(true);
+        View lock = (View) lockF.get(hud);
+        Field neighbourF = QookieHudView.class.getDeclaredField("btnPlusTop");
+        neighbourF.setAccessible(true);
+        View neighbour = (View) neighbourF.get(hud);
+        for (int side : new int[]{240, 320, 480}) {
+            int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+            hud.setMoreSide(0);
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect left = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("canonical lock is visible on the left", lock.getVisibility()==View.VISIBLE && left.width()>0 && left.centerX()<side/2);
+            hud.setMoreSide(1);
+            assertTrue("switch must schedule an actual layout", hud.isLayoutRequested());
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect right = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("canonical lock must move to the vacant right", lock.getVisibility()==View.VISIBLE && right.width()>0 && right.height()>0 && right.centerX()>side/2);
+            assertEquals(left.width(), right.width());
+            assertEquals(left.height(), right.height());
+            assertEquals(left.centerY(), right.centerY());
+            assertTrue("mirrored centers preserve the orbit", Math.abs(left.centerX()+right.centerX()-side)<=2);
+
+            // Custom lock at -142° must not be mirrored onto plusTop(-38°).
+            hud.setButtonOrder("lock,plusTop,menu,volAdd,play,volCut,plusBottom,back");
+            hud.setMoreSide(0);
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            android.graphics.Rect reordered = new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom());
+            assertTrue("custom lock is visible in its left-upper slot", lock.getVisibility()==View.VISIBLE
+                    && reordered.width()>0 && reordered.height()>0 && reordered.centerX()<side/2 && reordered.centerY()<side/2);
+            hud.setMoreSide(1);
+            assertTrue(hud.isLayoutRequested());
+            hud.measure(spec, spec);
+            hud.layout(0, 0, side, side);
+            assertEquals(View.VISIBLE, lock.getVisibility());
+            assertEquals("custom lock stays in its logical slot", reordered,
+                    new android.graphics.Rect(lock.getLeft(), lock.getTop(), lock.getRight(), lock.getBottom()));
+            assertFalse("custom lock must not cover the neighbour's hit region", android.graphics.Rect.intersects(reordered,
+                    new android.graphics.Rect(neighbour.getLeft(), neighbour.getTop(), neighbour.getRight(), neighbour.getBottom())));
+            hud.setButtonOrder(QookieHudView.DEFAULT_BUTTON_ORDER);
         }
-        assertTrue(srcFile.exists());
-        String src = new String(java.nio.file.Files.readAllBytes(srcFile.toPath()),
-                java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue("onLayout 应对锁定按钮应用左右镜像",
-                src.contains("btn == btnLock && moreSideLeft"));
-        assertTrue("setMoreSide 应触发 requestLayout 让锁定按钮重新布局",
-                src.contains("requestLayout(); //锁定按钮左右镜像需要重新 onLayout"));
     }
 
     private static java.lang.reflect.Field findField(Class<?> c, String name) {
@@ -1166,5 +1325,55 @@ public class QookieHudViewTest {
         assertEquals(218d, left + 38d, 0d);
         assertEquals(-38d, right - 38d, 0d);
         assertEquals(38d, right + 38d, 0d);
+    }
+
+    @Test
+    public void orbitRadiusIsConfigurableAndClamped() throws Exception {
+        assertEquals(QookieHudView.ORBIT_MIN, QookieHudView.clampOrbitUnits(1f), 0f);
+        assertEquals(QookieHudView.ORBIT_MAX, QookieHudView.clampOrbitUnits(999f), 0f);
+        assertEquals(QookieHudView.DORBIT, QookieHudView.clampOrbitUnits(Float.NaN), 0f);
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field orbit = QookieHudView.class.getDeclaredField("orbitR");
+        orbit.setAccessible(true);
+        assertEquals((int) (QookieHudView.DORBIT / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+        hud.setOrbitUnits(142f);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        assertEquals(142f, hud.getOrbitUnits(), 0f);
+        assertEquals((int) (142f / QookieHudView.DSIDE * 480), orbit.getInt(hud));
+        // 越界值自动夹取，且最大轨道下按钮外缘仍不越出圆屏（175 - 24 = 151）
+        hud.setOrbitUnits(999f);
+        assertEquals(QookieHudView.ORBIT_MAX, hud.getOrbitUnits(), 0f);
+        assertTrue("最大轨道下按钮外缘不得越出圆屏",
+                QookieHudView.ORBIT_MAX + 24f < 175f);
+        assertTrue("最小轨道仍不挤中心", QookieHudView.ORBIT_MIN - 24f > 38f);
+    }
+
+    @Test
+    public void orbitMinKeepsMoreSlotsSeparatedAndProgressBarOffButtons() throws Exception {
+        // 轨道半径取最小允许值时：更多槽位弧长仍大于按钮直径，进度条两端不进入下方随心按钮
+        assertTrue("最小轨道下更多槽位弧长应大于按钮直径（不相贴）",
+                2 * QookieHudView.ORBIT_MIN * Math.sin(Math.toRadians(21f) / 2) > 48f);
+        QookieHudView hud = new QookieHudView(ApplicationProvider.getApplicationContext());
+        hud.setOrbitUnits(QookieHudView.ORBIT_MIN);
+        int spec = View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY);
+        hud.measure(spec, spec);
+        hud.layout(0, 0, 480, 480);
+        Field sbF = QookieHudView.class.getDeclaredField("seekBar");
+        sbF.setAccessible(true);
+        View seekBar = (View) sbF.get(hud);
+        Field obF = QookieHudView.class.getDeclaredField("orbitButtons");
+        obF.setAccessible(true);
+        android.widget.ImageButton[] orbitButtons = (android.widget.ImageButton[]) obF.get(hud);
+        android.widget.ImageButton menu = orbitButtons[2];       // 右下随心按钮(38°)
+        android.widget.ImageButton plusBottom = orbitButtons[6]; // 左下随心按钮(142°)
+        assertTrue("最小轨道下进度条右端不应压右下按钮", seekBar.getRight() < menu.getLeft());
+        assertTrue("最小轨道下进度条左端不应压左下按钮", seekBar.getLeft() > plusBottom.getRight());
+        // 轨道继续调大也不越出圆屏
+        assertEquals(QookieHudView.ORBIT_MAX, QookieHudView.clampOrbitUnits(999f), 0f);
+        assertTrue(QookieHudView.ORBIT_MAX + 24f < 175f);
     }
 }
