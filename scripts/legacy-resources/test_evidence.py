@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from evidence import subject, verify_result
+from evidence import screenshot, subject, verify_result
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -29,6 +29,24 @@ class LegacyEvidence(unittest.TestCase):
             with self.subTest(output=bad):
                 with self.assertRaises(ValueError):
                     verify_result(bad, "19", "codename", "100")
+
+    def test_screenshot_transport_rejects_missing_or_incomplete_png(self):
+        import base64
+        import struct
+        import zlib
+
+        def chunk(tag, payload):
+            return (struct.pack(">I", len(payload)) + tag + payload +
+                    struct.pack(">I", zlib.crc32(tag + payload)))
+        frame = (b"\x89PNG\r\n\x1a\n" +
+                 chunk(b"IHDR", struct.pack(">2I5B", 1, 1, 8, 2, 0, 0, 0)) +
+                 chunk(b"IDAT", zlib.compress(b"\x00\x12\x34\x56")) +
+                 chunk(b"IEND", b""))
+        self.assertEqual(screenshot(base64.b64encode(frame)), frame)
+        for value in (b"", b"ADB error", base64.b64encode(frame[:-5]),
+                      base64.b64encode(b"not a PNG")):
+            with self.subTest(encoded=value), self.assertRaises(ValueError):
+                screenshot(value)
 
     def test_build_binding(self):
         env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/211/merge", GITHUB_SHA="a"*40,

@@ -1,4 +1,5 @@
 """Bind both test APKs to one PR merge tree; require a real framework terminal result."""
+import base64
 import hashlib
 import json
 import os
@@ -62,7 +63,18 @@ def verify_result(text, api, suite, scale):
                           for page in ("about", "page", "page-bottom")], "missing or stale rendered screens")
 
 
+def screenshot(encoded):
+    data = base64.b64decode(encoded, validate=True)
+    check(data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and
+              len(data) >= 45 and min(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) > 0
+              and data.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "missing or incomplete PNG screenshot")
+    return data
+
+
 def main(argv):
+    if len(argv) == 2 and argv[0] == "screenshot":
+        Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
+        return
     if len(argv) == 5 and argv[0] == "result":
         verify_result(Path(argv[1]).read_text(), *argv[2:])
         return

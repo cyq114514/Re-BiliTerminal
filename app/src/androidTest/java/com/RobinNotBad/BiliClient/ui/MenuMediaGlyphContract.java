@@ -34,6 +34,7 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.util.Collections;
 import java.util.Map;
 
@@ -168,8 +169,14 @@ final class MenuMediaGlyphContract {
                             "1.8x not applied: " + menu.getResources().getDisplayMetrics().densityDpi + "/" + physicalDpi);
                     int[][] masks = new int[3][];
                     int[][] templates = new int[3][];
-                    for (int i = 0; i < 3; i++) templates[i] = foregroundMask(
-                            androidx.core.content.ContextCompat.getDrawable(menu, MenuActivity.menuIconRes(KEYS[i])));
+                    // Use the identical themed widget/loading path, not Resources.getDrawable()
+                    // compared to AppCompatImageView.setImageResource() at different densities.
+                    ImageView reference = android.view.LayoutInflater.from(grid.getContext())
+                            .inflate(R.layout.cell_menu_grid, grid, false).findViewById(R.id.menu_icon);
+                    for (int i = 0; i < 3; i++) {
+                        reference.setImageResource(MenuActivity.menuIconRes(KEYS[i]));
+                        templates[i] = foregroundMask(reference.getDrawable());
+                    }
                     for (int slot = 0; slot < columns; slot++) {
                         RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(slot);
                         require(holder != null, "missing grid slot " + slot);
@@ -178,7 +185,10 @@ final class MenuMediaGlyphContract {
                         ImageView image = cell.findViewById(R.id.menu_icon);
                         require(LABELS[order[slot]].contentEquals(title.getText()) && image.isShown(), "wrong menu cell " + slot);
                         masks[slot] = foregroundMask(image.getDrawable());
-                        require(java.util.Arrays.equals(templates[order[slot]], masks[slot]), "wrong bound glyph " + slot);
+                        require(java.util.Arrays.equals(templates[order[slot]], masks[slot]), "wrong bound glyph "
+                                + KEYS[order[slot]] + ": slot=" + slot + ",cols=" + columns + ",mask diff="
+                                + difference(templates[order[slot]], masks[slot]) + ",type="
+                                + image.getDrawable().getClass().getSimpleName());
                         if (slot == 1) {
                             frame[0] = new MenuGlyphFrame(image, templates, target, columns == 2);
                             Rect visible = new Rect();
@@ -192,22 +202,21 @@ final class MenuMediaGlyphContract {
                     if (target == 1) checkWheelTint(menu);
                 } catch (Throwable t) { problem[0] = t; }
             });
-            if (problem[0] != null) throw new AssertionError(problem[0]);
+            if (problem[0] != null) {
+                AssertionError error = new AssertionError(problem[0]);
+                captureOwnedFailure(inst, ctx, error);
+                throw error;
+            }
             String stem = "menu-media-" + (round ? "round" : "square")
                     + (columns == 2 ? "-2col-" + KEYS[target] : "") + "-180";
             // Two consecutive real screen captures must contain this actual bound foreground.
             Bitmap proven;
             try { proven = frame[0].await(inst, stem); }
             catch (AssertionError failure) {
-                AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
-                boolean ours = active != null && ctx.getPackageName().contentEquals(
-                        active.getPackageName() == null ? "" : active.getPackageName());
-                if (active != null) active.recycle();
-                if (ours) try { screenshot(inst, ctx, "menu-media-readiness-failure"); }
-                catch (AssertionError badShot) { failure.addSuppressed(badShot); }
+                captureOwnedFailure(inst, ctx, failure);
                 throw failure;
             }
-            try { if (columns == 2 || target == 1) save(ctx, stem, proven); }
+            try { if (columns == 2 || target == 1) save(inst, ctx, stem, proven); }
             finally { proven.recycle(); }
             for (int i = 0; i < 3; i++) {
                 monitors[i] = inst.addMonitor(TARGETS[i].getName(), new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
@@ -233,7 +242,9 @@ final class MenuMediaGlyphContract {
     }
 
     private static int[] foregroundMask(Drawable icon) {
-        require(icon != null, "missing foreground");
+        require(icon != null && icon.getConstantState() != null, "missing drawable resource state");
+        // Never resize the drawable mounted in a live ImageView or reuse its platform bitmap cache.
+        icon = icon.getConstantState().newDrawable().mutate();
         final int side = 20;
         Rect old = new Rect(icon.getBounds());
         Bitmap b = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
@@ -285,17 +296,33 @@ final class MenuMediaGlyphContract {
         int n = 0; for (int i = 0; i < a.length; i++) if (a[i] != b[i]) n++; return n;
     }
 
+    private static void captureOwnedFailure(Instrumentation inst, Context ctx, AssertionError error) {
+        AccessibilityNodeInfo active = inst.getUiAutomation().getRootInActiveWindow();
+        boolean ours = active != null && ctx.getPackageName().contentEquals(
+                active.getPackageName() == null ? "" : active.getPackageName());
+        if (active != null) active.recycle();
+        if (ours) try { screenshot(inst, ctx, "menu-media-readiness-failure"); }
+        catch (AssertionError badShot) { error.addSuppressed(badShot); }
+    }
+
     private static void screenshot(Instrumentation inst, Context ctx, String name) {
         Bitmap b = inst.getUiAutomation().takeScreenshot();
         require(b != null, "actual menu screenshot unavailable");
-        try { save(ctx, name, b); } finally { b.recycle(); }
+        try { save(inst, ctx, name, b); } finally { b.recycle(); }
     }
 
-    private static void save(Context ctx, String name, Bitmap b) {
+    private static void save(Instrumentation inst, Context ctx, String name, Bitmap b) {
         try {
-            File dir = new File(ctx.getExternalFilesDir(null), "ui-shots");
+            // Old default AVD images have no writable external volume. Use the same
+            // debug-only private/base64 transport as CodenameAcceptance on those runners.
+            boolean legacy = inst instanceof KitkatWatchUiDeviceTest;
+            File root = legacy ? ctx.getFilesDir() : ctx.getExternalFilesDir(null);
+            require(root != null, "screenshot root unavailable");
+            File dir = new File(root, legacy ? "menu-glyphs" : "ui-shots");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
-            try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
+            File file = new File(dir, name + (legacy ? ".png.b64" : ".png"));
+            try (FileOutputStream raw = new FileOutputStream(file);
+                 OutputStream out = legacy ? new android.util.Base64OutputStream(raw, android.util.Base64.NO_WRAP) : raw) {
                 require(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
             }
         } catch (IOException e) { throw new AssertionError(e); }

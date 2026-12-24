@@ -34,6 +34,13 @@ adb start-server
 emulator -avd legacy-resources -port 5554 -memory "$ram" -cores 2 -no-window -noaudio -no-boot-anim \
     -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none "${args[@]}" >"$RUNNER_TEMP/legacy-emulator.log" 2>&1 &
 pid=$!
+# Base64 keeps the old ADB shell's CR/LF conversion away from the PNG bytes.
+# Use the debuggable synthetic APK's own storage, not an external volume.
+copy_menu_shot() {
+    local shot=$1
+    timeout 12 adb shell run-as "$app" cat "files/menu-glyphs/$shot.b64" \
+        | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
+}
 cleanup() {
     rc=$?
     trap - EXIT
@@ -41,8 +48,8 @@ cleanup() {
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         local shot="menu-media-readiness-failure.png"
-        if timeout 5 adb shell ls "/sdcard/Android/data/$app/files/ui-shots/$shot" >/dev/null 2>&1; then
-            if ! timeout 10 adb pull "/sdcard/Android/data/$app/files/ui-shots/$shot" "legacy-evidence/$shot"; then
+        if timeout 5 adb shell run-as "$app" ls "files/menu-glyphs/$shot.b64" >/dev/null 2>&1; then
+            if ! copy_menu_shot "$shot"; then
                 printf 'Readiness screenshot could not be copied.\n' >&2
             fi
         fi
@@ -88,7 +95,7 @@ run_suite legacy-resources 100
 for shape in square round; do
     for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
         file="menu-media-${shape}${variant}-180.png"
-        adb pull "/sdcard/Android/data/$app/files/ui-shots/$file" "legacy-evidence/$file"
+        copy_menu_shot "$file"
         test -s "legacy-evidence/$file"
     done
 done
