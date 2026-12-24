@@ -60,6 +60,7 @@ import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 import com.RobinNotBad.BiliClient.util.UpdateLog;
 import com.RobinNotBad.BiliClient.util.UpdateLogPolicy;
@@ -380,6 +381,7 @@ public class MenuActivity extends BaseActivity {
         //自动检查更新：回到主菜单才触发（UpdateManager 内部读开关、6h 节流、失败重试），
         //不在播放/看图页弹更新框，避免打断正在做的事；常驻进程回前台也能重新检查
         UpdateManager.autoCheck(this);
+        HiwearAnnouncementManager.autoCheck(this);
         Log.e("debug", "MenuActivity onResume in: " + (System.currentTimeMillis() - time));
         refreshBadges();
         unreadHandler.removeCallbacks(pollUnread);
