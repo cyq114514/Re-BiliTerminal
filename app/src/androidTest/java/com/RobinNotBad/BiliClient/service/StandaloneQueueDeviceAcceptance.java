@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.service;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -351,10 +352,94 @@ public final class StandaloneQueueDeviceAcceptance {
         }finally{if(frame!=null)frame.recycle();}
     }
 
-    private static Activity opened(Instrumentation inst, Instrumentation.ActivityMonitor monitor) {
-        Activity page=monitor.waitForActivityWithTimeout(7000);
-        check(page instanceof AudioPlayerActivity,"expected AudioPlayerActivity, not old AU Activity");
-        inst.waitForIdleSync();return page;
+    /** A class-only Instrumentation.ActivityMonitor may publish a previous Activity when
+     * it resumes between two launches (observed on API19, where that reference was detached
+     * while a real new AU page was visible). The actual route must create one NEW player,
+     * and that same object must become the focused/resumed owner, never a convenient old page.
+     * All tracking and inspection occur on the real application main thread. */
+    private static final class RoutePages implements Application.ActivityLifecycleCallbacks {
+        final java.util.IdentityHashMap<Activity,Integer> live=new java.util.IdentityHashMap<>();
+        final StringBuilder history=new StringBuilder();
+        Activity latest,resumed;
+        int serial;
+        private String id(Activity a){
+            return a==null?"none":Integer.toHexString(System.identityHashCode(a));
+        }
+        private void event(String name,Activity a){
+            if(!(a instanceof AudioPlayerActivity))return;
+            history.append(name).append('@').append(id(a)).append('#').append(live.get(a)).append(' ');
+        }
+        @Override public void onActivityCreated(Activity a,Bundle saved){
+            if(!(a instanceof AudioPlayerActivity))return;
+            latest=a;live.put(a,++serial);event("created",a);
+        }
+        @Override public void onActivityStarted(Activity a){event("started",a);}
+        @Override public void onActivityResumed(Activity a){
+            if(a instanceof AudioPlayerActivity){resumed=a;event("resumed",a);}
+        }
+        @Override public void onActivityPaused(Activity a){
+            if(resumed==a)resumed=null;event("paused",a);
+        }
+        @Override public void onActivityStopped(Activity a){event("stopped",a);}
+        @Override public void onActivitySaveInstanceState(Activity a,Bundle out){}
+        @Override public void onActivityDestroyed(Activity a){
+            if(resumed==a)resumed=null;event("destroyed",a);live.remove(a);
+        }
+        String describe(int fence,long aid){
+            Activity a=latest;
+            VideoCard owner=AudioQueue.get().current();
+            View title=a==null?null:a.findViewById(R.id.title);
+            return "fence="+fence+" serial="+serial+" expectedAid="+aid+" actualAid="+(owner==null?"none":owner.aid)
+                    +" latest="+id(a)+" resumed="+id(resumed)+" focus="+(a!=null&&a.hasWindowFocus())
+                    +" finishing="+(a!=null&&a.isFinishing())+" destroyed="+(a!=null&&a.isDestroyed())
+                    +" visible="+(title!=null&&title.isShown())+" events="+history;
+        }
+        Activity active(int fence,long aid){
+            Activity a=latest;
+            // No pre-launch activity can qualify, even if it now displays the same queue.
+            if(serial!=fence+1||a==null||a!=resumed||!Integer.valueOf(serial).equals(live.get(a))
+                    ||a.isFinishing()||a.isDestroyed()||!a.hasWindowFocus())return null;
+            VideoCard owner=AudioQueue.get().current();
+            TextView title=a.findViewById(R.id.title);
+            if(owner==null||owner.aid!=aid||!AudioQueue.get().isStandaloneAudio()||title==null
+                    ||!title.isShown()||!android.text.TextUtils.equals(title.getText(),owner.title))return null;
+            return a;
+        }
+        void close(){
+            for(Activity a:new java.util.ArrayList<>(live.keySet()))
+                if(!a.isFinishing()&&!a.isDestroyed())a.finish();
+            live.clear();latest=null;resumed=null;
+        }
+    }
+    private static int routeFence(Instrumentation inst,RoutePages routes){
+        int[] serial={-1};inst.runOnMainSync(()->serial[0]=routes.serial);return serial[0];
+    }
+    private static Activity opened(Instrumentation inst,RoutePages routes,int fence,long aid,String stage){
+        long until=SystemClock.elapsedRealtime()+7000L;
+        Activity previous=null;
+        String[] description={""};
+        boolean[] possibleDebugWarning={false};
+        boolean warned=false;
+        do{
+            Activity[] current={null};
+            inst.runOnMainSync(()->{
+                description[0]=routes.describe(fence,aid);
+                current[0]=routes.active(fence,aid);
+                possibleDebugWarning[0]=routes.serial==fence+1&&routes.latest!=null
+                        &&routes.latest==routes.resumed&&!routes.latest.hasWindowFocus()
+                        &&!routes.latest.isFinishing()&&!routes.latest.isDestroyed();
+            });
+            if(current[0]!=null&&current[0]==previous){
+                android.util.Log.i("AU-QA","QUEUE_ROUTE stage="+stage+" "+description[0]);
+                return current[0];
+            }
+            if(!warned&&possibleDebugWarning[0]&&Api28DebugWarning.acknowledge(inst)){
+                warned=true;android.util.Log.i("AU-QA","QUEUE_ROUTE recognized exact AOSP API28 debug warning");
+            }
+            previous=current[0];
+            SystemClock.sleep(60);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("this route did not open one new focused AU Activity stage="+stage+" "+description[0]);
     }
     // Real IJK object and clock rather than the two-second service notification snapshot.
     private static tv.danmaku.ijk.media.player.IjkMediaPlayer nativePlayer() {
@@ -544,7 +629,9 @@ public final class StandaloneQueueDeviceAcceptance {
         AtomicInteger gainCalls=new AtomicInteger();
         android.media.AudioManager audio=(android.media.AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int originalSystemVolume=audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-        Instrumentation.ActivityMonitor monitor=inst.addMonitor(AudioPlayerActivity.class.getName(),null,false);
+        Application app=(Application)ctx.getApplicationContext();
+        RoutePages routes=new RoutePages();
+        inst.runOnMainSync(()->app.registerActivityLifecycleCallbacks(routes));
         try {
             check(prefs.getBoolean("crash_report_notice_v2",false) && !CrashReportUtil.isEnabled()
                     && !prefs.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE,true),"privacy fence preferences missing");
@@ -577,9 +664,10 @@ public final class StandaloneQueueDeviceAcceptance {
             AudioPlayerService.startQueue(ctx,Collections.singletonList(previousTrack),997,"mtime","old folder");
             check(oldPageStarted.await(12,TimeUnit.SECONDS),"folder page never requested");
             check(oldPartsStarted.await(12,TimeUnit.SECONDS),"folder multipart was not actually requested");
+            int deepFence=routeFence(inst,routes);
             ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("bilibili://music/detail/123456"))
                     .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            page=opened(inst,monitor);viewport(inst,page,round);
+            page=opened(inst,routes,deepFence,123456,"deep-link");viewport(inst,page,round);
             await(()->owns(123456)&&AudioQueue.get().isStandaloneAudio(),7000,"AU deep link did not replace folder");
             releaseOldPage.countDown();releaseOldParts.countDown();
             pagingThread.get().join(5000);partsThread.get().join(5000);
@@ -601,14 +689,16 @@ public final class StandaloneQueueDeviceAcceptance {
             await(()->AudioPlayerService.isPlaying()&&nativeClock()>background+200,4000,"background AU stopped or lost clock");
             check(AudioPlayerService.getCurrentItem()==same&&streams.get()==streamCount,"background restarted/refetched");
             // Reopen existing queue without starting service again. Then take the original card overload.
-            page=inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            inst.waitForIdleSync();
-            inst.removeMonitor(monitor); monitor=inst.addMonitor(AudioPlayerActivity.class.getName(),null,false);
+            int reopenFence=routeFence(inst,routes);
+            ctx.startActivity(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            page=opened(inst,routes,reopenFence,123456,"reopen");
             check(prefs.edit().putFloat("player_volume_gain",1f).commit(),"seed next native instance 1% gain");
             VideoCard card=new VideoCard();card.aid=654321;card.type="audio";card.title="Existing card title";
             int oldInfo=songs.get();Activity entry=page;
+            int cardFence=routeFence(inst,routes);
             inst.runOnMainSync(()->TerminalContext.getInstance().enterAudioPage(entry,card));
-            cardPage=opened(inst,monitor);viewport(inst,cardPage,round);
+            cardPage=opened(inst,routes,cardFence,card.aid,"card");viewport(inst,cardPage,round);
+            check(cardPage!=entry&&cardPage!=firstPage,"new card route reused an old player");
             await(()->owns(654321)&&AudioPlayerService.isPlaying()&&nativeClock()>=300,20000,"card AU did not play");
             GainWitness secondGain=gainWitness.get();verifyGain(secondGain,.01f);
             check(secondGain.player!=firstGain.player&&gainCalls.get()==2,"new AU did not apply gain to a distinct IJK");
@@ -652,11 +742,12 @@ public final class StandaloneQueueDeviceAcceptance {
             // the queued service starts, then display the real new native playback.
             Activity oldPage=page,oldCard=cardPage;
             inst.runOnMainSync(()->{oldPage.finish();oldCard.finish();});page=null;cardPage=null;
-            inst.removeMonitor(monitor);monitor=inst.addMonitor(AudioPlayerActivity.class.getName(),null,false);
             HeldStart cold=new HeldStart(ctx);
             VideoCard coldCard=new VideoCard();coldCard.aid=987654;coldCard.type="audio";coldCard.title="Cold fixture AU";
+            int coldFence=routeFence(inst,routes);
             inst.runOnMainSync(()->TerminalContext.getInstance().enterAudioPage(cold,coldCard));
-            cardPage=opened(inst,monitor);viewport(inst,cardPage,round);
+            cardPage=opened(inst,routes,coldFence,coldCard.aid,"cold-card");viewport(inst,cardPage,round);
+            check(cardPage!=oldCard&&cardPage!=oldPage,"cold route reused a previous player");
             Activity coldPage=cardPage;
             inst.runOnMainSync(()->check(!coldPage.isFinishing()&&!coldPage.isDestroyed()
                     && !AudioPlayerService.isRunning()&&owns(coldCard.aid)&&cold.pending!=null,"cold UI finished before service start"));
@@ -669,10 +760,12 @@ public final class StandaloneQueueDeviceAcceptance {
             return "PASS AU-QUEUE api="+api+" shape="+shape+" deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true";
         } finally {
             releaseOldPage.countDown();releaseOldParts.countDown();
-            if(page!=null){Activity a=page;inst.runOnMainSync(a::finish);}if(cardPage!=null){Activity a=cardPage;inst.runOnMainSync(a::finish);}
+            // Finish every test-created player, including a route that failed before
+            // returning an Activity reference; never leave a callback installed.
+            inst.runOnMainSync(()->{app.unregisterActivityLifecycleCallbacks(routes);routes.close();});
             AudioPlayerService.stopService(ctx);
             await(()->!AudioPlayerService.isRunning(),5000,"service cleanup did not finish");
-            inst.removeMonitor(monitor);AudioPlayerService.setAuFixtureProxy(null);slot.set(saved);origin.shutdown();
+            AudioPlayerService.setAuFixtureProxy(null);slot.set(saved);origin.shutdown();
             SharedPreferences.Editor editor=prefs.edit();for(String key:keys){Object v=previous.get(key);if(v instanceof Boolean)editor.putBoolean(key,(Boolean)v);else if(v instanceof String)editor.putString(key,(String)v);else if(v instanceof Float)editor.putFloat(key,(Float)v);else if(v instanceof Integer)editor.putInt(key,(Integer)v);else editor.remove(key);}editor.commit();
         }
     }
