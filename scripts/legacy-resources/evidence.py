@@ -4,8 +4,11 @@ import hashlib
 import json
 import os
 import re
+import math
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 
@@ -39,6 +42,112 @@ def subject(folder, env, event, sha, raw):
             "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
 
 
+def verify_native_seek(width, values, pixels, inputs, api):
+    """Validate actual delivered coordinates against the tested AOSP mapping."""
+    values = list(map(int, values.split(",")))
+    pixels = list(map(int, pixels.split(",")))
+    records = inputs.split(";")
+    check(len(values) == len(pixels) == len(records) == 4 and
+          values[0] == 0 and values[-1] == 60000 and values == sorted(set(values)),
+          "invalid native endpoint or gesture sequence")
+
+    def float32(v):
+        return struct.unpack(">f", struct.pack(">f", v))[0]
+
+    for percent, value, pixel, receipt in zip((0, 25, 75, 100), values, pixels, records):
+        fields = receipt.split(":")
+        check(len(fields) == 16 and all(re.fullmatch(r"\d+(?:\.\d+)?", f) for f in fields),
+              "malformed delivered seek input")
+        p, tx, rx, lx, ty, ry, ly, viewx, viewy, padding, thumbx, thumby, down, move, up, cancel = map(float, fields)
+        check(p == percent and all(math.isfinite(f) and 0 <= f <= 2000 for f in (tx, rx, lx, ty, ry, ly, viewx, viewy, padding, thumbx, thumby))
+              and all(f == int(f) for f in (p, tx, ty, viewx, viewy, padding, down, move, up, cancel))
+              and down == up == 1 and cancel == 0 and (move == 0 if percent == 0 else move >= 2),
+              "invalid native gesture delivery")
+        check(abs(rx - tx) <= 1 and abs(ry - ty) <= 1 and
+              abs(rx - (viewx + lx)) <= 1 and abs(ry - (viewy + ly)) <= 1 and
+              abs(thumbx - rx) <= 2 and abs(thumby - ry) <= 2,
+              "native injected/received/thumb coordinate mismatch")
+        # AOSP's native event pixel and progress rounding are single-precision
+        # Java arithmetic. Verify the actual receipt, not a relaxed target %.
+        rounded = api == "28"
+        local_pixel = int(lx + .5) if rounded else int(lx)
+        expected_pixel = max(0, min(width, local_pixel - int(padding)))
+        target_pixel = int(width * percent / 100 + .5)
+        expected_progress = float32(float32(expected_pixel / width) * 60000)
+        expected_value = int(expected_progress + .5) if rounded else int(expected_progress)
+        # Retain the prior strict absolute percentage bound as well: at a
+        # half-pixel target, rounding the target first must not allow 1.5px.
+        one_pixel = (60000 + width - 1) // width + 2
+        check(tx == viewx + padding + target_pixel and expected_pixel == pixel and
+              abs(pixel - target_pixel) <= (0 if percent in (0, 100) else 1) and
+              abs(value - 60000 * percent // 100) <= (0 if percent in (0, 100) else one_pixel)
+              and value == expected_value,
+              "native seek callback does not match delivered integer pixel")
+
+
+def qookie_progress(lines, result_index, suite, api):
+    """Only the legacy resource runner emits the fixed Qookie evidence sequence."""
+    status = "INSTRUMENTATION_STATUS: stream="
+    marker = status + "QOOKIE_"
+    receipts = []
+    paired = []
+    for index, line in enumerate(lines):
+        if not line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            continue
+        if line == "INSTRUMENTATION_STATUS_CODE: 0":
+            continue
+        check(suite == "legacy-resources" and line == "INSTRUMENTATION_STATUS_CODE: 2" and
+              0 < index < result_index and lines[index - 1].startswith(marker), "unexpected progress code")
+        paired.append(index - 1)
+        receipts.append(lines[index - 1][len(status):])
+    check(paired == [i for i, line in enumerate(lines) if line.startswith(marker)],
+          "unpaired Qookie progress receipt")
+    if suite != "legacy-resources":
+        return
+
+    # The order is the order of actual layout/resolution/style cases, not just a
+    # count that could be satisfied by repeating a single easy case.
+    expected = []
+    for dpi in (160, 288):
+        for width in (240, 320):
+            stem = f"qookie-{width}x240-{dpi}"
+            for orbit in (135, 148, 150):
+                expected.append(("hud", f"QOOKIE_HUD_PRE_DRAW {stem} orbit={orbit}.0"))
+            for style in ("wheel", "fan"):
+                for ring, rotation in ((102, 0), (113, 0), (113, 1)):
+                    expected.append(("names", f"QOOKIE_NAMES {stem} style={style} ring={ring}.0 rotation={rotation} labelSp=18.0"))
+                if width == 240 and dpi == 288:
+                    expected.append(("names", f"QOOKIE_NAMES {stem} style={style} ring=113.0 rotation=0 labelSp=10.0"))
+
+    check(len(receipts) == len(expected) == 38, "missing/extra Qookie progress receipts")
+    decimal = r"(\d+(?:\.\d+)?)"
+    for receipt, (kind, prefix) in zip(receipts, expected):
+        if kind == "hud":
+            m = re.fullmatch(re.escape(prefix) +
+                             r" calls=(\d+) progressScrollX=(-?\d+) onlineScrollX=(-?\d+) visibleGlyphRegions=28"
+                             r" thumbGap=(\d+) thumbTrackDelta=" + decimal +
+                             r" timeGlyphs=17 minGlyphCorrelation=" + decimal +
+                             r" seekCallbacks=(\d+) seekWidth=(\d+) seekValues=(none|\d+,\d+,\d+,\d+)"
+                             r" seekPixels=(none|\d+,\d+,\d+,\d+) seekInputs=(none|[0-9.:;,-]+)", receipt)
+            check(m is not None and int(m[1]) >= 1 and
+                  all(-2**31 <= int(m[i]) < 2**31 for i in (2, 3)) and
+                  0 <= int(m[4]) <= 240 and 0 <= float(m[5]) <= 1 and .45 <= float(m[6]) <= 1.000001,
+                  "invalid or out-of-order HUD pre-draw/thumb/glyph receipt")
+            if prefix.startswith("QOOKIE_HUD_PRE_DRAW qookie-240x240-288 "):
+                check(int(m[7]) == 4 and 0 < int(m[8]) <= 240 and all(m[i] != "none" for i in (9, 10, 11)),
+                      "missing native seek gesture receipts")
+                verify_native_seek(int(m[8]), m[9], m[10], m[11], api)
+            else:
+                check(m[7] == "0" and m[8] == "0" and all(m[i] == "none" for i in (9, 10, 11)),
+                      "unexpected native seek receipt")
+        else:
+            m = re.fullmatch(re.escape(prefix) + r" minGlyph=" + decimal + "x" + decimal +
+                             r" stacked=(\d+) badges=" + decimal + "," + decimal + r" glyphs=16", receipt)
+            check(m is not None and 8.99 <= float(m[1]) <= 240 and 10.99 <= float(m[2]) <= 240 and
+                  0 <= int(m[3]) <= 8 and all(8 <= float(m[i]) <= 120 for i in (4, 5)),
+                  "invalid or out-of-order wheel name receipt")
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100")),
@@ -55,8 +164,7 @@ def verify_result(text, api, suite, scale):
     bad = ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!", "FAIL:",
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
-    check(all(line == "INSTRUMENTATION_STATUS_CODE: 0" for line in lines
-              if line.startswith("INSTRUMENTATION_STATUS_CODE:")), "unexpected progress code")
+    qookie_progress(lines, lines.index(results[0]), suite, api)
     if suite == "notifications":
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
@@ -75,6 +183,29 @@ def screenshot(encoded):
     check(data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and
               len(data) >= 45 and min(int.from_bytes(data[i:i + 4], "big") for i in (16, 20)) > 0
               and data.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "missing or incomplete PNG screenshot")
+    # Validate the complete transport, not only the signature and trailer. This
+    # does not alter the original pixels or replace the device-side glyph checks.
+    offset = 8
+    saw_idat = saw_end = False
+    while offset < len(data):
+        check(offset + 12 <= len(data), "truncated PNG chunk")
+        size = int.from_bytes(data[offset:offset + 4], "big")
+        tag = data[offset + 4:offset + 8]
+        end = offset + 8 + size
+        check(end + 4 <= len(data) and
+              zlib.crc32(data[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
+              "truncated/corrupt PNG chunk")
+        if offset == 8:
+            check(tag == b"IHDR" and size == 13, "invalid PNG header")
+        elif tag == b"IHDR":
+            raise ValueError("repeated PNG header")
+        elif tag == b"IDAT":
+            saw_idat |= size > 0
+        elif tag == b"IEND":
+            check(size == 0 and end + 4 == len(data), "invalid PNG end")
+            saw_end = True
+        offset = end + 4
+    check(saw_idat and saw_end, "missing PNG image data/end")
     return data
 
 

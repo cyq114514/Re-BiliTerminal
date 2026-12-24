@@ -67,13 +67,13 @@ else
 fi
 
 # 3. 凭据泄露扫描（当前工作区，git grep 只扫已跟踪文件）
-leaks=$(git grep -n -I -E 'biliterminal123|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- . ':!scripts/check-repo.sh' 2>/dev/null || true)
-if [ -n "$leaks" ]; then
-    bad "发现疑似凭据/私钥（当前工作区）："
-    printf '%s\n' "$leaks" | head -10 | sed 's/^/       /'
-else
-    ok "未发现已知的口令/私钥字符串"
-fi
+# Never emit a matching source line or filename; it may contain the secret itself.
+git grep -q -I -E 'biliterminal123|-----BEGIN [A-Z ]*PRIVATE KEY-----' -- . ':!scripts/check-repo.sh' >/dev/null 2>&1
+case $? in
+    0) bad "CREDENTIAL_PATTERN_MATCH（已隐藏匹配内容）" ;;
+    1) ok "未发现已知的口令/私钥字符串" ;;
+    *) bad "CREDENTIAL_SCAN_UNAVAILABLE（无法完成扫描）" ;;
+esac
 
 # 4. 文档索引：docs 顶层 .md 是否登记在 docs/README.md
 if [ -f docs/README.md ]; then

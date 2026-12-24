@@ -397,6 +397,195 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 0, 0, 1f, 1f, 0, 0, source, 0);
     }
 
+    /** A real Android window with test-only playback callbacks. No live session/media needed. */
+    @Test(timeout = 70000)
+    public void qookieHudTextAndPlayCoordinate() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger play = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> actions = java.util.Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean locked = new AtomicBoolean();
+        com.RobinNotBad.BiliClient.activity.player.QookieHudView[] hud =
+                new com.RobinNotBad.BiliClient.activity.player.QookieHudView[1];
+        Class<com.RobinNotBad.BiliClient.activity.settings.PlayerLayoutEditorActivity> activityClass =
+                com.RobinNotBad.BiliClient.activity.settings.PlayerLayoutEditorActivity.class;
+        try (ActivityScenario<com.RobinNotBad.BiliClient.activity.settings.PlayerLayoutEditorActivity> scenario =
+                     ActivityScenario.launch(activityClass)) {
+            scenario.onActivity(activity -> {
+                android.widget.FrameLayout host = new android.widget.FrameLayout(activity);
+                hud[0] = new com.RobinNotBad.BiliClient.activity.player.QookieHudView(activity);
+                hud[0].setActions((com.RobinNotBad.BiliClient.activity.player.QookieHudView.QookieActions)
+                        java.lang.reflect.Proxy.newProxyInstance(
+                                com.RobinNotBad.BiliClient.activity.player.QookieHudView.QookieActions.class.getClassLoader(),
+                                new Class<?>[]{com.RobinNotBad.BiliClient.activity.player.QookieHudView.QookieActions.class},
+                                (proxy, method, args) -> {
+                                    String name = method.getName();
+                                    if ("qookiePlayPause".equals(name)) play.incrementAndGet();
+                                    if (!"qookieScrollActive".equals(name)) actions.add(name);
+                                    if ("qookieToggleLock".equals(name)) {
+                                        locked.set(!locked.get());
+                                        hud[0].setLocked(locked.get());
+                                    }
+                                    return null;
+                                }));
+                hud[0].setOrbitUnits(148f);
+                hud[0].setOnlineShown(true);
+                hud[0].setProgressText("01:24:35/12:34:56");
+                hud[0].setOnline("123456\n正在观看");
+                hud[0].setProgress(30000, 60000);
+                host.addView(hud[0], new android.widget.FrameLayout.LayoutParams(-1, -1));
+                activity.setContentView(host);
+            });
+            Field playField = com.RobinNotBad.BiliClient.activity.player.QookieHudView.class.getDeclaredField("btnPlay");
+            playField.setAccessible(true);
+            int[] point = new int[2];
+            AtomicBoolean ready = new AtomicBoolean();
+            long deadline = SystemClock.uptimeMillis() + 8000;
+            while (!ready.get() && SystemClock.uptimeMillis() < deadline) {
+                wake();
+                scenario.onActivity(activity -> {
+                    if (!activity.hasWindowFocus() || hud[0].getWidth() == 0) return;
+                    try {
+                        QookieGeometryEvidence.assertHud(hud[0]);
+                        View button = (View) playField.get(hud[0]);
+                        safeQookiePoint(hud[0], button, point);
+                        ready.set(true);
+                    } catch (Exception e) { throw new AssertionError(e); }
+                });
+                if (!ready.get()) SystemClock.sleep(100);
+            }
+            assertTrue("HUD not rendered in a focused window", ready.get());
+            capture("qookie-hud-two-line");
+            assertTrue(device.click(point[0], point[1]));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals("the displayed play button must receive exactly its own action", 1, play.get());
+            Field lockField = hud[0].getClass().getDeclaredField("btnLock"); lockField.setAccessible(true);
+            Field slotsField = hud[0].getClass().getDeclaredField("moreSlots"); slotsField.setAccessible(true);
+            for (int side = 0; side <= 1; side++) {
+                final int actualSide = side;
+                scenario.onActivity(activity -> { hud[0].setMoreSide(actualSide); hud[0].setMoreOpened(true); });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                device.waitForIdle(1000);
+                int[] slotPoint = new int[2], lockPoint = new int[2];
+                scenario.onActivity(activity -> {
+                    try {
+                        View lock = (View) lockField.get(hud[0]);
+                        View[] slots = (View[]) slotsField.get(hud[0]);
+                        View first = null;
+                        for (View slot : slots) if (slot.getVisibility()==View.VISIBLE && Integer.valueOf(0).equals(slot.getTag())) first=slot;
+                        assertNotNull("first More action must be exposed",first);
+                        safeQookiePoint(hud[0],first,slotPoint);
+                        safeQookiePoint(hud[0],lock,lockPoint);
+                        int[] origin=new int[2];hud[0].getLocationOnScreen(origin);
+                        float center=origin[0]+hud[0].getWidth()/2f;
+                        assertTrue("More side did not mirror",actualSide==1?slotPoint[0]<center:slotPoint[0]>center);
+                        assertTrue("canonical lock must be on the unused side",actualSide==1?lockPoint[0]>center:lockPoint[0]<center);
+                    } catch (Exception ex) { throw new AssertionError(ex); }
+                });
+                capture("qookie-more-side-"+side);
+                actions.clear();assertTrue(device.click(slotPoint[0],slotPoint[1]));
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                assertEquals(java.util.Collections.singletonList("qookieShowInfo"),new ArrayList<>(actions));
+                if (side==1) {
+                    actions.clear();assertTrue(device.click(lockPoint[0],lockPoint[1]));
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    assertEquals(java.util.Collections.singletonList("qookieToggleLock"),new ArrayList<>(actions));
+                    assertTrue(locked.get());
+                    scenario.onActivity(activity -> {
+                        assertTrue(!hud[0].isMoreOpened()&&!hud[0].onCrownScroll(1));
+                    });
+                    actions.clear();assertTrue(device.click(slotPoint[0],slotPoint[1]));
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    assertTrue("old menu target not allowed while locked",actions.isEmpty());
+                    scenario.onActivity(activity -> hud[0].peekLockButton());
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    actions.clear();assertTrue(device.click(lockPoint[0],lockPoint[1]));
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    assertEquals(java.util.Collections.singletonList("qookieToggleLock"),new ArrayList<>(actions));
+                    assertTrue(!locked.get());
+                }
+            }
+            // Regression: custom lock in -142° slot used to mirror exactly onto plusTop(-38°).
+            scenario.onActivity(activity -> {
+                hud[0].setMoreOpened(false);
+                hud[0].setButtonOrder("lock,plusTop,menu,volAdd,play,volCut,plusBottom,back");
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();device.waitForIdle(1000);
+            int[] reordered=new int[2],neighbor=new int[2];
+            scenario.onActivity(activity -> {
+                try {
+                    Field topField=hud[0].getClass().getDeclaredField("btnPlusTop");topField.setAccessible(true);
+                    safeQookiePoint(hud[0],(View)lockField.get(hud[0]),reordered);
+                    safeQookiePoint(hud[0],(View)topField.get(hud[0]),neighbor);
+                    assertTrue(reordered[0]!=neighbor[0]&&Math.abs(reordered[0]-neighbor[0])>hud[0].getWidth()/4);
+                }catch(Exception ex){throw new AssertionError(ex);}
+            });
+            capture("qookie-reordered-lock");
+            actions.clear();assertTrue(device.click(neighbor[0],neighbor[1]));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals(java.util.Collections.singletonList("qookieToggleDanmaku"),new ArrayList<>(actions));
+            actions.clear();assertTrue(device.click(reordered[0],reordered[1]));
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals(java.util.Collections.singletonList("qookieToggleLock"),new ArrayList<>(actions));
+            assertTrue(locked.get());
+        }
+        verifyQookieEditorLockCoordinate();
+    }
+
+    private static void safeQookiePoint(View root, View button, int[] point) {
+        Rect bounds=new Rect();assertTrue(button.getVisibility()==View.VISIBLE && button.getGlobalVisibleRect(bounds));
+        int[] base=new int[2], local=new int[2], origin=new int[2];
+        root.getRootView().getLocationOnScreen(base);bounds.offset(base[0],base[1]);
+        button.getLocationOnScreen(local);root.getLocationOnScreen(origin);
+        point[0]=local[0]+button.getWidth()/2;point[1]=local[1]+button.getHeight()/2;
+        assertTrue("physical touch point must be visible",bounds.contains(point[0],point[1]));
+        assertTrue("touch is outside the wheel",Math.hypot(point[0]-origin[0]-root.getWidth()/2f,
+                point[1]-origin[1]-root.getHeight()/2f)<Math.min(root.getWidth(),root.getHeight())/2f);
+    }
+
+    private void verifyQookieEditorLockCoordinate() throws Exception {
+        SharedPreferences prefs=context.getSharedPreferences("default",Context.MODE_PRIVATE);
+        String orderKey=SharedPreferencesUtil.PLAYER_QOOKIE_BUTTON_ORDER,sideKey=SharedPreferencesUtil.PLAYER_QOOKIE_MORE_SIDE,
+                radiusKey=SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS;
+        Map<String,?> old=prefs.getAll();
+        try {
+            for (int slot : new int[]{7,0}) {
+                String order = slot==7?com.RobinNotBad.BiliClient.activity.player.QookieHudView.DEFAULT_BUTTON_ORDER:
+                        "lock,plusTop,menu,volAdd,play,volCut,plusBottom,back";
+                assertTrue(prefs.edit().putInt(sideKey,1).putFloat(radiusKey,135f).putString(orderKey,order).commit());
+                try(ActivityScenario<com.RobinNotBad.BiliClient.activity.settings.QookieLayoutEditorActivity> editor=
+                            ActivityScenario.launch(com.RobinNotBad.BiliClient.activity.settings.QookieLayoutEditorActivity.class)) {
+                    Field boardField=com.RobinNotBad.BiliClient.activity.settings.PlayerLayoutEditorActivity.class.getDeclaredField("board");
+                    Field selectedField=com.RobinNotBad.BiliClient.activity.settings.PlayerLayoutEditorActivity.class.getDeclaredField("selected");
+                    boardField.setAccessible(true);selectedField.setAccessible(true);
+                    int[] tap=new int[2];
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();device.waitForIdle(1000);
+                    editor.onActivity(a -> {
+                        try {
+                            View board=(View)boardField.get(a);int[] origin=new int[2];board.getLocationOnScreen(origin);
+                            float orbit=com.RobinNotBad.BiliClient.activity.player.QookieHudView.orbitRadius(135f,Math.min(board.getWidth(),board.getHeight()));
+                            float logical=com.RobinNotBad.BiliClient.activity.player.QookieHudView.slotAngle(slot);
+                            // Independent expected geometry; do not use production mirror helper to compute the tap.
+                            double angle=Math.toRadians(slot==7?0:logical);
+                            tap[0]=origin[0]+Math.round(board.getWidth()/2f+(float)Math.cos(angle)*orbit);
+                            tap[1]=origin[1]+Math.round(board.getHeight()/2f+(float)Math.sin(angle)*orbit);
+                        }catch(Exception ex){throw new AssertionError(ex);}
+                    });
+                    assertTrue(device.click(tap[0],tap[1]));InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    editor.onActivity(a->{try{assertEquals(slot,selectedField.getInt(a));}catch(Exception ex){throw new AssertionError(ex);}});
+                    capture("qookie-editor-lock-slot-"+slot);
+                    assertEquals(order,prefs.getString(orderKey,"")); // selection alone must not save a draft
+                }
+            }
+        } finally {
+            SharedPreferences.Editor edit=prefs.edit();
+            for(String k:new String[]{orderKey,sideKey,radiusKey}) {
+                Object v=old.get(k);if(v instanceof String) edit.putString(k,(String)v);
+                else if(v instanceof Integer) edit.putInt(k,(Integer)v);
+                else if(v instanceof Float) edit.putFloat(k,(Float)v);else edit.remove(k);
+            }
+            edit.commit();
+        }
+    }
+
     /** The standard-menu fixture leaves the wheel disabled. Exercise a new theme selection separately. */
     @Test(timeout = 180000)
     public void qookieMenuPagesAndOpensSettingsOnRoundOnly() throws Exception {
@@ -406,6 +595,8 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         String name = round ? "qookie-wheel" : "qookie-square-menu";
         String[] fixtureKeys = {
                 SharedPreferencesUtil.QOOKIE_MENU_ENABLE, SharedPreferencesUtil.QOOKIE_MENU_STYLE,
+                SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS, SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS,
+                SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING, SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP,
                 SharedPreferencesUtil.QOOKIE_PM_COMPOSE_ENABLE, SharedPreferencesUtil.PLAYER_UI_STYLE,
                 SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, SharedPreferencesUtil.NEW_UI_DESIGN,
                 ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE, SharedPreferencesUtil.MENU_SORT,
@@ -417,6 +608,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.PLAYER_QOOKIE_GLOBAL_ENABLE, true)
                     .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, true)
                     .putInt(SharedPreferencesUtil.QOOKIE_MENU_STYLE, 0)
+                    .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_SHOW_LABELS, true)
+                    .putFloat(SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS, 8f)
+                    .putFloat(SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING, 113f)
+                    .putFloat(SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP, 18f)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
                     .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_AUTO)
@@ -460,6 +655,10 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertWheelPage(scenario, page, 0);
                 awaitMenuFrame(scenario);
                 capture(name + "-first");
+                scenario.onActivity(activity -> findWheel(activity.getWindow().getDecorView()).setShowLabels(false));
+                awaitMenuFrame(scenario);
+                capture(name + "-labels-off");
+                scenario.onActivity(activity -> findWheel(activity.getWindow().getDecorView()).setShowLabels(true));
                 assertTrue("无法点击下翻", device.click(next[0], next[1]));
                 assertWheelPage(scenario, page, 1);
                 awaitMenuFrame(scenario);
@@ -512,6 +711,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
                 else if (value instanceof Integer) edit.putInt(key, (Integer) value);
                 else if (value instanceof Long) edit.putLong(key, (Long) value);
+                else if (value instanceof Float) edit.putFloat(key, (Float) value);
                 else if (value instanceof String) edit.putString(key, (String) value);
                 else edit.remove(key);
             }
@@ -599,7 +799,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         wheel.getLocationOnScreen(point);
         double angle = Math.toRadians(WheelMenuView.START_ANGLE + slot * WheelMenuView.STEP_ANGLE);
         float radius = Math.min(wheel.getWidth(), wheel.getHeight()) * WheelMenuView.MENU_SCALE_BOOST
-                * WheelMenuView.BUTTON_RING / WheelMenuView.DESIGN;
+                * wheel.getButtonRing() / WheelMenuView.DESIGN;
         point[0] += Math.round(wheel.getWidth() / 2f + radius * (float) Math.cos(angle));
         point[1] += Math.round(wheel.getHeight() / 2f + radius * (float) Math.sin(angle));
     }

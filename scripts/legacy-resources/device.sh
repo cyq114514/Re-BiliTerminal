@@ -38,17 +38,50 @@ pid=$!
 # Use the debuggable synthetic APK's own storage, not an external volume.
 copy_menu_shot() {
     local shot=$1 directory=${2:-menu-glyphs}
-    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" \
+    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
         | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
+}
+# Old ADB can return zero for a remote error. Only an explicit file-test witness
+# from the same fixed, private fixture directory permits optional failure copying.
+has_menu_shot() {
+    local shot=$1 directory=$2 path listing
+    path="files/$directory/$shot.b64"
+    listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
+        [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
+}
+# Names are fixed test-owned output paths. Keep the original status on failure.
+qookie_shots() {
+    for width in 240 320; do
+        for dpi in 160 288; do
+            stem="qookie-${width}x240-${dpi}"
+            for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+                printf '%s\n' "$stem-$suffix.png"
+            done
+        done
+    done
+    for radius in 135 148 150; do
+        printf 'qookie-window-240x240-288-hud-%s.png\n' "$radius"
+        for percent in 0 25 75 100; do
+            printf 'qookie-window-240x240-288-hud-%s-seek-%s.png\n' "$radius" "$percent"
+        done
+    done
+    for style in wheel fan; do printf 'qookie-240x240-288-%s-113-default-10-on.png\n' "$style"; done
 }
 cleanup() {
     rc=$?
     trap - EXIT
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        while IFS= read -r -u 3 shot; do
+            if has_menu_shot "$shot" qookie-geometry; then
+                copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
+            fi
+        done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
+    fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         local shot="menu-media-readiness-failure.png"
-        if timeout 5 adb shell run-as "$app" ls "files/menu-glyphs/$shot.b64" >/dev/null 2>&1; then
+        if has_menu_shot "$shot" menu-glyphs; then
             if ! copy_menu_shot "$shot"; then
                 printf 'Readiness screenshot could not be copied.\n' >&2
             fi
@@ -57,9 +90,9 @@ cleanup() {
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         for phase in 100 180; do
             local diagnostic="codename-$phase-readiness-failure.png"
-            if timeout 5 adb shell run-as "$app" ls "files/settings-acceptance/$diagnostic.b64" >/dev/null 2>&1; then
-                timeout 10 adb shell run-as "$app" cat "files/settings-acceptance/$diagnostic.b64" \
-                    | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$diagnostic" || :
+            if has_menu_shot "$diagnostic" settings-acceptance; then
+                copy_menu_shot "$diagnostic" settings-acceptance ||
+                    printf 'Codename diagnostic image could not be copied: %s\n' "$diagnostic" >&2
             fi
         done
     fi
@@ -108,6 +141,35 @@ run_suite() {
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+# Real Android Canvas renders saved by the isolated fixture. Keep the same private
+# base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
+for width in 240 320; do
+    for dpi in 160 288; do
+        stem="qookie-${width}x240-${dpi}"
+        for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+            shot="$stem-$suffix.png"
+            copy_menu_shot "$shot" qookie-geometry
+            python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(int(sys.argv[2]),240)' "legacy-evidence/$shot" "$width"
+        done
+    done
+done
+# These are original compositor frames at the actual physical display size,
+# not crops or screenshots re-rendered to the synthetic 240px viewport.
+for radius in 135 148 150; do
+    shot="qookie-window-240x240-288-hud-$radius.png"
+    copy_menu_shot "$shot" qookie-geometry
+    test -s "legacy-evidence/$shot"
+    for percent in 0 25 75 100; do
+        shot="qookie-window-240x240-288-hud-$radius-seek-$percent.png"
+        copy_menu_shot "$shot" qookie-geometry
+        test -s "legacy-evidence/$shot"
+    done
+done
+for style in wheel fan; do
+    shot="qookie-240x240-288-$style-113-default-10-on.png"
+    copy_menu_shot "$shot" qookie-geometry
+    python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(240,240)' "legacy-evidence/$shot"
+done
 for scale in 100 180; do
     run_suite codename "$scale"
     for page in about page page-bottom; do
@@ -162,4 +224,4 @@ for stage in default-off baseline decrease growth invalid-preserves invalid-reco
 done
 wait "$probe"
 python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notifications 100
-printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
