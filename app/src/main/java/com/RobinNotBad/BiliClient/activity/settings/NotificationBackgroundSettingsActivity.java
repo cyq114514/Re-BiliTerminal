@@ -25,7 +25,7 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                 add(new SettingSection("switch", "消息数量检查", SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,
                         context.getString(R.string.desc_message_update_check_enable), "true"));
                 add(new SettingSection("switch", "主菜单私信免打扰", SharedPreferencesUtil.MENU_PRIVATE_DND,
-                        "本机主菜单不显示私信未读数，并暂停其自动检查。互动消息提醒、私信列表和其他设备不受影响。", "false"));
+                        "本机主菜单不显示私信未读数，并暂停私信自动检查及系统通知。互动消息提醒、私信列表和其他设备不受影响。", "false"));
                 add(new SettingSection("switch", "记住退出页面", SharedPreferencesUtil.RESUME_PAGE_ENABLE,
                         context.getString(R.string.desc_resume_page), "false"));
                 add(new SettingSection("switch", "下载失败合并提醒", DownloadFailureSummary.PREF_KEY,
@@ -35,6 +35,9 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                 //1.4.5 #7：新消息低遮挡悬浮胶囊，点一下直达对应页面
                 add(new SettingSection("switch", "新消息悬浮气泡", SharedPreferencesUtil.REFIX_MSG_BUBBLE,
                         "有新消息时在页面下方弹低遮挡胶囊，点一下直达对应页面", "true"));
+                //新消息通知栏提醒（默认关）：只在未读比上次观察增长时发，需系统通知权限
+                add(new SettingSection("switch", "系统通知提醒", SharedPreferencesUtil.REFIX_NOTIFY_ENABLE,
+                        "检查未读数增长时在通知栏提醒（仅启动、前台及手动刷新，不在后台定时唤醒）；需要系统通知权限，默认关闭。关闭消息数量检查时仅消息页刷新时检查", "false"));
                 //上游复核：全局气泡单独默认关，且只在前台轮询；消息页自带气泡不受影响
                 add(new SettingSection("switch", "全局新消息气泡", SharedPreferencesUtil.GLOBAL_UNREAD_BUBBLE_ENABLE,
                         "关闭时仅消息页自身提示；开启后其它前台页面有未读增长也会提示，后台不轮询", "false"));

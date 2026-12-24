@@ -41,7 +41,7 @@ def subject(folder, env, event, sha, raw):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -57,6 +57,13 @@ def verify_result(text, api, suite, scale):
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
     check(all(line == "INSTRUMENTATION_STATUS_CODE: 0" for line in lines
               if line.startswith("INSTRUMENTATION_STATUS_CODE:")), "unexpected progress code")
+    if suite == "notifications":
+        from importlib.util import spec_from_file_location, module_from_spec
+        spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        stages = re.findall(r"NOTIFY_STAGE ([a-z-]+)", text)
+        check(stages == list(module.STAGES), "missing or repeated notification stages")
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

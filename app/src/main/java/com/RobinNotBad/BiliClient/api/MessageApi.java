@@ -11,6 +11,7 @@ import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.GsonUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NotifyHelper;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
@@ -41,6 +42,9 @@ public class MessageApi {
         @SerializedName("biz_msg_follow_unread") public int biz_msg_follow_unread;
         @SerializedName("custom_unread") public int custom_unread;
         @SerializedName("unread_count") public int unread_count;
+        // Used only by the strict direct-unread reader. -1 denotes an omitted
+        // optional bucket, not an explicit count of zero.
+        private transient int[] directOptional;
     }
 
     public static class LikeMsgData {
@@ -115,8 +119,11 @@ public class MessageApi {
     private static final AtomicBoolean MENU_UNREAD_IN_FLIGHT = new AtomicBoolean();
 
     private static UnreadData fetchUnreadData(String url) throws IOException, JSONException {
-        String json = NetWorkUtil.getJson(url).toString();
-        ApiResponse<UnreadData> response = GsonUtil.fromJson(json,
+        return parseUnreadData(NetWorkUtil.getJson(url));
+    }
+
+    private static UnreadData parseUnreadData(JSONObject json) throws IOException {
+        ApiResponse<UnreadData> response = GsonUtil.fromJson(json.toString(),
                 new com.google.gson.reflect.TypeToken<ApiResponse<UnreadData>>() {}.getType());
         if (response == null || !response.isSuccess() || response.data == null) {
             throw new IOException("无法读取未读消息数");
@@ -124,12 +131,86 @@ public class MessageApi {
         return response.data;
     }
 
-    private static UnreadData getUnreadData() throws IOException, JSONException {
-        return fetchUnreadData("https://api.bilibili.com/x/msgfeed/unread");
+    private static final String FEED_UNREAD_URL = "https://api.bilibili.com/x/msgfeed/unread";
+
+    private static UnreadData getUnreadData(long account, long generation) throws IOException, JSONException {
+        return parseBoundUnreadData(NetWorkUtil.getJsonForReadAccount(FEED_UNREAD_URL, account, generation, 0), false);
+    }
+
+    /**
+     * Unlike a presentation DTO, a notification/owned badge observation is evidence
+     * of the complete unread count. Gson's primitive default 0 is unsafe here:
+     * a truncated result would erase the baseline then falsely notify on recovery.
+     * Require the endpoint's core counts, allow absent optional counters, and reject
+     * invalid present values and integer sum overflow. Leave the old generic parser
+     * and unrelated presentation APIs unchanged.
+     */
+    static UnreadData parseBoundUnreadData(JSONObject envelope, boolean direct) throws IOException {
+        if (envelope == null || !(envelope.opt("code") instanceof Number)
+                || ((Number) envelope.opt("code")).doubleValue() != 0) {
+            throw new IOException("未读接口未明确成功");
+        }
+        JSONObject data = envelope.optJSONObject("data");
+        if (data == null) throw new IOException("未读接口缺少计数对象");
+        UnreadData result = new UnreadData();
+        if (direct) {
+            // follow/unfollow are the primary private inbox counter pair; the
+            // other server-side buckets vary by account/API version, so absence
+            // alone is not a malformed response for those optional fields.
+            result.follow_unread = unreadField(data, "follow_unread", true);
+            result.unfollow_unread = unreadField(data, "unfollow_unread", true);
+            result.unfollow_push_msg = unreadField(data, "unfollow_push_msg", false);
+            result.dustbin_push_msg = unreadField(data, "dustbin_push_msg", false);
+            result.dustbin_unread = unreadField(data, "dustbin_unread", false);
+            result.biz_msg_unfollow_unread = unreadField(data, "biz_msg_unfollow_unread", false);
+            result.biz_msg_follow_unread = unreadField(data, "biz_msg_follow_unread", false);
+            result.custom_unread = unreadField(data, "custom_unread", false);
+            result.directOptional = new int[]{
+                    data.has("unfollow_push_msg") ? result.unfollow_push_msg : -1,
+                    data.has("dustbin_push_msg") ? result.dustbin_push_msg : -1,
+                    data.has("dustbin_unread") ? result.dustbin_unread : -1,
+                    data.has("biz_msg_unfollow_unread") ? result.biz_msg_unfollow_unread : -1,
+                    data.has("biz_msg_follow_unread") ? result.biz_msg_follow_unread : -1,
+                    data.has("custom_unread") ? result.custom_unread : -1
+            };
+            checkedSum(result.follow_unread, result.unfollow_unread, result.unfollow_push_msg,
+                    result.dustbin_push_msg, result.dustbin_unread, result.biz_msg_unfollow_unread,
+                    result.biz_msg_follow_unread, result.custom_unread);
+        } else {
+            result.at = unreadField(data, "at", true);
+            result.like = unreadField(data, "like", true);
+            result.reply = unreadField(data, "reply", true);
+            result.sys_msg = unreadField(data, "sys_msg", false);
+            checkedSum(result.at, result.like, result.reply);
+        }
+        return result;
+    }
+
+    private static int unreadField(JSONObject data, String key, boolean required) throws IOException {
+        if (!data.has(key) && !required) return 0;
+        Object value = data.opt(key);
+        if (!(value instanceof Number)) throw new IOException("未读计数缺失或类型错误");
+        double n = ((Number) value).doubleValue();
+        if (!(n >= 0 && n <= Integer.MAX_VALUE && n == (int) n))
+            throw new IOException("未读计数超出整数范围");
+        return (int) n;
+    }
+
+    private static void checkedSum(int... counts) throws IOException {
+        long sum = 0;
+        for (int count : counts) sum += count;
+        if (sum > Integer.MAX_VALUE) throw new IOException("分类未读总数溢出");
     }
 
     public static JSONObject getUnread() throws IOException, JSONException {
-        UnreadData d = getUnreadData();
+        return unreadJson(fetchUnreadData(FEED_UNREAD_URL));
+    }
+
+    public static JSONObject getUnreadForAccount(long account, long generation) throws IOException, JSONException {
+        return unreadJson(getUnreadData(account, generation));
+    }
+
+    private static JSONObject unreadJson(UnreadData d) throws JSONException {
         return new JSONObject().put("at", d.at).put("like", d.like).put("reply", d.reply).put("system", d.sys_msg);
     }
 
@@ -173,8 +254,8 @@ public class MessageApi {
                 SharedPreferencesUtil.getInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, 0));
     }
 
-    private static void updateMenuUnread(long account, String source, int count) {
-        if (account != menuUnreadAccount()) return;
+    private static boolean updateMenuUnread(long account, String source, int count) {
+        if (account != menuUnreadAccount()) return false;
         SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
         SharedPreferences.Editor editor = prefs.edit();
         String otherSource = MENU_UNREAD_FEED.equals(source) ? MENU_UNREAD_DIRECT : MENU_UNREAD_FEED;
@@ -184,28 +265,52 @@ public class MessageApi {
         } else {
             editor.remove(otherSource);
         }
+        long combined = (long) count + otherCount;
+        if (combined < 0 || combined > Integer.MAX_VALUE) return false;
         editor.putLong(MENU_UNREAD_ACCOUNT, account)
                 .putInt(source, count)
-                .putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, count + otherCount)
+                .putInt(SharedPreferencesUtil.MESSAGE_UPDATE_NUM, (int) combined)
                 .apply();
+        return true;
     }
 
     /** 两类接口独立更新，弱网时保留失败来源的上一次计数。 */
     public static void refreshMenuUnread() {
-        long account = menuUnreadAccount();
+        final long account;
+        final long generation;
+        synchronized (NetWorkUtil.class) {
+            account = menuUnreadAccount();
+            generation = NetWorkUtil.getAccountGeneration();
+        }
         if (account == 0 || !MENU_UNREAD_IN_FLIGHT.compareAndSet(false, true)) return;
         try {
+            NotifyHelper.Observation feed = NotifyHelper.begin(
+                    NotifyHelper.Kind.MESSAGE, account, generation, true);
             try {
-                updateMenuUnread(account, MENU_UNREAD_FEED, feedUnreadCount(getUnreadData()));
+                int feedCount = feedUnreadCount(getUnreadData(account, generation));
+                synchronized (NetWorkUtil.class) {
+                    if (account == menuUnreadAccount() && generation == NetWorkUtil.getAccountGeneration()) {
+                        if (updateMenuUnread(account, MENU_UNREAD_FEED, feedCount))
+                            NotifyHelper.onUnreadObserved(feed, feedCount);
+                    }
+                }
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留互动消息的上一次成功计数。
             }
-            if (!MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) return;
+            if (!MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())
+                    || generation != NetWorkUtil.getAccountGeneration()) return;
+            NotifyHelper.Observation direct = NotifyHelper.begin(
+                    NotifyHelper.Kind.PRIVATE, account, generation, true);
             try {
-                UnreadData messages = fetchUnreadData(
-                        "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread");
-                if (MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) {
-                    updateMenuUnread(account, MENU_UNREAD_DIRECT, directUnreadCount(messages));
+                UnreadData messages = parseBoundUnreadData(
+                        NetWorkUtil.getPrivateUnreadForReadAccount(account, generation, 0), true);
+                synchronized (NetWorkUtil.class) {
+                    if (generation == NetWorkUtil.getAccountGeneration()
+                            && MenuPrivateUnread.shouldPoll(menuPrivateDnd(), account, menuUnreadAccount())) {
+                        int directCount = directUnreadCount(messages);
+                        if (updateMenuUnread(account, MENU_UNREAD_DIRECT, directCount))
+                            publishPrivateUnreadForNotification(direct, messages);
+                    }
                 }
             } catch (IOException | JSONException | JsonParseException ignored) {
                 // 保留私信的上一次成功计数。
@@ -213,6 +318,25 @@ public class MessageApi {
         } finally {
             MENU_UNREAD_IN_FLIGHT.set(false);
         }
+    }
+
+    /** Only an eligible receipt created before the request permits this extra private-unread read. */
+    public static UnreadData fetchPrivateUnreadForNotification(NotifyHelper.Observation receipt) {
+        if (!NotifyHelper.isCurrent(receipt)) return null;
+        try {
+            UnreadData data = parseBoundUnreadData(NetWorkUtil.getPrivateUnreadForReadAccount(
+                    receipt.account(), receipt.generation(), 0), true);
+            return NotifyHelper.isCurrent(receipt) ? data : null;
+        } catch (IOException | JSONException | JsonParseException ignored) {
+            return null;
+        }
+    }
+
+    public static void publishPrivateUnreadForNotification(NotifyHelper.Observation receipt, UnreadData data) {
+        if (data == null || data.directOptional == null) return;
+        // The checked direct sum already guarantees the primary pair fits an int.
+        NotifyHelper.onPrivateUnreadObserved(receipt, data.follow_unread + data.unfollow_unread,
+                data.directOptional);
     }
 
     public static int checkGroupMsgUnread() {
