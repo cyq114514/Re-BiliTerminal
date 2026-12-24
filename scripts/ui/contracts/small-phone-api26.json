@@ -9,6 +9,7 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#defaultGridRefreshesAccountOwnedBadges",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#honestCommentCountOnNormalPaging",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyMenuRefreshesAccountOwnedBadges",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#qookieHudTextAndPlayCoordinate",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#replyComposerEntryByTouch",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsCrownAdjustsOnlyFocusedSoftwareGain",

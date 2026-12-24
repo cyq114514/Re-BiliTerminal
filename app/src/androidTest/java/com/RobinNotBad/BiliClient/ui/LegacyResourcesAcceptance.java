@@ -104,6 +104,9 @@ final class LegacyResourcesAcceptance {
                 require(Color.red(red) > Color.blue(red) && Color.blue(blue) > Color.red(blue), "stale hue");
                 require(Color.blue(blue) > Color.blue(surface.getPixel(170, 130)), "missing value gradient");
                 surface.recycle();
+                // Real Dalvik/ART TextView and Canvas measurements at 240px, both
+                // densities, no network. Preserve the original resource checks.
+                QookieGeometryEvidence.render(activity);
             } catch (Throwable e) {
                 failure[0] = e;
             } finally {

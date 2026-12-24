@@ -263,6 +263,7 @@ public class WheelMenuView extends View {
         badgeText.setColor(0xFFFFFFFF);
         badgeText.setTextAlign(Paint.Align.CENTER);
         badgeText.setFakeBoldText(true);
+        for (int i = 0; i < BUTTON_COUNT; i++) nameRects[i] = new RectF();
     }
 
     /**
@@ -287,7 +288,10 @@ public class WheelMenuView extends View {
     public void setItems(List<WheelItem> list) {
         items.clear();
         if (list != null) items.addAll(list);
-        for (int i = 0; i < iconCache.length; i++) iconCache[i] = null;
+        for (int i = 0; i < iconCache.length; i++) {
+            iconCache[i] = null;
+            drawnLabels[i] = i < items.size() ? clippedLabel(items.get(i).label) : "";
+        }
         resetTouch();
         invalidate();
     }
@@ -347,7 +351,11 @@ public class WheelMenuView extends View {
     public static final float LABEL_RADIUS_DEFAULT = 12f;
     /** 字号可取值上限/下限，防止字号过大压按钮或过小看不清。 */
     public static final float LABEL_SP_MIN = 6f, LABEL_SP_MAX = 18f;
-    /** 轨道外扩可取值上限/下限，防止名称压到按钮(过小)或越出屏幕(过大)。 */
+    /**
+     * Preserve the historical 8..18 interval for user settings/import/export.
+     * When a particular screen is tight, layout uses measured text rather than
+     * rewriting the saved value or forcing the user back to the default.
+     */
     public static final float LABEL_RADIUS_MIN = 8f, LABEL_RADIUS_MAX = 18f;
 
     private float labelSp = LABEL_SP_DEFAULT;
@@ -385,6 +393,38 @@ public class WheelMenuView extends View {
     }
 
     public float getLabelRadius() { return labelGapOut; }
+
+    // —— 本轮：按钮所在轨道半径可调（主菜单轮盘/扇叶共用）——
+    /** 按钮环半径默认值（图纸 111）。 */
+    public static final float BUTTON_RING_DEFAULT = BUTTON_RING;
+    /**
+     * 允许范围：8 个按钮的相邻中心距为 2r sin(π/8)，大于直径 76 需 r > 99.3，取 102 留出像素取整余量。
+     * 上限受名称轨道约束——开启常驻名称时名称中心半径 = ring + BUTTON_R(38) + LABEL_GAP_OUT(12)，
+     * 须不超过 {@link #LABEL_OUTER_MAX}(162)，否则文字会越出圆屏或压回按钮，故取 113。
+     */
+    public static final float BUTTON_RING_MIN = 102f, BUTTON_RING_MAX = 113f;
+    private float buttonRing = BUTTON_RING;
+
+    /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
+    static float clampButtonRing(float ring) {
+        if (Float.isNaN(ring)) return BUTTON_RING_DEFAULT;
+        return Math.max(BUTTON_RING_MIN, Math.min(BUTTON_RING_MAX, ring));
+    }
+
+    /** 设置按钮所在轨道半径（图纸单位），内部夹取安全区间。 */
+    public void setButtonRing(float ring) {
+        float clamped = clampButtonRing(ring);
+        if (clamped == buttonRing) return;
+        buttonRing = clamped;
+        invalidate();
+    }
+
+    public float getButtonRing() { return buttonRing; }
+
+    /** 当前样式实际使用的轨道半径：扇叶式图标环保留与轮盘 1 单位的原始图纸差值。 */
+    private float effectiveRing(int style) {
+        return style == STYLE_FAN ? buttonRing + (FAN_RING - BUTTON_RING) : buttonRing;
+    }
 
     // —— A5 修订：表冠「滚动按钮」= 整盘绕中心旋转（按钮跟着转，不再只挪高亮）——
     /** 把角度归一化到 [0,360)，纯函数供单测。 */
@@ -496,8 +536,22 @@ public class WheelMenuView extends View {
     /** A5：带整盘旋转角的 labelOffset，名称随按钮一起绕心转。 */
     static float[] labelOffset(int index, int style, float gapOut, float rotation) {
         float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        return labelOffset(index, style, gapOut, rotation, ring);
+    }
+
+    /**
+     * 名称中心相对圆心的安全上限（图纸单位）。
+     *
+     * <p>按名称最大宽 20、高 10 核出：斜向 45° 槽位最远角点
+     * hypot(r·cos45 + 10, r·sin45 + 5) 在 r=162 时约 172.7 < 圆屏 175。
+     * 按钮环/外扩调大时把名称中心夹在此半径内，避免任何设置组合下文字越出圆屏。
+     */
+    static final float LABEL_OUTER_MAX = 162f;
+
+    /** 带自定义按钮轨道半径的 labelOffset：名称仍沿按钮环半径向外排布，旋转时随按钮绕心转。 */
+    static float[] labelOffset(int index, int style, float gapOut, float rotation, float ring) {
         double a = Math.toRadians(slotAngle(index, rotation));
-        float r = ring + BUTTON_R + gapOut;
+        float r = Math.min(ring + BUTTON_R + gapOut, LABEL_OUTER_MAX);
         return new float[]{(float) (r * Math.cos(a)), (float) (r * Math.sin(a))};
     }
 
@@ -547,6 +601,166 @@ public class WheelMenuView extends View {
     private float cx() { return getWidth() / 2f; }
     private float cy() { return getHeight() / 2f; }
 
+    // Fit the real horizontal glyph rectangle, not its half-diagonal in all directions.
+    // Radial projection guarantees it stays outside the button; the outer equation
+    // uses the furthest rectangle corner, so the same proof works in every rotation.
+    static float labelFitScale(float radiusPx, float buttonOuterPx, float screenRadiusPx,
+                               float widthPx, float heightPx, float ux, float uy) {
+        float absX = Math.abs(ux), absY = Math.abs(uy);
+        float hx = widthPx / 2f, hy = heightPx / 2f;
+        float radial = absX * hx + absY * hy;
+        float limit = screenRadiusPx - 1f;
+        if (radial <= 0 || hx * hx + hy * hy <= 0) return 1f;
+        if (radiusPx <= buttonOuterPx + 1 || radiusPx >= limit) return 0f;
+        float inner = (radiusPx - buttonOuterPx - 1f) / radial;
+        double b = radiusPx * radial;
+        double c = (double) limit * limit - (double) radiusPx * radiusPx;
+        float outer = (float) (c / (b + Math.sqrt(b * b + (hx * hx + hy * hy) * c)));
+        return Math.max(0f, Math.min(1f, Math.min(inner, outer)));
+    }
+
+    /** Return a safe label radius, using the preferred placement if it fits.
+     * Otherwise seek the best fit in the narrow annulus; no saved value changes.
+     */
+    static float fittedLabelRadius(float preferred, float buttonOuter, float screenRadius,
+                                   float w, float h, float ux, float uy) {
+        float bestRadius = preferred;
+        float bestFit = labelFitScale(preferred, buttonOuter, screenRadius, w, h, ux, uy);
+        if (bestFit >= 1f) return preferred;
+        // The interval is small, and the midpoint is nearly optimal. Try a few
+        // neighboring locations to account for the exact outer-circle corner bound.
+        float room = screenRadius - buttonOuter;
+        for (int i = 3; i <= 5; i++) {
+            float candidate = buttonOuter + room * i / 8f;
+            float fit = labelFitScale(candidate, buttonOuter, screenRadius, w, h, ux, uy);
+            if (fit > bestFit + .001f) {
+                bestFit = fit;
+                bestRadius = candidate;
+            }
+        }
+        return bestRadius;
+    }
+
+    private final android.graphics.Rect nameBounds = new android.graphics.Rect();
+    // Cached draw-space geometry. Names stay in their own outer band; badges only
+    // move/shrink if their normal upper-right location is unsafe on this frame.
+    private final RectF[] nameRects = new RectF[BUTTON_COUNT];
+    private final String[] drawnLabels = new String[BUTTON_COUNT];
+    private final float[] nameFit = new float[BUTTON_COUNT], nameBaselineOffset = new float[BUTTON_COUNT];
+    private final float[] itemX = new float[BUTTON_COUNT], itemY = new float[BUTTON_COUNT];
+    private final float[] badgeX = new float[BUTTON_COUNT], badgeY = new float[BUTTON_COUNT], badgeR = new float[BUTTON_COUNT];
+    private final Paint.FontMetrics badgeMetrics = new Paint.FontMetrics();
+    private static final float[] BADGE_DX = new float[16], BADGE_DY = new float[16];
+    static {
+        for (int i = 0; i < BADGE_DX.length; i++) {
+            double a = i * Math.PI / 8;
+            BADGE_DX[i] = (float) Math.cos(a);
+            BADGE_DY[i] = (float) Math.sin(a);
+        }
+    }
+
+    private void layoutName(int i, String name, float x, float y, float buttonOuterPx) {
+        float dx = x - cx(), dy = y - cy();
+        float radius = (float) Math.hypot(dx, dy);
+        if (radius <= 0) return;
+        float ux = dx / radius, uy = dy / radius;
+        float screen = Math.min(cx(), cy());
+        namePaint.getTextBounds(name, 0, name.length(), nameBounds);
+        float advance = namePaint.measureText(name);
+        float halfWidth = Math.max(Math.abs(nameBounds.left - advance / 2f),
+                Math.abs(nameBounds.right - advance / 2f));
+        float width = Math.max(advance, 2 * halfWidth), height = nameBounds.height();
+        float best = fittedLabelRadius(radius, buttonOuterPx, screen, width, height, ux, uy);
+        float fit = labelFitScale(best, buttonOuterPx, screen, width, height, ux, uy);
+        x = cx() + ux * best;
+        y = cy() + uy * best;
+        nameFit[i] = fit;
+        nameBaselineOffset[i] = -(nameBounds.top + nameBounds.bottom) / 2f;
+        nameRects[i].set(x - width * fit / 2, y - height * fit / 2,
+                x + width * fit / 2, y + height * fit / 2);
+    }
+
+    private void drawName(Canvas canvas, int i, String name) {
+        RectF box = nameRects[i];
+        if (box.isEmpty()) return;
+        float x = box.centerX(), y = box.centerY();
+        int checkpoint = canvas.save();
+        canvas.scale(nameFit[i], nameFit[i], x, y);
+        canvas.drawText(name, x, y + nameBaselineOffset[i], namePaint);
+        canvas.restoreToCount(checkpoint);
+    }
+
+    static float distanceFromRect(float x, float y, float l, float t, float r, float b) {
+        return (float) Math.hypot(Math.max(0f, Math.max(l - x, x - r)),
+                Math.max(0f, Math.max(t - y, y - b)));
+    }
+
+    /** Maximum safe badge radius at one candidate point. Never steal a neighbour's
+     * label, button or the centre-close affordance. The original upper-right chip
+     * may overlap the edge of its own icon; displaced chips preserve that icon. */
+    private float badgeClearance(int i, float x, float y, float desired, float br, float closeR,
+                                 int n, boolean avoidOwnIcon) {
+        float available = Math.min(desired, Math.min(cx(), cy()) - 1f - (float) Math.hypot(x - cx(), y - cy()));
+        available = Math.min(available, (float) Math.hypot(x - cx(), y - cy()) - closeR - 1f);
+        float ownDistance = (float) Math.hypot(x - itemX[i], y - itemY[i]);
+        available = Math.min(available, ownDistance - 2f); // keep the icon centre readable
+        if (avoidOwnIcon) {
+            float half = br * .62f;
+            available = Math.min(available, distanceFromRect(x, y, itemX[i] - half, itemY[i] - half,
+                    itemX[i] + half, itemY[i] + half) - 1f);
+        }
+        for (int j = 0; j < n && available > 0f; j++) {
+            if (items.get(j).isEmpty()) continue;
+            RectF box = nameRects[j];
+            if (!box.isEmpty()) available = Math.min(available,
+                    distanceFromRect(x, y, box.left, box.top, box.right, box.bottom) - 2f);
+            if (j != i) available = Math.min(available,
+                    (float) Math.hypot(x - itemX[j], y - itemY[j]) - br - 1f);
+            if (j < i && badgeR[j] > 0f) available = Math.min(available,
+                    (float) Math.hypot(x - badgeX[j], y - badgeY[j]) - badgeR[j] - 1f);
+        }
+        // A chip must remain attached to its own button, not float over a neighbour.
+        return ownDistance <= br + available ? Math.max(0f, available) : 0f;
+    }
+
+    private void layoutBadge(int i, float desired, float br, float closeR, int n) {
+        float oldX = itemX[i] + br * .70f, oldY = itemY[i] - br * .70f;
+        float best = badgeClearance(i, oldX, oldY, desired, br, closeR, n, false);
+        float x = oldX, y = oldY;
+        if (best < desired) {
+            float nearest = Float.POSITIVE_INFINITY;
+            for (int r = 0; r < 3; r++) {
+                float distance = br * (1f + .2f * r);
+                for (int a = 0; a < BADGE_DX.length; a++) {
+                    float ax = itemX[i] + distance * BADGE_DX[a];
+                    float ay = itemY[i] + distance * BADGE_DY[a];
+                    float fit = badgeClearance(i, ax, ay, desired, br, closeR, n, true);
+                    float away = (ax - oldX) * (ax - oldX) + (ay - oldY) * (ay - oldY);
+                    if (fit > best + .01f || (fit > 0 && Math.abs(fit - best) <= .01f && away < nearest)) {
+                        best = fit; x = ax; y = ay; nearest = away;
+                    }
+                }
+            }
+        }
+        // Extremely constrained layouts may still allow the original style of
+        // attached chip nearer the icon's edge. Do not drop a count merely
+        // because the stricter full-icon clearance has no positive candidate.
+        if (best <= 0f) {
+            for (int r = 3; r <= 5; r++) {
+                float distance = br * r / 5f;
+                for (int a = 0; a < BADGE_DX.length; a++) {
+                    float ax = itemX[i] + distance * BADGE_DX[a];
+                    float ay = itemY[i] + distance * BADGE_DY[a];
+                    float fit = badgeClearance(i, ax, ay, desired, br, closeR, n, false);
+                    if (fit > best) { best = fit; x = ax; y = ay; }
+                }
+            }
+        }
+        badgeX[i] = x;
+        badgeY[i] = y;
+        badgeR[i] = best;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -560,7 +774,7 @@ public class WheelMenuView extends View {
             highlightColor = com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
         } catch (Throwable ignored) { }
         int n = Math.min(items.size(), BUTTON_COUNT);
-        float ring = (style == STYLE_FAN) ? FAN_RING : BUTTON_RING;
+        float ring = effectiveRing(style);
         // 当前需要展示按压态的按钮/取消键（单一按压源，不再叠加点击脉冲）
         int activePressIndex = pressedIndex;
         boolean activePressCancel = pressedCancel;
@@ -607,6 +821,26 @@ public class WheelMenuView extends View {
             }
         }
 
+        // Resolve all actual text rectangles and button centres before choosing any badges.
+        float br = Math.round(BUTTON_R * s);
+        for (int i = 0; i < BUTTON_COUNT; i++) {
+            nameRects[i].setEmpty();
+            badgeR[i] = 0f;
+            if (i >= n || items.get(i).isEmpty()) continue;
+            double a = Math.toRadians(slotAngle(i, wheelRotation));
+            itemX[i] = ox + (float) (ring * Math.cos(a)) * s;
+            itemY[i] = cy0 + (float) (ring * Math.sin(a)) * s;
+            if (showLabels && !items.get(i).label.isEmpty()) {
+                float[] off = labelOffset(i, style, labelGapOut, wheelRotation, ring);
+                layoutName(i, drawnLabels[i], ox + off[0] * s, cy0 + off[1] * s, ring * s + br);
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            WheelItem item = items.get(i);
+            if (!item.isEmpty() && item.badge > 0) layoutBadge(i, (item.badge > 99 ? 12f : 10f) * density,
+                    br, CANCEL_BUTTON_R * s, n);
+        }
+
         //A3：名称单独一趟先画（低图层），按钮/图标/红点随后覆盖其上——名称绝不盖住按钮与红点。
         //几何上名称中心在按钮外缘之外，加上先绘制，双重保证不遮挡。字号/轨道取自定义值。
         if (showLabels) {
@@ -614,22 +848,15 @@ public class WheelMenuView extends View {
                 WheelItem item = items.get(i);
                 if (item.isEmpty() || item.label.isEmpty()) continue;
                 boolean hi = isIconHighlighted(i, hoverIndex, activePressIndex, highlightedKey, item.key);
-                float[] off = labelOffset(i, style, labelGapOut, wheelRotation);
-                float nx = ox + off[0] * s;
-                float ny = cy0 + off[1] * s;
                 namePaint.setColor(hi ? highlightColor : 0xFFFFFFFF);
-                Paint.FontMetrics nfm = namePaint.getFontMetrics();
-                float nbase = ny - (nfm.ascent + nfm.descent) / 2f;
-                canvas.drawText(clippedLabel(item.label), nx, nbase, namePaint);
+                drawName(canvas, i, drawnLabels[i]);
             }
         }
 
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);
             if (item.isEmpty()) continue; //空占位只占相位，不画
-            double a = Math.toRadians(slotAngle(i, wheelRotation));
-            float bx = ox + (float) (ring * Math.cos(a)) * s;
-            float by = cy0 + (float) (ring * Math.sin(a)) * s;
+            float bx = itemX[i], by = itemY[i];
             // 按压反馈（用户要求「缩小」而非放大）：被按下的按钮连同图标整体缩小。
             boolean pressed = (i == activePressIndex);
             float localScale = pressed ? pressScale : 1f;
@@ -659,15 +886,14 @@ public class WheelMenuView extends View {
                 ico.draw(canvas);
             }
             // 未读红点：按钮右上角，≥100 显示 99+
-            if (item.badge > 0) {
-                float rr = (item.badge > 99 ? 12f : 10f) * density;
-                float rx = bx + brPx * 0.70f;
-                float ry = by - brPx * 0.70f;
+            if (item.badge > 0 && badgeR[i] > 0f) {
+                float rr = badgeR[i], rx = badgeX[i], ry = badgeY[i];
+                float desired = (item.badge > 99 ? 12f : 10f) * density;
                 canvas.drawCircle(rx, ry, rr, badgeFill);
                 String txt = item.badge > 99 ? "99+" : String.valueOf(item.badge);
-                badgeText.setTextSize((txt.length() > 2 ? 7.5f : (txt.length() > 1 ? 8.5f : 10f)) * density);
-                Paint.FontMetrics bfm = badgeText.getFontMetrics();
-                canvas.drawText(txt, rx, ry - (bfm.ascent + bfm.descent) / 2f, badgeText);
+                badgeText.setTextSize((txt.length() > 2 ? 7.5f : (txt.length() > 1 ? 8.5f : 10f)) * density * rr / desired);
+                badgeText.getFontMetrics(badgeMetrics);
+                canvas.drawText(txt, rx, ry - (badgeMetrics.ascent + badgeMetrics.descent) / 2f, badgeText);
             }
         }
         if (pageFading) canvas.restore(); // 结束淡入层合成
@@ -755,7 +981,7 @@ public class WheelMenuView extends View {
             if (idx < 0 || idx >= n) return -1;
             return items.get(idx).isEmpty() ? -1 : idx;
         }
-        float ring = BUTTON_RING;
+        float ring = buttonRing;
         int best = -1;
         float bestD = (BUTTON_R + 6f) * s;
         for (int i = 0; i < n; i++) {

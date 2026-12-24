@@ -41,7 +41,7 @@ import java.util.Set;
 /**
  * qookie 播放器样式 —— 圆形表盘 HUD（对应图纸 11-播放器 / 14-播放器）。
  *
- * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、按钮轨道 ORBIT=135、按钮半径 BTN_R=24。
+ * <p>严格按图纸比例：圆心(220,220)、圆屏 R=175、默认按钮轨道 ORBIT=135、按钮半径 BTN_R=24。
  * 圆屏外圆就是屏幕边界——缩放基准取圆屏直径 2R=350（不是 viewBox 440），本 View 不绘制外圆。
  *
  * <p>所有点击通过 {@link QookieActions} 回调给 {@link PlayerActivity} 复用既有播放逻辑，
@@ -58,11 +58,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
     // ---------- 图纸基准 ----------
     private static final float DR = 175f;       // 圆屏半径 R（外圆即屏幕边界，不绘制）
-    private static final float DSIDE = 2 * DR;  // 缩放基准=圆屏直径 350
-    private static final float DORBIT = 135f;   // 按钮轨道 ORBIT = R-40
+    public static final float DSIDE = 2 * DR;   // 缩放基准=圆屏直径 350
+    /** Preserve the original radius. Larger values, including 148, are explicit user choices. */
+    public static final float DORBIT = 135f;
+    // At the smallest radius the 21° chord is >48 (button diameter); the maximum leaves
+    // the original physical circle clear even after pixel rounding.
+    public static final float ORBIT_MIN = 135f, ORBIT_MAX = 150f;
     private static final float DBTN = 24f;      // 按钮半径 BTN_R
     private static final float DCAP = 38f;      // 顶部时间胶囊厚度
-    private static final float DBAR = 78f;      // 进度条半宽
+    /** 进度条半宽：加长到 88（原 78），两端仍在下侧随心按钮内缘之内不碰按钮。 */
+    private static final float DBAR = 88f;
 
     // ---------- 随心按钮/圆周按钮可绑定功能（下标即 SP 存储值） ----------
     // 关键：0~16 为历史既有下标，绝不重排（老用户已存映射必须保持有效）。
@@ -115,6 +120,24 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private static final float[] BUTTON_SLOT_ANGLES = {-142f, -38f, 38f, 64f, 90f, 116f, 142f, 180f};
     /** Shared with the editor so dragging always targets the same physical slots. */
     public static float slotAngle(int slot) { return BUTTON_SLOT_ANGLES[slot]; }
+    /** Only the canonical 180° lock may move away from the left More track.
+     * Reordered lock/fixed slots retain their configured logical geometry. */
+    public static float lockDisplayAngle(float logicalAngle, boolean moreLeft, boolean zeroOccupied) {
+        return moreLeft && logicalAngle == 180f && !zeroOccupied ? 0f : logicalAngle;
+    }
+    /** 按短边尺寸换算按钮轨道半径（默认轨道），供布局编辑器的预览板与真机拖动复用同一几何。 */
+    public static float orbitRadius(float side) { return orbitRadius(DORBIT, side); }
+
+    /** 把按钮轨道半径夹到安全区间；纯函数供单测。 */
+    public static float clampOrbitUnits(float units) {
+        if (Float.isNaN(units)) return DORBIT;
+        return Math.max(ORBIT_MIN, Math.min(ORBIT_MAX, units));
+    }
+
+    /** 按指定轨道半径（图纸单位）与短边尺寸换算像素轨道半径。 */
+    public static float orbitRadius(float orbitUnits, float side) {
+        return side * clampOrbitUnits(orbitUnits) / DSIDE;
+    }
 
     /** 默认顺序串（缺省时全部按钮按默认顺序显示）。 */
     public static final String DEFAULT_BUTTON_ORDER = "back,plusTop,menu,volAdd,play,volCut,plusBottom,lock";
@@ -180,6 +203,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private final Paint arcFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint arcStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int cx, cy, radius, orbitR, btnR;
+    /** 当前按钮轨道半径（图纸单位），默认 {@link #DORBIT}，可在播放器设置中调节。 */
+    private float orbitUnits = DORBIT;
 
     // 圆周按钮
     private ImageButton btnBack, btnPlusTop, btnVolCut, btnPlay, btnVolAdd, btnMenu,
@@ -199,12 +224,16 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     // 默认展开时按钮落在 ±11.5°（两槽中间）而非 ±23°——最上按钮距固定键 -38° 从 15° 拉到
     // 26.5°（弧距 62px > 按钮直径 48px），静止不再重叠；间距仍 23°、滚动/末项可达不变。
     // 代价：默认可见居中两颗（±11.5°），第三颗在 34.5° 超出渐隐终点自动隐藏，滚动时再出现。
-    private static final float[] MORE_SLOT_ANGLES = {-34.5f, -11.5f, 11.5f, 34.5f, 57.5f};
+    // 本轮（用户反馈「让右侧更多列表按钮间空隙小一些，但不要贴上」）：间隔 23°→21°、
+    // 渐隐窗口 26~33°→25~31°、半槽偏移由 ±11.5° 收到 ±10.5°。
+    // 21° 弧长 = 148 × 21° ≈ 54.2，仍大于按钮直径 48，留约 6 单位空隙不会贴上；
+    // 第 4 槽基准角 31.5° ≥ 渐隐终点 31°，默认仍只显示居中两颗，滚动时再自然出现。
+    private static final float[] MORE_SLOT_ANGLES = {-31.5f, -10.5f, 10.5f, 31.5f, 52.5f};
     private static final int MORE_VISIBLE = 3;
     private static final int MORE_SLOT_COUNT = MORE_SLOT_ANGLES.length;
-    private static final float SLOT_STEP_DEG = 23f;
-    private static final float SLOT_FADE_START = 26f;
-    private static final float SLOT_FADE_END = 33f;
+    private static final float SLOT_STEP_DEG = 21f;
+    private static final float SLOT_FADE_START = 25f;
+    private static final float SLOT_FADE_END = 31f;
     /** 滚动判定环带的最小径向厚度：渐隐角加大后 fixedLimit 可能为负，保底避免判定区退化到 1px 无法滚动。 */
     private static final int SLOT_RADIUS_MIN = 8;
     private static final double SLOT_EDGE_TO_FIXED_GAP = Math.sin(Math.toRadians(38))
@@ -311,6 +340,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean onlineShown = false;
     private HighEnergyProgressBar seekBar;
     private TextView textProgress, textOnline;
+    private int lastOnlineLayoutWidth = -1;
     /** 覆盖整条顶部胶囊弧的透明点击层：让点胶囊空白处（不只是时间/电量文字）也算点击。 */
     private View capHitArea;
     /** 用户正在拖动进度条：此时下方文字显示手指落点，播放 tick 不覆盖文字与 thumb。 */
@@ -376,6 +406,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
 
         arcFillPaint.setStyle(Paint.Style.FILL);
         arcStrokePaint.setStyle(Paint.Style.STROKE);
+        //轨道半径来自播放器设置（默认 135，夹取 135~150）；不随主题/按钮显隐变化
+        orbitUnits = clampOrbitUnits(SharedPreferencesUtil.getFloat(
+                SharedPreferencesUtil.PLAYER_QOOKIE_ORBIT_RADIUS, DORBIT));
         arcStrokePaint.setStrokeWidth(DesignTokens.STROKE_HAIRLINE_DP * getResources().getDisplayMetrics().density);
         arcStrokePaint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -411,7 +444,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         btnPlusTop.setOnClickListener(v -> performPlus(effectiveTopAction()));
         btnPlusBottom.setOnClickListener(v -> performPlus(effectiveBottomAction()));
 
-        btnLock = new ImageButton(getContext());
+        btnLock = new CenteredIconButton(getContext());
         //锁定按钮：纯锁头图标，无圆形按钮背景（用户要求：就是一个锁头图标）
         //注意：不要用 setBackgroundResource(circle)+mutate(alpha=0) 再配合 SRC_IN 滤镜——
         //ImageButton 的 colorFilter 会连背景一起染色，且 alpha=0 的背景参与 SRC_IN 计算会
@@ -646,13 +679,61 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     private boolean suppressPlayClick = false;
 
     private ImageButton makeButton(int iconRes) {
-        ImageButton b = new ImageButton(getContext());
+        ImageButton b = new CenteredIconButton(getContext());
         b.setBackgroundResource(R.drawable.player_circle_bg);
         b.setImageResource(iconRes);
-        b.setScaleType(ImageButton.ScaleType.FIT_CENTER);
         b.setPadding(dp(6), dp(6), dp(6), dp(6));
         attachPressFeedback(b);
         return b;
+    }
+
+    /** 按钮内图标绘制区相对按钮短边的比例（保持原观感：饱满且不贴圆边）。 */
+    static final float ICON_SIZE_RATIO = 0.78f;
+
+    /**
+     * 计算图标在按钮内的居中方形绘制区 {left, top, right, bottom}。
+     * 以按钮中心为基准，与 padding、density、背景 drawable 是否带 padding 全部无关，
+     * 保证任何屏幕密度/尺寸下图标都严格居中（修复高密度小屏上图标偏左上角）。
+     */
+    static int[] centeredIconBounds(int w, int h) {
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        centeredIconBounds(w, h, 1, 1, bounds);
+        return new int[]{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    }
+
+    static void centeredIconBounds(int w, int h, int intrinsicW, int intrinsicH,
+                                   android.graphics.Rect bounds) {
+        int side = Math.max(1, Math.round(Math.min(w, h) * ICON_SIZE_RATIO));
+        int dw = side, dh = side;
+        if (intrinsicW > 0 && intrinsicH > 0) {
+            if (intrinsicW > intrinsicH) dh = Math.max(1, Math.round(side * (float) intrinsicH / intrinsicW));
+            else if (intrinsicH > intrinsicW) dw = Math.max(1, Math.round(side * (float) intrinsicW / intrinsicH));
+        }
+        int left = (w - dw) / 2, top = (h - dh) / 2;
+        bounds.set(left, top, left + dw, top + dh);
+    }
+
+    /**
+     * 圆形按钮：图标由自己按视图中心绘制，不交给 ImageView 的 FIT_CENTER。
+     * 此前 FIT_CENTER 依赖 padding/density 推内容区，真机高密度或切换 toggle 背景
+     * （player_play_bg shape 无 padding）时内容区与圆底不同心，图标看起来偏向左上角。
+     * 背景仍由 View.draw 绘制，按压 scale 动画继续作用在整个按钮上。
+     */
+    private static final class CenteredIconButton extends ImageButton {
+        private final android.graphics.Rect bounds = new android.graphics.Rect();
+        CenteredIconButton(Context context) { super(context); }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            Drawable icon = getDrawable();
+            if (icon == null) return;
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            // Same integer bounds as the geometry contract; preserve intrinsic aspect ratio.
+            centeredIconBounds(w, h, icon.getIntrinsicWidth(), icon.getIntrinsicHeight(), bounds);
+            icon.setBounds(bounds);
+            icon.draw(canvas);
+        }
     }
 
     /** 按压反馈：只做缩放动画，绝不动 setPressed（否则吞点击）。 */
@@ -689,6 +770,17 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         t.setShadowLayer(2f, 0f, 1f, ContextCompat.getColor(getContext(), R.color.bgblack));
     }
     private int dp(float v) { return DesignTokens.dp(getContext(), v); }
+
+    /** 设置按钮轨道半径（图纸单位），内部夹取安全区间；改后重排重绘。 */
+    public void setOrbitUnits(float units) {
+        float clamped = clampOrbitUnits(units);
+        if (clamped == orbitUnits) return;
+        orbitUnits = clamped;
+        requestLayout();
+        invalidate();
+    }
+
+    public float getOrbitUnits() { return orbitUnits; }
 
     public void setActions(QookieActions actions) { this.actions = actions; }
 
@@ -1202,7 +1294,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int side = Math.min(w, h);
         float scale = side / DSIDE;
         radius = side / 2;
-        orbitR = (int) (DORBIT * scale);
+        orbitR = (int) (orbitUnits * scale);
         btnR = (int) (DBTN * scale);
         cx = w / 2;
         cy = h / 2;
@@ -1213,6 +1305,13 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         float scale = radius / DR;
         int d = btnR * 2;
+        // Only the canonical left lock moves to an empty right-centre slot.
+        boolean rightCentreOccupied = false;
+        for (int i = 0; i < orbitButtons.length; i++) {
+            ImageButton other = orbitButtons[i];
+            if (other != null && other != btnLock && other.getVisibility() == View.VISIBLE
+                    && buttonAngles[i] == 0f) rightCentreOccupied = true;
+        }
         // 圆周按钮：按配置角度槽位布局
         for (int i = 0; i < orbitButtons.length; i++) {
             ImageButton btn = orbitButtons[i];
@@ -1221,7 +1320,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
             //此前 30*scale 偏小+背景滤镜问题导致"就剩一个小点"
             float angle = buttonAngles[i];
             //更多列表在左侧时，锁定按钮从左侧 180° 镜像到右侧 0°，避免与左侧展开列表重叠。
-            if (btn == btnLock && moreSideLeft) angle = mirrorAngleIfLeft(angle, true);
+            if (btn == btnLock) angle = lockDisplayAngle(angle, moreSideLeft, rightCentreOccupied);
             placeOnOrbit(btn, angle, d, d);
         }
         // 用轴对齐触控矩形、最外侧仍可见的角度计算安全上限；预留 1px 给坐标取整。
@@ -1288,16 +1387,68 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         int capT = capCenterY - capThick / 2;
         int capB = capCenterY + capThick / 2;
         placeRect(capHitArea, capL, capT, Math.max(1, capR - capL), Math.max(1, capB - capT));
-        // 进度条 + 时间码 + 人数
+        // 进度条 + 时间码 + 人数：进度条上边缘与下方随心按钮（38°/142° 槽位）上边缘平齐，
+        // 并加长到 DBAR=88（两端仍在按钮内缘之内，不碰按钮）；文字紧随其下保持紧凑，
+        // 仍避让下方 90° 播放键（其中心在 cy+orbitR，上缘约 cy+124）。
+        // 轨道半径调小后，下方随心按钮（±38° 槽位）内缘向中心收；进度条半宽必须跟着收短，
+        // 否则两端会压进按钮（主动选择 148 时 148×cos38°−24=92.6 > 88，仍保持加长后的 DBAR=88）。
         int barW = (int) (DBAR * 2 * scale);
-        int barH = (int) (20 * scale);
-        int barY = cy + (int) (50 * scale);
-        placeRect(seekBar, cx - barW / 2, barY - barH / 2, barW, barH);
-        measureText(textProgress); measureText(textOnline);
-        placeAt(textProgress, cx - textProgress.getMeasuredWidth() / 2,
-                cy + (int) (74 * scale) - textProgress.getMeasuredHeight() / 2);
+        float barInnerLimit = (float) (orbitR * Math.cos(Math.toRadians(38))) - btnR - 3f * scale;
+        barW = Math.max(2, Math.min(barW, (int) (barInnerLimit * 2)));
+        int barH = Math.max(1, (int) (20 * scale));
+        // The old offsets implicitly assumed a large display and one line of viewer text.
+        // Reserve the actual measured rows (including font padding and inline eye icon),
+        // then lift the whole block when the bottom orbit buttons leave insufficient room.
+        int gap = Math.max(1, (int) (2 * scale));
+        fitProgressWidth(barW);
+        measureInWidth(textProgress, barW);
+        if (lastOnlineLayoutWidth != barW) {
+            lastOnlineLayoutWidth = barW;
+            if (textOnline.getTextScaleX() != 1f) textOnline.setTextScaleX(1f);
+        }
+        measureInWidth(textOnline, barW);
+        // A real two-line count is measured at the same constrained width used for layout.
+        // When an exceptionally long count would be cut off by maxLines, fit it instead.
+        android.text.Layout onlineLayout = textOnline.getLayout();
+        if (onlineLayout != null && onlineLayout.getLineCount() > 0
+                && onlineLayout.getLineEnd(Math.min(2, onlineLayout.getLineCount()) - 1) < textOnline.length()) {
+            fitTextWidth(textOnline, barW - textOnline.getCompoundPaddingLeft()
+                    - textOnline.getCompoundPaddingRight());
+            measureInWidth(textOnline, barW);
+        }
+        int onlineHeight = textOnline.getVisibility() == View.GONE ? 0 : textOnline.getMeasuredHeight();
+        int blockHeight = barH + gap + textProgress.getMeasuredHeight()
+                + (onlineHeight == 0 ? 0 : gap + onlineHeight);
+        // Use physical slots, not the button identities: the layout editor can reorder them.
+        int plusButtonTop = (int) (cy + orbitR * Math.sin(Math.toRadians(38))) - btnR;
+        int minButtonTop = (int) (cy + orbitR * Math.sin(Math.toRadians(64))) - btnR;
+        int barTop = Math.min(plusButtonTop, minButtonTop - gap - blockHeight);
+        placeRect(seekBar, cx - barW / 2, barTop, barW, barH);
+        int progressTop = barTop + barH + gap;
+        placeAt(textProgress, cx - textProgress.getMeasuredWidth() / 2, progressTop);
         placeAt(textOnline, cx - textOnline.getMeasuredWidth() / 2,
-                cy + (int) (94 * scale) - textOnline.getMeasuredHeight() / 2);
+                progressTop + textProgress.getMeasuredHeight() + gap);
+    }
+
+    private void fitProgressWidth(int width) {
+        fitTextWidth(textProgress, width - textProgress.getCompoundPaddingLeft()
+                - textProgress.getCompoundPaddingRight());
+    }
+
+    private static void fitTextWidth(TextView view, int width) {
+        float current = view.getTextScaleX();
+        // measureText reflects the existing TextPaint scale; derive its natural width.
+        float natural = 0;
+        String[] lines = view.getText().toString().split("\\n", -1);
+        for (String line : lines)
+            natural = Math.max(natural, view.getPaint().measureText(line) / Math.max(.01f, current));
+        float fit = natural <= 0 ? 1f : Math.min(1f, Math.max(1, width - 1) / natural);
+        if (Math.abs(current - fit) > .001f) view.setTextScaleX(fit);
+    }
+
+    private static void measureInWidth(TextView text, int width) {
+        text.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
     }
     private void measureText(TextView t) { t.measure(0, 0); }
     private float moreSlotCenterClearance(View slot) {
@@ -1525,6 +1676,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
                 && textOnline.getVisibility() == (visible ? View.VISIBLE : View.GONE)) return;
         lastOnlineText = s;
         lastOnlineVisible = visible;
+        if (!s.contentEquals(textOnline.getText())) {
+            lastOnlineLayoutWidth = -1;
+        }
         textOnline.setText(s);
         textOnline.setVisibility(visible ? View.VISIBLE : View.GONE);
         requestLayout();

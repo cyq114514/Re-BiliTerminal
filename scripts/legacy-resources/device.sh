@@ -108,6 +108,18 @@ run_suite() {
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+# Real Android Canvas renders saved by the isolated fixture. Keep the same private
+# base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
+for width in 240 320; do
+    for dpi in 160 288; do
+        stem="qookie-${width}x240-${dpi}"
+        for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+            shot="$stem-$suffix.png"
+            copy_menu_shot "$shot" qookie-geometry
+            python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(int(sys.argv[2]),240)' "legacy-evidence/$shot" "$width"
+        done
+    done
+done
 for scale in 100 180; do
     run_suite codename "$scale"
     for page in about page page-bottom; do
@@ -125,4 +137,4 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
-printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+printf 'API %s: Search resources, unread bubble, palette, Qookie rendered HUD and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
