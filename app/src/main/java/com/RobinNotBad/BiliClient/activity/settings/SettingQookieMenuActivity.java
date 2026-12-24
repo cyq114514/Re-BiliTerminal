@@ -50,10 +50,15 @@ public class SettingQookieMenuActivity extends RefreshListActivity {
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_SP,
                 "按钮下方名称的字号(sp)；默认 10，允许 6~18，超出自动夹取", "10"));
 
-        //A2：名称轨道外扩（相对按钮环），过小会压按钮、过大越出屏幕，夹取 8~18
+        //A2：名称轨道外扩（相对按钮环），过小会压按钮、过大越出屏幕，保留 8~18
         list.add(new SettingSection("input_float", "名称轨道半径",
                 SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS,
-                "名称相对按钮环向外延伸的距离，默认 12；允许 8~18，超出自动夹取", "12"));
+                "名称相对按钮环向外延伸的距离，默认 12；允许 8~18；空间不足时自动适配，不修改已保存值", "12"));
+
+        //本轮：按钮所在轨道半径可调（图纸单位，圆屏半径 175），过小相邻按钮重叠、过大名称会越出屏幕（常驻名称开启时），夹取 102~113
+        list.add(new SettingSection("input_float", "按钮轨道半径",
+                SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING,
+                "主菜单按钮所在环的半径（图纸单位，圆屏半径 175）；默认 111，允许 102~113，超出范围无法保存；改后重新打开菜单生效", "111"));
 
         //A5：表冠滚动菜单三种模式：关 / 滚动按钮 / 翻页
         SettingSection crownMode = new SettingSection("choose_dialog", "表冠滚动菜单",

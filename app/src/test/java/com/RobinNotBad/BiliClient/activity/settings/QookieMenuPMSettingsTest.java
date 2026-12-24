@@ -67,6 +67,10 @@ public class QookieMenuPMSettingsTest {
         SettingSection labelRadius = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_LABEL_RADIUS);
         assertTrue("应有名称字号设置", labelSp != null && "input_float".equals(labelSp.type));
         assertTrue("应有名称轨道半径设置", labelRadius != null && "input_float".equals(labelRadius.type));
+        //本轮：按钮所在轨道半径可调
+        SettingSection buttonRing = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_BUTTON_RING);
+        assertTrue("应有按钮轨道半径设置", buttonRing != null && "input_float".equals(buttonRing.type));
+        assertTrue("按钮轨道半径描述应写明默认值", buttonRing.desc.contains("默认 111"));
         //A5：表冠滚动菜单三模式
         SettingSection crown = firstWithId(s, SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE);
         assertTrue("应有表冠滚动菜单设置", crown != null && "choose_dialog".equals(crown.type));
