@@ -147,12 +147,9 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                 String.valueOf(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT)));
 
         //播放页「更多」菜单顺序：与 qookie 更多菜单排序同一套拖动交互
-        sectionList.add(new SettingSection("open", "音频播放器「更多」排序",
-                AudioPlayerMoreSortActivity.class.getName(),
+        sectionList.add(new SettingSection("open", "播放页「更多」排序",
+                PlayerMoreSortActivity.class.getName(),
                 "拖动调整听音频播放页「更多」里各功能（歌词页、播放队列、播放倍速、听歌音效、无极调音等）的先后顺序", ""));
-        sectionList.add(new SettingSection("open", "音乐播放器「更多」排序",
-                MusicPlayerMoreSortActivity.class.getName(),
-                "拖动调整音乐播放页「更多」里各功能（歌词页、播放模式、音量、无极调音、关闭播放器）的先后顺序", ""));
 
         sectionList.add(new SettingSection("title", "番剧", "", "", ""));
         //片头/片尾时间点由 B 站官方接口随取流一起下发（clip_info_list），不依赖第三方服务

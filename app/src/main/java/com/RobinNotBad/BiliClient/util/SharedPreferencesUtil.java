@@ -241,7 +241,6 @@ public class SharedPreferencesUtil {
      * 空/缺省=按默认顺序；不写在串里的功能（含新版本新增项）按默认顺序排到末尾。
      */
     public static final String PLAYER_AUDIO_MORE_ORDER = "player_audio_more_order";
-    public static final String PLAYER_MUSIC_MORE_ORDER = "player_music_more_order";
 
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";

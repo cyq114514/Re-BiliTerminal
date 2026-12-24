@@ -26,16 +26,13 @@ import java.util.Map;
 
 /**
  * 播放器「更多」菜单排序：拖动调整功能先后（长按行拖动），顺序以功能 id 串写入
- * {@link PlayerMoreOrder#keyFor(String)} 对应的 SP key，播放页打开「更多」时按该顺序排。
+ * {@link PlayerMoreOrder#key()} 对应的 SP key，播放页打开「更多」时按该顺序排。
  * 与 {@link QookieMoreSortActivity} 共用 DragAdapter 与同一套交互。
  */
-public abstract class PlayerMoreSortActivity extends BaseActivity {
+public class PlayerMoreSortActivity extends BaseActivity {
 
     final List<String> data = new ArrayList<>();
     final Map<String, String> displayKeyMap = new HashMap<>();
-
-    /** 目标播放器：{@link PlayerMoreOrder#TARGET_AUDIO} / {@link PlayerMoreOrder#TARGET_MUSIC} */
-    protected abstract String target();
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -44,9 +41,9 @@ public abstract class PlayerMoreSortActivity extends BaseActivity {
         setContentView(R.layout.activity_simple_list);
         setPageName("更多菜单排序");
 
-        String[] ids = PlayerMoreOrder.idsFor(target());
-        String[] names = PlayerMoreOrder.namesFor(target());
-        String order = SharedPreferencesUtil.getString(PlayerMoreOrder.keyFor(target()), "");
+        String[] ids = PlayerMoreOrder.ids();
+        String[] names = PlayerMoreOrder.names();
+        String order = SharedPreferencesUtil.getString(PlayerMoreOrder.key(), "");
 
         //已保存顺序在前，未列出的（含新版本新增项）按默认顺序补在末尾
         if (!order.isEmpty()) {
@@ -112,7 +109,7 @@ public abstract class PlayerMoreSortActivity extends BaseActivity {
             sb.append(key);
             first = false;
         }
-        SharedPreferencesUtil.putString(PlayerMoreOrder.keyFor(target()), sb.toString());
+        SharedPreferencesUtil.putString(PlayerMoreOrder.key(), sb.toString());
     }
 
     static class DragCallBack extends ItemTouchHelper.Callback {

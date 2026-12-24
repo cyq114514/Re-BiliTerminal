@@ -97,7 +97,7 @@ au_failed=0
 for shape in square round; do
     if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "pre-$shape" "$out"; fi
     adb logcat -c
-    if ! adb shell am instrument "${instrument_args[@]}" -e musicFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+    if ! adb shell am instrument "${instrument_args[@]}" -e auPageFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-$shape.txt"; then
         echo "instrumentation command failed ($shape)"
         au_failed=1
@@ -110,7 +110,7 @@ for shape in square round; do
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
         adb logcat -c
-        if ! adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        if ! adb shell am instrument -w -r -e auPageFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
             "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
             au_failed=1
         fi
@@ -125,7 +125,7 @@ for shape in square round; do
             au_failed=1
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
-            for surface in music queue; do
+            for surface in queue; do
                 for view in lyrics more; do
                     shot="au-animation-$surface-$view-failure"
                     if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
@@ -136,7 +136,7 @@ for shape in square round; do
         else
             # Read only these known synthetic app-owned frames. Base64 avoids old ADB shell
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
-            for surface in music queue; do
+            for surface in queue; do
                 for view in lyrics more; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '

@@ -85,7 +85,7 @@ def export(root,api=19):
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
         copies.append((d,f))
-    for surface in ("music","queue"):
+    for surface in ("queue",):
         for view in ("lyrics","more"):
             f=f"au-animation-{surface}-{view}.png"
             b=(au/f).read_bytes()

@@ -22,8 +22,6 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
-import com.RobinNotBad.BiliClient.model.AudioSong;
-import com.RobinNotBad.BiliClient.model.MusicQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 import com.RobinNotBad.BiliClient.util.VolumeGainPanel;
@@ -32,7 +30,6 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
-import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
 /** Runs in the offline AU instrumentation after the initial 403 -> backup -> real audio clock assertion. */
 final class AudioGainDeviceChecks {
@@ -205,17 +202,15 @@ final class AudioGainDeviceChecks {
     }
 
     private static long clock(Activity a) {
-        return a instanceof MusicDeviceAcceptance.FixturePage
-                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.getCurrentPosition() : AudioPlayerService.getPositionMs();
+        return AudioPlayerService.getPositionMs();
     }
 
     private static boolean playing(Activity a) {
-        return a instanceof MusicDeviceAcceptance.FixturePage
-                ? ((MusicDeviceAcceptance.FixturePage)a).gainTarget.isPlaying() : AudioPlayerService.isPlaying();
+        return AudioPlayerService.isPlaying();
     }
 
     private static Object song(Activity a) {
-        return a instanceof MusicDeviceAcceptance.FixturePage ? MusicQueue.get().current() : AudioPlayerService.getCurrentItem();
+        return AudioPlayerService.getCurrentItem();
     }
 
     private static void checkTransport(Instrumentation inst, Activity a) throws Exception {
@@ -332,8 +327,6 @@ final class AudioGainDeviceChecks {
             turn(d, +1f);
             require(bar.getProgress() == 42 && Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42,
                     "one detent must persist 41 -> 42");
-            if (a instanceof MusicDeviceAcceptance.FixturePage)
-                require(((MusicDeviceAcceptance.FixturePage)a).appliedPercent == 42, "no live native gain callback");
         });
         SeekBar slider = findBar(dlg[0].getWindow().getDecorView());
         tap(inst, slider, false, .25f);
@@ -516,7 +509,7 @@ final class AudioGainDeviceChecks {
 
     private static void captureAnimatedPage(Instrumentation inst, Activity a, String page,
                                             TextView expectedView, String expectedText) throws Exception {
-        String owner=a instanceof MusicPlayerActivity?"music":"queue", frameName=owner+"-"+page;
+        String frameName="queue-"+page;
         final int pageId="lyrics".equals(page)?R.id.pageLyric:R.id.pageMore;
         long until=SystemClock.elapsedRealtime()+6000;
         int consecutive=0, nullFrames=0, attempts=0;
@@ -580,7 +573,7 @@ final class AudioGainDeviceChecks {
         }finally{if(last!=null)last.recycle();}
     }
 
-    private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner, String offsetKey) throws Exception {
+    private static void animatedLyrics(Instrumentation inst, Activity a, String offsetKey) throws Exception {
         awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
         View page=a.findViewById(R.id.pageLyric);
         java.util.concurrent.atomic.AtomicBoolean moved=new java.util.concurrent.atomic.AtomicBoolean();
@@ -595,9 +588,8 @@ final class AudioGainDeviceChecks {
             require(moved.get(),"animation-on transition never rendered a displaced or fading frame");
         } finally { ui(inst,()->page.getViewTreeObserver().removeOnPreDrawListener(observer)); }
         // Wait for the actual parsed lyrics, not merely for a page view to exist.
-        Field offset=owner.getDeclaredField(offsetKey);offset.setAccessible(true);
-        int lyricId=owner==MusicPlayerActivity.class?R.id.lyricText:R.id.lyricLine;
-        TextView lyric=a.findViewById(lyricId);
+        Field offset=AudioPlayerActivity.class.getDeclaredField(offsetKey);offset.setAccessible(true);
+        TextView lyric=a.findViewById(R.id.lyricLine);
         long until=SystemClock.elapsedRealtime()+4000;
         boolean[] visible={false};
         do {
@@ -673,7 +665,6 @@ final class AudioGainDeviceChecks {
         captureAnimatedPage(inst,a,"more",label,dangerousLabel);
         // Observe the actual framework dispatch, not performClick nor a click after animations end.
         boolean[] delivered={false,false};int[] xy={0,0};
-        boolean queuePage=owner==AudioPlayerActivity.class;
         Object current=song(a);
         ui(inst,()->{
             row.setOnTouchListener((v,event)->{
@@ -701,26 +692,18 @@ final class AudioGainDeviceChecks {
             inst.waitForIdleSync();
             ui(inst,()->require(delivered[0] && delivered[1],"old row never received actual leaving tap; not a valid regression"));
             require(!a.isFinishing() && !a.isDestroyed(),"stale action closed the playback page");
-            if(queuePage)require(AudioPlayerService.isRunning() && song(a)==current,"stale action stopped or replaced the queue");
+            require(AudioPlayerService.isRunning() && song(a)==current,"stale action stopped or replaced the queue");
             awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
             ui(inst,()->require(overlay.getTranslationY()==0f && overlay.getAlpha()==1f,"outgoing visual not reset"));
         } finally {ui(inst,()->row.setOnTouchListener(null));}
         android.util.Log.i("AU-QA","stale overlay tap rejected on "+owner.getSimpleName()+" label="+dangerousLabel);
     }
 
-    /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
+    /** Isolated animation-on run on the queue-backed AudioPlayerActivity. */
     static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
-        MusicDeviceAcceptance.FixturePage au=MusicDeviceAcceptance.opened;
         AudioManager am=(AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int level=am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        require(au!=null && au.appliedPercent==41,"missing prepared AU gain");
-        requireWatchViewport(au);
-        animatedLyrics(inst,au,MusicPlayerActivity.class,"lyricOffset");
-        panel(inst,au,MusicPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
-        verifyMore(inst,au,MusicPlayerActivity.class);
-        rejectStaleOverlayTap(inst,au,MusicPlayerActivity.class,"关闭播放器");
-        ui(inst,au::finish);inst.waitForIdleSync();
         require(prefs.edit().putFloat(VolumeGainPanel.KEY,41f).commit(),"seed queue gain");
         File media=new File(ctx.getFilesDir(),"au-qa.m4a");
         File lyrics=new File(media.getParentFile(),"lyrics.json");
@@ -736,7 +719,7 @@ final class AudioGainDeviceChecks {
             require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs()>=300,"cached fixture not playing");
             cached=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(cached);
-            animatedLyrics(inst,cached,AudioPlayerActivity.class,"roundLyricOffset");
+            animatedLyrics(inst,cached,"roundLyricOffset");
             panel(inst,cached,AudioPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
             verifyMore(inst,cached,AudioPlayerActivity.class);
             rejectStaleOverlayTap(inst,cached,AudioPlayerActivity.class,"停止并退出");
@@ -747,35 +730,26 @@ final class AudioGainDeviceChecks {
         }
     }
 
-    static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
-        MusicDeviceAcceptance.FixturePage au = MusicDeviceAcceptance.opened;
+    /** Gain / paging / next-track checks against the queue-backed AudioPlayerActivity page. */
+    static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx,
+                    AudioPlayerActivity page) throws Exception {
         AudioManager am = (AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        require(au.gainTarget != null && au.appliedPercent == 41, "backup player did not receive saved gain");
-        requireWatchViewport(au);
-        IjkMediaPlayer first = au.gainTarget;
-        if (round) roundPage(inst, au, am, level, prefs);
-        panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);
-        if (round) verifyMore(inst, au, MusicPlayerActivity.class);
-        ui(inst, () -> {
-            AudioSong song = MusicQueue.get().current(), next = new AudioSong();
-            require(song != null, "missing first song");
-            next.sid = song.sid + 1; next.title = "second fixture song";
-            MusicQueue.get().setQueue(Arrays.asList(song, next), 0);
-        });
-        tap(inst, au.findViewById(R.id.btnNext), false, .5f);
+        requireWatchViewport(page);
+        if (round) roundPage(inst, page, am, level, prefs);
+        panel(inst, page, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
+        if (round) verifyMore(inst, page, AudioPlayerActivity.class);
+        Object current = song(page);
+        tap(inst, page.findViewById(R.id.btnNext), false, .5f);
         long until = SystemClock.elapsedRealtime() + 20000;
-        boolean[] restarted = {false};
-        while (SystemClock.elapsedRealtime() < until && !restarted[0]) {
-            ui(inst, () -> {
-                IjkMediaPlayer mp = au.gainTarget;
-                restarted[0] = mp != null && mp != first && au.appliedPercent == 42 && mp.isPlaying()
-                        && mp.getCurrentPosition() >= 300;
-            });
-            if (!restarted[0]) SystemClock.sleep(80);
+        boolean[] switched = {false};
+        while (SystemClock.elapsedRealtime() < until && !switched[0]) {
+            ui(inst, () -> switched[0] = playing(page) && song(page) != current
+                    && clock(page) >= 300);
+            if (!switched[0]) SystemClock.sleep(80);
         }
-        require(restarted[0], "switch/retry did not restore 42% on new playing IJK");
-        ui(inst, au::finish);
+        require(switched[0], "next track did not start playing");
+        ui(inst, page::finish);
         inst.waitForIdleSync();
         require(prefs.edit().putFloat(VolumeGainPanel.KEY, 41f).commit(), "seed cache gain");
         VideoCard c = new VideoCard();

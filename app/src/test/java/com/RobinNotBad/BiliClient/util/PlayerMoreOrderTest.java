@@ -73,10 +73,10 @@ public class PlayerMoreOrderTest {
     @Test
     public void indexOfIdFollowsReorderedList() {
         List<RoundMorePage.Item> items = Arrays.asList(
-                item("a", "A"), item("play_mode", "播放模式"), item("b", "B"));
-        assertEquals(1, PlayerMoreOrder.indexOfId(items, "play_mode", 0));
-        List<RoundMorePage.Item> moved = PlayerMoreOrder.order("b,play_mode,a", items);
-        assertEquals(1, PlayerMoreOrder.indexOfId(moved, "play_mode", 0));
+                item("a", "A"), item("gain", "无极调音"), item("b", "B"));
+        assertEquals(1, PlayerMoreOrder.indexOfId(items, "gain", 0));
+        List<RoundMorePage.Item> moved = PlayerMoreOrder.order("b,gain,a", items);
+        assertEquals(1, PlayerMoreOrder.indexOfId(moved, "gain", 0));
         assertEquals(2, PlayerMoreOrder.indexOfId(moved, "a", 0));
         assertEquals(0, PlayerMoreOrder.indexOfId(moved, "missing", 0));
     }
@@ -84,19 +84,10 @@ public class PlayerMoreOrderTest {
     @Test
     public void everyTargetHasMatchingIdsAndNames() {
         assertEquals(PlayerMoreOrder.AUDIO_IDS.length, PlayerMoreOrder.AUDIO_NAMES.length);
-        assertEquals(PlayerMoreOrder.MUSIC_IDS.length, PlayerMoreOrder.MUSIC_NAMES.length);
-        //默认顺序与两个播放器「更多」里的展示顺序一致
+        //默认顺序与音频播放页「更多」里的展示顺序一致
         assertEquals(Arrays.asList("lyric_page", "queue", "speed", "effect", "gain",
                         "sleep_timer", "ab_loop", "lock_screen", "export_mp3", "stop_exit", "close"),
                 Arrays.asList(PlayerMoreOrder.AUDIO_IDS));
-        assertEquals(Arrays.asList("lyric_page", "play_mode", "volume", "gain", "close"),
-                Arrays.asList(PlayerMoreOrder.MUSIC_IDS));
-        //两个播放器的顺序分开存储
-        assertEquals(SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER,
-                PlayerMoreOrder.keyFor(PlayerMoreOrder.TARGET_AUDIO));
-        assertEquals(SharedPreferencesUtil.PLAYER_MUSIC_MORE_ORDER,
-                PlayerMoreOrder.keyFor(PlayerMoreOrder.TARGET_MUSIC));
-        assertEquals(SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER,
-                PlayerMoreOrder.keyFor("unknown"));
+        assertEquals(SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER, PlayerMoreOrder.key());
     }
 }

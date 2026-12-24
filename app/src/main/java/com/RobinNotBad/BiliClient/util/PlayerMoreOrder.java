@@ -10,14 +10,11 @@ import java.util.Set;
 /**
  * 播放器「更多」菜单的排序：把用户在设置里拖好的顺序应用到实际菜单项。
  *
- * <p>顺序以功能 id 串保存在 {@link SharedPreferencesUtil} 的独立键里（音频播放器与音乐播放器各一份）。
+ * <p>顺序以功能 id 串保存在 {@link SharedPreferencesUtil} 的独立键里。
  * 读取时：已保存且仍存在的项按保存顺序排在前面，未列出的项（含新版本新增项、空 id 项）按默认顺序补在末尾。
  * 这样旧版本保存的顺序遇到新增菜单项不会把它们丢掉。
  */
 public final class PlayerMoreOrder {
-
-    public static final String TARGET_AUDIO = "audio";
-    public static final String TARGET_MUSIC = "music";
 
     // 音频播放器（AudioPlayerActivity）「更多」各项 id
     public static final String AUDIO_LYRIC = "lyric_page";
@@ -42,42 +39,25 @@ public final class PlayerMoreOrder {
             "定时关闭", "A-B 复读", "锁屏模式", "导出 MP3", "停止并退出", "关闭页面"
     };
 
-    // 音乐播放器（MusicPlayerActivity）「更多」各项 id
-    public static final String MUSIC_LYRIC = "lyric_page";
-    public static final String MUSIC_PLAY_MODE = "play_mode";
-    public static final String MUSIC_VOLUME = "volume";
-    public static final String MUSIC_GAIN = "gain";
-    public static final String MUSIC_CLOSE = "close";
-
-    public static final String[] MUSIC_IDS = {
-            MUSIC_LYRIC, MUSIC_PLAY_MODE, MUSIC_VOLUME, MUSIC_GAIN, MUSIC_CLOSE
-    };
-
-    public static final String[] MUSIC_NAMES = {
-            "歌词页", "播放模式", "音量", "无极调音", "关闭播放器"
-    };
-
     private PlayerMoreOrder() {
     }
 
-    /** 该播放器对应的顺序存储键；未知 target 回退到音频播放器 */
-    public static String keyFor(String target) {
-        return TARGET_MUSIC.equals(target)
-                ? SharedPreferencesUtil.PLAYER_MUSIC_MORE_ORDER
-                : SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER;
+    /** 顺序存储键（音频播放页「更多」） */
+    public static String key() {
+        return SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER;
     }
 
-    public static String[] idsFor(String target) {
-        return TARGET_MUSIC.equals(target) ? MUSIC_IDS : AUDIO_IDS;
+    public static String[] ids() {
+        return AUDIO_IDS;
     }
 
-    public static String[] namesFor(String target) {
-        return TARGET_MUSIC.equals(target) ? MUSIC_NAMES : AUDIO_NAMES;
+    public static String[] names() {
+        return AUDIO_NAMES;
     }
 
     /** 按已保存的顺序串重排菜单项（读 SP 版本） */
-    public static List<RoundMorePage.Item> apply(String target, List<RoundMorePage.Item> items) {
-        return order(SharedPreferencesUtil.getString(keyFor(target), ""), items);
+    public static List<RoundMorePage.Item> apply(List<RoundMorePage.Item> items) {
+        return order(SharedPreferencesUtil.getString(key(), ""), items);
     }
 
     /**

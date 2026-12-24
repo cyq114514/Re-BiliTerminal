@@ -38,7 +38,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
-import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
+import com.RobinNotBad.BiliClient.activity.settings.PlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
@@ -1392,7 +1392,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
             //短按打开更多页；长按 5 秒进入本页「更多」菜单排序设置
             RoundPlayerUi.attachLongHoldForSort(btnMore,
-                    () -> startActivity(new Intent(this, AudioPlayerMoreSortActivity.class)));
+                    () -> startActivity(new Intent(this, PlayerMoreSortActivity.class)));
         }
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
@@ -1604,7 +1604,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }));
         items.add(new RoundMorePage.Item(PlayerMoreOrder.AUDIO_CLOSE, R.drawable.icon_round_more_close, "关闭页面",
                 this::finish));
-        items = PlayerMoreOrder.apply(PlayerMoreOrder.TARGET_AUDIO, items);
+        items = PlayerMoreOrder.apply(items);
         roundMorePage.setItems(items, 0);
         setRoundPage(2);
     }

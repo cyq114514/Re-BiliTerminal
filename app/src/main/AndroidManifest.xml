@@ -390,14 +390,9 @@
             android:label="更多按钮排序"
             android:screenOrientation="locked" />
         <activity
-            android:name=".activity.settings.AudioPlayerMoreSortActivity"
+            android:name=".activity.settings.PlayerMoreSortActivity"
             android:exported="false"
             android:label="音频播放器更多菜单排序"
-            android:screenOrientation="locked" />
-        <activity
-            android:name=".activity.settings.MusicPlayerMoreSortActivity"
-            android:exported="false"
-            android:label="音乐播放器更多菜单排序"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.QookieQuickActionsActivity"
@@ -750,11 +745,6 @@
             android:name=".activity.video.HotSearchActivity"
             android:exported="false"
             android:label="热搜"
-            android:screenOrientation="locked" />
-        <activity
-            android:name=".activity.music.MusicPlayerActivity"
-            android:exported="false"
-            android:label="正在播放"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.RankingActivity"

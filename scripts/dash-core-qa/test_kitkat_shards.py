@@ -33,7 +33,7 @@ class Test(unittest.TestCase):
         self.synthetic_frames()
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
-        for surface in ("music","queue"):
+        for surface in ("queue",):
             for view in ("lyrics","more"):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
@@ -120,7 +120,7 @@ class Test(unittest.TestCase):
         self.native(21);p=self.root/"au"/"native-geometry-end.txt";good=p.read_text()
         p.write_text(good+"Override size: 240x240\n")
         with self.assertRaises(ValueError):s.export(self.root,21)
-        p.write_text(good);(self.root/"au"/"au-animation-music-lyrics.png").unlink()
+        p.write_text(good);(self.root/"au"/"au-animation-queue-lyrics.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root,21)
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
