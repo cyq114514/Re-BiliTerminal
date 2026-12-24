@@ -184,6 +184,13 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 240000)
+    public void playerMoreSortViaActualSettingsAndDrag() throws Exception {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        PlayerMoreSortTouch.runSettings(inst,1.0f,false);
+        PlayerMoreSortTouch.runSettings(inst,1.8f,false);
+    }
+
     @Test(timeout = 45000)
     public void notificationSettingsOptInViaActualTouch() throws Exception {
         NotificationSettingsDeviceContract.run();

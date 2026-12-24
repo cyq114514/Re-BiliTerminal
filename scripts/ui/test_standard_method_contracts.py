@@ -58,7 +58,7 @@ class StandardContracts(unittest.TestCase):
                     "replyComposerEntryByTouch", "honestCommentCountOnNormalPaging",
                     "commentReadDenialStopsAlternateRequests",
                     "favoriteSubscriptionCardScrollsAndOpens",
-                    "notificationSettingsOptInViaActualTouch",
+                    "notificationSettingsOptInViaActualTouch", "playerMoreSortViaActualSettingsAndDrag",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}

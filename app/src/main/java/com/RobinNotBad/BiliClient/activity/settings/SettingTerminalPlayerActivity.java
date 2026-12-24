@@ -146,6 +146,11 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
                         + "关闭后不再发起新的网易云查询，仍可使用已保存的歌词。",
                 String.valueOf(SharedPreferencesUtil.AUDIO_LYRIC_NETEASE_DEFAULT)));
 
+        sectionList.add(new SettingSection("open", "圆屏音频「更多」排序", AudioPlayerMoreSortActivity.class.getName(),
+                "仅圆屏音频播放器布局生效；不改变方屏布局，也可提前设置。", ""));
+        sectionList.add(new SettingSection("open", "圆屏音乐「更多」排序", MusicPlayerMoreSortActivity.class.getName(),
+                "仅圆屏音乐播放器布局生效；不改变方屏布局，也可提前设置。", ""));
+
         sectionList.add(new SettingSection("title", "番剧", "", "", ""));
         //片头/片尾时间点由 B 站官方接口随取流一起下发（clip_info_list），不依赖第三方服务
         //默认档位取自 SegmentSkipMode.DEFAULT（当前是「手动跳过」），

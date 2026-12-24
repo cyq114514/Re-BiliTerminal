@@ -41,6 +41,10 @@ class LegacyEvidence(unittest.TestCase):
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
+        elif suite == "player-more-sort":
+            frames = "".join("INSTRUMENTATION_STATUS: stream=\n"
+                             f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
+                             "INSTRUMENTATION_STATUS_CODE: 0\n" for target in ("audio","music"))
         elif suite != "codename":
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
@@ -51,6 +55,21 @@ class LegacyEvidence(unittest.TestCase):
             for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
+
+    def test_real_sorting_requires_both_ordered_receipts_and_scale(self):
+        for api in ("19","21","28"):
+            for scale in ("100","180"):
+                good = self.transcript("player-more-sort",api,scale)
+                verify_result(good,api,"player-more-sort",scale)
+                for bad in (good.replace("player-more-music","player-more-audio"),
+                            good.replace("drag=true","drag=false"),
+                            good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+                            good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 2",1),
+                            good.replace("recreated=true","recreated=false"),
+                            good.replace("player-more-audio-"+scale,"player-more-audio-999"),
+                            good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0")):
+                    with self.assertRaises(ValueError):
+                        verify_result(bad,api,"player-more-sort",scale)
 
     def test_notification_receipt_requires_every_stage(self):
         from test_notification_evidence import module

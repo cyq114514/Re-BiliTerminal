@@ -77,6 +77,18 @@ cleanup() {
             fi
         done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for scale in 100 180; do
+            for target in audio music; do
+                for stage in entry before after recreated; do
+                    local shot="player-more-${target}-${scale}-${stage}.png"
+                    if has_menu_shot "$shot" player-more-sort && [[ ! -s "legacy-evidence/$shot" ]]; then
+                        copy_menu_shot "$shot" player-more-sort || printf 'Sort diagnostic image could not be copied: %s\n' "$shot" >&2
+                    fi
+                done
+            done
+        done
+    fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
@@ -185,6 +197,19 @@ for shape in square round; do
         file="menu-media-${shape}${variant}-180.png"
         copy_menu_shot "$file"
         test -s "legacy-evidence/$file"
+    done
+done
+# The new sorting UI runs at both real settings scales on the same isolated device.
+# Export each set of actual app frames before clearing app data and before notifications.
+for scale in 100 180; do
+    adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+    run_suite player-more-sort "$scale"
+    for target in audio music; do
+        for stage in entry before after recreated; do
+            file="player-more-${target}-${scale}-${stage}.png"
+            copy_menu_shot "$file" player-more-sort
+            test -s "legacy-evidence/$file"
+        done
     done
 done
 # API 19/21 lack getActiveNotifications(). Observe NotificationManagerService while

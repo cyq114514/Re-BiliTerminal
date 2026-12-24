@@ -29,12 +29,13 @@ class Test(unittest.TestCase):
         for name in ("au-screen.txt","au-square-logcat.txt","au-round-logcat.txt"):
             (self.root/"au"/name).touch()
         for shard,f,marker in s.cases():
-            (self.root/shard/f).write_text(marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" or f.startswith("au-queue-") else ""))
+            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS) if f=="au-round-animation.txt" else ""
+            (self.root/shard/f).write_text(receipts+marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" or f.startswith("au-queue-") else ""))
         self.synthetic_frames()
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
         for surface in ("music","queue"):
-            for view in ("lyrics","more"):
+            for view in s.MORE_FRAMES + (("stale-seek",) if surface=="queue" else ()):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
         (self.root/"au"/"au-round-animation-logcat.txt").touch()
@@ -85,7 +86,9 @@ class Test(unittest.TestCase):
         for shard,dim in (("au","240x240"),("core","320x640")):
             for phase in ("boot","end"):
                 (self.root/shard/f"native-geometry-{phase}.txt").write_text(f"Physical size: {dim}\nPhysical density: 160\n")
-        for shard,f,marker in s.cases(api):(self.root/shard/f).write_text(marker+"\nINSTRUMENTATION_CODE: -1\n")
+        for shard,f,marker in s.cases(api):
+            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS) if f=="au-round-animation.txt" else ""
+            (self.root/shard/f).write_text(receipts+marker+"\nINSTRUMENTATION_CODE: -1\n")
         self.synthetic_frames()
     def test_queue_marker_without_raw_terminal_rejected_on_kitkat(self):
         p=self.root/"au"/"au-queue-square.txt"
@@ -122,6 +125,21 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):s.export(self.root,21)
         p.write_text(good);(self.root/"au"/"au-animation-music-lyrics.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root,21)
+    def test_more_receipts_and_actual_frame_names_are_required(self):
+        p=self.root/"au"/"au-round-animation.txt";good=p.read_text()
+        for bad in (good.replace(s.MORE_RECEIPTS[0]+"\n",""),
+                    good.replace(s.MORE_RECEIPTS[0],s.MORE_RECEIPTS[1]),
+                    good.replace("focusOwner=true","focusOwner=false"),
+                    good.replace(s.MORE_RECEIPTS[2]+"\n",""),
+                    good.replace("nativeReplacement=true","nativeReplacement=false"),
+                    good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1)):
+            p.write_text(bad)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_text(good)
+        (self.root/"au"/"au-animation-music-sort-after.png").unlink()
+        with self.assertRaises(FileNotFoundError):s.export(self.root)
+
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
         for shard,serial in (("au","5554"),("core","5556")):

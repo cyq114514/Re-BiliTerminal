@@ -150,7 +150,7 @@ def qookie_progress(lines, result_index, suite, api):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -165,6 +165,20 @@ def verify_result(text, api, suite, scale):
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
     qookie_progress(lines, lines.index(results[0]), suite, api)
+    if suite == "player-more-sort":
+        expected_sort = [f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true"
+                         for target in ("audio", "music")]
+        actual = []
+        compact = [line.strip() for line in lines if line.strip()]
+        result_index = compact.index(results[0])
+        for index,line in enumerate(compact):
+            if line.startswith("PLAYER_MORE_SORT "):
+                check(0 < index < result_index-1 and compact[index-1] == "INSTRUMENTATION_STATUS: stream="
+                      and compact[index+1] == "INSTRUMENTATION_STATUS_CODE: 0", "unpaired real sorting receipt")
+                actual.append(line)
+        check(actual == expected_sort, "missing, reordered or repeated real sorting receipts")
+    elif any("PLAYER_MORE_SORT " in line for line in lines):
+        raise ValueError("unexpected sorting receipt in another suite")
     if suite == "notifications":
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
