@@ -106,4 +106,10 @@ public class RoundPlayerUiTest {
         assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, 0));
         assertEquals("1:23", RoundPlayerUi.seekHintText(83_000, -1));
     }
+
+    @Test
+    public void coverSpinIsSlowAndSteady() {
+        //封面 12 秒转一圈，慢速匀速；改快会导致手表上眩晕、改慢失去旋转感
+        assertEquals(12000L, RoundPlayerUi.COVER_SPIN_MS);
+    }
 }

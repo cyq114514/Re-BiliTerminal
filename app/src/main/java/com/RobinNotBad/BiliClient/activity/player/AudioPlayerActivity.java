@@ -28,6 +28,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
@@ -145,10 +146,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private int lockPadLeft, lockPadTop, lockPadRight, lockPadBottom;
     private boolean lockPaddingCleared = false;
 
-    //封面播放态：轻微呼吸（scale 1.0↔1.02），暂停即停；不引入旋转/位移
+    //封面播放态：轻微呼吸（scale 1.0↔1.02）+ 圆屏封面旋转（12s/圈），暂停即停并保留角度
     private View coverCard;
     private ObjectAnimator coverBreathe;
     private boolean coverBreatheRunning = false;
+    private ObjectAnimator coverSpin;
 
     /** 锁屏页电量：只在锁屏期间注册，和播放器页同一套粘性广播口径，不轮询 */
     private final BroadcastReceiver lockBatteryReceiver = new BroadcastReceiver() {
@@ -1226,31 +1228,60 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         handler.postDelayed(lockDriftRunnable, 60000);
     }
 
-    /** 封面播放态：轻微呼吸（1.0↔1.02），关闭界面动画时完全静止 */
+    /**
+     * 封面播放态：轻微呼吸（1.0↔1.02）+ 圆屏封面旋转（12s/圈）。
+     *
+     * <p>仅播放时动；暂停、进入锁屏、离开页面都只暂停旋转并保留当前角度，
+     * 继续播放时从原角度接着转；关闭界面动画时完全静止。
+     * 圆角方形封面（非圆屏）不转，避免旋转时伸出卡片区域。
+     */
     private void updateCoverPlayingState(boolean playing) {
         if (coverCard == null) return;
-        boolean shouldBreathe = playing && !lockScreenActive
+        boolean shouldAnimate = playing && !lockScreenActive
                 && !isFinishing() && !isDestroyed()
                 && DesignTokens.duration(1800) > 0;
-        if (!shouldBreathe) {
+        if (!shouldAnimate) {
             if (coverBreathe != null && coverBreatheRunning) coverBreathe.cancel();
             coverBreatheRunning = false;
             coverCard.setScaleX(1f);
             coverCard.setScaleY(1f);
+            pauseCoverSpin();
             return;
         }
-        if (coverBreatheRunning) return;
-        if (coverBreathe == null) {
-            PropertyValuesHolder sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.02f);
-            PropertyValuesHolder sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.02f);
-            coverBreathe = ObjectAnimator.ofPropertyValuesHolder(coverCard, sx, sy);
-            coverBreathe.setDuration(DesignTokens.duration(1800));
-            coverBreathe.setRepeatCount(ValueAnimator.INFINITE);
-            coverBreathe.setRepeatMode(ValueAnimator.REVERSE);
-            coverBreathe.setInterpolator(new AccelerateDecelerateInterpolator());
+        if (!coverBreatheRunning) {
+            if (coverBreathe == null) {
+                PropertyValuesHolder sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.02f);
+                PropertyValuesHolder sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.02f);
+                coverBreathe = ObjectAnimator.ofPropertyValuesHolder(coverCard, sx, sy);
+                coverBreathe.setDuration(DesignTokens.duration(1800));
+                coverBreathe.setRepeatCount(ValueAnimator.INFINITE);
+                coverBreathe.setRepeatMode(ValueAnimator.REVERSE);
+                coverBreathe.setInterpolator(new AccelerateDecelerateInterpolator());
+            }
+            coverBreathe.start();
+            coverBreatheRunning = true;
         }
-        coverBreathe.start();
-        coverBreatheRunning = true;
+        if (roundMode) startCoverSpin();
+    }
+
+    /** 圆屏封面匀速旋转：暂停后恢复沿用当前角度，不从头转 */
+    private void startCoverSpin() {
+        if (coverCard == null || !roundMode) return;
+        if (coverSpin == null) {
+            coverSpin = ObjectAnimator.ofFloat(coverCard, View.ROTATION, 0f, 360f);
+            coverSpin.setDuration(DesignTokens.duration((int) RoundPlayerUi.COVER_SPIN_MS));
+            coverSpin.setRepeatCount(ValueAnimator.INFINITE);
+            coverSpin.setInterpolator(new LinearInterpolator());
+        }
+        if (!coverSpin.isStarted()) {
+            coverSpin.start();
+        } else if (coverSpin.isPaused()) {
+            coverSpin.resume();
+        }
+    }
+
+    private void pauseCoverSpin() {
+        if (coverSpin != null) coverSpin.pause();
     }
 
     @Override
@@ -1292,6 +1323,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 coverCard.setScaleY(1f);
             }
         }
+        //页面不可见时停转但保留角度，回到前台继续播放则接着转
+        pauseCoverSpin();
         super.onStop();
     }
 
@@ -1310,6 +1343,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             restoreLockPadding();
         }
         if (coverBreathe != null) coverBreathe.cancel();
+        if (coverSpin != null) coverSpin.cancel();
+        if (coverCard != null) coverCard.setRotation(0f);
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         AudioPlayerService.removeListener(this);
         super.onDestroy();
