@@ -417,32 +417,167 @@ final class AudioGainDeviceChecks {
         }
     }
 
-    private static void captureAnimatedPage(Instrumentation inst, Activity a, String page) throws Exception {
-        String owner=a instanceof MusicPlayerActivity?"music":"queue";
-        boolean[] focused={false};ui(inst,()->focused[0]=a.hasWindowFocus());
-        require(focused[0],"not an app-owned focused synthetic page");
-        long until=SystemClock.elapsedRealtime()+2500;
-        do {
-            android.graphics.Bitmap bitmap=inst.getUiAutomation().takeScreenshot();
-            if(bitmap!=null)try {
-                require(bitmap.getWidth()==240&&bitmap.getHeight()==240,"screenshot viewport mismatch");
-                int light=0;
-                for(int y=0;y<bitmap.getHeight();y+=4)for(int x=0;x<bitmap.getWidth();x+=4){
-                    int c=bitmap.getPixel(x,y);
-                    if(Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255))>=100)light++;
-                }
-                if(light>=8){
-                    File file=new File(inst.getTargetContext().getFilesDir(),"au-animation-"+owner+"-"+page+".b64");
-                    try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
-                        android.util.Base64OutputStream stream=new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)){
-                        require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save observed screenshot");
+    private static void writeAnimatedFrame(Instrumentation inst, android.graphics.Bitmap bitmap,
+                                           String label) throws Exception {
+        File file=new File(inst.getTargetContext().getFilesDir(),"au-animation-"+label+".b64");
+        try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
+            android.util.Base64OutputStream stream=new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)) {
+            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save observed screenshot");
+        }
+    }
+
+    /** A real compositor readback. Never use the reference glyph mask as the evidence image. */
+    private static android.graphics.Bitmap actualWatchFrame(Instrumentation inst) throws Exception {
+        if (Build.VERSION.SDK_INT>=21) {
+            // Native PNG from SurfaceFlinger. This avoids legacy UiAutomation resizing
+            // or returning a previous activity's cached frame.
+            try(android.os.ParcelFileDescriptor.AutoCloseInputStream png=
+                        new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                inst.getUiAutomation().executeShellCommand("screencap -p"))) {
+                return android.graphics.BitmapFactory.decodeStream(png);
+            }
+        }
+        return inst.getUiAutomation().takeScreenshot();
+    }
+
+    private static final class TextMask {
+        final Rect bounds;
+        final int[] ink;
+        TextMask(Rect bounds,int[] ink){this.bounds=bounds;this.ink=ink;}
+    }
+
+    /** Test-only same-layout glyph reference; it is never uploaded as an actual screenshot. */
+    private static TextMask maskFor(TextView target) {
+        if(target.getWidth()<=0||target.getHeight()<=0||target.getWidth()>240||target.getHeight()>240)
+            return null;
+        if(target.getLayout()==null||target.getAlpha()<0.99f||target.getTranslationY()!=0||target.getTranslationX()!=0)
+            return null;
+        for(int line=0;line<target.getLayout().getLineCount();line++)
+            if(target.getLayout().getEllipsisCount(line)!=0)return null; // retain failed actual frame
+        // These two fixture widgets are untransformed, transparent text. Don't normalize
+        // real layout/clipping with a scaled template.
+        for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<0.99f) return null;
+        int[] xy=new int[2];target.getLocationOnScreen(xy);
+        Rect bounds=new Rect(xy[0],xy[1],xy[0]+target.getWidth(),xy[1]+target.getHeight());
+        Rect visible=new Rect();
+        if(!target.getGlobalVisibleRect(visible)) return null;
+        int[] root=new int[2];target.getRootView().getLocationOnScreen(root);
+        visible.offset(root[0],root[1]);
+        android.graphics.Bitmap template=android.graphics.Bitmap.createBitmap(target.getWidth(),target.getHeight(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            target.draw(new android.graphics.Canvas(template));
+            int[] ink=new int[target.getWidth()*target.getHeight()];
+            template.getPixels(ink,0,target.getWidth(),0,0,target.getWidth(),target.getHeight());
+            Rect actualInk=new Rect();boolean seen=false;
+            for(int y=0;y<bounds.height();y++)for(int x=0;x<bounds.width();x++){
+                if((ink[y*bounds.width()+x]>>>24)<96)continue;
+                int sx=bounds.left+x,sy=bounds.top+y;
+                if(!seen){actualInk.set(sx,sy,sx+1,sy+1);seen=true;}
+                else actualInk.union(sx,sy,sx+1,sy+1);
+            }
+            if(!seen||!visible.contains(actualInk)||!new Rect(0,0,240,240).contains(actualInk))return null;
+            // Restrict to text ink plus a small local background border. Don't let
+            // unrelated card/tab graphics satisfy the glyph correspondence.
+            Rect crop=new Rect(actualInk);crop.inset(-3,-3);
+            if(!crop.intersect(bounds)||!crop.intersect(0,0,240,240))return null;
+            int[] region=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                region[y*crop.width()+x]=ink[(crop.top-bounds.top+y)*bounds.width()+crop.left-bounds.left+x]>>>24;
+            return new TextMask(crop,region);
+        }finally{template.recycle();}
+    }
+
+    /** Correlate the actual screenshot luminance with the actual target's alpha glyph mask.
+     *  A loading page or another page with unrelated bright pixels cannot stand in for lyrics.
+     *  Allow a one-physical-pixel origin rounding error, never reflow or stretch evidence. */
+    private static double[] glyphScore(TextMask m,int[] actual) {
+        double best=-1,bestContrast=-1;int strong=0,clear=0;
+        for(int a:m.ink){if(a>=160)strong++;else if(a<=8)clear++;}
+        if(strong<8||clear<8)return new double[]{-1,-1,strong,clear};
+        for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+            if(m.bounds.left+dx<0||m.bounds.right+dx>240||m.bounds.top+dy<0||m.bounds.bottom+dy>240)continue;
+            double aSum=0,bSum=0,aa=0,bb=0,ab=0,inside=0,outside=0;
+            for(int y=0;y<m.bounds.height();y++)for(int x=0;x<m.bounds.width();x++){
+                int a=m.ink[y*m.bounds.width()+x];
+                int c=actual[(m.bounds.top+y+dy)*240+m.bounds.left+x+dx];
+                double b=0.2126*((c>>>16)&255)+0.7152*((c>>>8)&255)+0.0722*(c&255);
+                aSum+=a;bSum+=b;aa+=a*a;bb+=b*b;ab+=a*b;
+                if(a>=160)inside+=b;else if(a<=8)outside+=b;
+            }
+            double n=m.ink.length,variance=(aa-aSum*aSum/n)*(bb-bSum*bSum/n);
+            double score=variance>0?(ab-aSum*bSum/n)/Math.sqrt(variance):-1;
+            double contrast=inside/strong-outside/clear;
+            if(score>best){best=score;bestContrast=contrast;}
+        }
+        return new double[]{best,bestContrast,strong,clear};
+    }
+
+    private static void captureAnimatedPage(Instrumentation inst, Activity a, String page,
+                                            TextView expectedView, String expectedText) throws Exception {
+        String owner=a instanceof MusicPlayerActivity?"music":"queue", frameName=owner+"-"+page;
+        final int pageId="lyrics".equals(page)?R.id.pageLyric:R.id.pageMore;
+        long until=SystemClock.elapsedRealtime()+6000;
+        int consecutive=0, nullFrames=0, attempts=0;
+        String diagnostic="no settled focus/target glyph";
+        android.graphics.Bitmap last=null;
+        try {
+            do {
+                TextMask[] reference={null};
+                ui(inst,()->{
+                    View active=a.findViewById(pageId);
+                    if(a.hasWindowFocus()&&active.isShown()&&active.getAlpha()==1f
+                            &&expectedView.isShown()&&expectedView.getText().toString().contains(expectedText))
+                        reference[0]=maskFor(expectedView);
+                });
+                // Even a missing glyph should retain the last genuine app-focused frame.
+                boolean[] focused={false};ui(inst,()->focused[0]=a.hasWindowFocus());
+                if(!focused[0]){consecutive=0;SystemClock.sleep(90);continue;}
+                android.graphics.Bitmap bitmap=actualWatchFrame(inst);attempts++;
+                if(bitmap==null){nullFrames++;consecutive=0;}
+                else {
+                    if(last!=null)last.recycle();last=bitmap;
+                    int width=bitmap.getWidth(),height=bitmap.getHeight();
+                    if(width!=240||height!=240) {
+                        diagnostic="wrong actual native screenshot dimensions "+width+"x"+height;
+                        break;
                     }
-                    return;
+                    int[] pixels=new int[width*height];
+                    bitmap.getPixels(pixels,0,width,0,0,width,height);
+                    int light=0,nonzero=0,bright=0,max=0;
+                    for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                        int c=pixels[y*width+x];
+                        int peak=Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255));
+                        if(peak!=0)nonzero++;
+                        max=Math.max(max,peak);
+                        if(peak>=100){
+                            bright++;
+                            if(x%4==0&&y%4==0)light++; // Preserve original nonblank threshold.
+                        }
+                    }
+                    TextMask ref=reference[0];
+                    double[] score=ref==null?new double[]{-1,-1,0,0}:glyphScore(ref,pixels);
+                    diagnostic="frame="+frameName+" target="+(ref==null?"unsettled":ref.bounds.toShortString())
+                            +" gridBright="+light+" brightPixels="+bright+" nonzero="+nonzero+" maxChannel="+max
+                            +" glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" inkPixels="+score[2]
+                            +" attempts="+attempts+" null="+nullFrames;
+                    if(light>=8&&score[0]>=0.45&&score[1]>=20)consecutive++;else consecutive=0;
+                    if(consecutive>=2){
+                        writeAnimatedFrame(inst,bitmap,frameName);
+                        android.util.Log.i("AU-QA","rendered "+diagnostic);
+                        return;
+                    }
                 }
-            }finally{bitmap.recycle();}
-            SystemClock.sleep(80);
-        }while(SystemClock.elapsedRealtime()<until);
-        throw new AssertionError("no nonblank focused screenshot for "+owner+"/"+page);
+                if(consecutive==0)ui(inst,()->{
+                    if(a.hasWindowFocus())a.getWindow().getDecorView().postInvalidateOnAnimation();
+                });
+                SystemClock.sleep(90);
+            }while(SystemClock.elapsedRealtime()<until);
+            if(last!=null)writeAnimatedFrame(inst,last,frameName+"-failure");
+            android.util.Log.e("AU-QA","no consecutive target frames "+diagnostic);
+            throw new AssertionError("no consecutive compositor target frames: "+diagnostic);
+        }finally{if(last!=null)last.recycle();}
     }
 
     private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner, String offsetKey) throws Exception {
@@ -470,7 +605,7 @@ final class AudioGainDeviceChecks {
             if (visible[0]) break; SystemClock.sleep(50);
         } while(SystemClock.elapsedRealtime()<until);
         require(visible[0],"fixture lyrics not rendered");
-        captureAnimatedPage(inst,a,"lyrics");
+        captureAnimatedPage(inst,a,"lyrics",lyric,"fixture line");
         Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),"root invisible"));
         bentLyricGesture(inst,screen);
         ui(inst,()->require(page.isShown() && offset.getInt(a)>0,"vertical lyric drag was lost/stolen by horizontal paging"));
@@ -535,7 +670,7 @@ final class AudioGainDeviceChecks {
             if(settled[0])break;SystemClock.sleep(40);
         } while(SystemClock.elapsedRealtime()<until);
         require(settled[0],"danger row not rendered at center before back");
-        captureAnimatedPage(inst,a,"more");
+        captureAnimatedPage(inst,a,"more",label,dangerousLabel);
         // Observe the actual framework dispatch, not performClick nor a click after animations end.
         boolean[] delivered={false,false};int[] xy={0,0};
         boolean queuePage=owner==AudioPlayerActivity.class;

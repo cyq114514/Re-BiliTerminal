@@ -92,6 +92,8 @@ public class ReplyFragment extends RefreshListFragment {
 
     @Override public void onResume() {
         super.onResume();
+        // 缓存页返回时即使列表几何未变，也复核最新圆屏设置；apply 使用已有监听和原边距。
+        if (recyclerView != null) com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.apply(recyclerView);
         if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
             pageCounts = null;
             if (replyAdapter != null) replyAdapter.setLoadedCounts(-1, -1, -1);
@@ -202,6 +204,12 @@ public class ReplyFragment extends RefreshListFragment {
             int paddings = metrics.widthPixels / 6;
             recyclerView.setPadding(paddings, 0, paddings, 0);
         }
+
+        // 评论头的排序/计数也用于无顶栏的短视频评论页。首尾只补实际圆弧所需的滚动行程，
+        // 让操作可自然滚到圆内；同一 owner 按列表实际位置与原有边距算差值，不重复叠加顶部内缩。
+        // 方屏也登记同一 owner，以便缓存页返回时圆屏开关即时生效；owner 内部才决定圆弧行程。
+        com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.applyWithRoundEdge(
+                recyclerView, getResources().getDimensionPixelSize(com.RobinNotBad.BiliClient.R.dimen.activity_padding_horizontal));
 
         setOnRefreshListener(() -> refresh(aid));
         setOnLoadMoreListener(this::continueLoading);

@@ -82,16 +82,44 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
-      - name: Existing complete Android 5/9 device acceptance
+      # Native watch framebuffer: old UiAutomation can resample an overridden display
+      # and capture a stale/letterboxed frame. Preserve stock core acceptance separately.
+      - name: Android 5/9 native watch guest (both AU shapes)
+        id: legacy-au
         if: matrix.api != 19
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: default
           arch: x86
+          avd-name: dash_au${{ matrix.api }}
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+      - name: Android 5/9 fresh stock guest (all UGC, DASH and short-video cases)
+        id: legacy-core
+        if: ${{ !cancelled() && matrix.api != 19 && (steps.legacy-au.outcome == 'success' || steps.legacy-au.outcome == 'failure') }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86
+          avd-name: dash_core${{ matrix.api }}
+          emulator-port: 5556
+          force-avd-creation: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk
+          script: export ANDROID_SERIAL=emulator-5556 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
+      - name: Require both terminal Android 5/9 shards before exporting unified evidence
+        if: ${{ !cancelled() && matrix.api != 19 }}
+        env:
+          AU: ${{ steps.legacy-au.outcome }}
+          CORE: ${{ steps.legacy-core.outcome }}
+        run: |
+          test "$AU/$CORE" = success/success
+          python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}
       # API19 clamps wm size to <=2x each native dimension. Keep both actual stock
       # and watch viewports with two new disposable guests on this SAME job/SDK/APK.
       - name: KitKat native watch guest (both AU shapes)
