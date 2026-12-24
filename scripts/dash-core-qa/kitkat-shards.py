@@ -93,7 +93,14 @@ def export(root,api=19):
                      and (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240),"wrong actual frame "+f)
             copies.append((au,f))
     copies.append((au,"au-round-animation-logcat.txt"))
-    for shape in ("square","round"):copies.append((au,"au-queue-"+shape+"-logcat.txt"))
+    for shape in ("square","round"):
+        copies.append((au,"au-queue-"+shape+"-logcat.txt"))
+        for stage in ("pause","resume","repeat","once"):
+            f=f"au-queue-{shape}-{stage}.png"
+            b=(au/f).read_bytes()
+            required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+                     and (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240),"wrong actual control frame "+f)
+            copies.append((au,f))
     # Only selected names from each shard project to the old single-directory contract.
     # Nested originals (incl. guest identities, logs, AU origin) remain in the artifact.
     for d,f in copies:

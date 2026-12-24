@@ -154,9 +154,10 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
     # Exercise the actual deep-link + card routes backed by the new standalone service.
     # Keep raw receipts even if the instrument exits zero after a Java assertion failure.
     adb logcat -c
+    queue_failed=0
     if ! adb shell am instrument -w -r -e auQueueFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-queue-$shape.txt"; then
-        au_failed=1
+        queue_failed=1
     fi
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-queue-$shape-logcat.txt"
     marker="PASS AU-QUEUE api=$api shape=$shape deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
@@ -165,8 +166,28 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
         || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-queue-$shape.txt") != 1 ]] \
         || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-queue-$shape.txt") != 1 ]] \
         || [[ $(grep -v '^$' "$out/au-queue-$shape.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
-        au_failed=1
+        queue_failed=1
     fi
+    # Preserve actual focused frames for native input evidence, and failed target
+    # screenshot(s) even when no marker was emitted. No View.draw or fabricated frame.
+    for stage in pause resume repeat once; do
+        shot="au-queue-$shape-$stage"
+        if [[ "$queue_failed" == 0 ]] || adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+            if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64,pathlib,sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
+                queue_failed=1
+            fi
+        fi
+        shot="au-queue-$shape-$stage-failure"
+        if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+            adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'
+        fi
+    done
+    if [[ "$queue_failed" == 1 ]]; then au_failed=1; fi
     if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"

@@ -50,31 +50,289 @@ public final class StandaloneQueueDeviceAcceptance {
         do {if(condition.get())return;SystemClock.sleep(60);}while(SystemClock.elapsedRealtime()<end);
         throw new AssertionError(reason);
     }
-    private static void tap(Instrumentation inst, Activity activity, int id) throws Exception {
-        View target=activity.findViewById(id);check(target!=null,"missing control");
-        long end=SystemClock.elapsedRealtime()+5000;
-        int[] point={-1,-1};
-        do {
-            inst.runOnMainSync(()->{
-                if(!target.hasWindowFocus())return;
-                Rect rect=new Rect();
-                target.requestRectangleOnScreen(new Rect(0,0,target.getWidth(),target.getHeight()),true);
-                if(target.getGlobalVisibleRect(rect) && rect.width()>=12 && rect.height()>=12){
-                    point[0]=rect.centerX();point[1]=rect.centerY();
-                }
-            });
-            if(point[0]>=0)break;
-            Api28DebugWarning.acknowledge(inst);SystemClock.sleep(100);
-        }while(SystemClock.elapsedRealtime()<end);
-        check(point[0]>=0,"touch control not reachable id="+id);
+    private static final class TouchTarget {
+        final Rect visible=new Rect(),scroll=new Rect();
+        int x=-1,y=-1,dragDirection;
+        boolean focus,round;
+        ControlMask mask;
+        String detail="";
+        boolean same(TouchTarget other){
+            return other!=null&&focus&&other.focus&&x==other.x&&y==other.y&&visible.equals(other.visible)
+                    &&mask!=null&&other.mask!=null&&mask.bounds.equals(other.mask.bounds)
+                    &&java.util.Arrays.equals(mask.argb,other.mask.argb);
+        }
+    }
+    private static final class ControlMask {
+        final Rect bounds;
+        final int[] argb;
+        ControlMask(Rect r,int[] a){bounds=r;argb=a;}
+    }
+    /** Draw only the actual drawable (with current tint/matrix), or the actual TextView
+     * layout without its background. This in-memory reference is never user evidence. */
+    private static ControlMask controlMask(Activity activity,View target,Rect reachable,boolean round){
+        View inkView=round&&target.getId()==R.id.btnPlayMode?activity.findViewById(R.id.btnPlayModeIcon):target;
+        if(inkView==null||!inkView.isShown()||inkView.getWidth()<=0||inkView.getHeight()<=0
+                ||inkView.getWidth()>240||inkView.getHeight()>240)return null;
+        for(View v=inkView;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<.99f)return null;
+        int width=inkView.getWidth(),height=inkView.getHeight();
+        int[] pos=new int[2];inkView.getLocationOnScreen(pos);
+        Rect visual=screenVisible(inkView);
+        android.graphics.Bitmap reference=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);
+        try{
+            android.graphics.Canvas canvas=new android.graphics.Canvas(reference);
+            if(inkView instanceof android.widget.ImageView){
+                android.widget.ImageView image=(android.widget.ImageView)inkView;
+                android.graphics.drawable.Drawable drawable=image.getDrawable();
+                if(drawable==null)return null;
+                canvas.translate(image.getPaddingLeft(),image.getPaddingTop());
+                canvas.concat(image.getImageMatrix());
+                drawable.draw(canvas);
+            }else if(inkView instanceof TextView){
+                TextView text=(TextView)inkView;
+                android.text.Layout layout=text.getLayout();
+                if(layout==null)return null;
+                for(int l=0;l<layout.getLineCount();l++)if(layout.getEllipsisCount(l)!=0)return null;
+                canvas.translate(text.getTotalPaddingLeft()-text.getScrollX(),text.getTotalPaddingTop()-text.getScrollY());
+                layout.draw(canvas);
+            }else return null;
+            int[] argb=new int[width*height];reference.getPixels(argb,0,width,0,0,width,height);
+            Rect actualInk=new Rect();boolean seen=false;
+            for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                if((argb[y*width+x]>>>24)<96)continue;
+                int sx=x+pos[0],sy=y+pos[1];
+                if(!visual.contains(sx,sy)||!reachable.contains(sx,sy)||sx<0||sx>=240||sy<0||sy>=240
+                        ||(round&&Math.hypot(sx-120,sy-120)>119))return null;
+                if(!seen){actualInk.set(sx,sy,sx+1,sy+1);seen=true;}
+                else actualInk.union(sx,sy,sx+1,sy+1);
+            }
+            if(!seen)return null;
+            Rect crop=new Rect(actualInk);crop.inset(-3,-3);
+            if(!crop.intersect(pos[0],pos[1],pos[0]+width,pos[1]+height)||!crop.intersect(visual)||!crop.intersect(reachable))return null;
+            int[] cropped=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                cropped[y*crop.width()+x]=argb[(crop.top-pos[1]+y)*width+crop.left-pos[0]+x];
+            return new ControlMask(crop,cropped);
+        }finally{reference.recycle();}
+    }
+    private static double luminance(int c){return .2126*((c>>>16)&255)+.7152*((c>>>8)&255)+.0722*(c&255);}
+
+    /** Correlate the actual drawable/text's opacity and colors with screen pixels.
+     * The local background estimate provides proper polarity for dark tinted icons too:
+     * compare predicted high and low luminance, not just arbitrary bright pixels. */
+    private static double[] controlScore(android.graphics.Bitmap bitmap,ControlMask m){
+        if(bitmap==null||bitmap.getWidth()!=240||bitmap.getHeight()!=240||m==null)return new double[]{-1,-1,0};
+        int[] actual=new int[240*240];bitmap.getPixels(actual,0,240,0,0,240,240);
+        double best=-1,bestContrast=-1,bestRange=0;
+        for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+            if(m.bounds.left+dx<0||m.bounds.right+dx>240||m.bounds.top+dy<0||m.bounds.bottom+dy>240)continue;
+            double[] surface=new double[m.argb.length],expected=new double[m.argb.length];
+            int clear=0,strong=0;double bg=0;
+            for(int y=0;y<m.bounds.height();y++)for(int x=0;x<m.bounds.width();x++){
+                int k=y*m.bounds.width()+x,a=m.argb[k]>>>24;
+                surface[k]=luminance(actual[(m.bounds.top+y+dy)*240+m.bounds.left+x+dx]);
+                if(a<=8){bg+=surface[k];clear++;}if(a>=160)strong++;
+            }
+            if(strong<8)continue;
+            // If entirely opaque, the expected drawable colors already provide the
+            // contrast pattern; otherwise infer the actual local transparent backdrop.
+            bg=clear>0?bg/clear:0;
+            double lo=255,hi=0,ex=0,ob=0,xx=0,yy=0,xy=0;
+            for(int k=0;k<expected.length;k++){
+                double alpha=(m.argb[k]>>>24)/255d;
+                double a=alpha*luminance(m.argb[k])+(1-alpha)*bg,b=surface[k];
+                expected[k]=a;lo=Math.min(lo,a);hi=Math.max(hi,a);
+                ex+=a;ob+=b;xx+=a*a;yy+=b*b;xy+=a*b;
+            }
+            double range=hi-lo;if(range<20)continue;
+            double dark=0,light=0;int darkN=0,lightN=0;
+            for(int k=0;k<expected.length;k++){
+                if(expected[k]<=lo+range*.25){dark+=surface[k];darkN++;}
+                if(expected[k]>=hi-range*.25){light+=surface[k];lightN++;}
+            }
+            if(darkN<8||lightN<8)continue;
+            double n=expected.length,var=(xx-ex*ex/n)*(yy-ob*ob/n);
+            double corr=var>0?(xy-ex*ob/n)/Math.sqrt(var):-1;
+            double contrast=light/lightN-dark/darkN;
+            if(corr>best){best=corr;bestContrast=contrast;bestRange=range;}
+        }
+        return new double[]{best,bestContrast,bestRange};
+    }
+
+    private static Rect screenVisible(View v){
+        Rect r=new Rect();
+        if(!v.getGlobalVisibleRect(r))return new Rect();
+        int[] root=new int[2];v.getRootView().getLocationOnScreen(root);r.offset(root[0],root[1]);
+        if(!r.intersect(0,0,240,240))r.setEmpty();
+        return r;
+    }
+    private static TouchTarget inspectTarget(Activity activity,View target){
+        TouchTarget result=new TouchTarget();
+        result.focus=activity.hasWindowFocus()&&target.hasWindowFocus()&&!activity.isFinishing()&&!activity.isDestroyed();
+        boolean round=activity.findViewById(R.id.roundRoot)!=null;result.round=round;
+        int[] xy=new int[2];target.getLocationOnScreen(xy);
+        Rect frame=new Rect();target.getWindowVisibleDisplayFrame(frame);
+        StringBuilder detail=new StringBuilder("focus=").append(result.focus).append(" window=").append(frame.toShortString());
+        View scroll=null;
+        for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null){
+            int[] pos=new int[2];v.getLocationOnScreen(pos);
+            String name=v.getClass().getSimpleName();
+            if(v.getId()>0){
+                try{name=v.getResources().getResourceEntryName(v.getId());}
+                catch(android.content.res.Resources.NotFoundException ignored){name+=Integer.toHexString(v.getId());}
+            }
+            detail.append(' ').append(name).append('@').append(pos[0]).append(',').append(pos[1])
+                    .append(':').append(v.getWidth()).append('x').append(v.getHeight())
+                    .append(" vis=").append(screenVisible(v).toShortString()).append(" scrollY=").append(v.getScrollY());
+            if(scroll==null&&(v instanceof android.widget.ScrollView||v instanceof androidx.core.widget.NestedScrollView))scroll=v;
+        }
+        detail.append(" shown=").append(target.isShown()).append(" enabled=").append(target.isEnabled());
+        result.detail=detail.toString();
+        if(!result.focus||!target.isShown()||!target.isEnabled()||!target.isClickable()
+                ||target.getWidth()<=0||target.getHeight()<=0)return result;
+        Rect r=screenVisible(target),local=new Rect();
+        if(r.width()>=12&&r.height()>=12&&target.getLocalVisibleRect(local)){
+            // Use an interior point of the *actual* visible rect. A round watch's
+            // physical corners cannot be used even when getGlobalVisibleRect says visible.
+            int x=round?Math.max(r.left+4,Math.min(120,r.right-5)):r.centerX();
+            int y=round?Math.max(r.top+4,Math.min(120,r.bottom-5)):r.centerY();
+            if(!round||Math.hypot(x-120,y-120)<=114){
+                result.visible.set(r);
+                try{result.mask=controlMask(activity,target,r,round);}
+                catch(RuntimeException error){result.detail+=" referenceError="+error.getClass().getSimpleName();}
+                if(result.mask!=null){result.x=x;result.y=y;return result;}
+                result.detail+=" incomplete/unavailable actual glyph";
+            }
+        }
+        if(scroll!=null){
+            Rect sr=screenVisible(scroll);
+            int middle=xy[1]+target.getHeight()/2;
+            int direction=middle<sr.centerY()?-1:1;
+            if(!sr.isEmpty()&&sr.height()>=40&&scroll.canScrollVertically(direction)){
+                result.scroll.set(sr);result.dragDirection=direction;
+            }
+        }
+        return result;
+    }
+    private static boolean realScroll(Instrumentation inst,TouchTarget t){
+        // A real short vertical swipe in the visible scroll surface, away from round edges.
+        int x=t.scroll.centerX(),mid=t.scroll.centerY();
+        int distance=Math.min(80,t.scroll.height()-24);
+        int from=mid+t.dragDirection*distance/2,to=mid-t.dragDirection*distance/2;
+        if(t.round){
+            double radius=114,d=x-120;
+            if(Math.abs(d)>=radius)return false;
+            int half=(int)Math.floor(Math.sqrt(radius*radius-d*d));
+            from=Math.max(120-half,Math.min(120+half,from));to=Math.max(120-half,Math.min(120+half,to));
+        }
+        if(Math.abs(from-to)<24||!t.scroll.contains(x,from)||!t.scroll.contains(x,to))return false;
         long down=SystemClock.uptimeMillis();
-        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
-            MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
+        for(int i=0;i<=11;i++){
+            // Hold at the last position before release so this short user drag is
+            // not accidentally turned into a fling past the intended row.
+            if(i==11)SystemClock.sleep(100);
+            MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),
+                    i==0?MotionEvent.ACTION_DOWN:i==11?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,
+                    x,from+(to-from)*Math.min(i,10)/10f,0);
             e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
             try{inst.sendPointerSync(e);}finally{e.recycle();}
+            SystemClock.sleep(16);
         }
         inst.waitForIdleSync();
+        return true;
     }
+    private static android.graphics.Bitmap actualFrame(Instrumentation inst) {
+        try{
+            if(Build.VERSION.SDK_INT>=21){
+                try(android.os.ParcelFileDescriptor.AutoCloseInputStream png=
+                            new android.os.ParcelFileDescriptor.AutoCloseInputStream(inst.getUiAutomation().executeShellCommand("screencap -p"))){
+                    return android.graphics.BitmapFactory.decodeStream(png);
+                }
+            }
+            return inst.getUiAutomation().takeScreenshot();
+        }catch(java.io.IOException|RuntimeException error){
+            android.util.Log.w("AU-QA","actual compositor capture unavailable: "+error.getClass().getSimpleName());
+            return null; // A missing frame is never accepted by the pixel gate.
+        }
+    }
+    private static void writeControlFrame(Instrumentation inst,android.graphics.Bitmap bitmap,String name) throws Exception{
+        if(bitmap==null)return;
+        File file=new File(inst.getTargetContext().getFilesDir(),name+".b64");
+        try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
+            android.util.Base64OutputStream out=new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)){
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"save actual compositor frame");
+        }
+    }
+    private static int brightTarget(android.graphics.Bitmap bitmap,Rect visible){
+        if(bitmap==null||bitmap.getWidth()!=240||bitmap.getHeight()!=240||visible.isEmpty())return 0;
+        int bright=0;
+        for(int y=visible.top;y<visible.bottom;y++)for(int x=visible.left;x<visible.right;x++){
+            int c=bitmap.getPixel(x,y);
+            if(Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255))>=100)bright++;
+        }
+        return bright;
+    }
+    private static void tap(Instrumentation inst,Activity activity,int id,String stage) throws Exception {
+        View target=activity.findViewById(id);check(target!=null,"missing control "+stage);
+        String shape=activity.findViewById(R.id.roundRoot)!=null?"round":"square";
+        String name="au-queue-"+shape+"-"+stage;
+        long until=SystemClock.elapsedRealtime()+6500L;
+        TouchTarget previous=null,last=new TouchTarget();android.graphics.Bitmap frame=null;
+        int consecutive=0,drags=0;boolean warned=false;
+        try{
+            do{
+                TouchTarget[] observation={null};
+                inst.runOnMainSync(()->observation[0]=inspectTarget(activity,target));
+                last=observation[0];
+                if(last.focus&&last.x>=0){
+                    if(frame!=null)frame.recycle();frame=actualFrame(inst);
+                    // Require two actual stable target glyph frames, not merely a
+                    // nonblack region. Recheck focused geometry after each compositor read.
+                    int light=brightTarget(frame,last.visible);double[] score=controlScore(frame,last.mask);
+                    TouchTarget[] after={null};
+                    inst.runOnMainSync(()->after[0]=inspectTarget(activity,target));
+                    boolean matching=light>=8&&score[0]>=.45&&score[1]>=20&&last.same(after[0]);
+                    consecutive=matching?(last.same(previous)?consecutive+1:1):0;
+                    if(consecutive>=2){
+                        writeControlFrame(inst,frame,name);
+                        android.util.Log.i("AU-QA","QUEUE_TOUCH stage="+stage+" shape="+shape+" id="+id+
+                                " xy="+last.x+","+last.y+" visible="+last.visible.toShortString()+" bright="+light+
+                                " glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" templateRange="+score[2]+" drags="+drags);
+                        long down=SystemClock.uptimeMillis();
+                        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+                            MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,last.x,last.y,0);
+                            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                            try{inst.sendPointerSync(e);}finally{e.recycle();}
+                        }
+                        inst.waitForIdleSync();return;
+                    }
+                    last.detail+=" score="+java.util.Arrays.toString(score);
+                    previous=matching?last:null;
+                }else{
+                    consecutive=0;previous=null;
+                    if(!last.focus&&!warned&&Api28DebugWarning.acknowledge(inst)){
+                        warned=true;android.util.Log.i("AU-QA","QUEUE_TOUCH recognized exact AOSP API28 debug warning");
+                    }else if(last.focus&&last.dragDirection!=0&&drags<10){
+                        android.util.Log.i("AU-QA","QUEUE_SCROLL stage="+stage+" direction="+last.dragDirection+" "+last.detail);
+                        if(realScroll(inst,last))drags++;
+                        else{android.util.Log.w("AU-QA","no physical safe scroll stroke "+last.detail);drags=10;}
+                    }
+                }
+                SystemClock.sleep(100);
+            }while(SystemClock.elapsedRealtime()<until);
+            // Only genuine screenshot bytes. Keep the final hierarchy/foreground evidence
+            // even when no stable target frame was ever available.
+            if(frame!=null){frame.recycle();frame=null;}frame=actualFrame(inst);
+            writeControlFrame(inst,frame,name+"-failure");
+            android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+            String focusOwner="none";
+            if(root!=null){try{focusOwner=root.getPackageName()+"/"+root.getClassName();}finally{root.recycle();}}
+            throw new AssertionError("touch control not reachable stage="+stage+" id="+id+
+                    " drags="+drags+" active="+focusOwner+" "+last.detail+" bright="+brightTarget(frame,last.visible)
+                    +" finalScore="+java.util.Arrays.toString(controlScore(frame,last.mask)));
+        }finally{if(frame!=null)frame.recycle();}
+    }
+
     private static Activity opened(Instrumentation inst, Instrumentation.ActivityMonitor monitor) {
         Activity page=monitor.waitForActivityWithTimeout(7000);
         check(page instanceof AudioPlayerActivity,"expected AudioPlayerActivity, not old AU Activity");
@@ -316,10 +574,10 @@ public final class StandaloneQueueDeviceAcceptance {
             check(first.get()>0&&backup.get()>0&&leaks.get()==0,"CDN first->backup/privacy not verified");
             await(()->songs.get()>0&&"Fixture AU".equals(AudioPlayerService.getCurrentItem().title),5000,"real title was not filled");
             VideoCard same=AudioPlayerService.getCurrentItem();int streamCount=streams.get();
-            tap(inst,page,R.id.btnPlay);await(()->!AudioPlayerService.isPlaying(),3500,"pause ignored");
+            tap(inst,page,R.id.btnPlay,"pause");await(()->!AudioPlayerService.isPlaying(),3500,"pause ignored");
             int pause=nativeClock();SystemClock.sleep(500);
             check(pause>=0&&Math.abs(nativeClock()-pause)<=150&&AudioPlayerService.getCurrentItem()==same,"pause advanced or changed track");
-            tap(inst,page,R.id.btnPlay);await(()->AudioPlayerService.isPlaying()&&nativeClock()>pause+150,5000,"resume same item failed");
+            tap(inst,page,R.id.btnPlay,"resume");await(()->AudioPlayerService.isPlaying()&&nativeClock()>pause+150,5000,"resume same item failed");
             Activity firstPage=page;inst.runOnMainSync(firstPage::finish);page=null;
             int background=nativeClock();
             await(()->AudioPlayerService.isPlaying()&&nativeClock()>background+200,4000,"background AU stopped or lost clock");
@@ -342,7 +600,7 @@ public final class StandaloneQueueDeviceAcceptance {
             int finalStreams=streams.get();
             // A real play-mode button enables explicit repeat only for this standalone AU.
             VideoCard cardOwner=AudioQueue.get().current();
-            tap(inst,cardPage,R.id.btnPlayMode);
+            tap(inst,cardPage,R.id.btnPlayMode,"repeat");
             await(()->AudioQueue.get().getPlayMode()==AudioQueue.MODE_SINGLE_LOOP
                     &&prefs.getInt(AudioQueue.KEY_SINGLE_AUDIO_PLAY_MODE,-1)==1,3000,"repeat button not applied");
             check(prefs.getInt(AudioQueue.KEY_AUDIO_PLAY_MODE,-1)==1,"standalone mode modified folder preference");
@@ -352,7 +610,7 @@ public final class StandaloneQueueDeviceAcceptance {
             await(()->nativePlayer()==secondGain.player&&AudioPlayerService.isPlaying()&&nativeClock()>=150&&nativeClock()<2500,
                     6500,"explicit repeat did not restart the same IJK clock");
             check(AudioQueue.get().current()==cardOwner&&streams.get()==finalStreams&&gainCalls.get()==2,"repeat rebuilt native source");
-            tap(inst,cardPage,R.id.btnPlayMode);
+            tap(inst,cardPage,R.id.btnPlayMode,"once");
             await(()->AudioQueue.get().getPlayMode()==0&&prefs.getInt(AudioQueue.KEY_SINGLE_AUDIO_PLAY_MODE,-1)==0,
                     3000,"play-once button not applied");
             check(prefs.getInt(AudioQueue.KEY_AUDIO_PLAY_MODE,-1)==1,"returning to once modified folder preference");

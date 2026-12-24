@@ -38,7 +38,11 @@ class Test(unittest.TestCase):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
         (self.root/"au"/"au-round-animation-logcat.txt").touch()
-        for shape in ("square","round"):(self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
+        for shape in ("square","round"):
+            (self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
+            for stage in ("pause","resume","repeat","once"):
+                (self.root/"au"/f"au-queue-{shape}-{stage}.png").write_bytes(
+                    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
     def test_complete_set_and_projection(self):
         s.export(self.root)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
@@ -91,6 +95,9 @@ class Test(unittest.TestCase):
             p.write_text(bad)
             with self.assertRaises(ValueError):s.export(self.root)
         p.write_text(good)
+    def test_missing_queue_control_frame_rejected(self):
+        (self.root/"au"/"au-queue-round-repeat.png").unlink()
+        with self.assertRaises(FileNotFoundError):s.export(self.root)
     def test_native21_complete_including_proxy_and_rapid_cases(self):
         self.native(21);s.export(self.root,21)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
