@@ -69,16 +69,20 @@ public final class VolumeGainPanel {
     }
 
     public static Dialog show(Activity activity, String title, float gain, final OnGainChanged cb) {
-        return show(activity, title, gain, cb, false);
+        return show(activity, title, gain, cb, false, null);
     }
 
     /** 明确进入软件增益时才接管表冠；关闭窗口即回到系统媒体音量。 */
     public static Dialog showFine(Activity activity, OnGainChanged cb) {
-        return show(activity, "无极调音", currentGain(), cb, true);
+        return showFine(activity, cb, null);
+    }
+
+    public static Dialog showFine(Activity activity, OnGainChanged cb, Runnable onDismiss) {
+        return show(activity, "无极调音", currentGain(), cb, true, onDismiss);
     }
 
     private static Dialog show(Activity activity, String title, float gain, final OnGainChanged cb,
-                               boolean fineControl) {
+                               boolean fineControl, Runnable onDismiss) {
         if (activity == null || activity.isFinishing()) return null;
         final float start = clamp(gain);
 
@@ -146,7 +150,10 @@ public final class VolumeGainPanel {
         }
         //没有点「完成」直接返回/取消也要把最后的位置记住
         if (dialog != null) {
-            dialog.setOnDismissListener(d -> persist(bar.getProgress() / 100f));
+            dialog.setOnDismissListener(d -> {
+                persist(bar.getProgress() / 100f);
+                if (onDismiss != null) onDismiss.run();
+            });
         }
         return dialog;
     }

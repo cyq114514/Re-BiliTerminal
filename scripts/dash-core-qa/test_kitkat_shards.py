@@ -8,7 +8,7 @@ import unittest
 DIR=Path(__file__).parent
 spec=importlib.util.spec_from_file_location("shards",DIR/"kitkat-shards.py")
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
-EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","ugc-mirror.txt","native-single-file-proxy.txt",
+EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","au-queue-square.txt","au-queue-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
           "p2.txt","short-transport.txt","short-native-soft.txt"}
 
@@ -29,7 +29,7 @@ class Test(unittest.TestCase):
         for name in ("au-screen.txt","au-square-logcat.txt","au-round-logcat.txt"):
             (self.root/"au"/name).touch()
         for shard,f,marker in s.cases():
-            (self.root/shard/f).write_text(marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" else ""))
+            (self.root/shard/f).write_text(marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" or f.startswith("au-queue-") else ""))
         self.synthetic_frames()
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
@@ -38,6 +38,11 @@ class Test(unittest.TestCase):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
         (self.root/"au"/"au-round-animation-logcat.txt").touch()
+        for shape in ("square","round"):
+            (self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
+            for stage in ("pause","resume","repeat","once"):
+                (self.root/"au"/f"au-queue-{shape}-{stage}.png").write_bytes(
+                    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
     def test_complete_set_and_projection(self):
         s.export(self.root)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
@@ -82,6 +87,17 @@ class Test(unittest.TestCase):
                 (self.root/shard/f"native-geometry-{phase}.txt").write_text(f"Physical size: {dim}\nPhysical density: 160\n")
         for shard,f,marker in s.cases(api):(self.root/shard/f).write_text(marker+"\nINSTRUMENTATION_CODE: -1\n")
         self.synthetic_frames()
+    def test_queue_marker_without_raw_terminal_rejected_on_kitkat(self):
+        p=self.root/"au"/"au-queue-square.txt"
+        good=p.read_text()
+        for bad in (good.splitlines()[0]+"\n",good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: -10"),
+                    good+"INSTRUMENTATION_RESULT: stack=failed\n"):
+            p.write_text(bad)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_text(good)
+    def test_missing_queue_control_frame_rejected(self):
+        (self.root/"au"/"au-queue-round-repeat.png").unlink()
+        with self.assertRaises(FileNotFoundError):s.export(self.root)
     def test_native21_complete_including_proxy_and_rapid_cases(self):
         self.native(21);s.export(self.root,21)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),

@@ -29,6 +29,7 @@ def validate_shard(d, shard):
 def cases(api=19):
     for shape in ("square","round"):
         yield "au", "au-"+shape+".txt",f"PASS AU api={api} shape={shape} "
+        yield "au", "au-queue-"+shape+".txt",f"PASS AU-QUEUE api={api} shape={shape} deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
     yield "au","au-round-animation.txt",f"PASS AU-ANIMATION api={api} shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
     if api in (19,21):
         yield "core","ugc-mirror.txt",f"PASS UGC-MIRROR api={api} "
@@ -82,7 +83,7 @@ def export(root,api=19):
     for shard,f,marker in cases(api):
         d=root/shard;lines=(d/f).read_text().splitlines()
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
-        if api!=19 or f=="au-round-animation.txt":required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
+        if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
         copies.append((d,f))
     for surface in ("music","queue"):
         for view in ("lyrics","more"):
@@ -92,6 +93,14 @@ def export(root,api=19):
                      and (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240),"wrong actual frame "+f)
             copies.append((au,f))
     copies.append((au,"au-round-animation-logcat.txt"))
+    for shape in ("square","round"):
+        copies.append((au,"au-queue-"+shape+"-logcat.txt"))
+        for stage in ("pause","resume","repeat","once"):
+            f=f"au-queue-{shape}-{stage}.png"
+            b=(au/f).read_bytes()
+            required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+                     and (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240),"wrong actual control frame "+f)
+            copies.append((au,f))
     # Only selected names from each shard project to the old single-directory contract.
     # Nested originals (incl. guest identities, logs, AU origin) remain in the artifact.
     for d,f in copies:

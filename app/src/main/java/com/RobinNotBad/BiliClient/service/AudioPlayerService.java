@@ -28,6 +28,7 @@ import com.RobinNotBad.BiliClient.api.AudioQueueApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.MediaSessionHelper;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
+import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -101,6 +102,7 @@ public class AudioPlayerService extends Service {
     public static final String ACTION_SLEEP_TIMER = "com.RobinNotBad.BiliClient.action.AUDIO_SLEEP_TIMER";
     public static final String EXTRA_SLEEP_MINUTES = "sleep_minutes";
     public static final String EXTRA_POSITION = "position";
+    private static final String EXTRA_START_QUEUE = "audio_start_queue_generation";
 
     private static final String TAG = "audio-diag";
     private static final String CHANNEL_ID = "audio_playback_channel";
@@ -147,6 +149,7 @@ public class AudioPlayerService extends Service {
      * 外部拿不到（用户反馈 2026-11-07：听歌页也要能长按调出无极调音）
      */
     private volatile IjkMediaPlayer currentPlayer;
+    private volatile float gainPreview = Float.NaN;
     /** 当前播放实例的音频会话 id（onPrepared 时取得；0=未就绪/已释放）。 */
     private volatile int currentAudioSessionId = 0;
     /** 听歌音效控制器：整个服务生命周期复用，切歌/释放时销毁重绑。 */
@@ -166,6 +169,30 @@ public class AudioPlayerService extends Service {
      * 只能是静态字段——组装队列发生在 startService 之前，那时服务实例还不存在。
      */
     private static volatile int pendingStartMs = 0;
+    /**
+     * 待补全标题/封面等元信息的 au 单曲 sid：外链进入时只有 sid，先起播占位卡片，
+     * 起播后在取流线程里补一次 {@link AudioApi#getSong(long)}，避免点击后等网络才响应。
+     */
+    private static volatile long pendingMetaSid = 0;
+    // Production always resolves the verified CDN URL through the existing proxy. Only
+    // the test APK may substitute a loopback fixture after the parser accepted it.
+    interface AuProxyFactory {
+        DashPlaybackProxy open(String url) throws IOException;
+        // Only the installed offline debug fixture receives this callback after native
+        // setVolume succeeds, before explicit start. It observes, never substitutes IJK.
+        default void gainAppliedBeforeStart(IjkMediaPlayer actual, float appliedGain) {}
+        default void staleTrackIgnored(String stage, long fixtureAid) {}
+    }
+    private static volatile AuProxyFactory auFixtureProxy;
+    static void setAuFixtureProxy(AuProxyFactory factory) {
+        if (!com.RobinNotBad.BiliClient.BuildConfig.DEBUG) throw new SecurityException("debug fixture only");
+        auFixtureProxy = factory;
+    }
+    private static DashPlaybackProxy openAuProxy(String url) throws IOException {
+        AuProxyFactory fixture = com.RobinNotBad.BiliClient.BuildConfig.DEBUG ? auFixtureProxy : null;
+        return fixture == null ? DashPlaybackProxy.singleFileStartupRetry(url) : fixture.open(url);
+    }
+
 
     public static void addListener(Listener listener) {
         if (listener != null && !sListeners.contains(listener)) sListeners.add(listener);
@@ -219,7 +246,7 @@ public class AudioPlayerService extends Service {
     private long abSeekPendingUntil;
     private volatile int seekRevision;
     private volatile int positionMs, durationMs;
-    private int resolvingGeneration = 0;
+    private volatile int resolvingGeneration = 0;
     private int consecutiveFailures = 0;
     /** 队列本页播完、正在等懒加载补页时置位，补到后自动续播 */
     private boolean waitingForMore = false;
@@ -313,9 +340,54 @@ public class AudioPlayerService extends Service {
     public static void startQueue(Context context, List<VideoCard> items, long mediaId,
                                   String order, String folderName,
                                   int startIndex, int startPositionMs) {
-        AudioQueue.get().setQueue(items, mediaId, order, folderName);
-        AudioQueue.get().setIndex(startIndex);
+        startQueueInternal(context, items, mediaId, order, folderName,
+                startIndex, startPositionMs, 0);
+    }
+
+    private static void startQueueInternal(Context context, List<VideoCard> items, long mediaId,
+                                           String order, String folderName,
+                                           int startIndex, int startPositionMs, long metaSid) {
+        AudioQueue queue = AudioQueue.get();
+        queue.setQueue(items, mediaId, order, folderName);
+        queue.setIndex(startIndex);
         pendingStartMs = Math.max(0, startPositionMs);
+        pendingMetaSid = metaSid;
+        sendAction(context, ACTION_START);
+    }
+
+    /**
+     * 单曲 au 入口（外链 / au 链接）：起一个只有这一首的队列，与「听全部」共用同一套播放器。
+     *
+     * <p>{@code mediaId=-1} 表示没有收藏夹分页可懒加载，也不会写「听全部」的续播记录；
+     * 点击时只有 sid，先用占位标题立即起播，再异步补全标题/封面/UP 主。
+     */
+    public static void startSingleAudio(Context context, long sid) {
+        if (context == null || sid <= 0) return;
+        VideoCard card = new VideoCard();
+        card.aid = sid;
+        card.type = "audio";
+        card.title = "音频 au" + sid;
+        startSingleAudioInternal(context, card, sid);
+    }
+
+    /** 列表里已有完整音频卡片时直接复用，省去一次 getSong 请求与占位标题闪烁 */
+    public static void startSingleAudio(Context context, VideoCard card) {
+        if (context == null || card == null || !"audio".equals(card.type) || card.aid <= 0) return;
+        VideoCard copy = new VideoCard();
+        copy.aid = card.aid;
+        copy.type = "audio";
+        copy.title = card.title;
+        copy.upName = card.upName;
+        copy.cover = card.cover;
+        copy.duration = card.duration;
+        copy.upMid = card.upMid;
+        startSingleAudioInternal(context, copy, 0);
+    }
+
+    private static void startSingleAudioInternal(Context context, VideoCard card, long metaSid) {
+        AudioQueue.get().setSingleAudio(card, SharedPreferencesUtil.getInt(AudioQueue.KEY_SINGLE_AUDIO_PLAY_MODE, 0));
+        pendingStartMs = 0;
+        pendingMetaSid = metaSid;
         sendAction(context, ACTION_START);
     }
 
@@ -346,6 +418,7 @@ public class AudioPlayerService extends Service {
         AudioPlayerService s = sInstance;
         if (s == null) return;
         float g = Math.max(0f, Math.min(1f, gain));
+        s.gainPreview = g;
         IjkMediaPlayer p = s.currentPlayer;
         if (p == null) return;
         try {
@@ -353,6 +426,12 @@ public class AudioPlayerService extends Service {
         } catch (Throwable t) {
             Logu.e(TAG, "套用音量增益失败: " + t);
         }
+    }
+
+    /** The shared gain dialog persists before dismissing, so subsequent starts use saved gain. */
+    public static void clearGainPreview() {
+        AudioPlayerService s = sInstance;
+        if (s != null) s.gainPreview = Float.NaN;
     }
 
     public static int getEqSupportState() {
@@ -529,7 +608,9 @@ public class AudioPlayerService extends Service {
     }
 
     private static void sendAction(Context context, String action) {
-        startCompat(context, new Intent(context, AudioPlayerService.class).setAction(action));
+        Intent intent = new Intent(context, AudioPlayerService.class).setAction(action);
+        if (ACTION_START.equals(action)) intent.putExtra(EXTRA_START_QUEUE, AudioQueue.get().generation());
+        startCompat(context, intent);
     }
 
     private static void startCompat(Context context, Intent intent) {
@@ -610,6 +691,12 @@ public class AudioPlayerService extends Service {
 
         switch (action) {
             case ACTION_START:
+                // An earlier queued start intent must not start the replacement queue.
+                if (intent.getLongExtra(EXTRA_START_QUEUE, AudioQueue.get().generation()) != AudioQueue.get().generation())
+                    break;
+                // Switching from a folder to an individual AU must not leave the old
+                // track playing beneath the new title while the AU stream is resolving.
+                if (AudioQueue.get().isStandaloneAudio()) releasePlayer();
                 playCurrent(0);
                 break;
             case ACTION_TOGGLE:
@@ -689,6 +776,7 @@ public class AudioPlayerService extends Service {
     private void expandMultiPartIfNeeded(final VideoCard item) {
         if (item == null || item.aid <= 0 || item.cid <= 0) return;
         final AudioQueue queue = AudioQueue.get();
+        final long owner = queue.generation();
         if (!queue.markExpanded(item.aid)) return;
         new Thread(() -> {
             try {
@@ -711,27 +799,57 @@ public class AudioPlayerService extends Service {
                             + (page.part == null || page.part.isEmpty() ? "" : " " + page.part);
                     parts.add(card);
                 }
-                int added = queue.insertAfterCurrent(parts);
+                int added;
+                synchronized (queue) {
+                    if (destroyed || queue.generation() != owner) return;
+                    if (queue.current() != item) { queue.unmarkExpanded(item.aid); return; }
+                    added = queue.insertAfterCurrent(parts);
+                }
                 diag("多P 展开 aid=" + item.aid + " 分P=" + pages.size() + " 插入=" + added);
             } catch (Exception e) {
                 //失败就撤销标记：否则这个稿件在本次队列里永远不再尝试展开
-                queue.unmarkExpanded(item.aid);
+                synchronized (queue) {
+                    if (!destroyed && queue.generation() == owner) queue.unmarkExpanded(item.aid);
+                }
                 diag("多P 展开失败 aid=" + item.aid + " : " + e);
             }
         }).start();
     }
 
+    private static boolean ownsTrack(long queueGeneration, VideoCard item) {
+        AudioQueue queue = AudioQueue.get();
+        synchronized (queue) {
+            return item != null && queue.generation() == queueGeneration && queue.current() == item;
+        }
+    }
+
+    /** Queue replacement happens before the service receives ACTION_START. The resolving
+     *  generation alone does not reject a result in that interval. Check both owners. */
+    private boolean acceptResolvedTrack(NetworkCallScope scope, int generation, long queueGeneration,
+                                        VideoCard item, String stage) {
+        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return false;
+        if (ownsTrack(queueGeneration, item)) return true;
+        if (com.RobinNotBad.BiliClient.BuildConfig.DEBUG) {
+            AuProxyFactory witness = auFixtureProxy;
+            if (witness != null) witness.staleTrackIgnored(stage, item.aid);
+        }
+        return false;
+    }
+
     private void playCurrent(int skipped) {
         clearAbLoop();
         final AudioQueue queue = AudioQueue.get();
+        waitingForMore = false;
+        final long queueGeneration = queue.generation();
         //播放模式在每次换歌时从存档同步一次：设置页/播放页改完立即生效，无需重启服务
-        queue.setPlayMode(SharedPreferencesUtil.getInt(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP));
+        queue.setPlayMode(SharedPreferencesUtil.getInt(queue.playModePreference(), AudioQueue.MODE_LIST_LOOP));
         final VideoCard item = queue.current();
         if (item == null) {
             diag("playCurrent: 队列为空，停止");
             stopPlayback();
             return;
         }
+        if (!ownsTrack(queueGeneration, item)) return;
         diag("playCurrent: " + item.title + " aid=" + item.aid + " cid=" + item.cid
                 + " index=" + queue.getIndex() + "/" + queue.size());
 
@@ -774,16 +892,20 @@ public class AudioPlayerService extends Service {
                     if (urls.isEmpty()) throw new IllegalStateException("没有可用的音频地址");
                     diag("音频解析成功 sid=" + item.aid + " 候选=" + urls.size());
                     mainHandler.post(() -> {
-                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "au-success")) return;
                         currentUrls.clear();
                         currentUrls.addAll(urls);
                         prepareAndPlay(currentUrls, item, false, 0);
                     });
+                    //外链单曲只有 sid：起播已投递，同线程补一次歌曲信息，不阻塞起播
+                    if (pendingMetaSid == item.aid && queue.generation() == queueGeneration) {
+                        applySingleAudioMetadata(item.aid, scope, generation, queueGeneration);
+                    }
                 } catch (Exception e) {
                     if (scope.isCancelled()) return;
                     diag("音频解析失败 " + item.title + " sid=" + item.aid + " : " + e);
                     mainHandler.post(() -> {
-                        if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                        if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "au-failure")) return;
                         skipAfterFailure(skipped, "无法获取音乐音源");
                     });
                 }
@@ -840,10 +962,9 @@ public class AudioPlayerService extends Service {
                 diag("解析成功 cid=" + item.cid + " id=" + track.id
                         + " 候选=" + urls.size() + " 首选=" + urlHost(ordered.get(0))
                         + " 解析耗时=" + cost + "ms");
-                urlCache.put(item.cid, new CachedUrls(ordered));
-
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "video-success")) return;
+                    urlCache.put(item.cid, new CachedUrls(ordered));
                     currentUrls.clear();
                     currentUrls.addAll(ordered);
                     prepareAndPlay(currentUrls, item, false, 0);
@@ -852,11 +973,45 @@ public class AudioPlayerService extends Service {
                 if (scope.isCancelled()) return;
                 diag("解析失败 " + item.title + " aid=" + item.aid + " cid=" + item.cid + " : " + e);
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "video-failure")) return;
                     skipAfterFailure(skipped, "无法获取音源");
                 });
             }
         }));
+    }
+
+    /**
+     * 外链单曲只有 sid：在已经投递起播的取流线程里补一次歌曲信息，填回队列当前项。
+     *
+     * <p>不另起 {@link #foregroundWork} 任务（那会取消当前 scope）；播放页每秒刷新、
+     * 通知栏每 2 秒比对快照，这里再主动推一次即可立刻显示真标题。
+     */
+    private void applySingleAudioMetadata(long sid, NetworkCallScope scope, int generation, long queueGeneration) {
+        try {
+            AudioSong song = AudioApi.getSong(sid);
+            if (song == null || scope.isCancelled()) return;
+            mainHandler.post(() -> {
+                if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                if (pendingMetaSid != sid || AudioQueue.get().generation() != queueGeneration) return;
+                pendingMetaSid = 0;
+                VideoCard cur = AudioQueue.get().current();
+                if (cur == null || !"audio".equals(cur.type) || cur.aid != sid) return;
+                if (song.title != null && !song.title.isEmpty()) cur.title = song.title;
+                String up = song.uname != null && !song.uname.isEmpty() ? song.uname : song.author;
+                if (up != null && !up.isEmpty()) cur.upName = up;
+                if (song.cover != null && !song.cover.isEmpty()) cur.cover = song.cover;
+                if (song.duration > 0) cur.duration = song.duration;
+                if (song.uid > 0) cur.upMid = song.uid;
+                refreshNotification();
+                notifyState();
+            });
+        } catch (Exception ignored) {
+            mainHandler.post(() -> {
+                if (!destroyed && !scope.isCancelled() && generation == resolvingGeneration
+                        && AudioQueue.get().generation() == queueGeneration && pendingMetaSid == sid)
+                    pendingMetaSid = 0;
+            });
+        }
     }
 
     /**
@@ -1028,6 +1183,8 @@ public class AudioPlayerService extends Service {
     }
 
     private void prepareAndPlay(List<String> urls, VideoCard item, boolean local, int index) {
+        final long owner = AudioQueue.get().generation();
+        if (!ownsTrack(owner, item)) return;
         if (urls == null || urls.isEmpty()) {
             skipAfterFailure(0, "没有可用的音源");
             return;
@@ -1039,7 +1196,7 @@ public class AudioPlayerService extends Service {
         DashPlaybackProxy proxy = null;
         if (!local && "audio".equals(item.type)) {
             try {
-                proxy = DashPlaybackProxy.singleFileStartupRetry(source);
+                proxy = openAuProxy(source);
                 audioStreamProxy = proxy;
             } catch (Throwable proxyFailure) {
                 proxy = null;
@@ -1057,7 +1214,7 @@ public class AudioPlayerService extends Service {
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 1);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48);
-            mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1);
+            mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0);
             //不做协议层自动重连：ffmpeg 的 reconnect 会在坏节点上「超时→重连→再超时」，
             //真机日志里最坏一次 15.2 秒才报错（8 秒超时 × 2 轮），用户看到的就是"点了没反应"。
             //坏节点应该由下面的 4 秒读超时 + 起播看门狗快速判死、立刻换候选地址。
@@ -1091,11 +1248,11 @@ public class AudioPlayerService extends Service {
                 if (mediaPlayer != thisPlayer) return;
                 mainHandler.post(() -> {
                 //旧实例的 prepared 迟到（已换线/换歌）不能覆盖当前状态
-                if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
+                if (destroyed || generation != resolvingGeneration || player != thisPlayer
+                        || !ownsTrack(owner, item)) return;
                 cancelStartupWatchdog();
                 prepared = true;
-                playing = true;
-                consecutiveFailures = 0;
+                playing = false;
                 durationMs = (int) Math.max(0, mediaPlayer.getDuration());
                 positionMs = 0;
                 diag("onPrepared duration=" + durationMs + " local=" + local
@@ -1126,11 +1283,19 @@ public class AudioPlayerService extends Service {
                 //无极调音：与播放页共用 player_volume_gain（0~100，换算成 0~1 软件增益）。
                 //ijk 的 setVolume 是实例级采样乘算，听歌每次换歌都重建实例，必须每次重套
                 try {
-                    float gain = Math.max(0f, Math.min(1f,
-                            SharedPreferencesUtil.getFloat("player_volume_gain", 100f) / 100f));
-                    if (gain < 0.999f) mediaPlayer.setVolume(gain, gain);
+                    float gain = com.RobinNotBad.BiliClient.util.VolumeGainPanel.currentGain();
+                    if (!Float.isNaN(gainPreview)) gain = gainPreview;
+                    if (Float.isNaN(gain)) gain = 1f;
+                    thisPlayer.setVolume(gain, gain); // zero and 100% are explicit, too
+                    if (com.RobinNotBad.BiliClient.BuildConfig.DEBUG && AudioQueue.get().isStandaloneAudio()) {
+                        AuProxyFactory witness = auFixtureProxy;
+                        if (witness != null) witness.gainAppliedBeforeStart(thisPlayer, gain);
+                    }
                 } catch (Throwable t) {
-                    Logu.e(TAG, "套用音量增益失败: " + t);
+                    // Never start a replacement instance at unknown/full gain.
+                    releasePlayer();
+                    skipAfterFailure(0, "无法应用音量增益");
+                    return;
                 }
                 //倍速：ijk setSpeed 是实例级属性，换歌重建实例必须每次重套（与音量增益同一口径）。
                 //走 getSpeed() 而非直接读原始 SP，保证越界历史值先夹取，播放档位与按钮/对话框一致。
@@ -1150,9 +1315,13 @@ public class AudioPlayerService extends Service {
                     Logu.e(TAG, "套用听歌音效失败: " + t);
                 }
                 try {
-                    mediaPlayer.start();
+                    thisPlayer.start();
+                    playing = true;
+                    consecutiveFailures = 0;
                 } catch (Throwable t) {
-                    Logu.e(TAG, "start 失败: " + t);
+                    releasePlayer();
+                    skipAfterFailure(0, "无法开始播放");
+                    return;
                 }
                 refreshNotification();
                 updateMediaSession();
@@ -1169,7 +1338,8 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                 //双重校验：旧实例被 release 时也会投递一次 completion，若此时已经换歌，
                 //player 指向新实例——不拦住就会把新歌当成"播完了"，连切好几首。
-                if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
+                if (destroyed || generation != resolvingGeneration || player != thisPlayer
+                        || !ownsTrack(owner, item)) return;
                 diag("onCompletion");
                 //播完的判据必须是"真的到结尾"：拖动进度条后 ijk 偶尔会误报 completion，
                 //此时位置离结尾还很远，若照常切歌就成了"拖一下就到下一个分P"
@@ -1186,8 +1356,14 @@ public class AudioPlayerService extends Service {
                 AudioQueue queue = AudioQueue.get();
                 if (queue.getPlayMode() == AudioQueue.MODE_SINGLE_LOOP) {
                     //单曲循环：原地重播（播到结尾按"听完"口径存 0，下次从头）
-                    persistProgressNow();
-                    playCurrent(0);
+                    if (queue.isStandaloneAudio()) {
+                        // Already-prepared single AU: repeat the same native source, no extra resolution.
+                        try { thisPlayer.seekTo(0); thisPlayer.start(); positionMs = 0; playing = true; }
+                        catch (RuntimeException e) { releasePlayer(); skipAfterFailure(0,"无法重复播放"); }
+                    } else {
+                        persistProgressNow();
+                        playCurrent(0);
+                    }
                     return;
                 }
                 //懒加载还有下一页且本页已见底：先等页拉完再切，否则列表循环会把
@@ -1218,7 +1394,8 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                     //旧实例的迟到 onError 不能作用到新歌上：否则会把正在正常起播的新歌
                     //当成失败去换线/跳过（真机日志里出现过 prepareAndPlay 后 55ms 就 onError）
-                    if (destroyed || generation != resolvingGeneration || player != thisPlayer) return;
+                    if (destroyed || generation != resolvingGeneration || player != thisPlayer
+                        || !ownsTrack(owner, item)) return;
                     diag("onError what=" + what + " extra=" + extra
                             + " local=" + local + " index=" + index);
                     //拖动进度条后的读超时是正常重连，不能当成整首失败：
@@ -1270,7 +1447,8 @@ public class AudioPlayerService extends Service {
             final long watchdogMs = local ? LOCAL_STARTUP_WATCHDOG_MS : NETWORK_STARTUP_WATCHDOG_MS;
             final IjkMediaPlayer watchedPlayer = thisPlayer;
             final Runnable watchdog = () -> {
-                if (destroyed || generation != resolvingGeneration || prepared || player != watchedPlayer) return;
+                if (destroyed || generation != resolvingGeneration || prepared || player != watchedPlayer
+                        || !ownsTrack(owner, item)) return;
                 startupWatchdog = null;
                 diag("起播看门狗超时 " + watchdogMs + "ms 未 prepared local=" + local
                         + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
@@ -1292,7 +1470,10 @@ public class AudioPlayerService extends Service {
             // Detach failed instances even when falling back to buffering, without waiting on JNI.
             releasePlayer();
             diag("创建播放器失败: " + t);
-            if (!local && index + 1 < urls.size()) {
+            if (!ownsTrack(owner, item)) return;
+            if (t instanceof OutOfMemoryError && AudioQueue.get().isStandaloneAudio()) {
+                skipAfterFailure(0, "设备内存不足");
+            } else if (!local && index + 1 < urls.size()) {
                 prepareAndPlay(urls, item, false, index + 1);
             } else if (!local && !"audio".equals(item.type) && !triedDownload) {
                 triedDownload = true;
@@ -1305,6 +1486,8 @@ public class AudioPlayerService extends Service {
 
     /** 兜底：用项目成熟的 OkHttp 链路（带完整请求头）把音频流缓冲到本地，再用 ijk 播本地文件 */
     private void downloadAndPlay(String url, VideoCard item) {
+        final long owner = AudioQueue.get().generation();
+        if (!ownsTrack(owner, item)) return;
         MsgUtil.showMsg("正在缓冲音频…");
         final int generation = resolvingGeneration;
         foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
@@ -1336,18 +1519,19 @@ public class AudioPlayerService extends Service {
                         while (!scope.isCancelled() && (len = in.read(buffer)) > 0) out.write(buffer, 0, len);
                     }
                 }
-                if (scope.isCancelled()) return;
+                if (scope.isCancelled() || !ownsTrack(owner, item)) return;
                 if (!partial.renameTo(file)) throw new IOException("cannot finalize audio buffer");
                 File[] old = dir.listFiles();
                 if (old != null) {
                     for (File f : old) {
+                        if (!ownsTrack(owner, item) || scope.isCancelled()) return;
                         if (!f.equals(file) && f.getName().endsWith(".m4s")) f.delete();
                     }
                 }
                 diag("缓冲完成 " + file.length() + "/" + total
                         + " 耗时=" + (System.currentTimeMillis() - startAt) + "ms");
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    if (!acceptResolvedTrack(scope, generation, owner, item, "download-success")) return;
                     List<String> localUrls = new ArrayList<>();
                     localUrls.add(file.getAbsolutePath());
                     prepareAndPlay(localUrls, item, true, 0);
@@ -1356,7 +1540,7 @@ public class AudioPlayerService extends Service {
                 if (scope.isCancelled()) return;
                 diag("缓冲音频失败: " + e);
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    if (!acceptResolvedTrack(scope, generation, owner, item, "download-failure")) return;
                     skipAfterFailure(0, "缓冲失败");
                 });
             } finally {
@@ -1368,12 +1552,14 @@ public class AudioPlayerService extends Service {
     /** 预取下一首地址：当前首开始播放后调用，切歌时直接命中 */
     private void prefetchNext() {
         final AudioQueue queue = AudioQueue.get();
-        if (!queue.hasNext()) return;
+        final long owner = queue.generation();
+        final VideoCard current = queue.current();
+        if (!queue.hasNext() || !ownsTrack(owner, current)) return;
         List<VideoCard> items = queue.getItems();
         int nextIndex = queue.getIndex() + 1;
         if (nextIndex >= items.size()) return;
         final VideoCard next = items.get(nextIndex);
-        if (next == null || next.cid <= 0) return;
+        if (next == null || next.cid <= 0 || !ownsTrack(owner, current)) return;
         if (prefetchingCid == next.cid || (prefetchUrls != null && prefetchCid == next.cid)) return;
         CachedUrls cached = urlCache.get(next.cid);
         if (cached != null && cached.valid()) {
@@ -1405,7 +1591,7 @@ public class AudioPlayerService extends Service {
                 final List<String> ordered = healthOrder(urls);
                 if (scope.isCancelled()) return;
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration) return;
+                    if (!acceptResolvedTrack(scope, generation, owner, current, "prefetch-success")) return;
                     prefetchCid = next.cid;
                     prefetchUrls = ordered;
                     prefetchTime = System.currentTimeMillis();
@@ -1414,16 +1600,17 @@ public class AudioPlayerService extends Service {
                 diag("预取下一首完成 cid=" + next.cid + " 候选=" + urls.size()
                         + " 耗时=" + (System.currentTimeMillis() - startAt) + "ms");
                 //快速加载：把下一首开头 1.5MB 落盘，切歌时第一段直接从磁盘出（等价 NeriPlayer 的字节预取）
+                if (scope.isCancelled() || !ownsTrack(owner, current)) return;
                 if (fastLoadEnabled()) {
                     try {
                         AudioCacheProxy proxy = AudioCacheProxy.get(AudioPlayerService.this);
-                        if (proxy != null) proxy.prefetch(next.cid, ordered.get(0), scope);
+                        if (proxy != null && ownsTrack(owner, current)) proxy.prefetch(next.cid, ordered.get(0), scope);
                     } catch (Throwable t) {
                         diag("预取落盘失败 cid=" + next.cid + " : " + t);
                     }
                 }
                 //歌词也提前取好：切歌时直接命中本地缓存，界面不用等
-                if (scope.isCancelled()) return;
+                if (scope.isCancelled() || !ownsTrack(owner, current)) return;
                 try {
                     LyricProvider.prefetch(AudioPlayerService.this, next, durationMs);
                 } catch (Throwable ignored) {
@@ -1432,7 +1619,7 @@ public class AudioPlayerService extends Service {
                 if (!scope.isCancelled()) diag("预取下一首失败 cid=" + next.cid + " : " + e);
             } finally {
                 mainHandler.post(() -> {
-                    if (!destroyed && !scope.isCancelled() && generation == resolvingGeneration
+                    if (acceptResolvedTrack(scope, generation, owner, current, "prefetch-final")
                             && prefetchingCid == next.cid) prefetchingCid = 0;
                 });
             }
@@ -1451,15 +1638,20 @@ public class AudioPlayerService extends Service {
      */
     private void ensureMoreItems() {
         final AudioQueue queue = AudioQueue.get();
-        if (!queue.isActive() || !queue.hasMore() || queue.isLoadingMore()) return;
-        final long mediaId = queue.getMediaId();
-        //本地缓存队列没有分页来源：直接收尾，别拿 -1 去请求收藏夹再白等 3 轮重试
-        if (mediaId <= 0) {
-            queue.setHasMore(false);
-            return;
+        final long mediaId, owner;
+        final String order;
+        synchronized (queue) {
+            if (!queue.isActive() || !queue.hasMore() || queue.isLoadingMore()) return;
+            mediaId = queue.getMediaId();
+            //本地缓存队列没有分页来源：直接收尾，别拿 -1 去请求收藏夹再白等 3 轮重试
+            if (mediaId <= 0) {
+                queue.setHasMore(false);
+                return;
+            }
+            queue.setLoadingMore(true);
+            owner = queue.generation();
+            order = queue.getOrder();
         }
-        queue.setLoadingMore(true);
-        final String order = queue.getOrder();
         new Thread(() -> {
             int attempts = 0;
             int pagesFetched = 0;
@@ -1467,7 +1659,7 @@ public class AudioPlayerService extends Service {
                 //安全上限：100 页 = 2000 条，正常收藏夹远达不到；仅防接口异常时死循环
                 while (!destroyed && pagesFetched < 100) {
                     AudioQueue q = AudioQueue.get();
-                    if (!q.isActive() || !q.hasMore()) break;
+                    if (q.generation() != owner || !q.isActive() || !q.hasMore()) break;
                     final int nextPage = q.getLoadedPage() + 1;
                     AudioQueueApi.Page page;
                     try {
@@ -1484,13 +1676,18 @@ public class AudioPlayerService extends Service {
                         }
                         continue;
                     }
-                    int added = q.append(page.items);
-                    q.setLoadedPage(nextPage);
-                    q.setHasMore(page.hasMore);
+                    int added;
+                    synchronized (q) {
+                        if (destroyed || q.generation() != owner) break;
+                        added = q.append(page.items);
+                        q.setLoadedPage(nextPage);
+                        q.setHasMore(page.hasMore);
+                    }
                     pagesFetched++;
                     diag("全量拉取 page=" + nextPage + " 追加=" + added
                             + " 总数=" + q.size() + " hasMore=" + page.hasMore);
                     mainHandler.post(() -> {
+                        if (destroyed || q.generation() != owner) return;
                         notifyState();
                         //播完等待补页的场景：每页到达都尝试续播，不必等整个收藏夹拉完
                         if (waitingForMore) {
@@ -1504,7 +1701,9 @@ public class AudioPlayerService extends Service {
                     if (!page.hasMore) break;
                 }
             } finally {
-                AudioQueue.get().setLoadingMore(false);
+                synchronized (queue) {
+                    if (queue.generation() == owner) queue.setLoadingMore(false);
+                }
                 diag("全量拉取结束 本轮=" + pagesFetched + " 页 总数=" + AudioQueue.get().size());
             }
         }).start();
@@ -1585,7 +1784,12 @@ public class AudioPlayerService extends Service {
         notifyState();
     }
 
+    private void restartStandalone() {
+        if (seekPlayer(0) && !playing) toggleInternal();
+    }
+
     private void nextInternal(boolean userAction) {
+        if (AudioQueue.get().isStandaloneAudio()) { restartStandalone(); return; }
         if (!AudioQueue.get().hasNext()) {
             if (userAction) MsgUtil.showMsg("已经是最后一首");
             return;
@@ -1597,6 +1801,7 @@ public class AudioPlayerService extends Service {
     }
 
     private void previousInternal() {
+        if (AudioQueue.get().isStandaloneAudio()) { restartStandalone(); return; }
         if (!AudioQueue.get().hasPrevious()) {
             MsgUtil.showMsg("已经是第一首");
             return;
