@@ -14,6 +14,8 @@ import android.view.ViewConfiguration;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import androidx.lifecycle.Lifecycle;
 import android.os.SystemClock;
 import android.text.Layout;
 import android.text.Spanned;
@@ -130,10 +132,21 @@ final class ReplyLoadedCountContract {
             if (servingSecond) secondServed.countDown();
             return response;
         }).build();
+        UiAutomation automation=inst.getUiAutomation();
+        AccessibilityServiceInfo service=automation.getServiceInfo();
+        assertNotNull("test accessibility service connected",service);
+        final int savedServiceFlags=service.flags;
+        final int fixtureFlags=savedServiceFlags | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         OkHttpClient original = clients.getAndSet(fixture);
         AtomicReference<ReplyFragment> fragment = new AtomicReference<>();
         Instrumentation.ActivityMonitor dialogMonitor = inst.addMonitor(DialogActivity.class.getName(), null, false);
         try {
+            // Keep real window reporting enabled from BEFORE opening the explanation
+            // through the entire paging/sort/refresh contract. This is not a query-time bypass.
+            service.flags=fixtureFlags;
+            automation.setServiceInfo(service);
+            assertObserverFlags(automation,fixtureFlags);
             assertTrue(prefs.edit().remove(KEY).commit());
             try (ActivityScenario<SettingRepliesActivity> screen = ActivityScenario.launch(new Intent(ctx, SettingRepliesActivity.class))) {
                 screen.onActivity(activity -> {
@@ -157,6 +170,8 @@ final class ReplyLoadedCountContract {
                 assertTrue(device.click(visible.centerX(),visible.centerY()));
                 DialogActivity dialog = (DialogActivity) inst.waitForMonitorWithTimeout(dialogMonitor,5000);
                 assertNotNull("tap the displayed counter",dialog);
+                final View[] dialogDecor={null};
+                PromptIdentity prompt=null;
                 try {
                     String originalBody = "共104条评论\n已加载：1 条主评论、2 条子回复预览\n\n"
                             + ctx.getString(R.string.folded_reply_hint_why);
@@ -169,8 +184,17 @@ final class ReplyLoadedCountContract {
                     exactText(device,pkg,"content",originalBody,5000);
                     UiObject2 close = device.wait(Until.findObject(By.res(pkg,"close_btn").enabled(true)),5000);
                     assertNotNull("the explanation must have a reachable close action",close);
+                    // Identify THIS actual prompt window before the real close touch. Never
+                    // dismiss an unknown window or assume any same-package root is the prompt.
                     Rect button = close.getVisibleBounds();
                     assertFalse(button.isEmpty());
+                    prompt=ownedPromptWindow(automation,pkg,button);
+                    inst.runOnMainSync(() -> {
+                        dialogDecor[0]=dialog.getWindow().getDecorView();
+                        assertTrue("actual explanation is focused and attached before real close",
+                                dialog.hasWindowFocus() && dialogDecor[0].isAttachedToWindow());
+                    });
+                    assertNotNull("the actual prompt has a decor view",dialogDecor[0]);
                     assertTrue(device.click(button.centerX(),button.centerY()));
                 } catch (AssertionError failure) {
                     recordFailure(ctx,device,pkg,screen,fragment.get(),firstReads.get(),secondReads.get(),writes.get());
@@ -178,17 +202,12 @@ final class ReplyLoadedCountContract {
                     throw failure;
                 }
                 try {
-                    // A transition can be idle while the old dialog still owns focus.
-                    boolean[] focused = {false};
-                    long limit = SystemClock.uptimeMillis() + 5000;
-                    do {
-                        screen.onActivity(a -> focused[0] = dialog.isDestroyed()
-                                && a.hasWindowFocus() && fragment.get().isResumed());
-                        if (!focused[0]) SystemClock.sleep(50);
-                    } while (!focused[0] && SystemClock.uptimeMillis() < limit);
-                    assertTrue("reply host must regain focus after real close",focused[0]);
-                    // On API 26 the host may regain focus before the departing dialog's
-                    // input window is removed. Let window events settle before ACTION_DOWN.
+                    // Do not start paging behind a still-registered old prompt. In
+                    // particular BaseActivity.isDestroyed() also returns true for finishing.
+                    assertNotNull("exact captured explanation identity",prompt);
+                    Rect display=new Rect(0,0,device.getDisplayWidth(),device.getDisplayHeight());
+                    awaitPromptRetirement(inst,screen,fragment.get(),pkg,dialog,dialogDecor[0],prompt,display);
+                    // Preserve the existing input-window settle before ACTION_DOWN.
                     device.waitForIdle(2000);
                     assertEquals("no next-page fetch on dialog return",0,secondReads.get());
                     // Only an actual touch scroll may drive the production load-more listener.
@@ -236,13 +255,246 @@ final class ReplyLoadedCountContract {
                 }
             }
         } finally {
-            inst.removeMonitor(dialogMonitor);
-            clients.set(original);
-            SharedPreferences.Editor restore = prefs.edit();
-            if (had) restore.putBoolean(KEY,before); else restore.remove(KEY);
-            restore.commit();
+            try {
+                inst.removeMonitor(dialogMonitor);
+                clients.set(original);
+                SharedPreferences.Editor restore = prefs.edit();
+                if (had) restore.putBoolean(KEY,before); else restore.remove(KEY);
+                restore.commit();
+            } finally {
+                service.flags=savedServiceFlags;
+                automation.setServiceInfo(service);
+            }
         }
     }
+    private static void assertObserverFlags(UiAutomation automation,int requiredFlags) {
+        AccessibilityServiceInfo current=automation.getServiceInfo();
+        assertNotNull("automation service connected",current);
+        assertEquals("required observer flags must be enabled",
+                requiredFlags,current.flags & requiredFlags);
+    }
+
+    private static final int WINDOW_FLAGS=AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+
+    private static final class PromptIdentity {
+        final int id;
+        final Rect bounds;
+        PromptIdentity(int id,Rect bounds) { this.id=id; this.bounds=new Rect(bounds); }
+    }
+
+    private static PromptIdentity ownedPromptWindow(UiAutomation automation,String pkg,Rect touch) {
+        assertObserverFlags(automation,WINDOW_FLAGS);
+        AccessibilityNodeInfo root=automation.getRootInActiveWindow();
+        assertNotNull("the actual explanation owns the active accessibility window",root);
+        final int id;
+        try {
+            assertTrue("fresh active explanation root",root.refresh());
+            assertTrue("active explanation belongs to the synthetic app",
+                    root.getPackageName()!=null && pkg.contentEquals(root.getPackageName()));
+            id=root.getWindowId();
+            assertTrue("valid actual explanation window ID",id>=0);
+            String closeId=pkg+":id/close_btn";
+            java.util.List<AccessibilityNodeInfo> buttons=root.findAccessibilityNodeInfosByViewId(closeId);
+            try {
+                int found=0;
+                for (AccessibilityNodeInfo button:buttons) {
+                    Rect bounds=new Rect();
+                    if (!button.refresh()) continue;
+                    button.getBoundsInScreen(bounds);
+                    if (button.getWindowId()==id && button.getPackageName()!=null
+                            && pkg.contentEquals(button.getPackageName()) && closeId.equals(button.getViewIdResourceName())
+                            && button.isVisibleToUser() && button.isImportantForAccessibility()
+                            && button.isEnabled() && button.isClickable() && bounds.contains(touch.centerX(),touch.centerY()))
+                        ++found;
+                }
+                assertEquals("real close touch belongs to exactly one fresh button in this window",1,found);
+            } finally { for (AccessibilityNodeInfo button:buttons) button.recycle(); }
+        } finally { root.recycle(); }
+        java.util.List<AccessibilityWindowInfo> windows=automation.getWindows();
+        try {
+            for (AccessibilityWindowInfo w:windows) {
+                if (w.getId()!=id) continue;
+                assertEquals("captured prompt is an application window",AccessibilityWindowInfo.TYPE_APPLICATION,w.getType());
+                assertTrue("captured explanation is active and focused",w.isActive() && w.isFocused());
+                Rect bounds=new Rect();
+                w.getBoundsInScreen(bounds);
+                assertTrue("captured application window contains the real close touch",
+                        !bounds.isEmpty() && bounds.contains(touch.centerX(),touch.centerY()));
+                return new PromptIdentity(id,bounds);
+            }
+        } finally { for (AccessibilityWindowInfo w:windows) w.recycle(); }
+        throw new AssertionError("actual explanation missing from interactive window list");
+    }
+
+    private static final class PromptRetirement {
+        int hostId=-1, hostLayer=-1, retiredLayer=-1, retiredType=-1, windows, otherOccluders;
+        final Rect hostBounds=new Rect(), retiredBounds=new Rect();
+        final StringBuilder otherWindows=new StringBuilder();
+        boolean hostFresh, hostOwner, hostVisible, hostActiveFocused;
+        boolean retiredPresent, retiredActive, retiredFocused, retiredRootAbsent;
+        boolean ready() {
+            return hostFresh && hostOwner && hostVisible && hostActiveFocused
+                    && !hostBounds.isEmpty() && !retiredPresent;
+        }
+        boolean sameHost(PromptRetirement prior) {
+            return prior!=null && hostId==prior.hostId && hostLayer==prior.hostLayer
+                    && hostBounds.equals(prior.hostBounds);
+        }
+        boolean staleOwnedFullWindow(PromptIdentity prompt,Rect display) {
+            return hostFresh && hostOwner && hostActiveFocused && retiredPresent && !retiredActive
+                    && !retiredFocused && retiredRootAbsent && retiredLayer>hostLayer && !display.isEmpty()
+                    && retiredType==AccessibilityWindowInfo.TYPE_APPLICATION && otherOccluders==0
+                    && hostBounds.equals(display) && retiredBounds.equals(display) && prompt.bounds.equals(display);
+        }
+        boolean sameStaleWindow(PromptRetirement prior) {
+            return sameHost(prior) && retiredLayer==prior.retiredLayer && retiredType==prior.retiredType
+                    && retiredBounds.equals(prior.retiredBounds);
+        }
+        String describe() {
+            return "windows="+windows+" hostId="+hostId+" hostLayer="+hostLayer+" hostFresh="+hostFresh
+                    +" hostOwner="+hostOwner+" hostVisible="+hostVisible+" hostActiveFocused="+hostActiveFocused
+                    +" hostBounds="+hostBounds.toShortString()+" retiredPresent="+retiredPresent
+                    +" retiredLayer="+retiredLayer+" retiredType="+retiredType+" retiredActive="+retiredActive
+                    +" retiredFocused="+retiredFocused+" retiredRootAbsent="+retiredRootAbsent
+                    +" retiredBounds="+retiredBounds.toShortString()+" otherOccluders="+otherOccluders+" "+otherWindows;
+        }
+    }
+
+    private static PromptRetirement observePromptRetirement(UiAutomation automation,String pkg,int retiredId) {
+        assertObserverFlags(automation,WINDOW_FLAGS);
+        PromptRetirement o=new PromptRetirement();
+        AccessibilityNodeInfo root=automation.getRootInActiveWindow();
+        if (root!=null) {
+            try {
+                o.hostFresh=root.refresh();
+                if (o.hostFresh) {
+                    o.hostId=root.getWindowId();
+                    o.hostOwner=o.hostId!=retiredId && root.getPackageName()!=null
+                            && pkg.contentEquals(root.getPackageName());
+                    o.hostVisible=root.isVisibleToUser();
+                }
+            } finally { root.recycle(); }
+        }
+        java.util.List<AccessibilityWindowInfo> windows=automation.getWindows();
+        try {
+            o.windows=windows.size();
+            for (AccessibilityWindowInfo window:windows) {
+                if (window.getId()==retiredId) {
+                    o.retiredPresent=true;
+                    o.retiredActive=window.isActive();
+                    o.retiredFocused=window.isFocused();
+                    o.retiredLayer=window.getLayer();
+                    o.retiredType=window.getType();
+                    window.getBoundsInScreen(o.retiredBounds);
+                    // Inspect only our precisely identified old prompt, never another window's content.
+                    AccessibilityNodeInfo oldRoot=window.getRoot();
+                    o.retiredRootAbsent=oldRoot==null;
+                    if (oldRoot!=null) oldRoot.recycle();
+                } else if (window.getId()==o.hostId) {
+                    o.hostActiveFocused=window.getType()==AccessibilityWindowInfo.TYPE_APPLICATION
+                            && window.isActive() && window.isFocused();
+                    o.hostLayer=window.getLayer();
+                    window.getBoundsInScreen(o.hostBounds);
+                }
+            }
+            // An unrelated higher interactive window must not be ignored by re-registering.
+            // Inspect its numeric window metadata only; never retrieve its root or text.
+            if (o.hostLayer>=0 && !o.hostBounds.isEmpty()) for (AccessibilityWindowInfo window:windows) {
+                if (window.getId()==retiredId || window.getId()==o.hostId || window.getLayer()<=o.hostLayer
+                        || window.getType()==AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+                Rect bounds=new Rect();
+                window.getBoundsInScreen(bounds);
+                if (Rect.intersects(bounds,o.hostBounds)) {
+                    ++o.otherOccluders;
+                    o.otherWindows.append(window.getId()).append(':').append(window.getType()).append(':')
+                            .append(window.getLayer()).append(':').append(bounds.toShortString()).append(' ');
+                }
+            }
+        } finally { for (AccessibilityWindowInfo window:windows) window.recycle(); }
+        return o;
+    }
+
+    private static boolean verifyRetiredDecor(ActivityScenario<SettingRepliesActivity> screen,ReplyFragment fragment,
+                                              DialogActivity dialog,View decor,boolean[] state) {
+        screen.onActivity(a -> {
+            state[0]=dialog.getLifecycle().getCurrentState()==Lifecycle.State.DESTROYED;
+            state[1]=!decor.isAttachedToWindow() && decor.getWindowToken()==null;
+            state[2]=a.hasWindowFocus() && fragment.isResumed();
+        });
+        return state[0] && state[1] && state[2];
+    }
+
+    private static void awaitPromptRetirement(Instrumentation inst,ActivityScenario<SettingRepliesActivity> screen,
+                                               ReplyFragment fragment,String pkg,DialogActivity dialog,
+                                               View decor,PromptIdentity prompt,Rect display) {
+        assertTrue("captured the actual explanation window ID",prompt.id>=0);
+        assertNotNull(decor);
+        UiAutomation automation=inst.getUiAutomation();
+        AccessibilityServiceInfo info=automation.getServiceInfo();
+        assertNotNull(info);
+        int flags=info.flags, tracking=AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        assertObserverFlags(automation,WINDOW_FLAGS);
+        long limit=SystemClock.uptimeMillis()+5000; // original close/focus budget
+        boolean rebound=false;
+        boolean[] state=new boolean[3]; // actual DESTROYED, detached + null token, real host focus
+        PromptRetirement last=new PromptRetirement(), previousReady=null;
+        do {
+            if (verifyRetiredDecor(screen,fragment,dialog,decor,state)) {
+                last=observePromptRetirement(automation,pkg,prompt.id);
+                if (last.ready() && verifyRetiredDecor(screen,fragment,dialog,decor,state)) {
+                    if (last.sameHost(previousReady)) {
+                        reportWitness(inst,"REPLY_PROMPT_RETIRED oldId="+prompt.id
+                                +" trueDestroyed=true decorDetached=true rebound="+rebound
+                                +" stable=2 "+last.describe());
+                        return;
+                    }
+                    previousReady=last;
+                } else {
+                    previousReady=null;
+                }
+                // API 30 can retain the full-screen, rootless, inactive old prompt for
+                // >20 s after actual destruction. Its stale window region subtracts the
+                // now-visible host. Never collect evidence with tracking off, or ignore
+                // an unrelated window. Confirm the same retired full window twice.
+                if (!rebound && android.os.Build.VERSION.SDK_INT==30 && last.staleOwnedFullWindow(prompt,display)) {
+                    PromptRetirement firstStale=last;
+                    try { automation.waitForIdle(120,400); }
+                    catch (java.util.concurrent.TimeoutException busy) { /* re-check exact window anyway */ }
+                    last=observePromptRetirement(automation,pkg,prompt.id);
+                    if (last.staleOwnedFullWindow(prompt,display) && last.sameStaleWindow(firstStale)
+                            && verifyRetiredDecor(screen,fragment,dialog,decor,state)
+                            && SystemClock.uptimeMillis()<limit) {
+                        reportWitness(inst,"REPLY_STALE_RETIRED_PROMPT oldId="+prompt.id
+                                +" trueDestroyed=true decorDetached=true stable=2 "+last.describe());
+                        try {
+                            info.flags=flags & ~tracking;
+                            automation.setServiceInfo(info);
+                        } finally {
+                            info.flags=flags;
+                            automation.setServiceInfo(info);
+                        }
+                        rebound=true;
+                        previousReady=null;
+                        AccessibilityServiceInfo current=automation.getServiceInfo();
+                        assertNotNull(current);
+                        assertEquals("restore original observer flags before any further external query",flags,current.flags);
+                        // No success unless a fresh external list subsequently confirms
+                        // the old ID gone and actual host active/focused/visible twice.
+                    }
+                }
+            } else {
+                previousReady=null;
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.uptimeMillis()<limit);
+        String failure="actual prompt window did not retire before paging: oldId="+prompt.id
+                +" trueDestroyed="+state[0]+" decorDetached="+state[1]+" hostFocus="+state[2]
+                +" rebound="+rebound+" "+last.describe();
+        reportWitness(inst,"REPLY_PROMPT_RETIRE_FAILED "+failure);
+        fail(failure);
+    }
+
     // Read geometry only; never drive the RecyclerView or its load callback directly. Wear can
     // omit this container ID from its accessibility tree even while its children are visible.
     private static Rect visible(View view) {
