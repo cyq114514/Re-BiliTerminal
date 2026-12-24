@@ -60,6 +60,24 @@ public class AudioQueueTest {
         return new ArrayList<>(Arrays.asList(cards));
     }
 
+    @Test public void standaloneAuDefaultsToOnceAndRetainsExplicitRepeatPreferenceSeparately() {
+        VideoCard audio=video(44,0);audio.type="audio";
+        queue.setQueue(list(video(1,2)),98,"mtime","folder");
+        long old=queue.generation();queue.setPlayMode(AudioQueue.MODE_RANDOM);
+        queue.setSingleAudio(audio,0);
+        assertTrue(queue.generation()!=old);
+        assertTrue(queue.isStandaloneAudio());assertFalse(queue.hasMore());
+        assertEquals("music_play_mode",queue.playModePreference());
+        assertEquals("播放一次",queue.currentPlayModeName());
+        assertNull(queue.next());assertSame(audio,queue.current());
+        assertEquals(AudioQueue.MODE_SINGLE_LOOP,queue.nextPlayMode());
+        queue.setSingleAudio(audio,1);
+        assertEquals(AudioQueue.MODE_SINGLE_LOOP,queue.getPlayMode());
+        queue.setQueue(list(video(2,3)),-1,"","cache");
+        assertFalse(queue.isStandaloneAudio());assertEquals(AudioQueue.KEY_AUDIO_PLAY_MODE,queue.playModePreference());
+        queue.setPlayMode(AudioQueue.MODE_LIST_LOOP);assertSame(queue.current(),queue.next());
+    }
+
     @Test
     public void setQueueFiltersNonPositiveAidButKeepsLocalItems() {
         List<VideoCard> source = new ArrayList<>();

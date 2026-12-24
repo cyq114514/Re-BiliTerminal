@@ -14,6 +14,7 @@ import com.RobinNotBad.BiliClient.activity.WebViewActivity;
 import com.RobinNotBad.BiliClient.activity.article.OpusInfoActivity;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicInfoActivity;
 import com.RobinNotBad.BiliClient.activity.live.LiveInfoActivity;
+import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity;
 import com.RobinNotBad.BiliClient.api.ArticleApi;
 import com.RobinNotBad.BiliClient.api.DynamicApi;
@@ -31,7 +32,9 @@ import com.RobinNotBad.BiliClient.model.LiveRoom;
 import com.RobinNotBad.BiliClient.model.Opus;
 import com.RobinNotBad.BiliClient.model.Reply;
 import com.RobinNotBad.BiliClient.model.UserInfo;
+import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.model.VideoInfo;
+import com.RobinNotBad.BiliClient.service.AudioPlayerService;
 
 import java.util.concurrent.Future;
 
@@ -267,10 +270,23 @@ public class TerminalContext {
 
     // -------------------------- B 站音乐（音频 au）跳转 --------------------------
 
-    /** 打开音乐播放页（au 链接 / 评论、简介、私信里的音频链接都走这里） */
+    /**
+     * 打开音乐播放页（au 链接 / 评论、简介、私信里的音频链接都走这里）。
+     *
+     * <p>与收藏夹「听全部」统一到 {@link AudioPlayerService} + {@link AudioPlayerActivity}，
+     * 区别仅在队列长度：这里起一个只有这一首的单曲队列（mediaId=-1，不续播、不懒加载后续页）。
+     */
     public void enterAudioPage(Context context, long sid) {
         if (context == null || sid <= 0) return;
-        com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity.start(context, sid);
+        AudioPlayerService.startSingleAudio(context, sid);
+        context.startActivity(new Intent(context, AudioPlayerActivity.class));
+    }
+
+    /** 收藏夹等列表里的音频卡片：复用已加载的标题/封面/UP 主信息，同样以单曲队列起播 */
+    public void enterAudioPage(Context context, VideoCard card) {
+        if (context == null || card == null || !"audio".equals(card.type) || card.aid <= 0) return;
+        AudioPlayerService.startSingleAudio(context, card);
+        context.startActivity(new Intent(context, AudioPlayerActivity.class));
     }
 
     public Result<LiveInfo> fetchLiveInfo(long roomId, boolean saveToCache) {

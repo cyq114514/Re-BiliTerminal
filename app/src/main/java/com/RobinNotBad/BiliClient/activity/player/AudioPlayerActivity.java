@@ -250,6 +250,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         play.setLayoutParams(lp);
     }
 
+    // Starting a standalone AU schedules the service and immediately opens this Activity.
+    // On a loaded/old device the first UI refresh can beat Service.onCreate.
+    private long serviceStartupUntil;
+    private boolean observedService;
+
     private final Runnable refreshRunnable = new Runnable() {
         @Override
         public void run() {
@@ -267,6 +272,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             finish();
             return;
         }
+        observedService = AudioPlayerService.isRunning();
+        serviceStartupUntil = android.os.SystemClock.elapsedRealtime() + 10_000L;
         roundMode = getScreenProfile() != null && getScreenProfile().specialPagesRound;
         setContentView(roundMode ? R.layout.activity_audio_player_round : R.layout.activity_audio_player);
 
@@ -329,19 +336,20 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (btnPlayMode != null) {
             btnPlayMode.setOnClickListener(v -> {
                 if (!playActionsAllowed()) return;
-                int mode = (AudioQueue.get().getPlayMode() + 1) % 3;
+                int mode = AudioQueue.get().nextPlayMode();
                 AudioQueue.get().setPlayMode(mode);
-                SharedPreferencesUtil.putInt(AudioQueue.KEY_AUDIO_PLAY_MODE, mode);
+                SharedPreferencesUtil.putInt(AudioQueue.get().playModePreference(), mode);
                 if (roundMode) {
                     updateRoundPlayModeIcon();
-                    RoundPlayerUi.showHint(crownHint, AudioQueue.playModeName(mode));
+                    RoundPlayerUi.showHint(crownHint, AudioQueue.get().currentPlayModeName());
                 } else {
-                    btnPlayMode.setText(AudioQueue.playModeName(mode));
-                    MsgUtil.showMsg(AudioQueue.playModeName(mode));
+                    btnPlayMode.setText(AudioQueue.get().currentPlayModeName());
+                    MsgUtil.showMsg(AudioQueue.get().currentPlayModeName());
                 }
+                btnPlayMode.setContentDescription(AudioQueue.get().currentPlayModeName());
             });
             if (roundMode) updateRoundPlayModeIcon();
-            else btnPlayMode.setText(AudioQueue.playModeName(AudioQueue.get().getPlayMode()));
+            else btnPlayMode.setText(AudioQueue.get().currentPlayModeName());
         }
 
         btnAbLoop = findViewById(R.id.btnAbLoop);
@@ -433,18 +441,32 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private void refreshUi() {
         if (isFinishing() || isDestroyed()) return;
-        //只在服务彻底不存在时退出；解析阶段（isRunning 但未 prepared）继续显示加载态
+        // A queued cold start is allowed a bounded startup interval; an observed
+        // service that stopped, an empty queue, or failed startup still closes the page.
+        VideoCard item = AudioQueue.get().current();
         if (!AudioPlayerService.isRunning()) {
-            finish();
+            if (observedService || item == null || android.os.SystemClock.elapsedRealtime() >= serviceStartupUntil) {
+                finish();
+            } else {
+                title.setText(item.title);
+                tvQueueInfo.setText("正在启动音频服务…");
+            }
             return;
         }
-        VideoCard item = AudioQueue.get().current();
+        observedService = true;
         if (item == null) {
             finish();
             return;
         }
 
         title.setText(item.title);
+        String modeName = AudioQueue.get().currentPlayModeName();
+        if (btnPlayMode != null && !modeName.contentEquals(btnPlayMode.getContentDescription() == null
+                ? "" : btnPlayMode.getContentDescription())) {
+            if (roundMode) updateRoundPlayModeIcon();
+            else btnPlayMode.setText(modeName);
+            btnPlayMode.setContentDescription(modeName);
+        }
         upName.setText(item.upName != null ? item.upName : "");
         if (item.cover != null && !item.cover.equals(lastCover)) {
             lastCover = item.cover;
@@ -941,7 +963,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 界面上的音量键：调一档系统音量，滑条与百分比跟着同步 */
     private void showFineGain() {
         if (fineGainDialog == null || !fineGainDialog.isShowing()) {
-            fineGainDialog = VolumeGainPanel.showFine(this, gain -> AudioPlayerService.setGain(this, gain));
+            fineGainDialog = VolumeGainPanel.showFine(this, gain -> AudioPlayerService.setGain(this, gain),
+                    AudioPlayerService::clearGainPreview);
         }
     }
 
@@ -1431,7 +1454,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private void updateRoundPlayModeIcon() {
         int mode = AudioQueue.get().getPlayMode();
         int res = mode == AudioQueue.MODE_SINGLE_LOOP ? R.drawable.icon_loop_one
-                : (mode == AudioQueue.MODE_RANDOM ? R.drawable.icon_round_shuffle : R.drawable.icon_loop);
+                : (mode == AudioQueue.MODE_RANDOM ? R.drawable.icon_round_shuffle
+                : (AudioQueue.get().isStandaloneAudio() ? R.drawable.icon_play_16 : R.drawable.icon_loop));
         if (btnPlayModeIcon != null) btnPlayModeIcon.setImageResource(res);
         if (btnPlayMode != null) btnPlayMode.setText("");
     }

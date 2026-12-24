@@ -151,6 +151,22 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
             done
         fi
     fi
+    # Exercise the actual deep-link + card routes backed by the new standalone service.
+    # Keep raw receipts even if the instrument exits zero after a Java assertion failure.
+    adb logcat -c
+    if ! adb shell am instrument -w -r -e auQueueFixture "$shape" -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-queue-$shape.txt"; then
+        au_failed=1
+    fi
+    adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-queue-$shape-logcat.txt"
+    marker="PASS AU-QUEUE api=$api shape=$shape deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
+    if [[ $(grep -Fxc "$marker" "$out/au-queue-$shape.txt") != 1 ]] \
+        || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-queue-$shape.txt" \
+        || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-queue-$shape.txt") != 1 ]] \
+        || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-queue-$shape.txt") != 1 ]] \
+        || [[ $(grep -v '^$' "$out/au-queue-$shape.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
+        au_failed=1
+    fi
     if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"

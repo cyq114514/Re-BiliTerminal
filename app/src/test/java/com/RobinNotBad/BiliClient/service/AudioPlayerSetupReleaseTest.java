@@ -6,6 +6,7 @@ import android.os.Looper;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.model.AudioQueue;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -56,7 +57,7 @@ public class AudioPlayerSetupReleaseTest {
             ReflectionHelpers.callInstanceMethod(service, "prepareAndPlay",
                     ClassParameter.from(List.class, Arrays.asList("https://first.invalid/audio",
                             "https://second.invalid/audio")),
-                    ClassParameter.from(VideoCard.class, new VideoCard()),
+                    ClassParameter.from(VideoCard.class, ownFixture()),
                     ClassParameter.from(boolean.class, false), ClassParameter.from(int.class, 0));
             drainReleases();
 
@@ -69,6 +70,7 @@ public class AudioPlayerSetupReleaseTest {
         } finally {
             ReflectionHelpers.callInstanceMethod(service, "releasePlayer");
             drainReleases();
+            AudioQueue.get().clear();
         }
         assertEquals(ShadowIjk.created, ShadowIjk.released);
         assertNull(ReflectionHelpers.getField(service, "player"));
@@ -92,6 +94,7 @@ public class AudioPlayerSetupReleaseTest {
         } finally {
             ReflectionHelpers.callInstanceMethod(service, "releasePlayer");
             drainReleases();
+            AudioQueue.get().clear();
         }
     }
 
@@ -115,13 +118,47 @@ public class AudioPlayerSetupReleaseTest {
             BiliTerminal.context = previousContext;
             ReflectionHelpers.callInstanceMethod(service, "releasePlayer");
             drainReleases();
+            AudioQueue.get().clear();
         }
     }
 
+    @Test public void savedZeroGainIsAppliedToReplacementBeforeExplicitStart() throws Exception {
+        ShadowIjk.created.clear(); ShadowIjk.events.clear();
+        AudioPlayerService service = Robolectric.buildService(AudioPlayerService.class).get();
+        ReflectionHelpers.setField(service, "mainHandler", new Handler(Looper.getMainLooper()));
+        android.content.SharedPreferences prefs=RuntimeEnvironment.getApplication().getSharedPreferences("gain-fixture",0);
+        prefs.edit().putFloat("player_volume_gain",0f).commit();
+        android.content.SharedPreferences before=ReflectionHelpers.getStaticField(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.class,"sharedPreferences");
+        ReflectionHelpers.setStaticField(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.class,"sharedPreferences",prefs);
+        try {
+            IjkMediaPlayer first=prepareOfflineFixture(service);
+            // Replace before preparation: stale callbacks must not apply gain or start old JNI.
+            ReflectionHelpers.callInstanceMethod(service, "prepareAndPlay",
+                    ClassParameter.from(List.class, Collections.singletonList("/fixture/second.mp4")),
+                    ClassParameter.from(VideoCard.class,ownFixture()),ClassParameter.from(boolean.class,true),ClassParameter.from(int.class,0));
+            IjkMediaPlayer second=ShadowIjk.created.get(1);
+            ReflectionHelpers.callInstanceMethod(first,"notifyOnPrepared");
+            ReflectionHelpers.callInstanceMethod(second,"notifyOnPrepared");
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(Arrays.asList("auto:0","auto:0","gain:0.0","start"),ShadowIjk.events);
+            assertSame(second, ReflectionHelpers.getField(service,"player"));
+        } finally {
+            ReflectionHelpers.callInstanceMethod(service,"releasePlayer"); drainReleases();
+            ReflectionHelpers.setStaticField(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.class,"sharedPreferences",before);
+            AudioQueue.get().clear();
+        }
+    }
+
+    private static VideoCard ownFixture() {
+        VideoCard card = new VideoCard();
+        card.aid = 1;
+        AudioQueue.get().setQueue(Collections.singletonList(card), -1, "", "");
+        return card;
+    }
     private static IjkMediaPlayer prepareOfflineFixture(AudioPlayerService service) {
         ReflectionHelpers.callInstanceMethod(service, "prepareAndPlay",
                 ClassParameter.from(List.class, Collections.singletonList("/fixture/video.mp4")),
-                ClassParameter.from(VideoCard.class, new VideoCard()),
+                ClassParameter.from(VideoCard.class, ownFixture()),
                 ClassParameter.from(boolean.class, true), ClassParameter.from(int.class, 0));
         return ShadowIjk.created.get(0);
     }
@@ -134,6 +171,7 @@ public class AudioPlayerSetupReleaseTest {
     @Implements(value = IjkMediaPlayer.class, isInAndroidSdk = false)
     public static class ShadowIjk {
         static final List<IjkMediaPlayer> created = new ArrayList<>();
+        static final List<String> events = new ArrayList<>();
         static final List<IjkMediaPlayer> released = new ArrayList<>();
         static final List<Thread> releaseThreads = new ArrayList<>();
 
@@ -148,7 +186,12 @@ public class AudioPlayerSetupReleaseTest {
 
         @Implementation protected void __constructor__(IjkLibLoader ignored) {}
 
-        @Implementation protected void setOption(int category, String name, long value) {}
+        @Implementation protected void setOption(int category, String name, long value) {
+            if ("start-on-prepared".equals(name)) events.add("auto:"+value);
+        }
+        @Implementation protected void setVolume(float left, float right) {
+            assertEquals(left,right,0f);events.add("gain:"+left);
+        }
         @Implementation protected void setOption(int category, String name, String value) {}
         @Implementation protected void setDataSource(String source, Map<String, String> headers) {}
         @Implementation protected void setDataSource(String source) { local = true; }
@@ -156,7 +199,7 @@ public class AudioPlayerSetupReleaseTest {
             if (first && !local) throw new IllegalStateException("test: prepare rejected before callbacks");
         }
         @Implementation protected long getDuration() { return 10_000L; }
-        @Implementation protected void start() {}
+        @Implementation protected void start() { events.add("start"); }
         @Implementation protected void stop() {
             if (first && !local) throw new IllegalStateException("test: cannot stop an unprepared player");
         }

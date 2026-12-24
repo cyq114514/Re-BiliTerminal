@@ -41,6 +41,10 @@ public class AudioQueue {
     private String order = "";
     private String folderName = "";
     private boolean active = false;
+    private long generation;
+    private boolean standaloneAudio;
+    // Preserve the existing independent AU preference (0=play once, 1=repeat).
+    public static final String KEY_SINGLE_AUDIO_PLAY_MODE = "music_play_mode";
 
     //懒加载：首播只用列表页已加载的一页，后续页在播放中按需追加
     private int loadedPage = 0;
@@ -51,6 +55,8 @@ public class AudioQueue {
     }
 
     public synchronized void setQueue(List<VideoCard> videos, long mediaId, String order, String folderName) {
+        generation++;
+        standaloneAudio = false;
         items.clear();
         keySet.clear();
         expandedAids.clear();
@@ -71,6 +77,26 @@ public class AudioQueue {
         this.hasMore = mediaId > 0;
         this.loadingMore = false;
         active = !items.isEmpty();
+    }
+
+    /** The single AU entry must not inherit a folder's repeat mode or pagination state. */
+    public synchronized void setSingleAudio(VideoCard song, int mode) {
+        setQueue(java.util.Collections.singletonList(song), -1, "", "");
+        standaloneAudio = true;
+        playMode = mode == MODE_SINGLE_LOOP ? MODE_SINGLE_LOOP : MODE_LIST_LOOP;
+    }
+
+    public synchronized boolean isStandaloneAudio() { return standaloneAudio; }
+    public synchronized long generation() { return generation; }
+    public synchronized String playModePreference() {
+        return standaloneAudio ? KEY_SINGLE_AUDIO_PLAY_MODE : KEY_AUDIO_PLAY_MODE;
+    }
+    public synchronized int nextPlayMode() {
+        return standaloneAudio ? (playMode == MODE_SINGLE_LOOP ? MODE_LIST_LOOP : MODE_SINGLE_LOOP)
+                : (playMode + 1) % 3;
+    }
+    public synchronized String currentPlayModeName() {
+        return standaloneAudio && playMode != MODE_SINGLE_LOOP ? "播放一次" : playModeName(playMode);
     }
 
     /** 本地缓存条目：没有 aid，靠文件路径标识（听歌队列的 mediaId=-1 分支） */
@@ -130,6 +156,8 @@ public class AudioQueue {
     }
 
     public synchronized void clear() {
+        generation++;
+        standaloneAudio = false;
         items.clear();
         keySet.clear();
         expandedAids.clear();
@@ -185,7 +213,7 @@ public class AudioQueue {
         }
         if (!hasNext()) {
             //列表循环：回到开头（懒加载未拉完的页由服务层在调用前处理，这里只管已加载区间）
-            if (playMode == MODE_LIST_LOOP) {
+            if (!standaloneAudio && playMode == MODE_LIST_LOOP) {
                 index = 0;
                 return items.get(0);
             }
@@ -206,7 +234,8 @@ public class AudioQueue {
     }
 
     public synchronized void setPlayMode(int mode) {
-        if (mode >= MODE_LIST_LOOP && mode <= MODE_RANDOM) playMode = mode;
+        if (standaloneAudio) playMode = mode == MODE_SINGLE_LOOP ? MODE_SINGLE_LOOP : MODE_LIST_LOOP;
+        else if (mode >= MODE_LIST_LOOP && mode <= MODE_RANDOM) playMode = mode;
     }
 
     /** 队列进度文案后缀的播放模式名（队列页/播放页展示用） */

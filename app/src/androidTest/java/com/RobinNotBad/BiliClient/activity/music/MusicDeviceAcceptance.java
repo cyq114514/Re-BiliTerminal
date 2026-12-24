@@ -138,8 +138,10 @@ public final class MusicDeviceAcceptance {
                     .putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD_ASKED,true)
                     .putBoolean(ScreenProfile.KEY_ROUND_ENABLED,round)
                     .putString(ScreenProfile.KEY_MODE,round?"round":"square").commit(),"save shape");
-            ctx.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("bilibili://music/detail/123456"))
-                    .setClass(ctx,GetIntentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // Preserve the legacy Activity native-gain/backup tests even after the public AU
+            // link moves to the service. StandaloneQueueDeviceAcceptance tests that public route.
+            ctx.startActivity(new Intent(ctx,MusicPlayerActivity.class)
+                    .putExtra(MusicPlayerActivity.EXTRA_SID,123456L).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             Field owned=field(MusicPlayerActivity.class,"player");
             Field candidate=field(MusicPlayerActivity.class,"candidateIndex");
             Field prepared=field(MusicPlayerActivity.class,"prepared");
