@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 圆屏播放页：表冠调音量时的顶部胶囊底 -->
+<!-- 圆屏播放页：表冠调音量时的顶部胶囊底（与全站玻璃浮层同一套底色/发丝描边） -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#E6202023" />
+    <solid android:color="@color/player_chrome_bg" />
     <corners android:radius="22dp" />
-    <stroke android:width="1dp" android:color="#24FFFFFF" />
+    <stroke android:width="0.5dp" android:color="@color/card_border_new" />
 </shape>

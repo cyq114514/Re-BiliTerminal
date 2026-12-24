@@ -81,6 +81,21 @@ for shape in square round; do
     # Print only scoped logs from this offline session before the emulator is destroyed.
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
+    if [[ "$shape" == round ]]; then
+        # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
+        adb shell settings put global animator_duration_scale 1.0
+        adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
+        if ! adb shell am instrument -w -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/au-round-animation.txt"; then
+            au_failed=1
+        fi
+        adb shell settings put global animator_duration_scale 0.0
+        if ! grep -F "PASS AU-ANIMATION api=$api shape=round horizontal+vertical-lock=true transition=true gain=41:42" "$out/au-round-animation.txt" \
+            || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|INSTRUMENTATION_CODE: (0|[1-9])' "$out/au-round-animation.txt" \
+            || ! grep -F 'INSTRUMENTATION_CODE: -1' "$out/au-round-animation.txt"; then
+            au_failed=1
+        fi
+    fi
     if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" "post-$shape" "$out"; fi
     if ! grep -F "PASS AU api=$api shape=$shape " "$out/au-$shape.txt"; then
         tail -100 "$out/au-$shape-logcat.txt"

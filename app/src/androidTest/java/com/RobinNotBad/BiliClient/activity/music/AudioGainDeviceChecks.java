@@ -357,18 +357,24 @@ final class AudioGainDeviceChecks {
     private static void verifyMore(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
         tap(inst, a.findViewById(R.id.btnMore), false, .5f);
         View[] row = {null};
-        ui(inst, () -> {
-            ViewGroup list = a.findViewById(R.id.moreList);
-            View center = list.getChildAt(list.getChildCount() / 2);
-            TextView label = center.findViewById(R.id.moreRowLabel);
-            for (int i = 0; i < 16 && !"无极调音".contentEquals(label.getText()); i++) {
-                MotionEvent ev = crown(1);
-                try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
-                finally { ev.recycle(); }
-            }
-            require("无极调音".contentEquals(label.getText()), "gain missing in More");
-            row[0] = center;
-        });
+        ViewGroup list = a.findViewById(R.id.moreList);
+        int duration = com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(300);
+        SystemClock.sleep(duration + 60L);
+        for (int i=0; i<16; i++) {
+            ui(inst, () -> {
+                View center = list.getChildAt(list.getChildCount()/2);
+                TextView label = center.findViewById(R.id.moreRowLabel);
+                if ("无极调音".contentEquals(label.getText())) row[0] = center;
+                else {
+                    MotionEvent ev = crown(1);
+                    try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
+                    finally { ev.recycle(); }
+                }
+            });
+            if (row[0] != null) break;
+            SystemClock.sleep(duration + 60L);
+        }
+        require(row[0] != null, "gain missing in More");
         tap(inst, row[0], false, .5f);
         ui(inst, () -> {
             Field f = owner.getDeclaredField("fineGainDialog"); f.setAccessible(true);
@@ -378,6 +384,105 @@ final class AudioGainDeviceChecks {
             d.dismiss();
         });
         inst.waitForIdleSync();
+    }
+
+    private static void awaitPage(Instrumentation inst, Activity a, int pageId, int hiddenId) throws Exception {
+        long until = SystemClock.elapsedRealtime()+3000;
+        boolean[] done = {false};
+        do {
+            ui(inst, () -> {
+                View in = a.findViewById(pageId), out = a.findViewById(hiddenId);
+                done[0] = in.isShown() && out.getVisibility() == View.GONE && in.getAlpha() == 1f
+                        && in.getTranslationX() == 0f && in.getTranslationY() == 0f
+                        && in.getScaleX()==1f && in.getScaleY()==1f;
+            });
+            if (done[0]) return;
+            SystemClock.sleep(40);
+        } while (SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("page transition did not settle: " + pageId);
+    }
+
+    private static void bentLyricGesture(Instrumentation inst, Rect display) {
+        int x0 = display.centerX()-display.width()/3, x1 = display.centerX()+display.width()/4;
+        int y0 = display.centerY()+display.height()/8, y1 = display.centerY()-display.height()/8;
+        long down = SystemClock.uptimeMillis();
+        for (int i=0; i<=12; i++) {
+            float x = i<=6 ? x0 : x0+(x1-x0)*(i-6)/6f;
+            float y = i<=6 ? y0+(y1-y0)*i/6f : y1;
+            MotionEvent ev=MotionEvent.obtain(down,SystemClock.uptimeMillis(),
+                    i==0?MotionEvent.ACTION_DOWN:i==12?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,x,y,0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+            SystemClock.sleep(20);
+        }
+    }
+
+    private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner, String offsetKey) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        View page=a.findViewById(R.id.pageLyric);
+        java.util.concurrent.atomic.AtomicBoolean moved=new java.util.concurrent.atomic.AtomicBoolean();
+        android.view.ViewTreeObserver.OnPreDrawListener observer=()->{
+            if (page.isShown() && (Math.abs(page.getTranslationX())>0.5f || page.getAlpha()<0.99f)) moved.set(true);
+            return true;
+        };
+        ui(inst,()->page.getViewTreeObserver().addOnPreDrawListener(observer));
+        try {
+            tap(inst,a.findViewById(R.id.tabLyric),false,.5f);
+            awaitPage(inst,a,R.id.pageLyric,R.id.pagePlay);
+            require(moved.get(),"animation-on transition never rendered a displaced or fading frame");
+        } finally { ui(inst,()->page.getViewTreeObserver().removeOnPreDrawListener(observer)); }
+        // Wait for the actual parsed lyrics, not merely for a page view to exist.
+        Field offset=owner.getDeclaredField(offsetKey);offset.setAccessible(true);
+        int lyricId=owner==MusicPlayerActivity.class?R.id.lyricText:R.id.lyricLine;
+        TextView lyric=a.findViewById(lyricId);
+        long until=SystemClock.elapsedRealtime()+4000;
+        boolean[] visible={false};
+        do {
+            ui(inst,()-> visible[0]=lyric.getText().toString().contains("fixture line"));
+            if (visible[0]) break; SystemClock.sleep(50);
+        } while(SystemClock.elapsedRealtime()<until);
+        require(visible[0],"fixture lyrics not rendered");
+        Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),"root invisible"));
+        bentLyricGesture(inst,screen);
+        ui(inst,()->require(page.isShown() && offset.getInt(a)>0,"vertical lyric drag was lost/stolen by horizontal paging"));
+        // A distinct horizontal gesture must work after UP released the direction lock.
+        swipe(inst,screen.centerX()-screen.width()/3,screen.centerY(),screen.centerX()+screen.width()/3,screen.centerY());
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
+    }
+
+    /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
+    static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
+        require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
+        MusicDeviceAcceptance.FixturePage au=MusicDeviceAcceptance.opened;
+        AudioManager am=(AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
+        int level=am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        require(au!=null && au.appliedPercent==41,"missing prepared AU gain");
+        animatedLyrics(inst,au,MusicPlayerActivity.class,"lyricOffset");
+        panel(inst,au,MusicPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
+        verifyMore(inst,au,MusicPlayerActivity.class);
+        ui(inst,au::finish);inst.waitForIdleSync();
+        require(prefs.edit().putFloat(VolumeGainPanel.KEY,41f).commit(),"seed queue gain");
+        File media=new File(ctx.getFilesDir(),"au-qa.m4a");
+        File lyrics=new File(media.getParentFile(),"lyrics.json");
+        String json="{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"fixture line\"},{\"t\":10000,\"x\":\"second line\"},{\"t\":20000,\"x\":\"third line\"}]}";
+        require(!lyrics.exists(),"disposable fixture lyrics collision");
+        try(java.io.FileOutputStream file=new java.io.FileOutputStream(lyrics)){file.write(json.getBytes("UTF-8"));}
+        VideoCard item=new VideoCard();item.title="cached lyrics fixture";item.localPath=media.getAbsolutePath();
+        AudioPlayerActivity cached=null;
+        try {
+            AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            long until=SystemClock.elapsedRealtime()+15000;
+            while(SystemClock.elapsedRealtime()<until && AudioPlayerService.getPositionMs()<300)SystemClock.sleep(80);
+            require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs()>=300,"cached fixture not playing");
+            cached=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            animatedLyrics(inst,cached,AudioPlayerActivity.class,"roundLyricOffset");
+            panel(inst,cached,AudioPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
+            verifyMore(inst,cached,AudioPlayerActivity.class);
+        } finally {
+            if(cached!=null)ui(inst,cached::finish);
+            AudioPlayerService.stopService(ctx);
+            require(lyrics.delete(),"temporary fixture lyric cleanup");
+        }
     }
 
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
