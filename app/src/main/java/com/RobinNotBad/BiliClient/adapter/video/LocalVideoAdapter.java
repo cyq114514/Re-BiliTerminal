@@ -41,6 +41,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     OnAudioItemClickListener audioClickListener;
     OnAudioEntryClickListener audioEntryClickListener;
     OnVideoEntryClickListener videoEntryClickListener;
+    OnFeedEntryClickListener feedEntryClickListener;
     private Runnable searchClickListener;
     private String searchQuery = "";
     private boolean hasUnfilteredVideos;
@@ -88,6 +89,11 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         void onVideoEntryClick();
     }
 
+    /** 列表头「刷视频」入口：把缓存视频做成竖屏一屏一条的信息流 */
+    public interface OnFeedEntryClickListener {
+        void onFeedEntryClick();
+    }
+
     /**
      * 纯音频条目被点击：交给宿主的听歌队列，从这一条往下连播。
      *
@@ -122,6 +128,10 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     public void setOnVideoEntryClickListener(OnVideoEntryClickListener listener) {
         this.videoEntryClickListener = listener;
+    }
+
+    public void setOnFeedEntryClickListener(OnFeedEntryClickListener listener) {
+        this.feedEntryClickListener = listener;
     }
 
     @NonNull
@@ -194,7 +204,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             });
         } else
             ((LocalHeaderHolder) holder).show(context, audioEntryClickListener, videoEntryClickListener,
-                    audioOnlyMode, localVideoList == null || localVideoList.isEmpty(),
+                    feedEntryClickListener, audioOnlyMode, localVideoList == null || localVideoList.isEmpty(),
                     searchClickListener == null ? localVideoList != null && !localVideoList.isEmpty()
                             : hasUnfilteredVideos, searchClickListener, searchQuery, loading, queueFailureCount,
                     storagePermissionMissing, requestStoragePermission, openStorageSettings);
@@ -209,12 +219,15 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
         final View audioEntry;
         final View videoEntry;
+        final View feedEntry;
         final View downloadCard;
         final TextView downloadText;
         final TextView audioTitle;
         final TextView audioSub;
         final TextView videoTitle;
         final TextView videoSub;
+        final TextView feedTitle;
+        final TextView feedSub;
         final TextView localEmpty;
         final View storagePermission;
         final View requestPermission;
@@ -223,6 +236,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
         final View audioSearch;
         final ImageView audioIcon;
         final ImageView videoIcon;
+        final ImageView feedIcon;
 
         public LocalHeaderHolder(@NonNull View itemView) {
             super(itemView);
@@ -242,6 +256,10 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
             videoTitle = videoEntry.findViewById(R.id.audioEntryTitle);
             videoSub = videoEntry.findViewById(R.id.audioEntrySub);
             videoIcon = videoEntry.findViewById(R.id.audioEntryIcon);
+            feedEntry = itemView.findViewById(R.id.local_feed_entry);
+            feedTitle = feedEntry.findViewById(R.id.audioEntryTitle);
+            feedSub = feedEntry.findViewById(R.id.audioEntrySub);
+            feedIcon = feedEntry.findViewById(R.id.audioEntryIcon);
             localEmpty = itemView.findViewById(R.id.local_empty);
             storagePermission = itemView.findViewById(R.id.cache_storage_permission);
             requestPermission = itemView.findViewById(R.id.cache_storage_permission_request);
@@ -250,6 +268,7 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
         public void show(Context context, OnAudioEntryClickListener listener,
                          OnVideoEntryClickListener videoListener,
+                         OnFeedEntryClickListener feedListener,
                          boolean audioOnlyMode, boolean empty, boolean hasVideos,
                          Runnable searchListener, String searchQuery, boolean loading, int queueFailureCount,
                          boolean permissionMissing, Runnable requestStorage, Runnable openStorageSettings) {
@@ -291,9 +310,22 @@ public class LocalVideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
                 videoEntry.setOnClickListener(showVideo && videoListener != null
                         ? v -> videoListener.onVideoEntryClick() : null);
             }
+            //刷视频入口：与听视频同样的展示条件（主页且有视频缓存）
+            if (feedEntry != null) {
+                feedEntry.setVisibility(showVideo ? View.VISIBLE : View.GONE);
+                if (showVideo) {
+                    feedTitle.setText("刷视频");
+                    feedSub.setText("缓存视频组成信息流，一屏一条上滑换片");
+                }
+                feedEntry.setOnClickListener(showVideo && feedListener != null
+                        ? v -> feedListener.onFeedEntryClick() : null);
+            }
             //小屏/手表与收藏页同一口径：隐藏副标题、收小图标，避免入口卡占掉太多高度
             styleEntry(audioSub, audioIcon, context);
-            if (showVideo) styleEntry(videoSub, videoIcon, context);
+            if (showVideo) {
+                styleEntry(videoSub, videoIcon, context);
+                if (feedEntry != null) styleEntry(feedSub, feedIcon, context);
+            }
             audioEntry.setOnClickListener(v -> {
                 if (listener != null) listener.onAudioEntryClick();
             });

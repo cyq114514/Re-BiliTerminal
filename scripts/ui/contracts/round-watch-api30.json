@@ -5,6 +5,7 @@
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#mergesOfflineFixturesWithMeasurableProgressAndTwoTracks",
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#resumingCachePageFindsNewlyPublishedMediaButNotCoverOnly",
     "com.RobinNotBad.BiliClient.ui.DanmakuRetirementDeviceTest#slowReleaseDoesNotBlockUiAndSameViewStartsOnlyAfterOldEngineQuits",
+    "com.RobinNotBad.BiliClient.ui.OfflineFeedPlaybackDeviceTest#cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause",
     "com.RobinNotBad.BiliClient.ui.P2LifecycleDeviceTest#movieSearchTabFollowsBangumiAndOpensMovieResults",
     "com.RobinNotBad.BiliClient.ui.PlayerResumeDeviceTest#liveChatContinuesAcrossHeartbeatAndReconnect",
     "com.RobinNotBad.BiliClient.ui.PlayerResumeDeviceTest#roundLiveClockStaysAboveBottomControlsAfterTheyHide",

@@ -28,6 +28,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private Bundle codenameArgs;
     private Bundle pullArgs;
     private String shortMediaCase;
+    private String offlineFeedShape;
 
     @Override public void onCreate(Bundle args) {
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
@@ -39,9 +40,10 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
         if (args != null && "short-media".equals(args.getString("suite"))) shortMediaCase = args.getString("case");
+        if (args != null && "offline-cache-feed".equals(args.getString("suite"))) offlineFeedShape = args.getString("shape");
         legacyResources = args != null && "legacy-resources".equals(args.getString("suite"));
         menuGlyphs = args != null && "menu-glyphs".equals(args.getString("suite"));
-        if (menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null) {
+        if (menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -69,6 +71,14 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             if (legacyResources) {
                 new LegacyResourcesAcceptance(this).run();
                 result.putString("stream", "PASS legacy resources SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (offlineFeedShape != null) {
+                if (!"square".equals(offlineFeedShape) && !"round".equals(offlineFeedShape))
+                    throw new IllegalArgumentException("unknown offline feed shape");
+                OfflineFeedPlaybackDeviceTest.run(this, "round".equals(offlineFeedShape));
+                result.putString("stream", "PASS offline-cache-feed " + offlineFeedShape + " SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }

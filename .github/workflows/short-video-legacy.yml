@@ -8,6 +8,15 @@ on:
       - 'app/src/main/java/**/shortvideo/ShortVideoStreamRequests.java'
       - 'app/src/main/java/**/api/ShortVideoFeedApi.java'
       - 'app/src/androidTest/java/**/ShortVideoLoadDeviceTest.java'
+      - 'app/src/main/java/**/ShortMediaAttempts.java'
+      - 'app/src/main/java/**/video/local/**'
+      - 'app/src/androidTest/java/**/OfflineFeedPlaybackDeviceTest.java'
+      - 'app/src/main/java/**/LocalPlaybackPosition.java'
+      - 'app/src/main/java/**/ShortVideoPagerAdapter.java'
+      - 'scripts/ui/prepare-offline-feed-fixtures.sh'
+      - 'scripts/ui/check_offline_feed_log.py'
+      - 'scripts/ui/test_check_offline_feed_log.py'
+      - 'app/src/androidTest/java/**/KitkatWatchUiDeviceTest.java'
       - '.github/workflows/short-video-legacy.yml'
 permissions:
   contents: read
@@ -17,7 +26,13 @@ concurrency:
 jobs:
   first-frame:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21]
+    env:
+      TEST_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -30,12 +45,20 @@ jobs:
           sudo chmod 666 /dev/kvm
           command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get -y -qq install ffmpeg)
           ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=240x180:rate=12 -f lavfi -i sine=frequency=440 -t 10 -c:v libx264 -preset ultrafast -crf 31 -pix_fmt yuv420p -c:a aac -b:a 32k -movflags +faststart "$RUNNER_TEMP/clip.mp4"
+          python3 -B scripts/ui/test_check_offline_feed_log.py
+          bash scripts/ui/prepare-offline-feed-fixtures.sh "$RUNNER_TEMP/clip.mp4" "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/offline-cache-fixture.sha256" "$RUNNER_TEMP/short-result-fixture-sha256.txt"
           cat > "$RUNNER_TEMP/media-check.sh" <<'CHECK'
           set -euo pipefail
           test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 19
-          adb shell wm size | grep -F '240x240' || adb shell wm size 240x240
-          adb shell wm size | grep -F '240x240'
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$TEST_API"
+          # Native framebuffer only: no wm override or screenshot resampling on old guests.
+          adb shell wm size | tr -d '\r' > "$RUNNER_TEMP/short-result-screen.txt"
+          adb shell wm density | tr -d '\r' >> "$RUNNER_TEMP/short-result-screen.txt"
+          grep -Fx 'Physical size: 240x240' "$RUNNER_TEMP/short-result-screen.txt"
+          grep -Fx 'Physical density: 160' "$RUNNER_TEMP/short-result-screen.txt"
+          if grep -q '^Override ' "$RUNNER_TEMP/short-result-screen.txt"; then exit 1; fi
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > "$RUNNER_TEMP/short-result-apk-sha256.txt"
           app=com.RobinNotBad.BiliClient.re.test
           adb shell svc wifi disable; adb shell svc data disable
           adb shell input keyevent 82
@@ -45,26 +68,79 @@ jobs:
           adb push "$RUNNER_TEMP/clip.mp4" /data/local/tmp/short-offline-clip.mp4
           adb shell run-as "$app" mkdir -p files
           adb shell "cat /data/local/tmp/short-offline-clip.mp4 | run-as $app sh -c 'cat > files/player-battery-audio-fixture.mp4'"
-          for c in expiry manual; do
-            timeout 90 adb shell am instrument -w -e suite short-media -e case "$c" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tee "$RUNNER_TEMP/short-result-$c"
-            grep -F "PASS short-media $c SDK 19" "$RUNNER_TEMP/short-result-$c"
+          for name in offline-cache-fixture.mp4 offline-cache-fixture.ts offline-cache-fixture.sha256; do
+            adb push "$RUNNER_TEMP/$name" "/data/local/tmp/$name"
+            adb shell "cat /data/local/tmp/$name | run-as $app sh -c 'cat > files/$name'"
           done
+          verify_terminal() {
+            local out="$1" marker="$2" count
+            count=$(grep -Fxc "$marker" "$out" || true)
+            count=$((count + $(grep -Fxc "INSTRUMENTATION_RESULT: stream=$marker" "$out" || true)))
+            [[ "$count" == 1 ]] && \
+              [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out") == 1 ]] && \
+              [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out") == 1 ]] && \
+              [[ $(grep -v '^$' "$out" | tail -n1) == 'INSTRUMENTATION_CODE: -1' ]] && \
+              ! grep -Eq 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL[: ]|^java\..*(Exception|Error)' "$out"
+          }
+          failed=0
+          if [[ "$TEST_API" == 19 ]]; then
+            for c in expiry manual; do
+              out="$RUNNER_TEMP/short-result-$c"
+              if ! timeout 90 adb shell am instrument -w -r -e suite short-media -e case "$c" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out"; then failed=1; fi
+              if ! verify_terminal "$out" "PASS short-media $c SDK 19"; then failed=1; fi
+            done
+          fi
+          for shape in square round; do
+            adb shell am force-stop "$app"
+            out="$RUNNER_TEMP/short-result-offline-$shape"
+            adb shell run-as "$app" rm -rf files/offline-feed-proof
+            adb logcat -c
+            raw_log="$RUNNER_TEMP/.offline-live-$shape"
+            adb logcat -v brief > "$raw_log" 2>/dev/null &
+            log_pid=$!
+            result=0
+            timeout 180 adb shell am instrument -w -r -e suite offline-cache-feed -e shape "$shape" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out" || result=$?
+            sleep 0.2
+            kill "$log_pid" 2>/dev/null || true
+            wait "$log_pid" 2>/dev/null || true
+            audit=0
+            python3 -B scripts/ui/check_offline_feed_log.py "$raw_log" > "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
+            rm -f "$raw_log"
+            if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
+            # Export every actual proof available, including failure; do not stop after one
+            # failed shape or treat a missing PNG as an achieved rendering result.
+            for proof in mp4-playing ts-playing paused-restored failure; do
+              file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
+              capture=0
+              adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
+                | tr -d '\r\n' | base64 -d > "$file" || capture=$?
+              if [[ "$proof" == failure && ! -s "$file" ]]; then rm -f "$file"; continue; fi
+              if [[ "$capture" != 0 ]] \
+                 || ! python3 -B -c 'import sys,struct; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82") and struct.unpack(">II",b[16:24])==(240,240)' "$file"; then
+                rm -f "$file"
+                if [[ "$proof" != failure ]]; then failed=1; fi
+              fi
+            done
+          done
+          test "$failed" = 0
           CHECK
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 19
+          api-level: ${{ matrix.api }}
           target: default
           arch: x86
-          profile: Nexus One
+          avd-name: cached_short_${{ matrix.api }}
+          emulator-port: 5554
+          force-avd-creation: true
           ram-size: 768M
           emulator-boot-timeout: 720
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: bash scripts/ci-isolate-emulator.sh && bash "$RUNNER_TEMP/media-check.sh"
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-fence.txt" && cat "$RUNNER_TEMP/short-result-fence.txt" && bash "$RUNNER_TEMP/media-check.sh"
       - name: Save short-video instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: short-video-api19-evidence
+          name: short-video-api${{ matrix.api }}-evidence
           path: ${{ runner.temp }}/short-result-*
           if-no-files-found: warn
           retention-days: 3

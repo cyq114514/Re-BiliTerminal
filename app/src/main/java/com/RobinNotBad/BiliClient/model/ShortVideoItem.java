@@ -42,6 +42,8 @@ public class ShortVideoItem {
 
     // ---- 会话内缓存：取过一次播放地址就不再重复请求 ----
     public String videoUrl = "";
+    /** 本地缓存文件的绝对路径；仅「缓存刷视频」信息流使用，远程条目为空串 */
+    public String localPath = "";
     /**
      * 同一清晰度的多个播放地址（官方 CDN 优先、PCDN 兜底，见
      * {@link com.RobinNotBad.BiliClient.api.PlayerApi#buildMediaCandidates}）。
@@ -59,12 +61,14 @@ public class ShortVideoItem {
         if (this == o) return true;
         if (!(o instanceof ShortVideoItem)) return false;
         ShortVideoItem other = (ShortVideoItem) o;
+        if (!localPath.equals(other.localPath)) return false;
         return aid == other.aid && cid == other.cid;
     }
 
     @Override
     public int hashCode() {
-        return (int) (aid ^ (aid >>> 32)) * 31 + (int) (cid ^ (cid >>> 32));
+        int hash = (int) (aid ^ (aid >>> 32)) * 31 + (int) (cid ^ (cid >>> 32));
+        return hash * 31 + localPath.hashCode();
     }
 
     /**

@@ -56,6 +56,9 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
         /** 底栏播放/暂停键：与双击画面走同一套播放状态切换 */
         void onTogglePlay();
+
+        /** Reapply the current local player's state after a holder is rebound or attached. */
+        default void onHolderReady(Holder holder, ShortVideoItem item, int position) { }
     }
 
     private final List<ShortVideoItem> items;
@@ -119,6 +122,15 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         ShortVideoItem item = items.get(position);
         holder.bind(item);
+        callback.onHolderReady(holder, item, position);
+    }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull Holder holder) {
+        super.onViewAttachedToWindow(holder);
+        int position = holder.getAdapterPosition();
+        ShortVideoItem item = getItem(position);
+        if (item != null) callback.onHolderReady(holder, item, position);
     }
 
     @Override
@@ -144,6 +156,8 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
         public boolean faved = false;
         /** 用户正在拖进度条：此时不让播放器的进度回写抢走滑块 */
         boolean seeking = false;
+        /** 本地缓存条目：隐藏点赞/收藏/评论/更多等需要联网的操作栏 */
+        boolean localItem = false;
 
         public Holder(@NonNull View itemView) {
             super(itemView);
@@ -273,7 +287,8 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
                 if (meta.length() > 0) meta.append(" · ");
                 meta.append(item.danmakuCount).append("弹幕");
             }
-            textMeta.setText(meta.toString());
+            localItem = !android.text.TextUtils.isEmpty(item.localPath);
+            textMeta.setText(localItem ? "本地缓存" : meta.toString());
             //三个按钮统一口径：有数字就显示数字（8.7万 / 1234），没有才退回文字标签
             textLike.setText(item.likeCount > 0 ? ShortVideoItem.formatCount(item.likeCount) : "点赞");
             textFav.setText(item.favoriteCount > 0 ? ShortVideoItem.formatCount(item.favoriteCount) : "收藏");
@@ -313,7 +328,8 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
          * 之前那版一旦漏掉一次恢复，按钮就会 permanent 处于不可点状态，很难查。
          */
         public void setControlsVisible(boolean visible) {
-            actionColumn.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+            actionColumn.setVisibility(localItem ? View.GONE
+                    : (visible ? View.VISIBLE : View.INVISIBLE));
             bottomInfo.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
         }
 
