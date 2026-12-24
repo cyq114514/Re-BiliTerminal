@@ -18,6 +18,18 @@ class LegacyEvidence(unittest.TestCase):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
 
+    def test_notification_receipt_requires_every_stage(self):
+        from test_notification_evidence import module
+        good = "".join("INSTRUMENTATION_STATUS: stream=NOTIFY_STAGE " + stage
+                       + "\nINSTRUMENTATION_STATUS_CODE: 0\n" for stage in module.STAGES)
+        good += "INSTRUMENTATION_RESULT: stream=PASS notifications SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        verify_result(good, "19", "notifications", "100")
+        for bad in (good.replace("NOTIFY_STAGE growth", "NOTIFY_STAGE decrease"),
+                    good.replace("NOTIFY_STAGE logout", "NOTIFY_STAGE unexpected"),
+                    good.replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0")):
+            with self.assertRaises(ValueError):
+                verify_result(bad, "19", "notifications", "100")
+
     def test_reject_incomplete_or_conflicting_results(self):
         good = self.transcript()
         for bad in ("", good.replace("SDK 19", "SDK 21"), good.replace("stream=PASS", "stream=FAIL"),

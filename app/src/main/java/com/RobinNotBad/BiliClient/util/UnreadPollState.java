@@ -48,14 +48,21 @@ final class UnreadPollState {
         return !eligible || capturedEpoch != currentEpoch || capturedMid != currentMid;
     }
 
-    boolean finish(Ticket ticket, boolean eligible, long currentMid, long currentAccountGeneration,
-                   Integer total) {
-        if (ticket == null || pending != ticket) return false;
+    enum Result { INVALID, OBSERVED, INCREASED }
+
+    Result finishResult(Ticket ticket, boolean eligible, long currentMid, long currentAccountGeneration,
+                        Integer total) {
+        if (ticket == null || pending != ticket) return Result.INVALID;
         pending = null;
         if (isStale(eligible, ticket.epoch, epoch, ticket.mid, currentMid)
-                || ticket.accountGeneration != currentAccountGeneration || total == null) return false;
+                || ticket.accountGeneration != currentAccountGeneration || total == null) return Result.INVALID;
         boolean increased = lastTotal >= 0 && total > lastTotal;
         lastTotal = total;
-        return increased;
+        return increased ? Result.INCREASED : Result.OBSERVED;
+    }
+
+    boolean finish(Ticket ticket, boolean eligible, long currentMid, long currentAccountGeneration,
+                   Integer total) {
+        return finishResult(ticket, eligible, currentMid, currentAccountGeneration, total) == Result.INCREASED;
     }
 }

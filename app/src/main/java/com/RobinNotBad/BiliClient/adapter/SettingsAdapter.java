@@ -300,6 +300,8 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                         MsgUtil.showMsg(isChecked ? "已启用 qookie 播放器样式" : "已关闭 qookie 播放器样式");
                     } else if (intSwitch) {
                         SharedPreferencesUtil.putInt(settingSection.id, isChecked ? 1 : 0);
+                    } else if (SharedPreferencesUtil.REFIX_NOTIFY_ENABLE.equals(settingSection.id)) {
+                        com.RobinNotBad.BiliClient.util.NotifyHelper.setEnabledFromUi(itemView.getContext(), isChecked);
                     } else {
                         SharedPreferencesUtil.putBoolean(settingSection.id, isChecked);
                     }
