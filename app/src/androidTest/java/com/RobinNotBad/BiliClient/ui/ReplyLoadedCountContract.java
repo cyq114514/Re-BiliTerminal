@@ -208,23 +208,23 @@ final class ReplyLoadedCountContract {
                         swipeForward(inst,device,fragment.get());
                     }
                     // The count is a RecyclerView row at position zero, not a fixed toolbar.
-                    returnToHeader(inst,device,fragment.get(),firstReads,secondReads);
+                    returnToHeader(inst,device,pkg,fragment.get(),firstReads,secondReads,writes);
                     assertScrolledCount(inst, fragment.get(), PAGED_LABEL);
                     assertEquals("returning to header must not trigger a refresh",2,firstReads.get());
                     assertEquals("must not load another page",1,secondReads.get());
-                    System.out.println("REPLY_PAGING_WITNESS gesture=touch newRow=21 header=2+4 page1=2 page2=1");
+                    reportWitness(inst,"REPLY_PAGING_WITNESS gesture=touch newRow=21 header=2+4 page1=2 page2=1 writes="+writes.get());
                 } catch (AssertionError failure) {
                     recordFailure(ctx,device,pkg,screen,fragment.get(),firstReads.get(),secondReads.get(),writes.get());
                     throw failure;
                 }
                 try {
-                    screen.onActivity(activity -> fragment.get().requireView().findViewById(R.id.sort).performClick());
-                    awaitRefreshedCount(inst,pkg,fragment.get(),"共104条评论",3,firstReads,secondReads,writes);
+                    tapReachableSort(inst,device,ctx,pkg,fragment.get(),firstReads,secondReads,writes);
+                    awaitRefreshedCount(inst,device,ctx,pkg,fragment.get(),"共104条评论",3,firstReads,secondReads,writes);
                     assertEquals("no scan on sort change",1,secondReads.get());
                     screen.onActivity(activity -> fragment.get().refresh(OID + 1));
-                    awaitRefreshedCount(inst,pkg,fragment.get(),"平台未提供总数",4,firstReads,secondReads,writes);
+                    awaitRefreshedCount(inst,device,ctx,pkg,fragment.get(),"平台未提供总数",4,firstReads,secondReads,writes);
                     screen.onActivity(activity -> fragment.get().refresh(OID + 2));
-                    awaitRefreshedCount(inst,pkg,fragment.get(),"共0条评论",5,firstReads,secondReads,writes);
+                    awaitRefreshedCount(inst,device,ctx,pkg,fragment.get(),"共0条评论",5,firstReads,secondReads,writes);
                     assertEquals("no extra first pages",5,firstReads.get());
                     assertEquals("no extra second pages",1,secondReads.get());
                     assertEquals("no unexpected paging cursor",0,unexpectedCursor.get());
@@ -302,6 +302,8 @@ final class ReplyLoadedCountContract {
             assertEquals("full label height", label.getHeight(), bounds.height());
             assertEquals(expected, label.getText().toString());
             assertTrue(label.isClickable());
+            TextLineBounds lines=inspectTextLines(label);
+            assertTrue("all physical count text lines must be readable: "+lines.describe(),lines.fits);
             AccessibilityNodeInfo node = label.createAccessibilityNodeInfo();
             try {
                 assertTrue("accessible count", node.isVisibleToUser() && node.isClickable());
@@ -312,17 +314,39 @@ final class ReplyLoadedCountContract {
         });
     }
 
-    private static void returnToHeader(Instrumentation inst,UiDevice device,ReplyFragment fragment,
-                                       AtomicInteger first,AtomicInteger second) {
+    // The count and the sort button are separate scroll targets. A whole rectangular view
+    // can still have letters cut away by a round screen. Stop on the actual full text, not
+    // merely adapter position zero; the sort action is exposed and tapped separately.
+    private static void returnToHeader(Instrumentation inst,UiDevice device,String pkg,ReplyFragment fragment,
+                                       AtomicInteger first,AtomicInteger second,AtomicInteger writes) {
+        UiAutomation automation = inst.getUiAutomation();
+        AccessibilityServiceInfo info = automation.getServiceInfo();
+        assertNotNull("test accessibility service must be connected",info);
+        int savedFlags=info.flags;
+        info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        try {
+            automation.setServiceInfo(info);
+            returnToReadableCount(inst,pkg,fragment,first,second,writes,automation);
+        } finally {
+            info.flags=savedFlags;
+            automation.setServiceInfo(info);
+        }
+    }
+
+    private static void returnToReadableCount(Instrumentation inst,String pkg,ReplyFragment fragment,
+                                               AtomicInteger first,AtomicInteger second,AtomicInteger writes,
+                                               UiAutomation automation) {
         // A half-screen reverse fling may overshoot the top: that is an intentional refresh and
-        // correctly starts a NEW count. Return gently by real touch. The user needs the COMPLETE
-        // accessible header, not another tiny pull just to reduce an internal offset to zero.
+        // correctly starts a NEW count. Return gently by real touch and stop on actual visibility.
         int settlePolls = 0;
         for (int n=0; n<=80; n++) {
             assertNormalReads(first.get(),second.get());
+            assertEquals("no account write while returning to header",0,writes.get());
             Rect list = new Rect();
             boolean[] reached = {false}, waitForLayout = {false};
             int[] travel = {0}, touchSlop = {0};
+            boolean[] downward={true};
             CountObservation[] headerObservation = {null};
             inst.runOnMainSync(() -> {
                 RecyclerView rv = fragment.recyclerView;
@@ -335,59 +359,197 @@ final class ReplyLoadedCountContract {
                 if (header != null) {
                     CountObservation observation = inspectAttachedCount(fragment,PAGED_LABEL);
                     headerObservation[0]=observation;
-                    // This is the SAME real full-height/text/clickable/accessibility evidence
-                    // required by assertScrolledCount, plus attachment, alpha and node importance.
-                    if (observation.ready() && !observation.settling) {
-                        reached[0]=true; return;
-                    }
+                    reached[0]=observation.ready() && !observation.settling;
                     if (observation.settling) { waitForLayout[0]=true; return; }
                 }
-                // Never inject another downward pull once the boundary is reached; if a title
-                // is clipped at the boundary, allow the existing view a few frames to settle.
-                if (!rv.canScrollVertically(-1)) { waitForLayout[0]=true; return; }
-                // <64dp AndroidX threshold on these API26+ profiles, even if ALL remaining
-                // motion reaches the top. Also cap to visible height / real remaining pixels.
-                int distance = Math.min(Math.round(32*rv.getResources().getDisplayMetrics().density),list.height()/3);
+                // The physical text can be below centre once round edge travel is available.
+                // Correct an overshoot with a short forward drag, not another refresh pull.
+                TextLineBounds lines=headerObservation[0]==null?null:headerObservation[0].lines;
+                downward[0]=lines==null || lines.wantsDownward();
+                if (!rv.canScrollVertically(downward[0]?-1:1)) { waitForLayout[0]=true; return; }
                 touchSlop[0] = ViewConfiguration.get(rv.getContext()).getScaledTouchSlop();
-                if (header != null) distance = Math.min(distance,Math.max(0,rv.getPaddingTop()-lm.getDecoratedTop(header))
-                        + touchSlop[0] + Math.round(3 * rv.getResources().getDisplayMetrics().density));
-                travel[0]=distance;
+                travel[0]=boundedHeaderDistance(rv,lm,header,list,touchSlop[0],downward[0],lines);
+                if (travel[0] <= touchSlop[0]) waitForLayout[0]=true;
             });
             assertFalse("comment list is not visible or focused",list.isEmpty());
             if (headerObservation[0] != null)
                 System.out.println("REPLY_RETURN_HEADER geometry="+headerObservation[0].describe());
             if (reached[0]) {
-                // No more touch once the full label is seen. Confirm again across real frames;
-                // a temporarily clipped/recycled heading or a stale accessibility node is no pass.
-                SystemClock.sleep(80);
-                CountObservation settled = observeAttachedCount(inst,fragment,PAGED_LABEL);
-                assertNormalReads(first.get(),second.get());
-                if (settled.ready() && !settled.settling) {
-                    System.out.println("REPLY_RETURN_SETTLED "+settled.describe()
-                            +" page1="+first.get()+" page2="+second.get());
-                    return;
+                ExternalCountObservation outside=observeExternalCount(automation,pkg,PAGED_LABEL,headerObservation[0].bounds);
+                if (outside.matched) {
+                    SystemClock.sleep(80);
+                    CountObservation settled = observeAttachedCount(inst,fragment,PAGED_LABEL);
+                    ExternalCountObservation settledOutside=observeExternalCount(automation,pkg,PAGED_LABEL,settled.bounds);
+                    assertNormalReads(first.get(),second.get());
+                    assertEquals("no account write while settling header",0,writes.get());
+                    if (settled.ready() && !settled.settling && settledOutside.matched) {
+                        reportWitness(inst,"REPLY_RETURN_SETTLED "+settled.describe()+" external="+settledOutside.describe()
+                                +" page1="+first.get()+" page2="+second.get()+" writes="+writes.get());
+                        return;
+                    }
+                    System.out.println("REPLY_RETURN_SETTLE_PENDING "+settled.describe()+" external="+settledOutside.describe());
+                    waitForLayout[0]=true;
+                } else {
+                    System.out.println("REPLY_RETURN_EXTERNAL_PENDING "+outside.describe());
+                    // Physical text is already safe; moving it out of the band cannot fix a stale node.
+                    if (headerObservation[0].lines.round && headerObservation[0].lines.fits) waitForLayout[0]=true;
                 }
-                System.out.println("REPLY_RETURN_SETTLE_PENDING "+settled.describe());
-                waitForLayout[0]=true;
             }
             if (waitForLayout[0]) {
-                assertTrue("complete accessible return header did not settle: "
+                assertTrue("complete physically readable and externally visible count did not settle: "
                         +(headerObservation[0]==null?"not attached":headerObservation[0].describe()),
                         ++settlePolls<=8);
                 SystemClock.sleep(80);
-                // A settlement observation is not a gesture. Preserve the original 80 gesture cap.
                 n--;
                 continue;
             }
             settlePolls=0;
-            assertTrue("visible count was not reachable by bounded return gestures",n<80 && travel[0]>0);
-            int x=list.centerX(), y=list.centerY()-travel[0]/2;
-            assertTrue("bounded return must cross touch slop before scrolling", travel[0] > touchSlop[0]);
-            assertTrue("return drag must remain in the visible list",
-                    list.contains(x,y) && list.contains(x,y+travel[0]));
-            shortReturnDrag(inst,x,y,travel[0],touchSlop[0]);
+            assertTrue("complete readable count was not reachable by bounded real gestures",n<80 && travel[0]>0);
+            performBoundedHeaderDrag(inst,list,travel[0],touchSlop[0],downward[0]);
             if (headerObservation[0] != null) SystemClock.sleep(100);
         }
+    }
+
+    // Main thread only. The total journey is small, far below the existing 64dp refresh
+    // threshold, and includes only the measured remaining travel plus the interception slop.
+    // A boundary with no remaining scroll never receives another pull.
+    private static int boundedHeaderDistance(RecyclerView rv,LinearLayoutManager lm,View header,Rect list,
+                                             int touchSlop,boolean downward,TextLineBounds lines) {
+        int distance=Math.min(Math.round(32*rv.getResources().getDisplayMetrics().density),list.height()/3);
+        if (downward && header!=null) {
+            int remaining=rv.getPaddingTop()-lm.getDecoratedTop(header);
+            if (remaining<=0) return 0;
+            distance=Math.min(distance,remaining+touchSlop);
+        }
+        if (lines!=null && lines.round && !lines.fits && !lines.rect.isEmpty()) {
+            // Approach the physical centre without jumping back and forth past a short
+            // readable band. Slop is extra finger travel, not additional list travel.
+            int towardCentre=Math.abs(lines.rect.centerY()-lines.centerY);
+            if (towardCentre==0) return 0;
+            distance=Math.min(distance,towardCentre+touchSlop);
+        }
+        return distance;
+    }
+
+    private static void performBoundedHeaderDrag(Instrumentation inst,Rect list,int travel,int touchSlop,boolean downward) {
+        int x=list.centerX(), y=list.centerY()+(downward?-travel/2:travel/2);
+        int dy=downward?travel:-travel;
+        assertTrue("bounded return must cross touch slop before scrolling",travel>touchSlop);
+        assertTrue("return drag must remain in the visible list",
+                list.contains(x,y) && list.contains(x,y+dy));
+        shortReturnDrag(inst,x,y,travel,touchSlop,downward?1:-1);
+    }
+
+    // Correct only a currently attached, stable control. Normal paging/refresh is never
+    // invoked directly. No gesture at the already reached boundary; the strict caller
+    // asserts the original synthetic read/write counts before and after every gesture.
+    private static boolean moveHeaderControl(Instrumentation inst,ReplyFragment fragment,String expected,
+                                             boolean sort) {
+        Rect list=new Rect();
+        int[] travel={0},slop={0};
+        boolean[] downward={true};
+        inst.runOnMainSync(() -> {
+            RecyclerView rv=fragment.recyclerView;
+            if (rv==null || !rv.hasWindowFocus() || !fragment.isResumed() || rv.isComputingLayout()
+                    || rv.hasPendingAdapterUpdates() || rv.isLayoutRequested()
+                    || rv.getScrollState()!=RecyclerView.SCROLL_STATE_IDLE) return;
+            LinearLayoutManager lm=(LinearLayoutManager)rv.getLayoutManager();
+            if (lm==null) return;
+            View header=lm.findViewByPosition(0);
+            if (header==null || header.getParent()!=rv || rv.getChildAdapterPosition(header)!=0) return;
+            CountObservation count=inspectAttachedCount(fragment,expected);
+            if (!count.focus || !count.attached || !count.exact || !count.nodeExact || count.settling) return;
+            TextLineBounds lines=sort?inspectSortLines(fragment):count.lines;
+            if (lines.round && lines.fits) return; // wait for external visibility; no unnecessary motion
+            downward[0]=lines.wantsDownward();
+            if (!rv.canScrollVertically(downward[0]?-1:1)) return;
+            list.set(visible(rv));
+            if (list.isEmpty()) return;
+            slop[0]=ViewConfiguration.get(rv.getContext()).getScaledTouchSlop();
+            travel[0]=boundedHeaderDistance(rv,lm,header,list,slop[0],downward[0],lines);
+        });
+        if (travel[0]<=slop[0]) return false;
+        performBoundedHeaderDrag(inst,list,travel[0],slop[0],downward[0]);
+        return true;
+    }
+
+    // UiAutomator supplies the actually exposed control. Select an interior point closest
+    // to the display centre, excluding the invisible corners of a physical round display.
+    // No View.performClick and no tap on a stale or off-screen sort view.
+    private static int[] reachableSortPoint(UiDevice device,String pkg,ReplyFragment fragment) {
+        if (!pkg.equals(device.getCurrentPackageName())) return null;
+        try {
+            UiObject2 sort=device.findObject(By.res(pkg,"sort").clickable(true).enabled(true));
+            if (sort==null) return null;
+            Rect b=sort.getVisibleBounds();
+            int w=device.getDisplayWidth(), h=device.getDisplayHeight();
+            if (!b.intersect(0,0,w,h)) return null;
+            int margin=Math.max(2,Math.round(4*fragment.getResources().getDisplayMetrics().density));
+            b.inset(margin,margin);
+            if (b.isEmpty()) return null;
+            int x=Math.max(b.left,Math.min(b.right-1,w/2)), y=Math.max(b.top,Math.min(b.bottom-1,h/2));
+            boolean round=android.os.Build.VERSION.SDK_INT>=23
+                    && fragment.getResources().getConfiguration().isScreenRound();
+            if (round && Math.hypot(x-w/2.0,y-h/2.0)>Math.min(w,h)/2.0-margin) return null;
+            return new int[]{x,y};
+        } catch (androidx.test.uiautomator.StaleObjectException changed) { return null; }
+    }
+
+    private static void tapReachableSort(Instrumentation inst,UiDevice device,Context ctx,String pkg,ReplyFragment fragment,
+                                         AtomicInteger first,AtomicInteger second,AtomicInteger writes) {
+        UiAutomation automation=inst.getUiAutomation();
+        AccessibilityServiceInfo info=automation.getServiceInfo();
+        assertNotNull(info);
+        int savedFlags=info.flags;
+        info.flags|=AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS|AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        try {
+            automation.setServiceInfo(info);
+            CountObservation observed=observeAttachedCount(inst,fragment,PAGED_LABEL);
+            ExternalCountObservation external=observeExternalCount(automation,pkg,PAGED_LABEL,observed.bounds);
+            assertTrue("the whole paging count must remain exposed before sorting: "+observed.describe()+" "+external.describe(),
+                    observed.ready() && !observed.settling && external.matched);
+            assertNormalReads(first.get(),second.get());
+            assertEquals(0,writes.get());
+            captureCountFrame(ctx,device,pkg,"honest-reply-paging-before-sort.png");
+            // The count has now been genuinely read. The higher sort row may need its own
+            // short scroll into the circular safe band; do not require both rows in one frame.
+            long deadline=SystemClock.uptimeMillis()+8000;
+            int drags=0;
+            do {
+                assertNormalReads(first.get(),second.get());
+                assertEquals(0,writes.get());
+                TextLineBounds lines=observeSortLines(inst,fragment);
+                int[] point=reachableSortPoint(device,pkg,fragment);
+                if (lines.fits && point!=null) {
+                    captureCountFrame(ctx,device,pkg,"honest-reply-paging-sort-control.png");
+                    assertNormalReads(first.get(),second.get());
+                    assertEquals(0,writes.get());
+                    assertTrue("sort tap not injected",device.click(point[0],point[1]));
+                    reportWitness(inst,"REPLY_SORT_TOUCH x="+point[0]+" y="+point[1]
+                            +" page1-before=2 page2=1 writes=0 drags="+drags+" "+lines.describe());
+                    return;
+                }
+                if (moveHeaderControl(inst,fragment,PAGED_LABEL,true)) {
+                    assertTrue("sort was not reachable by bounded real gestures",++drags<=8);
+                    assertNormalReads(first.get(),second.get());
+                    assertEquals(0,writes.get());
+                }
+                SystemClock.sleep(80);
+            } while (SystemClock.uptimeMillis()<deadline);
+            fail("the real sort button is not physically readable/reachable: "+observeSortLines(inst,fragment).describe());
+        } finally {
+            info.flags=savedFlags;
+            automation.setServiceInfo(info);
+        }
+    }
+
+    private static void captureCountFrame(Context ctx,UiDevice device,String pkg,String name) {
+        assertEquals("capture only the synthetic app",pkg,device.getCurrentPackageName());
+        File base=ctx.getExternalFilesDir(null);
+        assertNotNull(base);
+        File dir=new File(base,"ui-shots");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        assertTrue("actual count screenshot "+name,device.takeScreenshot(new File(dir,name)));
     }
 
     // Direct touchscreen events still pass through the OS input dispatcher and the production
@@ -395,16 +557,16 @@ final class ReplyLoadedCountContract {
     // long enough on a loaded emulator to legitimately open the comment's CopyTextActivity.
     // Queue DOWN and a MOVE across slop consecutively; then finish the SAME bounded drag without
     // a fling. Do not disable copy, invoke a callback, jump the list or dismiss an unexpected popup.
-    private static void shortReturnDrag(Instrumentation inst,int x,int y,int distance,int touchSlop) {
+    private static void shortReturnDrag(Instrumentation inst,int x,int y,int distance,int touchSlop,int direction) {
         final int firstMove = touchSlop + 1;
         final long down = SystemClock.uptimeMillis();
         boolean pointerDown = injectTouch(inst, down, MotionEvent.ACTION_DOWN,x,y,false);
         assertTrue("short return DOWN not injected",pointerDown);
         try {
             assertTrue("short return first MOVE across slop not injected",
-                    injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+firstMove,false));
+                    injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+direction*firstMove,false));
             long initialQueueMillis = SystemClock.uptimeMillis()-down;
-            System.out.println("REPLY_RETURN_DRAG distancePx="+distance+" slopPx="+touchSlop
+            System.out.println("REPLY_RETURN_DRAG direction="+direction+" distancePx="+distance+" slopPx="+touchSlop
                     +" firstMovePx="+firstMove+" initialQueueMs="+initialQueueMillis);
             // Keep all remaining coordinates inside the original distance, even near the top.
             int previous = firstMove;
@@ -413,22 +575,22 @@ final class ReplyLoadedCountContract {
                 if (next == previous) continue;
                 SystemClock.sleep(20);
                 assertTrue("short return continuation MOVE not injected",
-                        injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+next,true));
+                        injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+direction*next,true));
                 previous=next;
             }
             // Four stationary samples over 160 ms retire the preceding velocity before UP.
             for (int hold=0;hold<4;hold++) {
                 SystemClock.sleep(40);
                 assertTrue("short return stationary MOVE not injected",
-                        injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+distance,true));
+                        injectTouch(inst,down,MotionEvent.ACTION_MOVE,x,y+direction*distance,true));
             }
             assertTrue("short return UP not injected",
-                    injectTouch(inst,down,MotionEvent.ACTION_UP,x,y+distance,true));
+                    injectTouch(inst,down,MotionEvent.ACTION_UP,x,y+direction*distance,true));
             pointerDown=false;
         } finally {
             if (pointerDown) {
                 // Preserve the original failure and ensure no test-owned pointer stays pressed.
-                try { injectTouch(inst,down,MotionEvent.ACTION_CANCEL,x,y+distance,true); }
+                try { injectTouch(inst,down,MotionEvent.ACTION_CANCEL,x,y+direction*distance,true); }
                 catch (RuntimeException ignored) { }
             }
         }
@@ -480,7 +642,7 @@ final class ReplyLoadedCountContract {
      * actual attached TextView, its fresh accessibility node, AND the external active-window
      * accessibility tree. A model count or only an internal view match is never success.
      */
-    private static void awaitRefreshedCount(Instrumentation inst,String pkg,ReplyFragment fragment,
+    private static void awaitRefreshedCount(Instrumentation inst,UiDevice device,Context ctx,String pkg,ReplyFragment fragment,
                                             String total,int expectedFirst,AtomicInteger first,
                                             AtomicInteger second,AtomicInteger writes) {
         String expected = total + "\n已加载：1 条主评论、0 条子回复预览 · 说明";
@@ -496,6 +658,7 @@ final class ReplyLoadedCountContract {
         try {
             automation.setServiceInfo(info);
             long deadline = SystemClock.uptimeMillis()+8000;
+            int drags=0;
             do {
                 assertTrue("no extra first page while waiting for refreshed header",first.get() <= expectedFirst);
                 assertEquals("no next page while waiting for refreshed header",1,second.get());
@@ -504,10 +667,25 @@ final class ReplyLoadedCountContract {
                 attached = observed.describe();
                 ExternalCountObservation outside = observeExternalCount(automation,pkg,expected,observed.bounds);
                 external = outside.describe();
-                if (observed.ready() && outside.matched && first.get() == expectedFirst) {
-                    System.out.println("REPLY_REFRESHED_HEADER first="+first.get()+" second="+second.get()
-                            +" writes="+writes.get()+" attached="+attached+" external="+external);
+                if (observed.ready() && !observed.settling && outside.matched && first.get() == expectedFirst) {
+                    captureCountFrame(ctx,device,pkg,"honest-reply-paging-refresh-"+expectedFirst+".png");
+                    reportWitness(inst,"REPLY_REFRESHED_HEADER first="+first.get()+" second="+second.get()
+                            +" writes="+writes.get()+" attached="+attached+" external="+external+" returnDrags="+drags);
                     return;
+                }
+                // A refreshed row may retain its old scroll offset, or now start with
+                // real round edge travel. Once the exact new response is bound, use only a
+                // bounded real gesture in the direction that brings the text into the arc.
+                if (first.get()==expectedFirst && observed.focus && observed.attached
+                        && observed.exact && observed.nodeExact && !observed.settling) {
+                    if (moveHeaderControl(inst,fragment,expected,false)) {
+                        assertTrue("refreshed count not reachable by bounded real gestures",++drags<=8);
+                        assertEquals("header return must not start another refresh",expectedFirst,first.get());
+                        assertEquals(1,second.get());
+                        assertEquals(0,writes.get());
+                        System.out.println("REPLY_REFRESH_RETURN gesture="+drags+" page1="+first.get()
+                                +" page2="+second.get()+" writes="+writes.get());
+                    }
                 }
                 SystemClock.sleep(80);
             } while (SystemClock.uptimeMillis() < deadline);
@@ -519,16 +697,123 @@ final class ReplyLoadedCountContract {
         }
     }
 
+    // Instrumentation progress is retained in instrumentation.txt even if Android's logcat
+    // ring has overwritten the early part of a long suite. Code 2 is informational only.
+    private static void reportWitness(Instrumentation inst,String line) {
+        android.os.Bundle status=new android.os.Bundle();
+        status.putString("stream","\n"+line+"\n");
+        inst.sendStatus(2,status);
+        System.out.println(line);
+    }
+
+    private static final class TextLineBounds {
+        final Rect rect=new Rect();
+        final StringBuilder boxes=new StringBuilder();
+        boolean round, fits;
+        int total, inside, centerY;
+        float worstDepth=-1f;
+        boolean wantsDownward() {
+            return !round || rect.isEmpty() || rect.centerY()<=centerY;
+        }
+        String describe() {
+            return "physicalRound="+round+" lines="+inside+"/"+total+" fits="+fits
+                    +" depth="+worstDepth+" lineUnion="+rect.toShortString()+" lineBoxes="+boxes;
+        }
+    }
+
+    private static TextLineBounds observeSortLines(Instrumentation inst,ReplyFragment fragment) {
+        TextLineBounds[] value={new TextLineBounds()};
+        inst.runOnMainSync(() -> value[0]=inspectSortLines(fragment));
+        return value[0];
+    }
+
+    // Main thread only. Inspect the real attached control, not its adapter or intended text.
+    private static TextLineBounds inspectSortLines(ReplyFragment fragment) {
+        RecyclerView rv=fragment.recyclerView;
+        if (rv==null || !rv.hasWindowFocus() || !fragment.isResumed() || rv.isComputingLayout()
+                || rv.hasPendingAdapterUpdates() || rv.isLayoutRequested()
+                || rv.getScrollState()!=RecyclerView.SCROLL_STATE_IDLE) return new TextLineBounds();
+        LinearLayoutManager lm=(LinearLayoutManager)rv.getLayoutManager();
+        View header=lm==null?null:lm.findViewByPosition(0);
+        if (header==null || header.getParent()!=rv || rv.getChildAdapterPosition(header)!=0) return new TextLineBounds();
+        TextView sort=header.findViewById(R.id.sort);
+        if (sort==null || !sort.isShown() || !sort.isEnabled() || !sort.isClickable()) return new TextLineBounds();
+        return inspectTextLines(sort);
+    }
+
+    // Physical round visibility: a View/Accessibility rectangle can include a black corner
+    // of a circular display. For every real Layout line, transform its text box (including
+    // alignment and padding) into screen coordinates and prove all four corners fit in the
+    // physical circle and its rectangular ancestor clip. Conservative full line bounds also
+    // reject ellipsis; not a backing-model check or a claim about an off-screen row.
+    private static TextLineBounds inspectTextLines(TextView text) {
+        TextLineBounds result=new TextLineBounds();
+        if (text==null || !text.isAttachedToWindow()) return result;
+        com.RobinNotBad.BiliClient.util.ScreenProfile.Profile profile=
+                com.RobinNotBad.BiliClient.util.ScreenProfile.current(text.getContext());
+        result.round=profile.roundUi && android.os.Build.VERSION.SDK_INT>=23
+                && text.getResources().getConfiguration().isScreenRound();
+        // Keep the existing rectangular/accessible check unmodified on ordinary square lanes.
+        if (!result.round) { result.fits=true; return result; }
+        result.centerY=profile.heightPx/2;
+        Layout layout=text.getLayout();
+        if (layout==null || layout.getLineCount()==0) return result;
+        Rect clip=new Rect();
+        boolean hasClip=text.getGlobalVisibleRect(clip);
+        int[] rootLocation=new int[2]; text.getRootView().getLocationOnScreen(rootLocation);
+        clip.offset(rootLocation[0],rootLocation[1]);
+        result.total=layout.getLineCount();
+        result.worstDepth=Float.NEGATIVE_INFINITY;
+        for (int line=0;line<result.total;line++) {
+            float l=Math.min(layout.getLineLeft(line),layout.getLineRight(line));
+            float r=Math.max(layout.getLineLeft(line),layout.getLineRight(line));
+            float x=text.getCompoundPaddingLeft()-text.getScrollX();
+            float y=text.getTotalPaddingTop()-text.getScrollY();
+            Rect box=screenLineBox(text,x+l,y+layout.getLineTop(line),x+r,y+layout.getLineBottom(line));
+            result.rect.union(box);
+            result.boxes.append(line).append(':').append(box.toShortString()).append(' ');
+            float depth=com.RobinNotBad.BiliClient.util.RoundGeometry.maxCornerDepth(box,
+                    profile.widthPx/2,profile.heightPx/2,profile.radius);
+            result.worstDepth=Math.max(result.worstDepth,depth);
+            if (!box.isEmpty() && hasClip && clip.contains(box) && depth<=0f
+                    && layout.getEllipsisCount(line)==0) result.inside++;
+        }
+        result.fits=result.inside==result.total && layout.getLineEnd(result.total-1)==text.getText().length();
+        return result;
+    }
+
+    private static Rect screenLineBox(View view,float l,float t,float r,float b) {
+        // The view origin mapped by getLocationOnScreen accounts for the actual window and
+        // scrolling; map relative vectors through view/ancestor matrices so edge transforms
+        // cannot turn an apparently contained local rectangle into a clipped physical line.
+        float[] p={l,t,r,t,r,b,l,b,0f,0f};
+        for (View v=view;v!=null;) {
+            v.getMatrix().mapPoints(p);
+            android.view.ViewParent parent=v.getParent();
+            v=parent instanceof View?(View)parent:null;
+        }
+        int[] origin=new int[2]; view.getLocationOnScreen(origin);
+        float dx=origin[0]-p[8],dy=origin[1]-p[9];
+        float left=Float.POSITIVE_INFINITY,top=Float.POSITIVE_INFINITY;
+        float right=Float.NEGATIVE_INFINITY,bottom=Float.NEGATIVE_INFINITY;
+        for(int i=0;i<8;i+=2) {
+            left=Math.min(left,p[i]+dx); right=Math.max(right,p[i]+dx);
+            top=Math.min(top,p[i+1]+dy); bottom=Math.max(bottom,p[i+1]+dy);
+        }
+        return new Rect((int)Math.floor(left),(int)Math.floor(top),(int)Math.ceil(right),(int)Math.ceil(bottom));
+    }
+
     private static final class CountObservation {
         final Rect bounds = new Rect();
         boolean focus, attached, shown, fullHeight, exact, clickable;
         boolean nodeVisible, nodeClickable, nodeImportant, nodeExact;
         boolean canScrollUp, settling;
+        TextLineBounds lines=new TextLineBounds();
         int first=-1,last=-1,labelHeight=-1,headerTop=-1,paddingTop=-1,scrollState=-1;
         float labelAlpha=-1f,headerAlpha=-1f;
         boolean ready() {
             return focus && attached && shown && fullHeight && exact && clickable
-                    && nodeVisible && nodeClickable && nodeImportant && nodeExact;
+                    && nodeVisible && nodeClickable && nodeImportant && nodeExact && lines.fits;
         }
         String describe() {
             return "focus="+focus+" attached="+attached+" shown="+shown+" fullHeight="+fullHeight
@@ -537,7 +822,7 @@ final class ReplyLoadedCountContract {
                     +" exactNode="+nodeExact+" first="+first+" last="+last+" bounds="+bounds.toShortString()
                     +" labelHeight="+labelHeight+" headerTop="+headerTop+" paddingTop="+paddingTop
                     +" canScrollUp="+canScrollUp+" scrollState="+scrollState+" settling="+settling
-                    +" labelAlpha="+labelAlpha+" headerAlpha="+headerAlpha;
+                    +" labelAlpha="+labelAlpha+" headerAlpha="+headerAlpha+" "+lines.describe();
         }
     }
 
@@ -569,6 +854,7 @@ final class ReplyLoadedCountContract {
         TextView label = header.findViewById(R.id.count_label);
         if (label == null) return o;
         o.attached = label.isAttachedToWindow();
+        o.lines=inspectTextLines(label);
         o.labelAlpha=label.getAlpha();
         o.headerAlpha=header.getAlpha();
         o.labelHeight=label.getHeight();

@@ -7,10 +7,11 @@ import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.View;
 
+import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
 
 /**
- * 圆屏音量浮层进度条：圆角轨道 + 白色填充 + 终点圆形滑块。
+ * 圆屏音量浮层进度条：圆角轨道 + 主题强调色填充 + 终点圆形滑块。
  *
  * <p>原来用 {@code ProgressBar} + {@code android:thumb}，但 ProgressBar 不绘制 thumb，
  * 实机看进度条只有一截白条、没有滑块；这里自绘一条，滑块圆心严格按百分比定位，
@@ -57,17 +58,18 @@ public class RoundVolumeBar extends View {
         float radius = trackHeight / 2f;
         float cx = RoundPlayerUi.volumeKnobX(w, percent, knobRadius);
 
+        int accent = ThemeManager.getPrimary();
         track.set(0f, cy - radius, w, cy + radius);
         paint.setColor(0xFF5E5E63);
         canvas.drawRoundRect(track, radius, radius, paint);
 
         if (cx > radius) {
             track.set(0f, cy - radius, cx, cy + radius);
-            paint.setColor(0xFFFFFFFF);
+            paint.setColor(accent);
             canvas.drawRoundRect(track, radius, radius, paint);
         }
 
-        paint.setColor(0xFFFFFFFF);
+        paint.setColor(accent);
         canvas.drawCircle(cx, cy, knobRadius, paint);
     }
 }

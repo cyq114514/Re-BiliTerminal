@@ -9,7 +9,7 @@
     android:id="@+id/roundRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="@android:color/transparent">
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -33,7 +33,7 @@
                 android:ellipsize="end"
                 android:gravity="center"
                 android:maxLines="1"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/textwhite"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -46,7 +46,7 @@
                 android:ellipsize="end"
                 android:gravity="center"
                 android:maxLines="1"
-                android:textColor="#999999"
+                android:textColor="@color/text_gray"
                 android:textSize="11sp" />
 
             <FrameLayout
@@ -71,10 +71,11 @@
                     android:layout_width="84dp"
                     android:layout_height="84dp"
                     android:layout_gravity="center"
-                    app:cardBackgroundColor="#222222"
+                    app:cardBackgroundColor="@color/card_bg_new"
+                    app:strokeColor="@color/card_border_new"
+                    app:strokeWidth="0.5dp"
                     app:cardCornerRadius="42dp"
-                    app:cardElevation="0dp"
-                    app:strokeWidth="0dp">
+                    app:cardElevation="0dp">
 
                     <ImageView
                         android:id="@+id/cover"
@@ -140,21 +141,35 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/icon_round_volume" />
 
-                <!-- TextView + drawableTop：旧字段 btnPlayMode 是 TextView，保持类型兼容 -->
-                <TextView
-                    android:id="@+id/btnPlayMode"
+                <!-- 播放模式：图标改用与左右两个完全一致的 ImageView + 10dp padding，
+                     保证三个图标在同一水平线；旧字段 btnPlayMode 仍是 TextView，
+                     作为透明点击热区叠在上层（圆屏模式下不显示文字） -->
+                <FrameLayout
                     android:layout_width="44dp"
                     android:layout_height="44dp"
-                    android:layout_marginHorizontal="6dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="播放模式"
-                    android:drawablePadding="0dp"
-                    android:drawableTop="@drawable/icon_loop"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:text=""
-                    android:textColor="#FFFFFF"
-                    android:textSize="10sp" />
+                    android:layout_marginHorizontal="6dp">
+
+                    <ImageView
+                        android:id="@+id/btnPlayModeIcon"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:importantForAccessibility="no"
+                        android:padding="10dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/icon_loop" />
+
+                    <TextView
+                        android:id="@+id/btnPlayMode"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="播放模式"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:text=""
+                        android:textColor="@color/textwhite"
+                        android:textSize="10sp" />
+                </FrameLayout>
 
                 <ImageView
                     android:id="@+id/btnMore"
@@ -181,14 +196,31 @@
             android:paddingBottom="40dp"
             android:visibility="gone">
 
-            <TextView
-                android:id="@+id/lyricLine"
+            <!-- 新旧两层叠放：滚动歌词时旧层滑出、新层滑入，避免整块文字硬切 -->
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:lineSpacingExtra="6dp"
-                android:textColor="#999999"
-                android:textSize="15sp" />
+                android:layout_height="wrap_content">
+
+                <TextView
+                    android:id="@+id/lyricLine"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:lineSpacingExtra="6dp"
+                    android:textColor="@color/text_gray"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/lyricLineOld"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:lineSpacingExtra="6dp"
+                    android:textColor="@color/text_gray"
+                    android:textSize="15sp"
+                    android:visibility="gone" />
+            </FrameLayout>
         </LinearLayout>
 
         <!-- 页面3：更多（圆屏居中滚轮列表；表冠滚动、点按执行、右滑返回） -->
@@ -210,7 +242,7 @@
         android:background="@drawable/round_hint_bg"
         android:paddingHorizontal="12dp"
         android:paddingVertical="5dp"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/textwhite"
         android:textSize="12sp"
         android:visibility="gone" />
 
@@ -231,16 +263,10 @@
             android:layout_height="30dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="播放页"
+            android:layout_marginEnd="14dp"
             android:padding="6dp"
             android:scaleType="fitCenter"
             android:src="@drawable/icon_round_wave" />
-
-        <View
-            android:id="@+id/tabDot"
-            android:layout_width="6dp"
-            android:layout_height="6dp"
-            android:layout_marginHorizontal="6dp"
-            android:background="@drawable/round_dot" />
 
         <ImageView
             android:id="@+id/tabLyric"

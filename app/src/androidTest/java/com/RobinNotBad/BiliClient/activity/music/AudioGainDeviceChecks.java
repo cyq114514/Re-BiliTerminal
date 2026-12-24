@@ -357,18 +357,24 @@ final class AudioGainDeviceChecks {
     private static void verifyMore(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
         tap(inst, a.findViewById(R.id.btnMore), false, .5f);
         View[] row = {null};
-        ui(inst, () -> {
-            ViewGroup list = a.findViewById(R.id.moreList);
-            View center = list.getChildAt(list.getChildCount() / 2);
-            TextView label = center.findViewById(R.id.moreRowLabel);
-            for (int i = 0; i < 16 && !"无极调音".contentEquals(label.getText()); i++) {
-                MotionEvent ev = crown(1);
-                try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
-                finally { ev.recycle(); }
-            }
-            require("无极调音".contentEquals(label.getText()), "gain missing in More");
-            row[0] = center;
-        });
+        ViewGroup list = a.findViewById(R.id.moreList);
+        int duration = com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(300);
+        SystemClock.sleep(duration + 60L);
+        for (int i=0; i<16; i++) {
+            ui(inst, () -> {
+                View center = list.getChildAt(list.getChildCount()/2);
+                TextView label = center.findViewById(R.id.moreRowLabel);
+                if ("无极调音".contentEquals(label.getText())) row[0] = center;
+                else {
+                    MotionEvent ev = crown(1);
+                    try { require(a.dispatchGenericMotionEvent(ev), "menu crown not consumed"); }
+                    finally { ev.recycle(); }
+                }
+            });
+            if (row[0] != null) break;
+            SystemClock.sleep(duration + 60L);
+        }
+        require(row[0] != null, "gain missing in More");
         tap(inst, row[0], false, .5f);
         ui(inst, () -> {
             Field f = owner.getDeclaredField("fineGainDialog"); f.setAccessible(true);
@@ -380,18 +386,373 @@ final class AudioGainDeviceChecks {
         inst.waitForIdleSync();
     }
 
+    private static void awaitPage(Instrumentation inst, Activity a, int pageId, int hiddenId) throws Exception {
+        long until = SystemClock.elapsedRealtime()+3000;
+        boolean[] done = {false};
+        do {
+            ui(inst, () -> {
+                View in = a.findViewById(pageId), out = a.findViewById(hiddenId);
+                done[0] = in.isShown() && out.getVisibility() == View.GONE && in.getAlpha() == 1f
+                        && in.getTranslationX() == 0f && in.getTranslationY() == 0f
+                        && in.getScaleX()==1f && in.getScaleY()==1f;
+            });
+            if (done[0]) return;
+            SystemClock.sleep(40);
+        } while (SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("page transition did not settle: " + pageId);
+    }
+
+    private static void bentLyricGesture(Instrumentation inst, Rect display) {
+        int x0 = display.centerX()-display.width()/3, x1 = display.centerX()+display.width()/4;
+        int y0 = display.centerY()+display.height()/8, y1 = display.centerY()-display.height()/8;
+        long down = SystemClock.uptimeMillis();
+        for (int i=0; i<=12; i++) {
+            float x = i<=6 ? x0 : x0+(x1-x0)*(i-6)/6f;
+            float y = i<=6 ? y0+(y1-y0)*i/6f : y1;
+            MotionEvent ev=MotionEvent.obtain(down,SystemClock.uptimeMillis(),
+                    i==0?MotionEvent.ACTION_DOWN:i==12?MotionEvent.ACTION_UP:MotionEvent.ACTION_MOVE,x,y,0);
+            ev.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+            SystemClock.sleep(20);
+        }
+    }
+
+    private static void writeAnimatedFrame(Instrumentation inst, android.graphics.Bitmap bitmap,
+                                           String label) throws Exception {
+        File file=new File(inst.getTargetContext().getFilesDir(),"au-animation-"+label+".b64");
+        try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
+            android.util.Base64OutputStream stream=new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)) {
+            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save observed screenshot");
+        }
+    }
+
+    /** A real compositor readback. Never use the reference glyph mask as the evidence image. */
+    private static android.graphics.Bitmap actualWatchFrame(Instrumentation inst) throws Exception {
+        if (Build.VERSION.SDK_INT>=21) {
+            // Native PNG from SurfaceFlinger. This avoids legacy UiAutomation resizing
+            // or returning a previous activity's cached frame.
+            try(android.os.ParcelFileDescriptor.AutoCloseInputStream png=
+                        new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                inst.getUiAutomation().executeShellCommand("screencap -p"))) {
+                return android.graphics.BitmapFactory.decodeStream(png);
+            }
+        }
+        return inst.getUiAutomation().takeScreenshot();
+    }
+
+    private static final class TextMask {
+        final Rect bounds;
+        final int[] ink;
+        TextMask(Rect bounds,int[] ink){this.bounds=bounds;this.ink=ink;}
+    }
+
+    /** Test-only same-layout glyph reference; it is never uploaded as an actual screenshot. */
+    private static TextMask maskFor(TextView target) {
+        if(target.getWidth()<=0||target.getHeight()<=0||target.getWidth()>240||target.getHeight()>240)
+            return null;
+        if(target.getLayout()==null||target.getAlpha()<0.99f||target.getTranslationY()!=0||target.getTranslationX()!=0)
+            return null;
+        for(int line=0;line<target.getLayout().getLineCount();line++)
+            if(target.getLayout().getEllipsisCount(line)!=0)return null; // retain failed actual frame
+        // These two fixture widgets are untransformed, transparent text. Don't normalize
+        // real layout/clipping with a scaled template.
+        for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<0.99f) return null;
+        int[] xy=new int[2];target.getLocationOnScreen(xy);
+        Rect bounds=new Rect(xy[0],xy[1],xy[0]+target.getWidth(),xy[1]+target.getHeight());
+        Rect visible=new Rect();
+        if(!target.getGlobalVisibleRect(visible)) return null;
+        int[] root=new int[2];target.getRootView().getLocationOnScreen(root);
+        visible.offset(root[0],root[1]);
+        android.graphics.Bitmap template=android.graphics.Bitmap.createBitmap(target.getWidth(),target.getHeight(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            target.draw(new android.graphics.Canvas(template));
+            int[] ink=new int[target.getWidth()*target.getHeight()];
+            template.getPixels(ink,0,target.getWidth(),0,0,target.getWidth(),target.getHeight());
+            Rect actualInk=new Rect();boolean seen=false;
+            for(int y=0;y<bounds.height();y++)for(int x=0;x<bounds.width();x++){
+                if((ink[y*bounds.width()+x]>>>24)<96)continue;
+                int sx=bounds.left+x,sy=bounds.top+y;
+                if(!seen){actualInk.set(sx,sy,sx+1,sy+1);seen=true;}
+                else actualInk.union(sx,sy,sx+1,sy+1);
+            }
+            if(!seen||!visible.contains(actualInk)||!new Rect(0,0,240,240).contains(actualInk))return null;
+            // Restrict to text ink plus a small local background border. Don't let
+            // unrelated card/tab graphics satisfy the glyph correspondence.
+            Rect crop=new Rect(actualInk);crop.inset(-3,-3);
+            if(!crop.intersect(bounds)||!crop.intersect(0,0,240,240))return null;
+            int[] region=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                region[y*crop.width()+x]=ink[(crop.top-bounds.top+y)*bounds.width()+crop.left-bounds.left+x]>>>24;
+            return new TextMask(crop,region);
+        }finally{template.recycle();}
+    }
+
+    /** Correlate the actual screenshot luminance with the actual target's alpha glyph mask.
+     *  A loading page or another page with unrelated bright pixels cannot stand in for lyrics.
+     *  Allow a one-physical-pixel origin rounding error, never reflow or stretch evidence. */
+    private static double[] glyphScore(TextMask m,int[] actual) {
+        double best=-1,bestContrast=-1;int strong=0,clear=0;
+        for(int a:m.ink){if(a>=160)strong++;else if(a<=8)clear++;}
+        if(strong<8||clear<8)return new double[]{-1,-1,strong,clear};
+        for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+            if(m.bounds.left+dx<0||m.bounds.right+dx>240||m.bounds.top+dy<0||m.bounds.bottom+dy>240)continue;
+            double aSum=0,bSum=0,aa=0,bb=0,ab=0,inside=0,outside=0;
+            for(int y=0;y<m.bounds.height();y++)for(int x=0;x<m.bounds.width();x++){
+                int a=m.ink[y*m.bounds.width()+x];
+                int c=actual[(m.bounds.top+y+dy)*240+m.bounds.left+x+dx];
+                double b=0.2126*((c>>>16)&255)+0.7152*((c>>>8)&255)+0.0722*(c&255);
+                aSum+=a;bSum+=b;aa+=a*a;bb+=b*b;ab+=a*b;
+                if(a>=160)inside+=b;else if(a<=8)outside+=b;
+            }
+            double n=m.ink.length,variance=(aa-aSum*aSum/n)*(bb-bSum*bSum/n);
+            double score=variance>0?(ab-aSum*bSum/n)/Math.sqrt(variance):-1;
+            double contrast=inside/strong-outside/clear;
+            if(score>best){best=score;bestContrast=contrast;}
+        }
+        return new double[]{best,bestContrast,strong,clear};
+    }
+
+    private static void captureAnimatedPage(Instrumentation inst, Activity a, String page,
+                                            TextView expectedView, String expectedText) throws Exception {
+        String owner=a instanceof MusicPlayerActivity?"music":"queue", frameName=owner+"-"+page;
+        final int pageId="lyrics".equals(page)?R.id.pageLyric:R.id.pageMore;
+        long until=SystemClock.elapsedRealtime()+6000;
+        int consecutive=0, nullFrames=0, attempts=0;
+        String diagnostic="no settled focus/target glyph";
+        android.graphics.Bitmap last=null;
+        try {
+            do {
+                TextMask[] reference={null};
+                ui(inst,()->{
+                    View active=a.findViewById(pageId);
+                    if(a.hasWindowFocus()&&active.isShown()&&active.getAlpha()==1f
+                            &&expectedView.isShown()&&expectedView.getText().toString().contains(expectedText))
+                        reference[0]=maskFor(expectedView);
+                });
+                // Even a missing glyph should retain the last genuine app-focused frame.
+                boolean[] focused={false};ui(inst,()->focused[0]=a.hasWindowFocus());
+                if(!focused[0]){consecutive=0;SystemClock.sleep(90);continue;}
+                android.graphics.Bitmap bitmap=actualWatchFrame(inst);attempts++;
+                if(bitmap==null){nullFrames++;consecutive=0;}
+                else {
+                    if(last!=null)last.recycle();last=bitmap;
+                    int width=bitmap.getWidth(),height=bitmap.getHeight();
+                    if(width!=240||height!=240) {
+                        diagnostic="wrong actual native screenshot dimensions "+width+"x"+height;
+                        break;
+                    }
+                    int[] pixels=new int[width*height];
+                    bitmap.getPixels(pixels,0,width,0,0,width,height);
+                    int light=0,nonzero=0,bright=0,max=0;
+                    for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                        int c=pixels[y*width+x];
+                        int peak=Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255));
+                        if(peak!=0)nonzero++;
+                        max=Math.max(max,peak);
+                        if(peak>=100){
+                            bright++;
+                            if(x%4==0&&y%4==0)light++; // Preserve original nonblank threshold.
+                        }
+                    }
+                    TextMask ref=reference[0];
+                    double[] score=ref==null?new double[]{-1,-1,0,0}:glyphScore(ref,pixels);
+                    diagnostic="frame="+frameName+" target="+(ref==null?"unsettled":ref.bounds.toShortString())
+                            +" gridBright="+light+" brightPixels="+bright+" nonzero="+nonzero+" maxChannel="+max
+                            +" glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" inkPixels="+score[2]
+                            +" attempts="+attempts+" null="+nullFrames;
+                    if(light>=8&&score[0]>=0.45&&score[1]>=20)consecutive++;else consecutive=0;
+                    if(consecutive>=2){
+                        writeAnimatedFrame(inst,bitmap,frameName);
+                        android.util.Log.i("AU-QA","rendered "+diagnostic);
+                        return;
+                    }
+                }
+                if(consecutive==0)ui(inst,()->{
+                    if(a.hasWindowFocus())a.getWindow().getDecorView().postInvalidateOnAnimation();
+                });
+                SystemClock.sleep(90);
+            }while(SystemClock.elapsedRealtime()<until);
+            if(last!=null)writeAnimatedFrame(inst,last,frameName+"-failure");
+            android.util.Log.e("AU-QA","no consecutive target frames "+diagnostic);
+            throw new AssertionError("no consecutive compositor target frames: "+diagnostic);
+        }finally{if(last!=null)last.recycle();}
+    }
+
+    private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner, String offsetKey) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        View page=a.findViewById(R.id.pageLyric);
+        java.util.concurrent.atomic.AtomicBoolean moved=new java.util.concurrent.atomic.AtomicBoolean();
+        android.view.ViewTreeObserver.OnPreDrawListener observer=()->{
+            if (page.isShown() && (Math.abs(page.getTranslationX())>0.5f || page.getAlpha()<0.99f)) moved.set(true);
+            return true;
+        };
+        ui(inst,()->page.getViewTreeObserver().addOnPreDrawListener(observer));
+        try {
+            tap(inst,a.findViewById(R.id.tabLyric),false,.5f);
+            awaitPage(inst,a,R.id.pageLyric,R.id.pagePlay);
+            require(moved.get(),"animation-on transition never rendered a displaced or fading frame");
+        } finally { ui(inst,()->page.getViewTreeObserver().removeOnPreDrawListener(observer)); }
+        // Wait for the actual parsed lyrics, not merely for a page view to exist.
+        Field offset=owner.getDeclaredField(offsetKey);offset.setAccessible(true);
+        int lyricId=owner==MusicPlayerActivity.class?R.id.lyricText:R.id.lyricLine;
+        TextView lyric=a.findViewById(lyricId);
+        long until=SystemClock.elapsedRealtime()+4000;
+        boolean[] visible={false};
+        do {
+            ui(inst,()-> visible[0]=lyric.getText().toString().contains("fixture line"));
+            if (visible[0]) break; SystemClock.sleep(50);
+        } while(SystemClock.elapsedRealtime()<until);
+        require(visible[0],"fixture lyrics not rendered");
+        captureAnimatedPage(inst,a,"lyrics",lyric,"fixture line");
+        Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),"root invisible"));
+        bentLyricGesture(inst,screen);
+        ui(inst,()->require(page.isShown() && offset.getInt(a)>0,"vertical lyric drag was lost/stolen by horizontal paging"));
+        // A distinct horizontal gesture must work after UP released the direction lock.
+        swipe(inst,screen.centerX()-screen.width()/3,screen.centerY(),screen.centerX()+screen.width()/3,screen.centerY());
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
+    }
+
+    private static void requireWatchViewport(Activity a) {
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        a.getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
+        require(metrics.widthPixels == 240 && metrics.heightPixels == 240, "not a 240x240 fixture");
+        int expectedDpi=288;
+        require(a.getResources().getDisplayMetrics().densityDpi==expectedDpi,
+                "fixture zoom not applied: expected "+expectedDpi+", actual "+a.getResources().getDisplayMetrics().densityDpi);
+    }
+
+    /** Hit the old destructive menu row while it is still drawn during leave animation. */
+    private static void rejectStaleOverlayTap(Instrumentation inst, Activity a, Class<?> owner,
+                                              String dangerousLabel) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        tap(inst,a.findViewById(R.id.btnMore),false,.5f);
+        View overlay=a.findViewById(R.id.pageMore);
+        ViewGroup list=a.findViewById(R.id.moreList);
+        Field menuField=owner.getDeclaredField("roundMorePage");menuField.setAccessible(true);
+        Field logicalPage=owner.getDeclaredField("roundPage");logicalPage.setAccessible(true);
+        // A coarse input stream may have only one large MOVE between DOWN and UP. Verify
+        // overshoot is consumed, rather than anchoring at the already-travelled position.
+        SystemClock.sleep(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(200)+80L);
+        Rect area=new Rect();int[] before={-1};
+        ui(inst,()->{
+            com.RobinNotBad.BiliClient.util.RoundMorePage menu=(com.RobinNotBad.BiliClient.util.RoundMorePage)menuField.get(a);
+            before[0]=menu.getSelected();
+            require(list.getGlobalVisibleRect(area)&&area.height()>=80,"more gesture target too small");
+        });
+        long gesture=SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+            int y=area.centerY()+(action==MotionEvent.ACTION_DOWN?36:-36);
+            MotionEvent e=MotionEvent.obtain(gesture,SystemClock.uptimeMillis(),action,area.centerX(),y,0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try {inst.sendPointerSync(e);} finally {e.recycle();}
+        }
+        ui(inst,()->{
+            com.RobinNotBad.BiliClient.util.RoundMorePage menu=(com.RobinNotBad.BiliClient.util.RoundMorePage)menuField.get(a);
+            require(menu.getSelected()>before[0],"single large MOVE lost its overshoot");
+        });
+        ui(inst,()->{
+            com.RobinNotBad.BiliClient.util.RoundMorePage menu=(com.RobinNotBad.BiliClient.util.RoundMorePage)menuField.get(a);
+            require(logicalPage.getInt(a)==2,"more page not active");
+            for(int i=0;i<16 && !dangerousLabel.equals(menu.getItems().get(menu.getSelected()).label);i++) {
+                MotionEvent ev=crown(1);
+                try {require(a.dispatchGenericMotionEvent(ev),"more crown not consumed");} finally {ev.recycle();}
+            }
+            require(dangerousLabel.equals(menu.getItems().get(menu.getSelected()).label),"danger row not reachable via crown");
+        });
+        View row=list.getChildAt(list.getChildCount()/2);
+        TextView label=row.findViewById(R.id.moreRowLabel);
+        boolean[] settled={false};long until=SystemClock.elapsedRealtime()+3000;
+        do {
+            ui(inst,()->settled[0]=dangerousLabel.contentEquals(label.getText()) && row.getTranslationY()==0f
+                    && overlay.getTranslationY()==0f && overlay.getAlpha()==1f);
+            if(settled[0])break;SystemClock.sleep(40);
+        } while(SystemClock.elapsedRealtime()<until);
+        require(settled[0],"danger row not rendered at center before back");
+        captureAnimatedPage(inst,a,"more",label,dangerousLabel);
+        // Observe the actual framework dispatch, not performClick nor a click after animations end.
+        boolean[] delivered={false,false};int[] xy={0,0};
+        boolean queuePage=owner==AudioPlayerActivity.class;
+        Object current=song(a);
+        ui(inst,()->{
+            row.setOnTouchListener((v,event)->{
+                if(overlay.isShown()) {
+                    try {
+                        if(logicalPage.getInt(a)==0){
+                            if(event.getActionMasked()==MotionEvent.ACTION_DOWN)delivered[0]=true;
+                            if(event.getActionMasked()==MotionEvent.ACTION_UP)delivered[1]=true;
+                        }
+                    }catch(IllegalAccessException e){throw new AssertionError(e);}
+                }
+                return false;
+            });
+            a.onBackPressed();
+            Rect bounds=new Rect();require(logicalPage.getInt(a)==0 && overlay.isShown() && row.getGlobalVisibleRect(bounds),"did not enter visible outgoing overlay window");
+            xy[0]=bounds.centerX();xy[1]=bounds.centerY();
+        });
+        try {
+            long down=SystemClock.uptimeMillis();
+            for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+                MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,xy[0],xy[1],0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                try {inst.sendPointerSync(event);}finally {event.recycle();}
+            }
+            inst.waitForIdleSync();
+            ui(inst,()->require(delivered[0] && delivered[1],"old row never received actual leaving tap; not a valid regression"));
+            require(!a.isFinishing() && !a.isDestroyed(),"stale action closed the playback page");
+            if(queuePage)require(AudioPlayerService.isRunning() && song(a)==current,"stale action stopped or replaced the queue");
+            awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+            ui(inst,()->require(overlay.getTranslationY()==0f && overlay.getAlpha()==1f,"outgoing visual not reset"));
+        } finally {ui(inst,()->row.setOnTouchListener(null));}
+        android.util.Log.i("AU-QA","stale overlay tap rejected on "+owner.getSimpleName()+" label="+dangerousLabel);
+    }
+
+    /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
+    static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
+        require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
+        MusicDeviceAcceptance.FixturePage au=MusicDeviceAcceptance.opened;
+        AudioManager am=(AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
+        int level=am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        require(au!=null && au.appliedPercent==41,"missing prepared AU gain");
+        requireWatchViewport(au);
+        animatedLyrics(inst,au,MusicPlayerActivity.class,"lyricOffset");
+        panel(inst,au,MusicPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
+        verifyMore(inst,au,MusicPlayerActivity.class);
+        rejectStaleOverlayTap(inst,au,MusicPlayerActivity.class,"关闭播放器");
+        ui(inst,au::finish);inst.waitForIdleSync();
+        require(prefs.edit().putFloat(VolumeGainPanel.KEY,41f).commit(),"seed queue gain");
+        File media=new File(ctx.getFilesDir(),"au-qa.m4a");
+        File lyrics=new File(media.getParentFile(),"lyrics.json");
+        String json="{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"fixture line\"},{\"t\":10000,\"x\":\"second line\"},{\"t\":20000,\"x\":\"third line\"}]}";
+        require(!lyrics.exists(),"disposable fixture lyrics collision");
+        try(java.io.FileOutputStream file=new java.io.FileOutputStream(lyrics)){file.write(json.getBytes("UTF-8"));}
+        VideoCard item=new VideoCard();item.title="cached lyrics fixture";item.localPath=media.getAbsolutePath();
+        AudioPlayerActivity cached=null;
+        try {
+            AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            long until=SystemClock.elapsedRealtime()+15000;
+            while(SystemClock.elapsedRealtime()<until && AudioPlayerService.getPositionMs()<300)SystemClock.sleep(80);
+            require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs()>=300,"cached fixture not playing");
+            cached=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            requireWatchViewport(cached);
+            animatedLyrics(inst,cached,AudioPlayerActivity.class,"roundLyricOffset");
+            panel(inst,cached,AudioPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
+            verifyMore(inst,cached,AudioPlayerActivity.class);
+            rejectStaleOverlayTap(inst,cached,AudioPlayerActivity.class,"停止并退出");
+        } finally {
+            if(cached!=null)ui(inst,cached::finish);
+            AudioPlayerService.stopService(ctx);
+            require(lyrics.delete(),"temporary fixture lyric cleanup");
+        }
+    }
+
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
         MusicDeviceAcceptance.FixturePage au = MusicDeviceAcceptance.opened;
         AudioManager am = (AudioManager)ctx.getSystemService(Context.AUDIO_SERVICE);
         int level = am.getStreamVolume(AudioManager.STREAM_MUSIC);
         require(au.gainTarget != null && au.appliedPercent == 41, "backup player did not receive saved gain");
-        android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
-        au.getWindowManager().getDefaultDisplay().getRealMetrics(screen);
-        require(screen.widthPixels == 240 && screen.heightPixels == 240, "not a 240x240 fixture");
-        int expectedDpi = 288; // 160 logical dpi x 1.8 application zoom on both input shapes
-        require(au.getResources().getDisplayMetrics().densityDpi == expectedDpi,
-                "fixture zoom not applied: expected " + expectedDpi + ", actual "
-                        + au.getResources().getDisplayMetrics().densityDpi);
+        requireWatchViewport(au);
         IjkMediaPlayer first = au.gainTarget;
         if (round) roundPage(inst, au, am, level, prefs);
         panel(inst, au, MusicPlayerActivity.class, round ? R.id.btnVolume : R.id.btnFineGain, round, am, level, prefs);

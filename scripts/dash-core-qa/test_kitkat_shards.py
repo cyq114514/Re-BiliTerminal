@@ -8,7 +8,7 @@ import unittest
 DIR=Path(__file__).parent
 spec=importlib.util.spec_from_file_location("shards",DIR/"kitkat-shards.py")
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
-EXPECTED={"au-square.txt","au-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
+EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
           "p2.txt","short-transport.txt","short-native-soft.txt"}
 
@@ -28,7 +28,16 @@ class Test(unittest.TestCase):
                 (d/("kitkat-geometry-"+stage+".json")).write_text(json.dumps({"avd":"dash_"+shard+"19","serial":"emulator-"+serial,"geometry":[{"Physical":dim},{"Physical":"160"}],"stage":stage}))
         for name in ("au-screen.txt","au-square-logcat.txt","au-round-logcat.txt"):
             (self.root/"au"/name).touch()
-        for shard,f,marker in s.cases():(self.root/shard/f).write_text(marker+"\n")
+        for shard,f,marker in s.cases():
+            (self.root/shard/f).write_text(marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" else ""))
+        self.synthetic_frames()
+    def synthetic_frames(self):
+        # Structural placeholder bytes only: these do not attest real PNG pixels.
+        for surface in ("music","queue"):
+            for view in ("lyrics","more"):
+                (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
+                    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
+        (self.root/"au"/"au-round-animation-logcat.txt").touch()
     def test_complete_set_and_projection(self):
         s.export(self.root)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
@@ -67,6 +76,36 @@ class Test(unittest.TestCase):
             with self.subTest(status=line),self.assertRaisesRegex(ValueError,"contradicted"):s.export(self.root)
         p.write_text(success+"INSTRUMENTATION_CODE: -1\n")
         s.export(self.root)
+    def native(self,api):
+        for shard,dim in (("au","240x240"),("core","320x640")):
+            for phase in ("boot","end"):
+                (self.root/shard/f"native-geometry-{phase}.txt").write_text(f"Physical size: {dim}\nPhysical density: 160\n")
+        for shard,f,marker in s.cases(api):(self.root/shard/f).write_text(marker+"\nINSTRUMENTATION_CODE: -1\n")
+        self.synthetic_frames()
+    def test_native21_complete_including_proxy_and_rapid_cases(self):
+        self.native(21);s.export(self.root,21)
+        self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
+                         EXPECTED|{"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt"})
+    def test_native28_complete_including_relay(self):
+        self.native(28);s.export(self.root,28)
+        self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
+                         (EXPECTED-{"ugc-mirror.txt","native-single-file-proxy.txt","native-single-file-proxy-fails.txt","short-transport.txt","short-native-soft.txt"})|
+                         {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt"})
+    def test_native_missing_or_contradictory_raw_terminal_rejected(self):
+        self.native(28);p=self.root/"core"/"p2rapid-7.txt";good=p.read_text()
+        for bad in (good.splitlines()[0]+"\n",good+"INSTRUMENTATION_CODE: -1\n",
+                    good.replace("-1","-10"),good.replace("INSTRUMENTATION_CODE", "INSTRUMENTATION_STATUS_CODE"),
+                    good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_RESULT: stack=failure\nINSTRUMENTATION_CODE: -1")):
+            p.write_text(bad)
+            with self.assertRaises(ValueError):s.export(self.root,28)
+        p.write_text(good);p.unlink()
+        with self.assertRaises(FileNotFoundError):s.export(self.root,28)
+    def test_native_viewport_override_and_missing_frame_rejected(self):
+        self.native(21);p=self.root/"au"/"native-geometry-end.txt";good=p.read_text()
+        p.write_text(good+"Override size: 240x240\n")
+        with self.assertRaises(ValueError):s.export(self.root,21)
+        p.write_text(good);(self.root/"au"/"au-animation-music-lyrics.png").unlink()
+        with self.assertRaises(FileNotFoundError):s.export(self.root,21)
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
         for shard,serial in (("au","5554"),("core","5556")):
@@ -75,5 +114,9 @@ class Test(unittest.TestCase):
         self.assertIn('test "$AU/$CORE" = success/success',wf)
         self.assertNotIn('continue-on-error:',wf)
         self.assertIn("if: matrix.api != 19",wf)
+        for shard,serial in (("au","5554"),("core","5556")):
+            self.assertIn("avd-name: dash_"+shard+"${{ matrix.api }}\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
+            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
+        self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}",wf)
 
 if __name__=="__main__":unittest.main()
