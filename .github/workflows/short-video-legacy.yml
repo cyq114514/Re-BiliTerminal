@@ -109,16 +109,16 @@ jobs:
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
             # Export every actual proof available, including failure; do not stop after one
             # failed shape or treat a missing PNG as an achieved rendering result.
-            for proof in entry-before-touch mp4-playing ts-playing paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-unmatched failure; do
+            for proof in entry-before-touch mp4-playing ts-playing paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
               file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
               capture=0
               adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
                 | tr -d '\r\n' | base64 -d > "$file" || capture=$?
-              if [[ ( "$proof" == failure || "$proof" == entry-unmatched ) && ! -s "$file" ]]; then rm -f "$file"; continue; fi
+              if [[ ( "$proof" == failure || "$proof" == entry-unmatched || "$proof" == entry-reentry-unmatched || "$proof" == entry-last-drag || "$proof" == entry-reentry-last-drag ) && ! -s "$file" ]]; then rm -f "$file"; continue; fi
               if [[ "$capture" != 0 ]] \
                  || ! python3 -B -c 'import sys,struct; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82") and struct.unpack(">II",b[16:24])==(240,240)' "$file"; then
                 rm -f "$file"
-                if [[ "$proof" != failure && "$proof" != entry-unmatched ]]; then failed=1; fi
+                if [[ "$proof" != failure && "$proof" != entry-unmatched && "$proof" != entry-reentry-unmatched && "$proof" != entry-last-drag && "$proof" != entry-reentry-last-drag ]]; then failed=1; fi
               fi
             done
           done

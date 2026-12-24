@@ -2063,7 +2063,11 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
             videoSurface.release();
             videoSurface = null;
         }
-        if (localFeed && recyclerView != null) recyclerView.setAdapter(null);
+        if (localFeed) {
+            if (adapter != null) adapter.disposeLocalCovers();
+            if (recyclerView != null) recyclerView.setAdapter(null);
+            adapter = null;
+        }
         recyclerView = null;
         textureView = null;
         super.onDestroyView();
@@ -2099,6 +2103,10 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         handler.removeCallbacks(progressRunnable);
         if (localFeed) {
             localForeground = false;
+            // Back may leave transient holders outside RecyclerView's normal recycle path.
+            // Non-finishing background/pause retains the live page for real restoration.
+            if (getActivity() != null && getActivity().isFinishing() && adapter != null)
+                adapter.disposeLocalCovers();
             localRestartPending = localActiveAttempt && currentIndex >= 0;
             ++playToken;
             cancelWatchdog();

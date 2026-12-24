@@ -92,8 +92,8 @@ public class OfflineFeedPlaybackDeviceTest {
         File goodFile = new File(good, "video.mp4"), badFile = new File(bad, "video.mp4");
         // Valid neutral artwork keeps the existing cache list from logging failed image loads
         // during the media path audit. Playback still must remove the actual cover.
-        writeNeutralCover(good);
-        writeNeutralCover(bad);
+        writeFixtureCover(good);
+        writeFixtureCover(bad);
         byte[] clip = PlayerBatteryAudioDeviceTest.readFixture(new File(ctx.getFilesDir(), "offline-cache-fixture.mp4"));
         byte[] ts = PlayerBatteryAudioDeviceTest.readFixture(new File(ctx.getFilesDir(), "offline-cache-fixture.ts"));
         String manifest = new String(PlayerBatteryAudioDeviceTest.readFixture(
@@ -115,9 +115,9 @@ public class OfflineFeedPlaybackDeviceTest {
                 + denied.url("/must-not-open.ts") + "\n#EXT-X-ENDLIST\n").getBytes("UTF-8"));
         File audioOnly=folder(root,"audio-only");
         write(new File(audioOnly,"audio.m4a"),new byte[]{1});
-        writeNeutralCover(audioOnly);
+        writeFixtureCover(audioOnly);
         File loading = folder(root, "downloading");
-        writeNeutralCover(loading);
+        writeFixtureCover(loading);
         write(new File(loading, "video.mp4"), clip);
         assertTrue(new File(loading, ".DOWNLOADING").createNewFile());
 
@@ -162,6 +162,9 @@ public class OfflineFeedPlaybackDeviceTest {
             OfflineFeedDeviceEvidence.main(()->current.set(OfflineFeedDeviceEvidence.target(listing)));
             assertTrue("entry changed after actual composited title proof",target.same(current.get()));
             receipt(inst,"OFFLINE_ENTRY_TOUCH card="+target.card+" title="+target.title+" ink="+target.ink+" point="+target.x+","+target.y);
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,listing);
+            OfflineFeedDeviceEvidence.main(()->current.set(OfflineFeedDeviceEvidence.target(listing)));
+            assertTrue("entry glyph geometry changed at injection",target.same(current.get()));
             touch(inst,target.x,target.y);
             boolean entered=await(inst,10000,route::focused);
             feed=route.created.get();
@@ -231,33 +234,29 @@ public class OfflineFeedPlaybackDeviceTest {
                 assertNull("local feed must not construct network proxy", field(f, "activeProxy"));
                 assertEquals(View.GONE, playing.findViewById(R.id.actionColumn).getVisibility());
             });
-            AtomicReference<LocalCacheDataSource> lastSource=new AtomicReference<>();
-            OfflineFeedDeviceEvidence.main(() -> lastSource.set((LocalCacheDataSource) field(fragment(playing),"activeLocalSource")));
-            assertNotNull(lastSource.get());
-            AtomicReference<ShortVideoPagerAdapter.Holder> lastHolder=new AtomicReference<>();
-            assertTrue("last bound valid cover completed before real exit",await(inst,5000,()->{
-                ShortVideoPagerAdapter.Holder h=currentCoverHolder(playing);
-                if(!coverCompleted(h,true))return false;
-                lastHolder.set(h);return true;
-            }));
-            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
-            assertTrue("system back must finish actual feed", await(inst, 10000, () -> playing.isFinishing() || playing.isDestroyed()));
-            assertTrue("system back must return to original cache page", await(inst, 10000, listing::hasWindowFocus));
-            drainRetirement();
-            assertTrue("actual feed exit must clear owned cover and view references",await(inst,5000,()->
-                    field(lastHolder.get(),"ownedLocalCover")==null&&lastHolder.get().coverImage.getDrawable()==null
-                    &&!Boolean.TRUE.equals(field(lastHolder.get(),"coverLoading"))));
-            receipt(inst,"OFFLINE_COVER_RECYCLED ownerGone=true drawableCleared=true workerDrained=true");
-            assertEquals("released source must be closed after native retirement",-1,lastSource.get().readAt(0,new byte[1],0,1));
-            assertEquals("offline feed must issue zero Java HTTP requests", 0, requests.get());
-            assertEquals("disguised playlist must issue zero native HTTP requests", 0, denied.getRequestCount());
-            assertTrue("feed must not mutate downloadable media", goodFile.isFile() && badFile.isFile()
-                    && goodFile.length() == ts.length && badFile.length() == clip.length
-                    && new File(loading, ".DOWNLOADING").isFile());
-            assertEquals("original TS cache bytes unchanged", expectedTs, sha256(PlayerBatteryAudioDeviceTest.readFixture(goodFile)));
-            assertEquals("repaired MP4 cache bytes unchanged", expectedMp4, sha256(PlayerBatteryAudioDeviceTest.readFixture(badFile)));
-            receipt(inst,"OFFLINE_FEED_HASH mp4="+expectedMp4+" ts="+expectedTs+" java_http="+requests.get()
-                    +" native_hls_http="+denied.getRequestCount()+" released=true");
+            ExitOwners firstExit=exitOwners(inst,playing);
+            realBack(inst,playing,listing,firstExit,"first");
+            verifyIntegrity(inst,requests,denied,goodFile,badFile,loading,ts.length,clip.length,expectedTs,expectedMp4,"first");
+            assertCoverReleased(inst,firstExit,"first");
+
+            // Return through the user's real cache entry, not a direct launch or stale Activity.
+            OfflineFeedActivity reopened=reenter(inst,ctx,listing,playing);
+            feed=reopened;
+            assertTrue("reentered cache feed has real new items",await(inst,12000,()->item(reopened)!=null));
+            AtomicBoolean blue=new AtomicBoolean();
+            OfflineFeedDeviceEvidence.main(()->{
+                assertEquals(2,reopened.<androidx.recyclerview.widget.RecyclerView>findViewById(R.id.recyclerView).getAdapter().getItemCount());
+                assertTrue("reentered unexpected media","good".equals(item(reopened).title)||"bad".equals(item(reopened).title));
+                blue.set("good".equals(item(reopened).title));
+                assertNull(field(fragment(reopened),"streamRequests"));assertNull(field(fragment(reopened),"activeProxy"));
+                if(highZoom)assertLegacyGeometry(reopened,round);
+            });
+            pixelsAndClock(inst,reopened,blue.get(),"reentry-playing");
+            ExitOwners secondExit=exitOwners(inst,reopened);
+            realBack(inst,reopened,listing,secondExit,"reentry");
+            verifyIntegrity(inst,requests,denied,goodFile,badFile,loading,ts.length,clip.length,expectedTs,expectedMp4,"final");
+            assertCoverReleased(inst,secondExit,"reentry");
+            receipt(inst,"OFFLINE_REENTRY actualTouch=true distinctActivity=true realClock=true secondExit=true");
         } catch (Exception | AssertionError failure) {
             // Preserve the actual failed compositor frame, without passing on another window's
             // pixels or suppressing the original exception if screen capture is unavailable.
@@ -304,6 +303,98 @@ public class OfflineFeedPlaybackDeviceTest {
                 FileUtil.deleteFolder(root); // only this test's newly created fixture directory
                 android.util.Log.i("RBOfflineFeed", "RB_OFFLINE_PROOF_END");
             }
+        }
+    }
+
+    private static final class ExitOwners {
+        final ShortVideoPagerAdapter adapter;
+        final java.util.ArrayList<ShortVideoPagerAdapter.Holder> holders;
+        final LocalCacheDataSource source;
+        ExitOwners(ShortVideoPagerAdapter adapter,java.util.ArrayList<ShortVideoPagerAdapter.Holder> holders,LocalCacheDataSource source){
+            this.adapter=adapter;this.holders=holders;this.source=source;
+        }
+    }
+
+    private static ExitOwners exitOwners(Instrumentation inst,OfflineFeedActivity a) {
+        AtomicReference<ExitOwners> owners=new AtomicReference<>();
+        assertTrue("all live ownership tracked before actual back",await(inst,5000,()->{
+            ShortVideoPagerAdapter.Holder current=currentCoverHolder(a);
+            if(!coverCompleted(current,true))return false;
+            ShortVideoPagerAdapter adapter=(ShortVideoPagerAdapter)a.<androidx.recyclerview.widget.RecyclerView>findViewById(R.id.recyclerView).getAdapter();
+            LocalCacheDataSource source=(LocalCacheDataSource)field(fragment(a),"activeLocalSource");
+            if(adapter==null||source==null)return false;
+            java.util.ArrayList<ShortVideoPagerAdapter.Holder> bound=new java.util.ArrayList<>();
+            for(Object h:(java.util.Set<?>)field(adapter,"boundLocalCovers"))bound.add((ShortVideoPagerAdapter.Holder)h);
+            assertTrue("current real holder must belong to local cover registry",bound.contains(current));
+            owners.set(new ExitOwners(adapter,bound,source));return true;
+        }));
+        return owners.get();
+    }
+    private static void realBack(Instrumentation inst,OfflineFeedActivity playing,LocalListActivity listing,ExitOwners owners,String phase) throws Exception {
+        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        assertTrue("system back must finish actual feed",await(inst,10000,()->playing.isFinishing()||playing.isDestroyed()));
+        assertTrue("system back must return to original cache page",await(inst,10000,listing::hasWindowFocus));
+        drainRetirement();
+        assertEquals("released source must close after native retirement",-1,owners.source.readAt(0,new byte[1],0,1));
+        receipt(inst,"OFFLINE_FD_EXIT phase="+phase+" closed=true actualBack=true originalListFocused=true");
+    }
+    private static void assertCoverReleased(Instrumentation inst,ExitOwners owners,String phase) {
+        boolean all=await(inst,5000,()->{
+            if(!Boolean.TRUE.equals(field(owners.adapter,"localCoversDisposed"))
+                    ||!((java.util.Set<?>)field(owners.adapter,"boundLocalCovers")).isEmpty())return false;
+            for(ShortVideoPagerAdapter.Holder h:owners.holders)
+                if(field(h,"ownedLocalCover")!=null||h.coverImage.getDrawable()!=null
+                        ||field(h,"pendingLocalCover")!=null||Boolean.TRUE.equals(field(h,"coverLoading")))return false;
+            return true;
+        });
+        AtomicReference<String> detail=new AtomicReference<>();
+        OfflineFeedDeviceEvidence.main(()->{
+            int owned=0,drawable=0,pending=0,worker=0;
+            for(ShortVideoPagerAdapter.Holder h:owners.holders){
+                if(field(h,"ownedLocalCover")!=null)owned++;
+                if(h.coverImage.getDrawable()!=null)drawable++;
+                if(field(h,"pendingLocalCover")!=null)pending++;
+                if(Boolean.TRUE.equals(field(h,"coverLoading")))worker++;
+            }
+            detail.set("OFFLINE_COVER_RECYCLE phase="+phase+" tracked="+owners.holders.size()+" ownerRefs="+owned+" drawables="+drawable
+                    +" pending="+pending+" workers="+worker+" disposed="+field(owners.adapter,"localCoversDisposed")
+                    +" registry="+((java.util.Set<?>)field(owners.adapter,"boundLocalCovers")).size());
+        });
+        receipt(inst,detail.get());
+        assertTrue("actual feed exit must clear all local cover and view references",all);
+    }
+    private static void verifyIntegrity(Instrumentation inst,AtomicInteger requests,MockWebServer denied,File goodFile,File badFile,
+                                        File loading,int tsLength,int mp4Length,String expectedTs,String expectedMp4,String phase) throws Exception {
+        assertEquals("offline feed must issue zero Java HTTP requests",0,requests.get());
+        assertEquals("disguised playlist must issue zero native HTTP requests",0,denied.getRequestCount());
+        assertTrue("feed must not mutate downloadable media",goodFile.isFile()&&badFile.isFile()
+                &&goodFile.length()==tsLength&&badFile.length()==mp4Length&&new File(loading,".DOWNLOADING").isFile());
+        assertEquals("original TS cache bytes unchanged",expectedTs,sha256(PlayerBatteryAudioDeviceTest.readFixture(goodFile)));
+        assertEquals("repaired MP4 cache bytes unchanged",expectedMp4,sha256(PlayerBatteryAudioDeviceTest.readFixture(badFile)));
+        receipt(inst,("final".equals(phase)?"OFFLINE_FEED_HASH":"OFFLINE_FIRST_EXIT_INTEGRITY")+" mp4="+expectedMp4+" ts="+expectedTs
+                +" java_http="+requests.get()+" native_hls_http="+denied.getRequestCount()+" released=true");
+    }
+    private static OfflineFeedActivity reenter(Instrumentation inst,Context ctx,LocalListActivity list,OfflineFeedActivity previous) {
+        OfflineFeedDeviceEvidence.Route<OfflineFeedActivity> route=new OfflineFeedDeviceEvidence.Route<>(list.getApplication(),OfflineFeedActivity.class);
+        OfflineFeedDeviceEvidence.main(route::register);boolean entered=false;
+        try{
+            OfflineFeedDeviceEvidence.EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,list,
+                    (frame,name)->saveProof(ctx,frame,"entry-before-touch".equals(name)?"entry-reentry"
+                            :"entry-last-drag".equals(name)?"entry-reentry-last-drag":"entry-reentry-unmatched"));
+            AtomicReference<OfflineFeedDeviceEvidence.EntryTarget> now=new AtomicReference<>();
+            OfflineFeedDeviceEvidence.main(()->now.set(OfflineFeedDeviceEvidence.target(list)));
+            assertTrue("reentry actual glyph changed before click",target.same(now.get()));
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,list);
+            OfflineFeedDeviceEvidence.main(()->now.set(OfflineFeedDeviceEvidence.target(list)));
+            assertTrue("reentry glyph geometry changed at injection",target.same(now.get()));
+            touch(inst,target.x,target.y);
+            entered=await(inst,10000,route::focused)&&route.created.get()!=previous;
+            receipt(inst,"OFFLINE_REENTRY_ROUTE created="+route.count.get()+" history="+route.history+" freshFocused="+entered);
+            assertTrue("real cache reentry did not launch a different focused feed",entered);
+            return route.created.get();
+        }finally{
+            if(!entered&&route.created.get()!=null)OfflineFeedDeviceEvidence.main(route.created.get()::finish);
+            OfflineFeedDeviceEvidence.main(route::unregister);
         }
     }
 
@@ -374,23 +465,65 @@ public class OfflineFeedPlaybackDeviceTest {
         if(valid){
             if(owned!=shown||shown==null||shown.isRecycled())return false;
             int color=shown.getPixel(shown.getWidth()/2,shown.getHeight()/2);
-            return Math.abs(((color>>16)&255)-68)<=8&&Math.abs(((color>>8)&255)-68)<=8&&Math.abs((color&255)-68)<=8;
+            return greenPixel(color);
         }
         android.graphics.drawable.Drawable expected=h.coverImage.getResources().getDrawable(R.mipmap.placeholder);
         return owned==null&&expected instanceof android.graphics.drawable.BitmapDrawable
                 &&shown!=null&&shown.sameAs(((android.graphics.drawable.BitmapDrawable)expected).getBitmap());
     }
+    private static boolean greenPixel(int c) {
+        return Math.abs(((c>>16)&255)-34)<=12 && Math.abs(((c>>8)&255)-136)<=12
+                && Math.abs((c&255)-68)<=12;
+    }
+    private static double greenShare(Bitmap screen,Rect area,boolean round) {
+        Rect r=new Rect(area);
+        if(!r.intersect(0,0,screen.getWidth(),screen.getHeight()))return 0;
+        int step=Math.max(1,Math.min(screen.getWidth(),screen.getHeight())/80);
+        int green=0,count=0,rad=Math.min(screen.getWidth(),screen.getHeight())/2-3;
+        for(int y=r.top;y<r.bottom;y+=step)for(int x=r.left;x<r.right;x+=step){
+            int dx=x-screen.getWidth()/2,dy=y-screen.getHeight()/2;
+            if(round && ((long)dx*dx+(long)dy*dy>(long)rad*rad))continue;
+            count++;if(greenPixel(screen.getPixel(x,y)))green++;
+        }
+        return count==0?0:(double)green/count;
+    }
+    private static final class CoverFrameTarget {
+        final Rect bounds;
+        final OfflineFeedDeviceEvidence.EntryTarget hint;
+        final boolean round;
+        CoverFrameTarget(Rect bounds,OfflineFeedDeviceEvidence.EntryTarget hint,boolean round){this.bounds=bounds;this.hint=hint;this.round=round;}
+        boolean same(CoverFrameTarget t){return t!=null&&bounds.equals(t.bounds)&&hint.same(t.hint)&&round==t.round;}
+    }
+    private static CoverFrameTarget coverTarget(OfflineFeedActivity a,boolean valid) {
+        ShortVideoPagerAdapter.Holder h=currentCoverHolder(a);
+        if(!a.hasWindowFocus()||item(a)==null||!"bad".equals(item(a).title)||!terminal(a)||!coverCompleted(h,valid)
+                ||!h.coverImage.isShown())return null;
+        Rect shown=new Rect();
+        if(!OfflineFeedDeviceEvidence.screenBounds(h.coverImage,shown))return null;
+        OfflineFeedDeviceEvidence.EntryTarget hint=OfflineFeedDeviceEvidence.terminalGlyph(a);
+        return hint==null?null:new CoverFrameTarget(shown,hint,ScreenProfile.isRoundUi(a));
+    }
     private static void coverProof(Instrumentation inst,Context ctx,OfflineFeedActivity a,String name,boolean valid) {
-        assertTrue("actual visible cover on the current bad-item error page",await(inst,5000,()->{
-            ShortVideoPagerAdapter.Holder h=currentCoverHolder(a);
-            return a.hasWindowFocus()&&item(a)!=null&&"bad".equals(item(a).title)&&terminal(a)&&coverCompleted(h,valid)&&h.coverImage.isShown();
-        }));
-        SystemClock.sleep(120);
-        Bitmap screenshot=captureScreen(inst,a);assertNotNull("actual cover screenshot",screenshot);
-        try{
-            OfflineFeedDeviceEvidence.main(()->assertTrue("cover changed before compositor capture",a.hasWindowFocus()&&terminal(a)&&coverCompleted(currentCoverHolder(a),valid)));
-            saveProof(ctx,screenshot,name);
-        }finally{screenshot.recycle();}
+        assertTrue("actual current error page cover and visible terminal glyph",await(inst,5000,()->coverTarget(a,valid)!=null));
+        long deadline=SystemClock.uptimeMillis()+6500;int successive=0;
+        do{
+            AtomicReference<CoverFrameTarget> before=new AtomicReference<>(),after=new AtomicReference<>();
+            OfflineFeedDeviceEvidence.main(()->before.set(coverTarget(a,valid)));
+            Bitmap screen=captureScreen(inst,a);
+            if(screen!=null)try{
+                OfflineFeedDeviceEvidence.main(()->after.set(coverTarget(a,valid)));
+                CoverFrameTarget target=before.get();
+                double[] glyph=target==null?new double[]{-1,-1}:target.hint.score(screen);
+                double green=target==null?0:greenShare(screen,target.bounds,target.round);
+                boolean match=target!=null&&target.same(after.get())&&glyph[0]>=.45&&glyph[1]>=20
+                        &&(valid?green>=.10:green<=.01);
+                successive=match?successive+1:0;
+                receipt(inst,"OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]+" stable="+successive);
+                if(successive>=2){saveProof(ctx,screen,name);return;}
+            }finally{screen.recycle();}else successive=0;
+            SystemClock.sleep(100);
+        }while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("no two real composited terminal cover frames for "+name);
     }
     private static void rebindCurrentCover(Instrumentation inst,OfflineFeedActivity a,boolean valid) {
         AtomicReference<ShortVideoPagerAdapter.Holder> prior=new AtomicReference<>();
@@ -414,7 +547,7 @@ public class OfflineFeedPlaybackDeviceTest {
             // Valid art was scanned before the feed opened; only now corrupt/delete it.
             write(cover,new byte[]{1,2,3,4,5});rebindCurrentCover(inst,a,false);coverProof(inst,ctx,a,"cover-corrupt",false);
             assertTrue(cover.delete());rebindCurrentCover(inst,a,false);coverProof(inst,ctx,a,"cover-deleted",false);
-        }finally{writeNeutralCover(badFolder);}
+        }finally{writeFixtureCover(badFolder);}
         rebindCurrentCover(inst,a,true);coverProof(inst,ctx,a,"cover-restored",true);
         receipt(inst,"OFFLINE_COVER valid=true corruptPlaceholder=true deletedPlaceholder=true restored=true actualRebind=true");
     }
@@ -477,6 +610,9 @@ public class OfflineFeedPlaybackDeviceTest {
     }
 
     private static void pixelsAndClock(Instrumentation inst,OfflineFeedActivity a,boolean blue) {
+        pixelsAndClock(inst,a,blue,blue?"ts-playing":"mp4-playing");
+    }
+    private static void pixelsAndClock(Instrumentation inst,OfflineFeedActivity a,boolean blue,String proofName) {
         receipt(inst,"OFFLINE_STAGE wait-holder-and-texture format="+(blue?"TS":"MP4"));
         assertTrue("current holder must expose the real expected IJK frame",await(inst,25000,() -> foregroundFrameVisible(a,blue)));
         receipt(inst,"OFFLINE_STAGE holder-texture-ready format="+(blue?"TS":"MP4")+" wait-compositor");
@@ -495,7 +631,7 @@ public class OfflineFeedPlaybackDeviceTest {
                     OfflineFeedDeviceEvidence.main(() -> current.set(foregroundFrameVisible(a, blue)));
                     correct=current.get() && area.equals(bounds(inst,a,R.id.videoTexture)) && colorVotes(screen,area,blue)>=16;
                     if (correct && ++stable>=2) {
-                        saveProof(inst.getTargetContext(),screen,blue?"ts-playing":"mp4-playing");
+                        saveProof(inst.getTargetContext(),screen,proofName);
                         frame=true;
                     }
                 } finally { screen.recycle(); }
@@ -756,20 +892,43 @@ public class OfflineFeedPlaybackDeviceTest {
     private static void swipe(Instrumentation i, Activity a, int id, boolean up) {
         Rect r=bounds(i,a,id);
         assertTrue(r.height()>60);
-        int x=r.centerX(), from=r.top+r.height()*(up?72:28)/100, to=r.top+r.height()*(up?28:72)/100;
+        OfflineFeedDeviceEvidence.requireOwnedWindow(i,a);
+        AtomicReference<Rect> safe=new AtomicReference<>();
+        OfflineFeedDeviceEvidence.main(()->safe.set(OfflineFeedDeviceEvidence.gestureArea(a,id)));
+        Rect actual=safe.get();assertTrue("no physical same-app paging region",!actual.isEmpty());
+        int x=actual.centerX(),lo=Math.max(actual.top+4,r.top+r.height()*12/100),hi=Math.min(actual.bottom-5,r.top+r.height()*88/100);
+        while(lo<hi&&!insideRound(a,x,lo))lo++;
+        while(hi>lo&&!insideRound(a,x,hi))hi--;
+        assertTrue("real single-page gesture needs a physical >half-page span",(hi-lo)*100>=r.height()*65);
+        int from=up?hi:lo,to=up?lo:hi;
+        AtomicReference<String> before=new AtomicReference<>();
+        OfflineFeedDeviceEvidence.main(()->{
+            androidx.recyclerview.widget.RecyclerView rv=a.findViewById(id);
+            assertEquals(actual,OfflineFeedDeviceEvidence.gestureArea(a,id));
+            before.set("OFFLINE_SWIPE_START index="+field(fragment((OfflineFeedActivity)a),"currentIndex")
+                    +" scroll="+rv.computeVerticalScrollOffset()+" up="+up+" actualTravel="+Math.abs(to-from)+" sameAppFocused=true");
+        });
+        receipt(i,before.get());
         long now=SystemClock.uptimeMillis();
         pointer(i,now,MotionEvent.ACTION_DOWN,x,from);
-        for(int n=1;n<=7;n++) { SystemClock.sleep(35); pointer(i,now,MotionEvent.ACTION_MOVE,x,from+(to-from)*n/7); }
+        for(int n=1;n<=10;n++) { SystemClock.sleep(40); pointer(i,now,MotionEvent.ACTION_MOVE,x,from+(to-from)*n/10); }
         pointer(i,now,MotionEvent.ACTION_UP,x,to);
+        assertTrue("real feed drag did not settle",await(i,10000,()->a.<androidx.recyclerview.widget.RecyclerView>findViewById(id).getScrollState()==androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE));
+        AtomicReference<String> after=new AtomicReference<>();
+        OfflineFeedDeviceEvidence.main(()->{
+            androidx.recyclerview.widget.RecyclerView rv=a.findViewById(id);
+            after.set("OFFLINE_SWIPE_SETTLED index="+field(fragment((OfflineFeedActivity)a),"currentIndex")+" scroll="+rv.computeVerticalScrollOffset());
+        });
+        receipt(i,after.get());
     }
     private static void pointer(Instrumentation i,long down,int action,int x,int y) {
         MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
         e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         try { i.sendPointerSync(e); } finally { e.recycle(); }
     }
-    private static void writeNeutralCover(File folder) throws Exception {
+    private static void writeFixtureCover(File folder) throws Exception {
         Bitmap cover=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888);
-        cover.eraseColor(0xff444444);
+        cover.eraseColor(0xff228844);
         try (FileOutputStream out=new FileOutputStream(new File(folder,"cover.png"))) {
             assertTrue(cover.compress(Bitmap.CompressFormat.PNG,100,out));
         } finally { cover.recycle(); }

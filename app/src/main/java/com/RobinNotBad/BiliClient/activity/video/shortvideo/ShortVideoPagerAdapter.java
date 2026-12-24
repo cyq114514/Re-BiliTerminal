@@ -67,6 +67,11 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
     private final List<ShortVideoItem> items;
     private final Callback callback;
+    // UI-thread only: weak owner set tracks attached/cached/transient holders without keeping
+    // an otherwise unreachable recycled view alive if RecyclerView omits a recycle callback.
+    private final java.util.Set<Holder> boundLocalCovers =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private boolean localCoversDisposed;
 
     /**
      * 操作栏显隐由 Fragment 决定，adapter 只负责"在（可能被复用的）holder 上落地"。
@@ -139,8 +144,16 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
     @Override
     public void onViewRecycled(@NonNull Holder holder) {
-        if (holder.localItem) holder.clearOwnedCover();
+        boundLocalCovers.remove(holder);
+        if (holder.localItem) holder.disposeLocalCover();
         super.onViewRecycled(holder);
+    }
+
+    /** Explicit real view/lifecycle teardown; RecyclerView does not promise a recycle callback for every transient holder. */
+    public void disposeLocalCovers() {
+        localCoversDisposed = true;
+        for (Holder holder : new java.util.ArrayList<>(boundLocalCovers)) holder.disposeLocalCover();
+        boundLocalCovers.clear();
     }
 
     @Override
@@ -323,6 +336,11 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
 
             clearOwnedCover();
             if (localItem) {
+                if (localCoversDisposed) {
+                    disposeLocalCover();
+                    return;
+                }
+                boundLocalCovers.add(this);
                 // Local cache artwork never reaches a String-model failure log. The online
                 // feed continues to use the same Glide request and options as before.
                 if (ToolsUtil.isHostAlive(coverImage.getContext())) Glide.with(coverImage).clear(coverImage);
@@ -334,7 +352,10 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
                     pendingCoverEdge = Math.max(metrics.widthPixels, metrics.heightPixels);
                     startLocalCover();
                 }
-            } else GlideUtil.request(coverImage, item.cover, 0, R.mipmap.placeholder);
+            } else {
+                boundLocalCovers.remove(this);
+                GlideUtil.request(coverImage, item.cover, 0, R.mipmap.placeholder);
+            }
         }
 
         private void clearOwnedCover() {
@@ -347,9 +368,15 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
             }
         }
 
+        private void disposeLocalCover() {
+            clearOwnedCover();
+            // Even an unloaded/placeholder holder may be attached, scrap, or transient.
+            coverImage.setImageDrawable(null);
+        }
+
         /** One worker per holder at most; fast rebinds replace only the pending request. */
         private void startLocalCover() {
-            if (coverLoading || pendingLocalCover == null) return;
+            if (localCoversDisposed || coverLoading || pendingLocalCover == null) return;
             final String path = pendingLocalCover;
             final int edge = pendingCoverEdge;
             final long generation = coverGeneration;
@@ -360,14 +387,14 @@ public class ShortVideoPagerAdapter extends RecyclerView.Adapter<ShortVideoPager
                 CenterThreadPool.runOnUiThread(() -> {
                     coverLoading = false;
                     boolean alive = ToolsUtil.isHostAlive(coverImage.getContext());
-                    if (alive && localItem && coverGeneration == generation) {
+                    if (alive && localItem && !localCoversDisposed && coverGeneration == generation) {
                         coverCompletedGeneration = generation;
                         if (decoded != null) {
                             ownedLocalCover = decoded;
                             coverImage.setImageBitmap(decoded);
                         }
                     } else if (decoded != null) decoded.recycle();
-                    if (alive && localItem) startLocalCover();
+                    if (alive && localItem && !localCoversDisposed) startLocalCover();
                     else pendingLocalCover = null;
                 });
             });
