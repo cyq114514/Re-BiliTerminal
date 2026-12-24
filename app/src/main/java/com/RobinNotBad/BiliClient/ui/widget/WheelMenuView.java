@@ -286,6 +286,7 @@ public class WheelMenuView extends View {
     public String getHighlightedKey() { return highlightedKey; }
 
     public void setItems(List<WheelItem> list) {
+        labelItemsVersion++;
         items.clear();
         if (list != null) items.addAll(list);
         for (int i = 0; i < iconCache.length; i++) {
@@ -647,6 +648,21 @@ public class WheelMenuView extends View {
     private final RectF[] nameRects = new RectF[BUTTON_COUNT];
     private final String[] drawnLabels = new String[BUTTON_COUNT];
     private final float[] nameFit = new float[BUTTON_COUNT], nameBaselineOffset = new float[BUTTON_COUNT];
+    private final float[] nameGlyphHeight = new float[BUTTON_COUNT], nameGlyphWidth = new float[BUTTON_COUNT];
+    private final float[] verticalFirstBaseline = new float[BUTTON_COUNT], verticalSecondBaseline = new float[BUTTON_COUNT];
+    private final boolean[] nameVertical = new boolean[BUTTON_COUNT];
+    private static final float NAME_SECTOR_TAN = (float) Math.tan(Math.toRadians(STEP_ANGLE / 2f));
+    private static final float[] NAME_ANGLE_COS = new float[11], NAME_ANGLE_SIN = new float[11];
+    static {
+        for (int i=0; i<NAME_ANGLE_COS.length; i++) {
+            double a=Math.toRadians(i==0 ? 0 : ((i+1)/2)*4*(i%2==1?-1:1));
+            NAME_ANGLE_COS[i]=(float)Math.cos(a); NAME_ANGLE_SIN[i]=(float)Math.sin(a);
+        }
+    }
+    private int labelItemsVersion, cachedItemsVersion=-1, cachedNameWidth=-1, cachedNameHeight=-1, cachedNameStyle=-1;
+    private float cachedNameRing, cachedNameRotation, cachedNameTextSize, cachedNameGap;
+    private boolean cachedShowNames;
+    private float searchX, searchY, searchFit;
     private final float[] itemX = new float[BUTTON_COUNT], itemY = new float[BUTTON_COUNT];
     private final float[] badgeX = new float[BUTTON_COUNT], badgeY = new float[BUTTON_COUNT], badgeR = new float[BUTTON_COUNT];
     private final Paint.FontMetrics badgeMetrics = new Paint.FontMetrics();
@@ -659,10 +675,22 @@ public class WheelMenuView extends View {
         }
     }
 
-    private void layoutName(int i, String name, float x, float y, float buttonOuterPx) {
+    private boolean namesDirty(float ring) {
+        boolean changed = cachedItemsVersion!=labelItemsVersion || cachedNameWidth!=getWidth()
+                || cachedNameHeight!=getHeight() || cachedNameStyle!=style || cachedNameRing!=ring || cachedNameRotation!=wheelRotation
+                || cachedNameTextSize!=namePaint.getTextSize() || cachedNameGap!=labelGapOut || cachedShowNames!=showLabels;
+        if (changed) {
+            cachedItemsVersion=labelItemsVersion; cachedNameWidth=getWidth(); cachedNameHeight=getHeight();
+            cachedNameStyle=style; cachedNameRing=ring; cachedNameRotation=wheelRotation; cachedNameTextSize=namePaint.getTextSize();
+            cachedNameGap=labelGapOut; cachedShowNames=showLabels;
+        }
+        return changed;
+    }
+
+    private void layoutName(int i, String name, float x, float y, float buttonOuterPx, float br, int n) {
         float dx = x - cx(), dy = y - cy();
         float radius = (float) Math.hypot(dx, dy);
-        if (radius <= 0) return;
+        if (radius <= 0 || name.isEmpty()) return;
         float ux = dx / radius, uy = dy / radius;
         float screen = Math.min(cx(), cy());
         namePaint.getTextBounds(name, 0, name.length(), nameBounds);
@@ -670,14 +698,113 @@ public class WheelMenuView extends View {
         float halfWidth = Math.max(Math.abs(nameBounds.left - advance / 2f),
                 Math.abs(nameBounds.right - advance / 2f));
         float width = Math.max(advance, 2 * halfWidth), height = nameBounds.height();
+        float baseline = -(nameBounds.top + nameBounds.bottom) / 2f;
+        float minInkH=Float.POSITIVE_INFINITY, minInkW=Float.POSITIVE_INFINITY;
+        float firstH=0, secondH=0, firstW=0, secondW=0, firstBaseline=0, secondBaseline=0;
+        for (int j=0;j<name.length();j++) {
+            namePaint.getTextBounds(name,j,j+1,nameBounds);
+            if (nameBounds.isEmpty()) continue;
+            minInkH=Math.min(minInkH,nameBounds.height()); minInkW=Math.min(minInkW,nameBounds.width());
+            float charAdvance=namePaint.measureText(name,j,j+1);
+            float charWidth=Math.max(charAdvance,2*Math.max(Math.abs(nameBounds.left-charAdvance/2),
+                    Math.abs(nameBounds.right-charAdvance/2)));
+            if(j==0){firstH=nameBounds.height(); firstW=charWidth; firstBaseline=-(nameBounds.top+nameBounds.bottom)/2f;}
+            else if(j==1){secondH=nameBounds.height(); secondW=charWidth; secondBaseline=-(nameBounds.top+nameBounds.bottom)/2f;}
+        }
+        if (Float.isInfinite(minInkH) || Float.isInfinite(minInkW) || height<=0 || width<=0) return;
         float best = fittedLabelRadius(radius, buttonOuterPx, screen, width, height, ux, uy);
         float fit = labelFitScale(best, buttonOuterPx, screen, width, height, ux, uy);
-        x = cx() + ux * best;
-        y = cy() + uy * best;
-        nameFit[i] = fit;
-        nameBaselineOffset[i] = -(nameBounds.top + nameBounds.bottom) / 2f;
-        nameRects[i].set(x - width * fit / 2, y - height * fit / 2,
-                x + width * fit / 2, y + height * fit / 2);
+        float oldX=cx()+ux*best,oldY=cy()+uy*best;
+        // Keep normal, sufficiently readable labels exactly where their user setting placed
+        // them. On tiny extreme rings the old full-annulus projection unnecessarily makes
+        // 2 CJK characters 6-8 pixels high. Find a real non-overlapping upright position.
+        float minFit = Math.max(Math.min(12f,minInkH)/minInkH, Math.min(10f,minInkW)/minInkW);
+        if (fit >= minFit && labelBoxSafe(i,oldX,oldY,width*fit,height*fit,br,n,ux,uy)) {
+            applyName(i,oldX,oldY,width,height,fit,minInkH,minInkW,baseline,false,0,0);
+            return;
+        }
+        float stackedGap=Math.max(1f,namePaint.getTextSize()*.08f);
+        float stackWidth=Math.max(firstW,secondW), stackHeight=firstH+secondH+stackedGap;
+        boolean canStack=name.length()==2 && isCjk(name.charAt(0)) && isCjk(name.charAt(1)) && firstH>0 && secondH>0;
+        for (int level=0;level<2;level++) {
+            float minimum = level==0 ? minFit : Math.max(Math.min(11f,minInkH)/minInkH, Math.min(9f,minInkW)/minInkW);
+            if (searchReadableName(i,x,y,width,height,minimum,br,n,ux,uy)) {
+                applyName(i,searchX,searchY,width,height,searchFit,minInkH,minInkW,baseline,false,0,0);
+                return;
+            }
+            // Never rotate Latin/mixed names. For two CJK characters only, the side
+            // sector may support a vertical name at a readable size without moving a button.
+            if (canStack && searchReadableName(i,x,y,stackWidth,stackHeight,minimum,br,n,ux,uy)) {
+                applyName(i,searchX,searchY,stackWidth,stackHeight,searchFit,minInkH,minInkW,baseline,true,
+                        -stackHeight/2+firstH/2+firstBaseline,
+                        stackHeight/2-secondH/2+secondBaseline);
+                return;
+            }
+        }
+        // An unusual user-supplied very small/long label must still be safe rather than
+        // overflow the screen. Keep the old radial fit if no readable alternative exists.
+        applyName(i,oldX,oldY,width,height,fit,minInkH,minInkW,baseline,false,0,0);
+    }
+
+    private static boolean isCjk(char c) { return (c>=0x3400 && c<=0x9fff) || (c>=0xf900 && c<=0xfaff); }
+
+    private void applyName(int i,float x,float y,float w,float h,float fit,float inkh,float inkw,
+                           float baseline,boolean vertical,float base0,float base1) {
+        nameFit[i]=fit; nameGlyphHeight[i]=inkh*fit; nameGlyphWidth[i]=inkw*fit;
+        nameBaselineOffset[i]=baseline; nameVertical[i]=vertical;
+        verticalFirstBaseline[i]=base0; verticalSecondBaseline[i]=base1;
+        nameRects[i].set(x-w*fit/2,y-h*fit/2,x+w*fit/2,y+h*fit/2);
+    }
+
+    private boolean searchReadableName(int i,float px,float py,float width,float height,float minimum,
+                                       float br,int n,float ux,float uy) {
+        float itemRadius=(float)Math.hypot(itemX[i]-cx(),itemY[i]-cy());
+        float start=itemRadius+br*.55f, end=Math.min(cx(),cy())-2f;
+        float bestDist=Float.POSITIVE_INFINITY; searchFit=0;
+        // Bounded, deterministic candidates within the same 45° sector. Draw-space
+        // geometry is cached when rotation/size/settings/items are unchanged.
+        for(int a=0;a<NAME_ANGLE_COS.length;a++) {
+            float vx=ux*NAME_ANGLE_COS[a]-uy*NAME_ANGLE_SIN[a];
+            float vy=uy*NAME_ANGLE_COS[a]+ux*NAME_ANGLE_SIN[a];
+            for(int r=0;r<=8;r++) {
+                float distance=start+(end-start)*r/8f;
+                float x=cx()+vx*distance,y=cy()+vy*distance;
+                if(!labelBoxSafe(i,x,y,width*minimum,height*minimum,br,n,ux,uy))continue;
+                float d=(x-px)*(x-px)+(y-py)*(y-py);
+                if(d<bestDist){bestDist=d;searchX=x;searchY=y;}
+            }
+        }
+        if(Float.isInfinite(bestDist))return false;
+        // The nearest viable position can still grow, but never leave its own
+        // sector, overlap a button or obscure another label already placed.
+        float lo=minimum,hi=1f;
+        for(int k=0;k<7;k++) {
+            float mid=(lo+hi)/2f;
+            if(labelBoxSafe(i,searchX,searchY,width*mid,height*mid,br,n,ux,uy))lo=mid;else hi=mid;
+        }
+        searchFit=lo;
+        return true;
+    }
+
+    private boolean labelBoxSafe(int i,float x,float y,float w,float h,float br,int n,float ux,float uy) {
+        if(w<=0 || h<=0)return false;
+        float l=x-w/2,t=y-h/2,r=x+w/2,b=y+h/2;
+        float cx=cx(),cy=cy(),outer=Math.min(cx,cy)-1f;
+        for(int a=0;a<4;a++) {
+            float vx=((a&1)==0?l:r)-cx,vy=((a&2)==0?t:b)-cy;
+            if(vx*vx+vy*vy>outer*outer)return false;
+            float radial=ux*vx+uy*vy;
+            if(radial<=0 || Math.abs(ux*vy-uy*vx)>radial*NAME_SECTOR_TAN)return false;
+        }
+        float close=CANCEL_R*scale()+1f, clear=br+1f;
+        if(distanceSquaredFromRect(cx,cy,l,t,r,b)<close*close)return false;
+        for(int j=0;j<n;j++) {
+            if(items.get(j).isEmpty())continue;
+            if(distanceSquaredFromRect(itemX[j],itemY[j],l,t,r,b)<clear*clear)return false;
+            RectF box=nameRects[j];
+            if(j!=i && !box.isEmpty() && l<box.right+1f && r>box.left-1f && t<box.bottom+1f && b>box.top-1f)return false;
+        }
+        return true;
     }
 
     private void drawName(Canvas canvas, int i, String name) {
@@ -686,13 +813,19 @@ public class WheelMenuView extends View {
         float x = box.centerX(), y = box.centerY();
         int checkpoint = canvas.save();
         canvas.scale(nameFit[i], nameFit[i], x, y);
-        canvas.drawText(name, x, y + nameBaselineOffset[i], namePaint);
+        if(nameVertical[i]) {
+            canvas.drawText(name,0,1,x,y+verticalFirstBaseline[i],namePaint);
+            canvas.drawText(name,1,2,x,y+verticalSecondBaseline[i],namePaint);
+        } else canvas.drawText(name, x, y + nameBaselineOffset[i], namePaint);
         canvas.restoreToCount(checkpoint);
     }
 
+    private static float distanceSquaredFromRect(float x,float y,float l,float t,float r,float b) {
+        float dx=Math.max(0f,Math.max(l-x,x-r)),dy=Math.max(0f,Math.max(t-y,y-b));
+        return dx*dx+dy*dy;
+    }
     static float distanceFromRect(float x, float y, float l, float t, float r, float b) {
-        return (float) Math.hypot(Math.max(0f, Math.max(l - x, x - r)),
-                Math.max(0f, Math.max(t - y, y - b)));
+        return (float)Math.sqrt(distanceSquaredFromRect(x,y,l,t,r,b));
     }
 
     /** Maximum safe badge radius at one candidate point. Never steal a neighbour's
@@ -823,17 +956,19 @@ public class WheelMenuView extends View {
 
         // Resolve all actual text rectangles and button centres before choosing any badges.
         float br = Math.round(BUTTON_R * s);
+        boolean updateNames=namesDirty(ring);
         for (int i = 0; i < BUTTON_COUNT; i++) {
-            nameRects[i].setEmpty();
+            if(updateNames) {nameRects[i].setEmpty(); nameGlyphHeight[i]=0f; nameGlyphWidth[i]=0f;}
             badgeR[i] = 0f;
             if (i >= n || items.get(i).isEmpty()) continue;
             double a = Math.toRadians(slotAngle(i, wheelRotation));
             itemX[i] = ox + (float) (ring * Math.cos(a)) * s;
             itemY[i] = cy0 + (float) (ring * Math.sin(a)) * s;
-            if (showLabels && !items.get(i).label.isEmpty()) {
-                float[] off = labelOffset(i, style, labelGapOut, wheelRotation, ring);
-                layoutName(i, drawnLabels[i], ox + off[0] * s, cy0 + off[1] * s, ring * s + br);
-            }
+        }
+        if(updateNames && showLabels) for(int i=0;i<n;i++) {
+            if(items.get(i).isEmpty() || drawnLabels[i].isEmpty())continue;
+            float[] off=labelOffset(i,style,labelGapOut,wheelRotation,ring);
+            layoutName(i,drawnLabels[i],ox+off[0]*s,cy0+off[1]*s,ring*s+br,br,n);
         }
         for (int i = 0; i < n; i++) {
             WheelItem item = items.get(i);

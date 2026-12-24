@@ -104,16 +104,20 @@ final class LegacyResourcesAcceptance {
                 require(Color.red(red) > Color.blue(red) && Color.blue(blue) > Color.red(blue), "stale hue");
                 require(Color.blue(blue) > Color.blue(surface.getPixel(170, 130)), "missing value gradient");
                 surface.recycle();
-                // Real Dalvik/ART TextView and Canvas measurements at 240px, both
-                // densities, no network. Preserve the original resource checks.
-                QookieGeometryEvidence.render(activity);
             } catch (Throwable e) {
                 failure[0] = e;
-            } finally {
-                activity.finish();
             }
         });
-        if (failure[0] != null) throw new AssertionError(failure[0]);
+        try {
+            if (failure[0] != null) throw new AssertionError(failure[0]);
+            // Instrumentation thread must wait for a natural attached window layout and
+            // TextView's own pre-draw scrolling before capturing the real HUD pixels.
+            QookieGeometryEvidence.render(runner, activity);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        } finally {
+            runner.runOnMainSync(activity::finish);
+        }
     }
 
     private static void checkIcon(ImageView image, String name) {

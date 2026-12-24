@@ -513,6 +513,9 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         textOnline.setEllipsize(null);
         Drawable eye = ContextCompat.getDrawable(getContext(), R.drawable.icon_eye_qookie);
         if (eye != null) {
+            // Pre-21 generated PNGs may bake an unresolved color resource as black.
+            // Tint just this HUD drawable, not the shared resource.
+            eye = eye.mutate();
             int es = dp(13f);
             eye.setBounds(0, 0, es, es);
             textOnline.setCompoundDrawables(eye, null, null, null);
@@ -596,6 +599,11 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     public void onThemeChanged() {
         arcFillPaint.setColor(ContextCompat.getColor(getContext(), R.color.player_chrome_bg));
         arcStrokePaint.setColor(ThemeManager.getOutlineVariant());
+        if (textOnline != null) {
+            textOnline.setTextColor(ThemeManager.getOnSurface());
+            Drawable eye = textOnline.getCompoundDrawables()[0];
+            if (eye != null) eye.setColorFilter(textOnline.getCurrentTextColor(), android.graphics.PorterDuff.Mode.SRC_IN);
+        }
         if (Build.VERSION.SDK_INT >= 21) {
             seekBar.setProgressTintList(ColorStateList.valueOf(ThemeManager.getPrimary()));
         }
