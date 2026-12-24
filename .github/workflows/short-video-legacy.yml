@@ -53,13 +53,44 @@ jobs:
           set -euo pipefail
           test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$TEST_API"
+          selection=${1:-both}
+          prefix="$RUNNER_TEMP/short-result"
+          shapes=(square round)
+          case "$TEST_API:$selection" in
+            19:both) ;;
+            21:square|21:round)
+              shapes=("$selection")
+              prefix="$prefix-$selection"
+              serial=emulator-5554
+              if [[ "$selection" == round ]]; then serial=emulator-5556; fi
+              avd="cached_short_21_$selection"
+              test ! -e "$prefix-boot-identity.txt"
+              grep -Fx "Verified clean offline emulator ($serial); loopback fixture port: 0" "$prefix-fence.txt"
+              ;;
+            *) echo 'Unexpected legacy API/shape selection'; exit 2 ;;
+          esac
           # Native framebuffer only: no wm override or screenshot resampling on old guests.
-          adb shell wm size | tr -d '\r' > "$RUNNER_TEMP/short-result-screen.txt"
-          adb shell wm density | tr -d '\r' >> "$RUNNER_TEMP/short-result-screen.txt"
-          grep -Fx 'Physical size: 240x240' "$RUNNER_TEMP/short-result-screen.txt"
-          grep -Fx 'Physical density: 160' "$RUNNER_TEMP/short-result-screen.txt"
-          if grep -q '^Override ' "$RUNNER_TEMP/short-result-screen.txt"; then exit 1; fi
-          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > "$RUNNER_TEMP/short-result-apk-sha256.txt"
+          # API21's fresh guests each prove identity and physical geometry at boot/end.
+          native_shape_geometry() {
+            local phase=$1
+            test "$(adb get-serialno | tr -d '\r')" = "$serial"
+            test "$(adb emu avd name | tr -d '\r')" = "$(printf '%s\nOK' "$avd")"
+            printf 'serial=%s\navd=%s\napi=21\n' "$serial" "$avd" > "$prefix-$phase-identity.txt"
+            { adb shell wm size; adb shell wm density; } | tr -d '\r' > "$prefix-$phase-screen.txt"
+            printf 'Physical size: 240x240\nPhysical density: 160\n' | diff - "$prefix-$phase-screen.txt"
+          }
+          if [[ "$TEST_API" == 21 ]]; then
+            native_shape_geometry boot
+            (cd "$RUNNER_TEMP" && sha256sum offline-cache-fixture.mp4 offline-cache-fixture.ts) > "$prefix-fixture-sha256.txt"
+            cmp "$RUNNER_TEMP/short-result-fixture-sha256.txt" "$prefix-fixture-sha256.txt"
+          else
+            adb shell wm size | tr -d '\r' > "$RUNNER_TEMP/short-result-screen.txt"
+            adb shell wm density | tr -d '\r' >> "$RUNNER_TEMP/short-result-screen.txt"
+            grep -Fx 'Physical size: 240x240' "$RUNNER_TEMP/short-result-screen.txt"
+            grep -Fx 'Physical density: 160' "$RUNNER_TEMP/short-result-screen.txt"
+            if grep -q '^Override ' "$RUNNER_TEMP/short-result-screen.txt"; then exit 1; fi
+          fi
+          sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > "$prefix-apk-sha256.txt"
           app=com.RobinNotBad.BiliClient.re.test
           adb shell svc wifi disable; adb shell svc data disable
           adb shell input keyevent 82
@@ -93,7 +124,7 @@ jobs:
           fi
           source scripts/ui/offline-feed-log-capture.sh
           trap offline_log_cleanup EXIT
-          for shape in square round; do
+          for shape in "${shapes[@]}"; do
             adb shell am force-stop "$app"
             out="$RUNNER_TEMP/short-result-offline-$shape"
             adb shell run-as "$app" rm -rf files/offline-feed-proof
@@ -118,9 +149,17 @@ jobs:
               fi
             done
           done
+          if [[ "$TEST_API" == 21 ]]; then
+            native_shape_geometry end
+            cmp "$prefix-boot-identity.txt" "$prefix-end-identity.txt"
+            cmp "$prefix-boot-screen.txt" "$prefix-end-screen.txt"
+          fi
           test "$failed" = 0
           CHECK
-      - uses: reactivecircus/android-emulator-runner@v2
+      # Keep the already-verified KitKat path, including both old short-media modes.
+      - name: KitKat original native guest (both shapes)
+        if: matrix.api == 19
+        uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
           target: default
@@ -132,6 +171,85 @@ jobs:
           emulator-boot-timeout: 720
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
           script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-fence.txt" && cat "$RUNNER_TEMP/short-result-fence.txt" && bash "$RUNNER_TEMP/media-check.sh"
+      # Android 5's second reader replayed both complete windows even after
+      # clear returned success. Keep strict all-marker audit; isolate at the guest boundary.
+      # Same job, same built APK pair and media. No extra matrix or account.
+      - name: Android 5 fresh square guest
+        id: api21-square
+        if: matrix.api == 21
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 21
+          target: default
+          arch: x86
+          avd-name: cached_short_21_square
+          emulator-port: 5554
+          force-avd-creation: true
+          ram-size: 768M
+          emulator-boot-timeout: 720
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-square-fence.txt" && cat "$RUNNER_TEMP/short-result-square-fence.txt" && bash "$RUNNER_TEMP/media-check.sh" square
+      - name: Android 5 fresh round guest
+        id: api21-round
+        if: ${{ !cancelled() && matrix.api == 21 && (steps.api21-square.outcome == 'success' || steps.api21-square.outcome == 'failure') }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 21
+          target: default
+          arch: x86
+          avd-name: cached_short_21_round
+          emulator-port: 5556
+          force-avd-creation: true
+          ram-size: 768M
+          emulator-boot-timeout: 720
+          emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5556 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-round-fence.txt" && cat "$RUNNER_TEMP/short-result-round-fence.txt" && bash "$RUNNER_TEMP/media-check.sh" round
+      - name: Require both Android 5 shape terminals and identical APK/media
+        if: ${{ !cancelled() && matrix.api == 21 }}
+        env:
+          SQUARE: ${{ steps.api21-square.outcome }}
+          ROUND: ${{ steps.api21-round.outcome }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          rm -f short-result-api21-combined.json
+          test "$SQUARE/$ROUND" = success/success
+          cmp short-result-square-apk-sha256.txt short-result-round-apk-sha256.txt
+          for shape in square round; do
+            serial=emulator-5554
+            if [[ "$shape" == round ]]; then serial=emulator-5556; fi
+            prefix="short-result-$shape"
+            grep -Fx "Verified clean offline emulator ($serial); loopback fixture port: 0" "$prefix-fence.txt"
+            printf 'serial=%s\navd=cached_short_21_%s\napi=21\n' "$serial" "$shape" | diff - "$prefix-boot-identity.txt"
+            cmp "$prefix-boot-identity.txt" "$prefix-end-identity.txt"
+            printf 'Physical size: 240x240\nPhysical density: 160\n' | diff - "$prefix-boot-screen.txt"
+            cmp "$prefix-boot-screen.txt" "$prefix-end-screen.txt"
+            cmp short-result-fixture-sha256.txt "$prefix-fixture-sha256.txt"
+            test -s "short-result-offline-$shape"
+          done
+          python3 -B - <<'PY_GATE'
+          import json
+          import re
+          from pathlib import Path
+          for shape in ("square", "round"):
+              base = f"short-result-offline-{shape}"
+              a = json.loads(Path(base + "-path-audit.json").read_text())
+              assert a["result"] == "PASS" and a["complete_window"] is True
+              assert a["capture_status"] == "ok" and a["markers_ordered"] is True and a["harness_sentinels_match"] is True
+              assert a["marker_counts"] == {"ready": 1, "begin": 1, "end": 1, "drain": 1}
+              assert a["private_path_matches"] == a["source_basename_matches"] == 0
+              lines = Path(base).read_text().splitlines()
+              marker = f"PASS offline-cache-feed {shape} SDK 21"
+              assert sum(line in (marker, "INSTRUMENTATION_RESULT: stream=" + marker) for line in lines) == 1
+              assert [line for line in lines if line.startswith("INSTRUMENTATION_CODE:")] == ["INSTRUMENTATION_CODE: -1"]
+              assert [line for line in lines if line][-1] == "INSTRUMENTATION_CODE: -1"
+              assert not any(re.search(r"INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL[: ]|^java\..*(Exception|Error)", line) for line in lines)
+              geometry = f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}"
+              assert lines.count(geometry) == 1
+          Path("short-result-api21-combined.json").write_text(
+              json.dumps({"api": 21, "shapes": ["square", "round"],
+                          "distinct_guests": True, "same_apk_media": True, "both_strict": True}) + "\n")
+          PY_GATE
       - name: Save short-video instrumentation evidence
         if: always()
         uses: actions/upload-artifact@v4

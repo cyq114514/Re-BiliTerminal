@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from check_offline_feed_log import audit as audit_capture, READY as READY_MARKER, BEGIN, END, DRAIN as DRAIN_MARKER
 
@@ -86,6 +87,62 @@ class OfflineFeedLogTest(unittest.TestCase):
                 self.assertEqual(report.exists(), enabled == "true")
                 if enabled == "true":
                     self.assertIn("audit: exit 1; see offline-feed-path-audit.json", report.read_text())
+
+    def test_api21_aggregate_rejects_missing_or_mismatched_fresh_shards(self):
+        # Execute the actual workflow's final host gate on synthetic receipts, not a duplicate validator.
+        lines = (ROOT / ".github/workflows/short-video-legacy.yml").read_text().splitlines()
+        start = lines.index("      - name: Require both Android 5 shape terminals and identical APK/media")
+        begin = lines.index("        run: |", start) + 1
+        end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
+        gate = textwrap.dedent("\n".join(lines[begin:end]))
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
+                d = Path(temp)
+                def put(name, value):
+                    (d / name).write_text(value)
+                put("short-result-fixture-sha256.txt", "fixture-A\nfixture-B\n")
+                for shape, port in (("square", 5554), ("round", 5556)):
+                    prefix = "short-result-" + shape
+                    identity = f"serial=emulator-{port}\navd=cached_short_21_{shape}\napi=21\n"
+                    screen = "Physical size: 240x240\nPhysical density: 160\n"
+                    put(prefix + "-fence.txt", f"Verified clean offline emulator (emulator-{port}); loopback fixture port: 0\n")
+                    put(prefix + "-apk-sha256.txt", "apk-A\napk-B\n")
+                    put(prefix + "-fixture-sha256.txt", "fixture-A\nfixture-B\n")
+                    for phase in ("boot", "end"):
+                        put(prefix + f"-{phase}-identity.txt", identity)
+                        put(prefix + f"-{phase}-screen.txt", screen)
+                    base = "short-result-offline-" + shape
+                    put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
+                              f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
+                              "INSTRUMENTATION_CODE: -1\n")
+                    put(base + "-path-audit.json", json.dumps(audit([READY, BEGIN, END, DRAIN], "ok")))
+                env = dict(os.environ, RUNNER_TEMP=temp, SQUARE="success", ROUND="success")
+                put("short-result-api21-combined.json", "stale")
+                if fault == "outcome":
+                    env["ROUND"] = "failure"
+                elif fault == "apk":
+                    put("short-result-round-apk-sha256.txt", "different\n")
+                elif fault == "fixture":
+                    put("short-result-round-fixture-sha256.txt", "different\n")
+                elif fault == "identity":
+                    put("short-result-round-boot-identity.txt", (d / "short-result-square-boot-identity.txt").read_text())
+                elif fault == "screen":
+                    put("short-result-round-end-screen.txt", "Physical size: 240x240\nOverride density: 288\n")
+                elif fault == "terminal":
+                    with (d / "short-result-offline-round").open("a") as out:
+                        out.write("INSTRUMENTATION_CODE: 0\n")
+                elif fault == "geometry":
+                    put("short-result-offline-round", (d / "short-result-offline-round").read_text().replace("density=288", "density=160"))
+                elif fault == "marker":
+                    put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
+                proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)
+                combined = d / "short-result-api21-combined.json"
+                if fault == "none":
+                    self.assertEqual(proc.returncode, 0)
+                    self.assertTrue(json.loads(combined.read_text())["both_strict"])
+                else:
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertFalse(combined.exists())
 
     def run_capture_stub(self, clear_fail=False):
         # Host-only synthetic reader, no real adb/device/account or log records.
