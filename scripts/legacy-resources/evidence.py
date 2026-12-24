@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 import re
+import math
+import struct
 import subprocess
 import sys
 import zlib
@@ -40,7 +42,50 @@ def subject(folder, env, event, sha, raw):
             "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
 
 
-def qookie_progress(lines, result_index, suite):
+def verify_native_seek(width, values, pixels, inputs, api):
+    """Validate actual delivered coordinates against the tested AOSP mapping."""
+    values = list(map(int, values.split(",")))
+    pixels = list(map(int, pixels.split(",")))
+    records = inputs.split(";")
+    check(len(values) == len(pixels) == len(records) == 4 and
+          values[0] == 0 and values[-1] == 60000 and values == sorted(set(values)),
+          "invalid native endpoint or gesture sequence")
+
+    def float32(v):
+        return struct.unpack(">f", struct.pack(">f", v))[0]
+
+    for percent, value, pixel, receipt in zip((0, 25, 75, 100), values, pixels, records):
+        fields = receipt.split(":")
+        check(len(fields) == 16 and all(re.fullmatch(r"\d+(?:\.\d+)?", f) for f in fields),
+              "malformed delivered seek input")
+        p, tx, rx, lx, ty, ry, ly, viewx, viewy, padding, thumbx, thumby, down, move, up, cancel = map(float, fields)
+        check(p == percent and all(math.isfinite(f) and 0 <= f <= 2000 for f in (tx, rx, lx, ty, ry, ly, viewx, viewy, padding, thumbx, thumby))
+              and all(f == int(f) for f in (p, tx, ty, viewx, viewy, padding, down, move, up, cancel))
+              and down == up == 1 and cancel == 0 and (move == 0 if percent == 0 else move >= 2),
+              "invalid native gesture delivery")
+        check(abs(rx - tx) <= 1 and abs(ry - ty) <= 1 and
+              abs(rx - (viewx + lx)) <= 1 and abs(ry - (viewy + ly)) <= 1 and
+              abs(thumbx - rx) <= 2 and abs(thumby - ry) <= 2,
+              "native injected/received/thumb coordinate mismatch")
+        # AOSP's native event pixel and progress rounding are single-precision
+        # Java arithmetic. Verify the actual receipt, not a relaxed target %.
+        rounded = api == "28"
+        local_pixel = int(lx + .5) if rounded else int(lx)
+        expected_pixel = max(0, min(width, local_pixel - int(padding)))
+        target_pixel = int(width * percent / 100 + .5)
+        expected_progress = float32(float32(expected_pixel / width) * 60000)
+        expected_value = int(expected_progress + .5) if rounded else int(expected_progress)
+        # Retain the prior strict absolute percentage bound as well: at a
+        # half-pixel target, rounding the target first must not allow 1.5px.
+        one_pixel = (60000 + width - 1) // width + 2
+        check(tx == viewx + padding + target_pixel and expected_pixel == pixel and
+              abs(pixel - target_pixel) <= (0 if percent in (0, 100) else 1) and
+              abs(value - 60000 * percent // 100) <= (0 if percent in (0, 100) else one_pixel)
+              and value == expected_value,
+              "native seek callback does not match delivered integer pixel")
+
+
+def qookie_progress(lines, result_index, suite, api):
     """Only the legacy resource runner emits the fixed Qookie evidence sequence."""
     status = "INSTRUMENTATION_STATUS: stream="
     marker = status + "QOOKIE_"
@@ -82,21 +127,19 @@ def qookie_progress(lines, result_index, suite):
                              r" calls=(\d+) progressScrollX=(-?\d+) onlineScrollX=(-?\d+) visibleGlyphRegions=28"
                              r" thumbGap=(\d+) thumbTrackDelta=" + decimal +
                              r" timeGlyphs=17 minGlyphCorrelation=" + decimal +
-                             r" seekCallbacks=(\d+) seekWidth=(\d+) seekValues=(none|\d+,\d+,\d+,\d+)", receipt)
+                             r" seekCallbacks=(\d+) seekWidth=(\d+) seekValues=(none|\d+,\d+,\d+,\d+)"
+                             r" seekPixels=(none|\d+,\d+,\d+,\d+) seekInputs=(none|[0-9.:;,-]+)", receipt)
             check(m is not None and int(m[1]) >= 1 and
                   all(-2**31 <= int(m[i]) < 2**31 for i in (2, 3)) and
                   0 <= int(m[4]) <= 240 and 0 <= float(m[5]) <= 1 and .45 <= float(m[6]) <= 1.000001,
                   "invalid or out-of-order HUD pre-draw/thumb/glyph receipt")
             if prefix.startswith("QOOKIE_HUD_PRE_DRAW qookie-240x240-288 "):
-                check(int(m[7]) == 4 and 0 < int(m[8]) <= 240 and m[9] != "none",
+                check(int(m[7]) == 4 and 0 < int(m[8]) <= 240 and all(m[i] != "none" for i in (9, 10, 11)),
                       "missing native seek gesture receipts")
-                left, quarter, three_quarters, right = map(int, m[9].split(","))
-                tolerance = (60000 + int(m[8]) - 1) // int(m[8]) + 2
-                check(left == 0 and right == 60000 and 0 < quarter < three_quarters < right and
-                      abs(quarter - 15000) <= tolerance and abs(three_quarters - 45000) <= tolerance,
-                      "native seek callback values disagree with track coordinates")
+                verify_native_seek(int(m[8]), m[9], m[10], m[11], api)
             else:
-                check(m[7] == "0" and m[8] == "0" and m[9] == "none", "unexpected native seek receipt")
+                check(m[7] == "0" and m[8] == "0" and all(m[i] == "none" for i in (9, 10, 11)),
+                      "unexpected native seek receipt")
         else:
             m = re.fullmatch(re.escape(prefix) + r" minGlyph=" + decimal + "x" + decimal +
                              r" stacked=(\d+) badges=" + decimal + "," + decimal + r" glyphs=16", receipt)
@@ -107,7 +150,7 @@ def qookie_progress(lines, result_index, suite):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -121,7 +164,14 @@ def verify_result(text, api, suite, scale):
     bad = ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!", "FAIL:",
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
-    qookie_progress(lines, lines.index(results[0]), suite)
+    qookie_progress(lines, lines.index(results[0]), suite, api)
+    if suite == "notifications":
+        from importlib.util import spec_from_file_location, module_from_spec
+        spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        stages = re.findall(r"NOTIFY_STAGE ([a-z-]+)", text)
+        check(stages == list(module.STAGES), "missing or repeated notification stages")
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

@@ -357,7 +357,33 @@ public class NetWorkUtil {
                 && target.port() == 443;
     }
 
-    private enum AccountReadRequest { INSTANCE }
+    private enum AccountReadRequest { INSTANCE, PRIVATE_UNREAD }
+
+    static final String PRIVATE_UNREAD_URL =
+            "https://api.vc.bilibili.com/session_svr/v1/session_svr/single_unread";
+
+    static boolean isPrivateUnreadTarget(HttpUrl target) {
+        return target != null && PRIVATE_UNREAD_URL.equals(target.toString());
+    }
+
+    /** Exact single-unread endpoint only; no broad api.vc origin permission. */
+    public static JSONObject getPrivateUnreadForReadAccount(long mid, long generation, int maxTries)
+            throws IOException, JSONException {
+        JSONObject result = readJsonForAccount(buildPrivateUnreadRequest(mid, generation), generation, maxTries);
+        if (!isCurrentReadAccount(mid, generation)) throw new IOException("会话已变更");
+        return result;
+    }
+
+    static synchronized Request buildPrivateUnreadRequest(long mid, long generation) throws IOException {
+        if (!isCurrentReadAccount(mid, generation)) throw new IOException("会话已变更");
+        String cookie = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, "");
+        Request.Builder request = new Request.Builder().url(PRIVATE_UNREAD_URL).get()
+                .tag(Long.class, generation).tag(AccountReadRequest.class, AccountReadRequest.PRIVATE_UNREAD)
+                .header("Cookie", cookie);
+        ArrayList<String> headers = webHeadersWithoutCookie();
+        for (int i = 0; i < headers.size(); i += 2) request.addHeader(headers.get(i), headers.get(i + 1));
+        return request.build();
+    }
 
     private static final class AccountReadRejected extends IOException {
         AccountReadRejected() { super("只读请求的来源或账号已变更"); }
@@ -365,7 +391,10 @@ public class NetWorkUtil {
 
     private static void requireAccountReadHop(Request request, HttpUrl target) throws AccountReadRejected {
         Long generation = request.tag(Long.class);
-        if (generation == null || generation != accountGeneration || !isReadAccountOrigin(target)) {
+        AccountReadRequest scope = request.tag(AccountReadRequest.class);
+        boolean targetAllowed = scope == AccountReadRequest.PRIVATE_UNREAD
+                ? isPrivateUnreadTarget(target) : isReadAccountOrigin(target);
+        if (generation == null || generation != accountGeneration || !targetAllowed) {
             throw new AccountReadRejected();
         }
     }

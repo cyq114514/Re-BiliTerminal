@@ -187,4 +187,41 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
-printf 'API %s: Search resources, unread bubble, palette, Qookie rendered HUD and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+# API 19/21 lack getActiveNotifications(). Observe NotificationManagerService while
+# the process is alive, and acknowledge each expected system state. No synthetic PASS.
+# A clean, account-free test app follows the already recorded icon/codename
+# screenshots; guest preinstall IPv4+IPv6 fence remains in effect.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+if (( API == 28 )); then
+    adb shell input keyevent 224
+    adb shell wm dismiss-keyguard
+    adb shell am force-stop "$app"
+else
+    adb shell am force-stop "$app"
+    if (( API >= 21 )); then adb shell input keyevent 224; fi
+    adb shell input keyevent 82
+fi
+out=legacy-evidence/notifications-100.txt
+timeout -k 5 240 adb shell am instrument -w -r -e suite notifications -e scale 100 "$runner" \
+    | tr -d '\r' >"$out" &
+probe=$!
+for stage in default-off baseline decrease growth invalid-preserves invalid-recovery-no-repeat explicit-zero explicit-growth optional-first optional-omitted optional-restored optional-zero optional-growth optional-visible-omission dnd late-switch new-baseline new-growth renewal-preserves same-relogin relogin-baseline relogin-growth private-aba aba-recovered-growth disabled reenabled recovered-growth logout; do
+    start=$SECONDS
+    until grep -Fq "NOTIFY_STAGE $stage" "$out"; do
+        kill -0 "$probe"
+        (( SECONDS - start < 35 ))
+        sleep 0.2
+    done
+    # Both positive and negative checks are against the live OS, not an app counter.
+    sleep 0.6
+    start=$SECONDS
+    until receipt=$(timeout 10 adb shell dumpsys notification | tr -d '\r' | python3 -B scripts/legacy-resources/notification-evidence.py "$stage"); do
+        (( SECONDS - start < 7 ))
+        sleep 0.2
+    done
+    printf '%s\n' "$receipt" >>legacy-evidence/notification-os.txt
+    adb shell "run-as $app sh -c 'touch files/notify-ack-$stage'"
+done
+wait "$probe"
+python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notifications 100
+printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

@@ -183,7 +183,7 @@ final class QookieGeometryEvidence {
                 captureOwnedDiagnostic(inst,host,"qookie-window-240x240-288-hud-"+(int)orbit);
             throw new AssertionError(failure[0]);
         }
-        String seekEvidence = " seekCallbacks=0 seekWidth=0 seekValues=none";
+        String seekEvidence = " seekCallbacks=0 seekWidth=0 seekValues=none seekPixels=none seekInputs=none";
         if (width == 240 && dpi == 288) {
             // Also inspect and store original full physical screenshots of the actual
             // compositor. The viewport can sit inside a larger API21/28 emulator.
@@ -234,9 +234,18 @@ final class QookieGeometryEvidence {
         final SeekBar[] bars = {null};
         final Throwable[] failure = {null};
         final List<Integer> callbacks = new ArrayList<>();
+        final List<Integer> pixels = new ArrayList<>();
+        final List<String> inputs = new ArrayList<>();
+        final DeliveredSeek delivered = new DeliveredSeek();
         inst.runOnMainSync(() -> {
             try {
                 bars[0] = field(hud, "seekBar", SeekBar.class);
+                // Observe the actual local/raw MotionEvent seen by the widget.
+                // Returning false leaves all pointer handling/seek logic native.
+                bars[0].setOnTouchListener((v,event)->{
+                    delivered.observe(event);
+                    return false;
+                });
                 hud.setSeekListener(callbacks::add);
             } catch (Throwable t) { failure[0] = t; }
         });
@@ -246,11 +255,12 @@ final class QookieGeometryEvidence {
         try {
             for (int percent : new int[]{0, 25, 75, 100}) {
                 final int from = previous;
-                final int[] coordinates = new int[4];
+                final int[] coordinates = new int[7];
                 inst.runOnMainSync(() -> {
                     SeekBar bar = bars[0];
                     require(host.hasWindowFocus() && hud.isAttachedToWindow()
                             && bar.isShown() && bar.isEnabled(), "native seek lost actual HUD");
+                    delivered.reset();
                     int[] onScreen = new int[2];
                     bar.getLocationOnScreen(onScreen);
                     int usable = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
@@ -260,6 +270,9 @@ final class QookieGeometryEvidence {
                     coordinates[2] = onScreen[1] + bar.getPaddingTop()
                             + Math.round((bar.getHeight() - bar.getPaddingTop() - bar.getPaddingBottom()) / 2f);
                     coordinates[3] = usable;
+                    coordinates[4] = onScreen[0];
+                    coordinates[5] = onScreen[1];
+                    coordinates[6] = bar.getPaddingLeft();
                 });
                 if (commonWidth == 0) commonWidth = coordinates[3];
                 require(coordinates[3] == commonWidth, "seek range changed during actual gesture");
@@ -277,18 +290,46 @@ final class QookieGeometryEvidence {
                         SeekBar bar = bars[0];
                         int actual = bar.getProgress();
                         int max = bar.getMax();
-                        int expected = Math.round(max * percent / 100f);
-                        int tolerance = (int) Math.ceil(max / (float) coordinates[3]) + 2;
-                        require(max == 60000 && callbacks.size() == expectedCount
-                                        && callbacks.get(expectedCount - 1) == actual
-                                        && Math.abs(actual - expected) <= (percent == 0 || percent == 100 ? 0 : tolerance),
-                                "native seek value/callback mismatch percent="+percent+" actual="+actual+" callbacks="+callbacks);
+                        // AOSP 19/21 use truncation of local x and of the
+                        // computed progress; 28 rounds both. Verify the real
+                        // delivered coordinate, not a widened percent tolerance.
+                        String touchDetail=delivered.describe(coordinates);
+                        require(delivered.downs==1 && delivered.ups==1 && delivered.cancels==0
+                                        && (percent==0?delivered.moves==0:delivered.moves>=2),
+                                "native gesture was not delivered "+touchDetail);
+                        require(Math.abs(delivered.rawX-coordinates[1])<=1f
+                                        && Math.abs(delivered.rawY-coordinates[2])<=1f
+                                        && Math.abs(delivered.rawX-(coordinates[4]+delivered.localX))<=1f
+                                        && Math.abs(delivered.rawY-(coordinates[5]+delivered.localY))<=1f,
+                                "native touch did not reach the intended screen/widget coordinate "+touchDetail);
+                        boolean rounded=android.os.Build.VERSION.SDK_INT>=26;
+                        int localPixel=rounded?Math.round(delivered.localX):(int)delivered.localX;
+                        int pixel=Math.max(0,Math.min(coordinates[3],localPixel-coordinates[6]));
+                        int wantedPixel=Math.round(coordinates[3]*percent/100f);
+                        float progress=pixel/(float)coordinates[3]*max;
+                        int expected=rounded?Math.round(progress):(int)progress;
+                        int ideal=Math.round(max*percent/100f);
+                        int onePixel=(int)Math.ceil(max/(float)coordinates[3])+2;
+                        require(max==60000 && (android.os.Build.VERSION.SDK_INT<26 || bar.getMin()==0)
+                                        && Math.abs(pixel-wantedPixel)<=(percent==0||percent==100?0:1)
+                                        && Math.abs(actual-ideal)<=(percent==0||percent==100?0:onePixel)
+                                        && callbacks.size()==expectedCount
+                                        && callbacks.get(expectedCount-1)==actual && actual==expected,
+                                "native seek value/callback mismatch percent="+percent+" actual="+actual
+                                        +" expected="+expected+" pixel="+pixel+"/"+coordinates[3]+" wanted="+wantedPixel
+                                        +" callbacks="+callbacks+" "+touchDetail);
+                        pixels.add(pixel);
                         TextView time = field(hud, "textProgress", TextView.class);
                         require(time.getText().toString().equals(StringUtil.toTime(actual / 1000) + "/12:34:56"),
                                 "native seek did not update actual timecode");
                         assertHud(hud);
                         assertActualIconBounds(hud);
                         evidence[0] = HudInk.read(hud);
+                        float thumbX=evidence[0].thumbBounds.exactCenterX()+origin[0];
+                        float thumbY=evidence[0].thumbBounds.exactCenterY()+origin[1];
+                        require(Math.abs(thumbX-delivered.rawX)<=2f && Math.abs(thumbY-delivered.rawY)<=2f,
+                                "native thumb did not land at real touch thumb="+thumbX+","+thumbY+" "+touchDetail);
+                        inputs.add(percent+":"+delivered.receipt(coordinates,thumbX,thumbY));
                     } catch (Throwable t) { failure[0] = t; }
                 });
                 if (failure[0] != null) {
@@ -308,10 +349,41 @@ final class QookieGeometryEvidence {
                 previous = percent;
             }
         } finally {
-            inst.runOnMainSync(() -> hud.setSeekListener(null));
+            inst.runOnMainSync(() -> {
+                hud.setSeekListener(null);
+                bars[0].setOnTouchListener(null);
+            });
         }
         return " seekCallbacks="+callbacks.size()+" seekWidth="+commonWidth+" seekValues="
-                +callbacks.get(0)+","+callbacks.get(1)+","+callbacks.get(2)+","+callbacks.get(3);
+                +callbacks.get(0)+","+callbacks.get(1)+","+callbacks.get(2)+","+callbacks.get(3)
+                +" seekPixels="+pixels.get(0)+","+pixels.get(1)+","+pixels.get(2)+","+pixels.get(3)
+                +" seekInputs="+inputs.get(0)+";"+inputs.get(1)+";"+inputs.get(2)+";"+inputs.get(3);
+    }
+
+    private static final class DeliveredSeek {
+        int downs,moves,ups,cancels;
+        float localX,localY,rawX,rawY;
+        void reset(){downs=moves=ups=cancels=0;localX=localY=rawX=rawY=Float.NaN;}
+        void observe(MotionEvent event) {
+            switch(event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: downs++;break;
+                case MotionEvent.ACTION_MOVE: moves+=event.getHistorySize()+1;break;
+                case MotionEvent.ACTION_CANCEL: cancels++;break;
+                case MotionEvent.ACTION_UP:
+                    ups++;localX=event.getX();localY=event.getY();
+                    rawX=event.getRawX();rawY=event.getRawY();break;
+                default:break;
+            }
+        }
+        String describe(int[] c) {
+            return "target="+c[1]+","+c[2]+" raw="+rawX+","+rawY+" local="+localX+","+localY
+                    +" view="+c[4]+","+c[5]+" pad="+c[6]+" down/move/up/cancel="+downs+"/"+moves+"/"+ups+"/"+cancels;
+        }
+        String receipt(int[] c,float thumbX,float thumbY) {
+            return c[1]+":"+rawX+":"+localX+":"+c[2]+":"+rawY+":"+localY
+                    +":"+c[4]+":"+c[5]+":"+c[6]+":"+thumbX+":"+thumbY
+                    +":"+downs+":"+moves+":"+ups+":"+cancels;
+        }
     }
 
     // Keep an actual failure frame only while the same known synthetic app
@@ -347,7 +419,19 @@ final class QookieGeometryEvidence {
             SystemClock.sleep(24);
             sendPointer(inst, down, MotionEvent.ACTION_MOVE, (fromX + toX) / 2f, y);
             SystemClock.sleep(24);
+            // Slow to one pixel before the endpoint and supply actual
+            // stationary samples. Old InputConsumer can reuse a resampled
+            // MOVE on ACTION_UP; a hold alone is insufficient if the final
+            // samples still describe a fast-moving pointer.
+            float approach=toX-Math.signum(toX-fromX);
+            sendPointer(inst, down, MotionEvent.ACTION_MOVE, approach, y);
+            SystemClock.sleep(40);
             sendPointer(inst, down, MotionEvent.ACTION_MOVE, toX, y);
+            SystemClock.sleep(40);
+            sendPointer(inst, down, MotionEvent.ACTION_MOVE, toX, y);
+            SystemClock.sleep(40);
+            sendPointer(inst, down, MotionEvent.ACTION_MOVE, toX, y);
+            SystemClock.sleep(64);
         }
         SystemClock.sleep(24);
         sendPointer(inst, down, MotionEvent.ACTION_UP, toX, y);
@@ -362,8 +446,9 @@ final class QookieGeometryEvidence {
     }
 
     /** Compare actual timecode glyphs and their blank gaps against the Layout's
-     * own glyph mask, and separately prove the native thumb cannot cover them.
-     * The mask is never saved as a screenshot; all evidence remains real frames. */
+     * own rendered-contrast reference, and separately prove the native thumb
+     * cannot cover them. This reference is never saved as a screenshot; all
+     * evidence remains real frames. */
     private static final class HudInk {
         final List<Rect> glyphs = new ArrayList<>();
         final List<String> names = new ArrayList<>();
@@ -432,6 +517,11 @@ final class QookieGeometryEvidence {
             Bitmap mask = time ? Bitmap.createBitmap(text.getWidth(),text.getHeight(),Bitmap.Config.ARGB_8888) : null;
             try {
                 if (mask != null) {
+                    // The production text has a dark shadow. Transparent
+                    // alpha includes that shadow, which is not white glyph ink.
+                    // Match its real rendered contrast on the actual fixture
+                    // background instead of treating every stroke alpha as text.
+                    mask.eraseColor(0xff101010);
                     Canvas c=new Canvas(mask);
                     c.translate(x0-text.getLeft(),y0-text.getTop());
                     layout.draw(c);
@@ -454,7 +544,8 @@ final class QookieGeometryEvidence {
                             timeGlyphs++;
                             alpha=new int[cell.width()*cell.height()];
                             for (int py=top;py<bottom;py++) for (int px=gl;px<gr;px++) {
-                                int v=Color.alpha(mask.getPixel(px-text.getLeft(),py-text.getTop()));
+                                int v=Math.round(255f*normalizedInk(
+                                        luminance(mask.getPixel(px-text.getLeft(),py-text.getTop())),luminance(text.getCurrentTextColor())));
                                 alpha[(py-top)*cell.width()+px-gl]=v;
                                 if (v>=32) timeInk.union(px,py,px+1,py+1);
                             }
@@ -488,13 +579,22 @@ final class QookieGeometryEvidence {
                 require(Math.abs(target-16)>=35, "HUD theme text lacks contrast " + names.get(i));
                 int[] mask=glyphMasks.get(i);
                 double sx=0,sy=0,sxx=0,syy=0,sxy=0;
-                int expectedInk=0,matchingInk=0,expectedBlank=0,matchingBlank=0;
+                int expectedInk=0,matchingInk=0,expectedBlank=0,matchingBlank=0,templatePixels=0;
                 for (int y=r.top;y<r.bottom;y++) for(int x=r.left;x<r.right;x++) {
                     int p=luminance(actual.getPixel(x+ox,y+oy));
                     if (Math.abs(p-16)>=30 && Math.abs(p-target)<Math.abs(p-16)) count++;
                     if(mask!=null) {
                         double a=mask[(y-r.top)*r.width()+x-r.left]/255d;
-                        double real=Math.max(0d,Math.min(1d,(p-16)/(double)(target-16)));
+                        // Rows in the line's font padding are outside the
+                        // actual timecode ink band. Their non-text pixels may
+                        // contain the thumb above the text, but every real
+                        // visible glyph pixel is still mandatory.
+                        if(y<timeInk.top || y>=timeInk.bottom) {
+                            require(a<32/255d,"visible glyph omitted from actual ink band");
+                            continue;
+                        }
+                        double real=normalizedInk(p,target);
+                        templatePixels++;
                         sx+=a;sy+=real;sxx+=a*a;syy+=real*real;sxy+=a*real;
                         if(a>=.38){expectedInk++;if(real>=.3)matchingInk++;}
                         if(a<=.06){expectedBlank++;if(real<=.25)matchingBlank++;}
@@ -502,7 +602,8 @@ final class QookieGeometryEvidence {
                 }
                 require(count>=("eye".equals(names.get(i))?5:2), "missing visible HUD ink " + names.get(i) + " in " + r + " count=" + count);
                 if(mask!=null) {
-                    double n=mask.length;
+                    require(templatePixels>0,"empty actual timecode ink band");
+                    double n=templatePixels;
                     double denom=Math.sqrt(Math.max(0d,(sxx-sx*sx/n)*(syy-sy*sy/n)));
                     double correlation=denom>0?(sxy-sx*sy/n)/denom:0;
                     require(expectedInk>=2 && matchingInk*5>=expectedInk*3
@@ -522,6 +623,10 @@ final class QookieGeometryEvidence {
             return "progressScrollX=" + progressScroll + " onlineScrollX=" + onlineScroll
                     +" visibleGlyphRegions=" + glyphs.size()+" thumbGap="+thumbGap
                     +" thumbTrackDelta="+thumbTrackDelta+" timeGlyphs="+timeGlyphs+" minGlyphCorrelation="+minGlyphCorrelation;
+        }
+        private static float normalizedInk(int pixel,int target) {
+            require(Math.abs(target-16)>=35,"actual timecode contrast missing");
+            return Math.max(0f,Math.min(1f,(pixel-16)/(float)(target-16)));
         }
         private static int luminance(int c) { return (Color.red(c)+2*Color.green(c)+Color.blue(c))/4; }
     }
