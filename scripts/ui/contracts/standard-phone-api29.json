@@ -15,7 +15,9 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsCrownAdjustsOnlyFocusedSoftwareGain",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#switchingEpisodeNeverWritesToPreviousCommentTarget",
-    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll"
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentPreferenceSwitchesAreRealAndIndependent",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial"
   ],
   "allowed_skips": {
     "com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest#listEdgesStayInsideCircle": "This lane is not configured as round UI; the circular safe-chord assertion is exercised on round-watch API 30."
