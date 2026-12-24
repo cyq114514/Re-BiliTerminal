@@ -41,7 +41,7 @@ def subject(folder, env, event, sha, raw):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api

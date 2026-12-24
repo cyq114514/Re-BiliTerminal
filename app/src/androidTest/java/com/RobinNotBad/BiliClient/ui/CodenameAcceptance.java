@@ -207,26 +207,61 @@ final class CodenameAcceptance {
         } while (result[0] == null && SystemClock.uptimeMillis() < end);
         if (result[0] == null) {
             String[] details = {""};
-            runner.runOnMainSync(() -> {
-                View card = activity.findViewById(id);
-                details[0] = ",focus=" + activity.hasWindowFocus() + ",finishing=" + activity.isFinishing()
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    View card = activity.findViewById(id);
+                    details[0] = ",focus=" + activity.hasWindowFocus() + ",finishing=" + activity.isFinishing()
                         + ",visibleRequired=" + requireVisible + ",decor="
                         + activity.getWindow().getDecorView().getWidth() + "x" + activity.getWindow().getDecorView().getHeight()
                         + (card == null ? ",view=missing" : ",view=" + card.getWidth() + "x" + card.getHeight()
                         + ",visibility=" + card.getVisibility() + ",shown=" + card.isShown());
+                }
             });
             android.view.accessibility.AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
             boolean ours = root != null && target.getPackageName().contentEquals(
                     root.getPackageName() == null ? "" : root.getPackageName());
+            String owner = root == null ? "no-root" : String.valueOf(root.getPackageName());
             if (root != null) root.recycle();
+            String system = "";
+            if (Build.VERSION.SDK_INT == 28) try { system = LegacyFocus.read(runner, target); }
+            catch (RuntimeException unavailable) { system = ",focusDiagnostics=unavailable"; }
             AssertionError failure = new AssertionError("not visible " + activity.getLocalClassName() + "/"
-                    + resource + details[0] + ",appOwnedWindow=" + ours);
+                    + resource + details[0] + ",appOwnedWindow=" + ours + ",activePackage="
+                    + (owner.matches("[a-zA-Z0-9_.-]{1,160}") ? owner : "other") + system);
             if (ours) try { capture("readiness-failure"); }
             catch (Exception | AssertionError badShot) { failure.addSuppressed(badShot); }
             throw failure;
         }
         SystemClock.sleep(350);
         return result[0];
+    }
+
+    // Isolated API28 debug guest only. Record fixed component names/booleans, not UI text,
+    // window titles, launch extras, screenshots of unknown windows, or complete dumpsys.
+    @android.annotation.TargetApi(28)
+    private static final class LegacyFocus {
+        static String read(Instrumentation runner, Context target) {
+            android.app.KeyguardManager lock = (android.app.KeyguardManager) target.getSystemService(Context.KEYGUARD_SERVICE);
+            android.os.PowerManager power = (android.os.PowerManager) target.getSystemService(Context.POWER_SERVICE);
+            return ",keyguard=" + (lock != null && lock.isKeyguardLocked())
+                    + ",interactive=" + (power != null && power.isInteractive())
+                    + ",wmFocus=" + component(runner, "dumpsys -t 2 window windows", "mCurrentFocus=")
+                    + ",amResumed=" + component(runner, "dumpsys -t 2 activity activities", "mResumedActivity:");
+        }
+        private static String component(Instrumentation runner, String command, String field) {
+            java.util.regex.Pattern cmp = java.util.regex.Pattern.compile("([A-Za-z0-9_.]+/[A-Za-z0-9_.$]+)");
+            android.os.ParcelFileDescriptor fd = runner.getUiAutomation().executeShellCommand(command);
+            if (fd == null) return "unavailable";
+            try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd), java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                while ((line=lines.readLine()) != null) if (line.contains(field)) {
+                    java.util.regex.Matcher m = cmp.matcher(line);
+                    return m.find() ? m.group(1) : "no-component";
+                }
+            } catch (java.io.IOException | RuntimeException ignored) { return "unavailable"; }
+            return "not-reported";
+        }
     }
 
     private void awaitFocus(final Activity activity) {

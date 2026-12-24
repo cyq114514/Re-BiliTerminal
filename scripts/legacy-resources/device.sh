@@ -37,8 +37,8 @@ pid=$!
 # Base64 keeps the old ADB shell's CR/LF conversion away from the PNG bytes.
 # Use the debuggable synthetic APK's own storage, not an external volume.
 copy_menu_shot() {
-    local shot=$1
-    timeout 12 adb shell run-as "$app" cat "files/menu-glyphs/$shot.b64" \
+    local shot=$1 directory=${2:-menu-glyphs}
+    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" \
         | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
 }
 cleanup() {
@@ -94,14 +94,30 @@ for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
 run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
-    adb shell am force-stop "$app"
-    if ((API >= 21)); then adb shell input keyevent 224; fi
-    if ((API == 28)); then adb shell wm dismiss-keyguard; fi
-    adb shell input keyevent 82
+    if (( API == 28 )); then
+        # Match the proven settings runner; never send MENU to the foreground Wear shell.
+        adb shell input keyevent 224
+        adb shell wm dismiss-keyguard
+        adb shell am force-stop "$app"
+    else
+        adb shell am force-stop "$app"
+        if (( API >= 21 )); then adb shell input keyevent 224; fi
+        adb shell input keyevent 82
+    fi
     timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+for scale in 100 180; do
+    run_suite codename "$scale"
+    for page in about page page-bottom; do
+        copy_menu_shot "codename-$scale-$page.png" settings-acceptance
+    done
+done
+# All original lanes and screenshots are now sealed. Only the new 1.8x menu
+# fixture starts with clean data to avoid leaking UI scale or account state.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite menu-glyphs 180
 for shape in square round; do
     for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
         file="menu-media-${shape}${variant}-180.png"
@@ -109,6 +125,4 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
-run_suite codename 100
-run_suite codename 180
 printf 'API %s: Search resources, unread bubble and palette; About → Vinland → back at 1.0× and 1.8×. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

@@ -9,6 +9,11 @@ case "$(adb get-serialno)" in emulator-*) ;; *) exit 2;; esac
 [[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 || $(adb shell getprop ro.boot.qemu | tr -d '\r') == 1 ]]
 out="$report/menu-glyphs"
 mkdir "$out"
+copy_shot() {
+    local name=$1
+    adb exec-out run-as "$pkg" cat "files/menu-glyphs/$name" | \
+        python3 -c 'import pathlib,sys; b=sys.stdin.buffer.read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82"), "incomplete screenshot"; pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$name"
+}
 diagnose() {
     local rc=$?
     trap - EXIT
@@ -16,8 +21,8 @@ diagnose() {
         local shot
         for shot in menu-media-readiness-failure.png "menu-media-$shape-180.png" \
                 menu-media-"$shape"-2col-{short_video,follow_videos,movie}-180.png; do
-            if adb shell run-as "$pkg" test -f "/sdcard/Android/data/$pkg/files/ui-shots/$shot"; then
-                adb exec-out run-as "$pkg" cat "/sdcard/Android/data/$pkg/files/ui-shots/$shot" > "$out/$shot" || :
+            if adb shell run-as "$pkg" test -f "files/menu-glyphs/$shot"; then
+                copy_shot "$shot" || :
             fi
         done
     fi
@@ -55,6 +60,5 @@ assert case.get('classname') == cls and case.get('name') == method and len(case)
 PY
 for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
     name="menu-media-${shape}${variant}-180.png"
-    adb exec-out run-as "$pkg" cat "/sdcard/Android/data/$pkg/files/ui-shots/$name" > "$out/$name"
-    python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82"), "incomplete screenshot"' "$out/$name"
+    copy_shot "$name"
 done

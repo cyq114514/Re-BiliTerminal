@@ -14,7 +14,7 @@ class LegacyEvidence(unittest.TestCase):
 
     def test_receipts(self):
         for api in ("19", "21", "28"):
-            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180")):
+            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
 

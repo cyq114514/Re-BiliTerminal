@@ -333,12 +333,11 @@ final class MenuMediaGlyphContract {
 
     private static void save(Instrumentation inst, Context ctx, String name, Bitmap b) {
         try {
-            // Old default AVD images have no writable external volume. Use the same
-            // debug-only private/base64 transport as CodenameAcceptance on those runners.
+            // Old AVDs may have no writable external volume, and Android 11 FUSE may
+            // reject adb run-as reads of Android/data. Use private test-owned files on
+            // both, reserving base64 for legacy ADB's unreliable binary shell channel.
             boolean legacy = inst instanceof KitkatWatchUiDeviceTest;
-            File root = legacy ? ctx.getFilesDir() : ctx.getExternalFilesDir(null);
-            require(root != null, "screenshot root unavailable");
-            File dir = new File(root, legacy ? "menu-glyphs" : "ui-shots");
+            File dir = new File(ctx.getFilesDir(), "menu-glyphs");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
             File file = new File(dir, name + (legacy ? ".png.b64" : ".png"));
             try (FileOutputStream raw = new FileOutputStream(file);
