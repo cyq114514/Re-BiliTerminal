@@ -37,6 +37,16 @@ pid=$!
 cleanup() {
     rc=$?
     trap - EXIT
+    # Optional diagnostic only: the test writes this on a clean emulator only when
+    # the active window belongs to the synthetic app. Never hide the original exit.
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        local shot="menu-media-readiness-failure.png"
+        if timeout 5 adb shell ls "/sdcard/Android/data/$app/files/ui-shots/$shot" >/dev/null 2>&1; then
+            if ! timeout 10 adb pull "/sdcard/Android/data/$app/files/ui-shots/$shot" "legacy-evidence/$shot"; then
+                printf 'Readiness screenshot could not be copied.\n' >&2
+            fi
+        fi
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :

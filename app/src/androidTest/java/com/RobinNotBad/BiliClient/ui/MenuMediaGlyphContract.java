@@ -9,10 +9,12 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -44,6 +46,9 @@ final class MenuMediaGlyphContract {
     static void run(Instrumentation inst, boolean round) {
         Context ctx = inst.getTargetContext();
         SharedPreferences prefs = ctx.getSharedPreferences("default", Context.MODE_PRIVATE);
+        require("com.RobinNotBad.BiliClient.re.test".equals(ctx.getPackageName())
+                && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)),
+                "requires an isolated disposable debug emulator");
         Map<String, ?> before = prefs.getAll();
         require(prefs.getLong(SharedPreferencesUtil.mid, 0L) == 0L, "requires an empty test account");
         String[] keys = {"dpi", "menu_short_video", "menu_follow_videos", "menu_movie",
@@ -105,8 +110,31 @@ final class MenuMediaGlyphContract {
                     SystemClock.sleep(32);
                 }
             }
-            require(ready[0], "focused menu first row not bound");
-            if (target == 1) screenshot(inst, ctx, round);
+            if (!ready[0]) {
+                final String[] state = {""};
+                inst.runOnMainSync(() -> {
+                    RecyclerView g = menu.findViewById(R.id.menu_grid);
+                    state[0] = "shape=" + (round ? "round" : "square") + ",target=" + KEYS[target]
+                            + ",focus=" + menu.hasWindowFocus() + ",finishing=" + menu.isFinishing()
+                            + (g == null ? ",grid=missing" : ",grid=" + g.getWidth() + "x" + g.getHeight()
+                            + ",shown=" + g.isShown() + ",layoutRequested=" + g.isLayoutRequested()
+                            + ",pendingAdapter=" + g.hasPendingAdapterUpdates() + ",children=" + g.getChildCount()
+                            + ",items=" + (g.getAdapter() == null ? -1 : g.getAdapter().getItemCount())
+                            + ",holder2=" + (g.findViewHolderForAdapterPosition(2) != null));
+                });
+                AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
+                boolean ours = root != null && ctx.getPackageName().contentEquals(
+                        root.getPackageName() == null ? "" : root.getPackageName());
+                if (root != null) root.recycle();
+                AssertionError error = new AssertionError("focused menu first row not bound: "
+                        + state[0] + ",appOwnedActiveWindow=" + ours);
+                if (ours) {
+                    try { screenshot(inst, ctx, "menu-media-readiness-failure"); }
+                    catch (AssertionError badShot) { error.addSuppressed(badShot); }
+                }
+                throw error;
+            }
+            if (target == 1) screenshot(inst, ctx, "menu-media-" + (round ? "round" : "square") + "-180");
             int[] xy = new int[2];
             Throwable[] problem = new Throwable[1];
             inst.runOnMainSync(() -> {
@@ -211,13 +239,13 @@ final class MenuMediaGlyphContract {
         int n = 0; for (int i = 0; i < a.length; i++) if (a[i] != b[i]) n++; return n;
     }
 
-    private static void screenshot(Instrumentation inst, Context ctx, boolean round) {
+    private static void screenshot(Instrumentation inst, Context ctx, String name) {
         Bitmap b = inst.getUiAutomation().takeScreenshot();
         require(b != null, "actual menu screenshot unavailable");
         try {
             File dir = new File(ctx.getExternalFilesDir(null), "ui-shots");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
-            try (FileOutputStream out = new FileOutputStream(new File(dir, "menu-media-" + (round ? "round" : "square") + "-180.png"))) {
+            try (FileOutputStream out = new FileOutputStream(new File(dir, name + ".png"))) {
                 require(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
             }
         } catch (IOException e) { throw new AssertionError(e); }
