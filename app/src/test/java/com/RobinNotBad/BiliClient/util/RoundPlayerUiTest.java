@@ -108,6 +108,26 @@ public class RoundPlayerUiTest {
     }
 
     @Test
+    public void logicalLineRangeFindsFocusedLine() {
+        CharSequence text = "第一行\n第二行\n第三行";
+        int[] first = RoundPlayerUi.logicalLineRange(text, 0);
+        assertEquals(0, first[0]);
+        assertEquals(3, first[1]);
+        int[] second = RoundPlayerUi.logicalLineRange(text, 1);
+        assertEquals(4, second[0]);
+        assertEquals(7, second[1]);
+        int[] last = RoundPlayerUi.logicalLineRange(text, 2);
+        assertEquals(8, last[0]);
+        assertEquals(11, last[1]);
+        //越界行钳到末行/首行，空文本返回空区间
+        assertEquals(8, RoundPlayerUi.logicalLineRange(text, 9)[0]);
+        assertEquals(0, RoundPlayerUi.logicalLineRange(text, -2)[0]);
+        int[] empty = RoundPlayerUi.logicalLineRange("", 3);
+        assertEquals(0, empty[0]);
+        assertEquals(0, empty[1]);
+    }
+
+    @Test
     public void coverSpinIsSlowAndSteady() {
         //封面 12 秒转一圈，慢速匀速；改快会导致手表上眩晕、改慢失去旋转感
         assertEquals(12000L, RoundPlayerUi.COVER_SPIN_MS);

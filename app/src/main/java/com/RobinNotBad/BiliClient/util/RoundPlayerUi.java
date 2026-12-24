@@ -81,6 +81,29 @@ public final class RoundPlayerUi {
     /** 圆屏播放页封面旋转一圈的时长：匀速慢转，暂停/恢复保留当前角度 */
     public static final long COVER_SPIN_MS = 12000L;
 
+    /**
+     * 取多行拼接文本里第 {@code lineIndex} 个逻辑行（以 '\n' 分隔）的字符区间，
+     * 返回 {start, end}（end 不含换行）；越界时钳到首行/末行，空文本返回 {0, 0}。
+     * 歌词页用它把聚焦行在 Layout 中的视觉中心对齐到屏幕中心。
+     */
+    public static int[] logicalLineRange(CharSequence text, int lineIndex) {
+        if (text == null || text.length() == 0) return new int[]{0, 0};
+        int len = text.length();
+        int wanted = Math.max(0, lineIndex);
+        int start = 0;
+        int current = 0;
+        for (int i = 0; i < len && current < wanted; i++) {
+            if (text.charAt(i) == '\n') {
+                current++;
+                start = i + 1;
+            }
+        }
+        int end = start;
+        while (end < len && text.charAt(end) != '\n') end++;
+        if (start >= len) return new int[]{len, len};
+        return new int[]{start, Math.max(start + 1, end)};
+    }
+
     /** 长按「更多」按钮进入排序设置的按住时长。 */
     public static final long MORE_SORT_HOLD_MS = 5000L;
 

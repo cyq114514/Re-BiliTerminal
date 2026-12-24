@@ -117,10 +117,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 圆屏歌词状态：0 加载中 / 1 有歌词 / 2 无歌词 */
     private int roundLyricsState = 0;
     private ImageView btnVolume, btnMore, btnPlayModeIcon, tabPlay, tabLyric;
-    private View pagePlay, pageLyric, pageMore, tabRow;
+    private View pagePlay, pageLyric, pageMore, tabRow, lyricBox;
     private TextView crownHint;
     /** 圆屏歌词当前居中行：用于判断滚动方向并驱动滑入动效 */
     private int roundLyricCenter = -1;
+    /** 当前聚焦逻辑行在拼接歌词文本中的行号，用于把该行居中到屏幕正中 */
+    private int roundLyricFocusLine = 0;
     private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
     private float lyricSwipeLastY = 0f;
     private boolean lyricSwipeTracking = false;
@@ -1377,6 +1379,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
         pageMore = findViewById(R.id.pageMore);
+        lyricBox = findViewById(R.id.lyricBox);
+        if (lyricLine != null) {
+            lyricLine.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (roundMode && roundPage == 1 && pageLyric != null && pageLyric.isShown()) {
+                    centerRoundLyricFocus();
+                }
+            });
+        }
         crownHint = findViewById(R.id.crownHint);
         View volumeRoot = findViewById(R.id.volumeOverlay);
         if (volumeRoot != null) volumeOverlay = new RoundVolumeOverlay(this, volumeRoot);
@@ -1449,7 +1459,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (previous == target) {
             applyRoundPageImmediate(target);
-            if (roundMode && target == 1) updateRoundLyrics(AudioPlayerService.getPositionMs());
+            if (roundMode && target == 1) {
+                updateRoundLyrics(AudioPlayerService.getPositionMs());
+                scheduleRoundLyricCenter();
+            }
             return;
         }
         if (target == 2) {
@@ -1472,7 +1485,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundTabRowVisible(true, true);
             setRoundTabSelection(target);
         }
-        if (roundMode && target == 1) updateRoundLyrics(AudioPlayerService.getPositionMs());
+        if (roundMode && target == 1) {
+            updateRoundLyrics(AudioPlayerService.getPositionMs());
+            scheduleRoundLyricCenter();
+        }
     }
 
     /** 首次进入或重复点当前页：直接落到终态，不播放动画 */
@@ -1833,6 +1849,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 lyricLine.setTextColor(ThemeManager.getOnSurfaceVariant());
                 lyricLine.setText(msg);
+                roundLyricFocusLine = 0;
+                scheduleRoundLyricCenter();
             }
             return;
         }
@@ -1855,6 +1873,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int from = Math.max(0, center - 3);
         int to = Math.min(size - 1, center + 3);
+        roundLyricFocusLine = Math.max(0, center - from);
         for (int i = from; i <= to; i++) {
             if (i > from) sb.append('\n');
             int d = Math.abs(i - center);
@@ -1891,6 +1910,40 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(15f * density));
         lyricLine.setText(sb);
         RoundPlayerUi.animateLyricSwap(lyricLine, animateOld ? lyricLineOld : null, delta);
+        scheduleRoundLyricCenter();
+    }
+
+    /** 等本次歌词排版完成后再把聚焦行对齐到屏幕正中 */
+    private void scheduleRoundLyricCenter() {
+        if (!roundMode || lyricBox == null || lyricLine == null) return;
+        lyricBox.post(this::centerRoundLyricFocus);
+    }
+
+    /**
+     * 把当前聚焦的那句歌词（可能折行）的视觉中心平移到页面正中。
+     * 仅按整块歌词文本居中会被上下行折行数不一致带偏，这里直接用 Layout 里该行的
+     * 实际上下边界算中心，再整体平移歌词框；屏幕裁剪仍由整页边界负责。
+     */
+    private void centerRoundLyricFocus() {
+        if (!roundMode || lyricBox == null || lyricLine == null || pageLyric == null) return;
+        if (!pageLyric.isShown() || lyricBox.getHeight() <= 0) return;
+        CharSequence text = lyricLine.getText();
+        android.text.Layout layout = lyricLine.getLayout();
+        if (text == null || text.length() == 0 || layout == null) return;
+        int[] range = RoundPlayerUi.logicalLineRange(text, roundLyricFocusLine);
+        int start = range[0];
+        int end = range[1];
+        if (start < 0 || end <= start || end > text.length()) return;
+        int firstLine = layout.getLineForOffset(start);
+        int lastLine = layout.getLineForOffset(end - 1);
+        int focusCenter = (layout.getLineTop(firstLine) + layout.getLineBottom(lastLine)) / 2;
+        lyricBox.setTranslationY(0f);
+        int[] lineLoc = new int[2];
+        lyricLine.getLocationOnScreen(lineLoc);
+        int[] pageLoc = new int[2];
+        pageLyric.getLocationOnScreen(pageLoc);
+        int targetY = pageLoc[1] + pageLyric.getHeight() / 2;
+        lyricBox.setTranslationY(targetY - (lineLoc[1] + focusCenter));
     }
 
     /** 立即收起歌词过渡旧层（切歌、加载中、无歌词时调用） */

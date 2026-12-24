@@ -191,21 +191,22 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="30dp"
-            android:paddingTop="28dp"
-            android:paddingBottom="40dp"
+            android:paddingHorizontal="16dp"
             android:visibility="gone">
 
-            <!-- 新旧两层叠放：滚动歌词时旧层滑出、新层滑入，避免整块文字硬切 -->
+            <!-- 新旧两层叠放：滚动歌词时旧层滑出、新层滑入，避免整块文字硬切。
+                 高度给足整块歌词，避免短屏把多行/折行文本压缩裁切；
+                 聚焦行由代码按实际排版坐标平移到屏幕正中，行多/折行不齐也不会偏上偏下。 -->
             <FrameLayout
+                android:id="@+id/lyricBox"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="600dp">
 
                 <TextView
                     android:id="@+id/lyricLine"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
+                    android:gravity="center_horizontal|top"
                     android:lineSpacingExtra="6dp"
                     android:textColor="@color/text_gray"
                     android:textSize="15sp" />
@@ -214,7 +215,7 @@
                     android:id="@+id/lyricLineOld"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
+                    android:gravity="center_horizontal|top"
                     android:importantForAccessibility="no"
                     android:lineSpacingExtra="6dp"
                     android:textColor="@color/text_gray"
