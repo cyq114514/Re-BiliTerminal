@@ -46,6 +46,7 @@ final List<SettingSection> sectionList = new ArrayList<>(buildSections(this));
         sectionList.add(new SettingSection("switch", "昵称不换行显示", SharedPreferencesUtil.REPLY_MARQUEE_NAME, context.getString(R.string.desc_reply_marquee_name), "true"));
         sectionList.add(new SettingSection("switch", "长按评论弹操作菜单", SharedPreferencesUtil.REPLY_LONG_CLICK_MENU, context.getString(R.string.desc_reply_long_click_menu), "false"));
         sectionList.add(new SettingSection("switch", "显示评论加载数量", SharedPreferencesUtil.FOLDED_REPLY_HINT, context.getString(R.string.desc_folded_reply_hint), "false"));
+        sectionList.add(new SettingSection("switch", context.getString(R.string.reply_legacy_paging_title), SharedPreferencesUtil.REPLY_LEGACY_PAGING, context.getString(R.string.desc_reply_legacy_paging), "false"));
         return sectionList;
     }
 }

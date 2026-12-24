@@ -154,6 +154,33 @@ public class CommentReadGenerationTest {
         assertTrue(AccountManager.currentWebSession().cookies.contains("new-session-synthetic"));
     }
 
+    @Test public void rejectedMetadataCannotSupplyKnownZeroOrWbiKey() throws Exception {
+        AtomicInteger hits=new AtomicInteger();
+        clients.set(null);
+        clients.set(NetWorkUtil.getOkHttpInstance().newBuilder().addInterceptor(chain->{
+            Request req=chain.request();
+            int hit=hits.incrementAndGet();
+            String path=req.url().encodedPath();
+            String image="https://fixture.invalid/00000000000000000000000000000000.png";
+            String body;
+            if(hit==1) {
+                assertEquals("/x/v2/reply/count",path);
+                body="{\"code\":0,\"data\":{\"count\":0}}";
+            }else {
+                assertEquals(2,hit);assertEquals("/x/web-interface/nav",path);
+                body="{\"code\":0,\"data\":{\"wbi_img\":{\"img_url\":\""+image+"\",\"sub_url\":\""+image+"\"}}}";
+            }
+            return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(403).message("offline")
+                    .body(ResponseBody.create(MediaType.parse("application/json"),body)).build();
+        }).build());
+        try { assertEquals(-1,ReplyApi.getReplyCount(42L,1)); } catch(IOException expected) { }
+        prefs.edit().remove("wbi_mixin_key").remove("last_wbi_time").commit();
+        List<Reply> rows=new ArrayList<>();
+        assertFalse(ReplyApi.getRepliesLazyWithRetry(42L,0L,"",1,3,rows).isSuccess());
+        assertTrue(rows.isEmpty());assertEquals(2,hits.get());
+        assertFalse(prefs.contains("wbi_mixin_key"));
+    }
+
     @Test public void staleBuildAndForeignOriginCannotCaptureNewCookie() throws Exception {
         Method build=NetWorkUtil.class.getDeclaredMethod("buildCommentReadRequest",String.class,long.class,boolean.class);
         build.setAccessible(true);long old=NetWorkUtil.getAccountGeneration();

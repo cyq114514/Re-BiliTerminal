@@ -22,8 +22,14 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.UiDevice;
 
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyFragment;
+import com.RobinNotBad.BiliClient.activity.reply.WriteReplyActivity;
+import androidx.test.runner.intent.IntentMonitorRegistry;
+import androidx.test.runner.intent.IntentCallback;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import com.RobinNotBad.BiliClient.activity.settings.SettingRepliesActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingSearchActivity;
 import com.RobinNotBad.BiliClient.model.SettingSection;
@@ -56,7 +62,7 @@ final class ReplyPreferencesDeviceContract {
     private static final String HINT=SharedPreferencesUtil.FOLDED_REPLY_HINT, LEGACY="reply_legacy_paging";
     private static final String HINT_LABEL="显示评论加载数量", LEGACY_LABEL="使用旧版评论分页接口（实验）";
     private static final long OID=74002381L+1000, UNKNOWN=OID+1, ZERO=OID+2, DENIED=OID+3,
-            SEEK=OID+4, RACE=OID+5, NEXT_DENIED=OID+6, KNOWN=OID+7;
+            SEEK=OID+4, RACE=OID+5, NEXT_DENIED=OID+6, KNOWN=OID+7, TYPE_CHANGE=OID+8;
     private static final String SIGNED="/x/v2/reply/wbi/main", NUMBERED="/x/v2/reply";
 
     private static Instrumentation instrumentation() { return InstrumentationRegistry.getInstrumentation(); }
@@ -88,7 +94,9 @@ final class ReplyPreferencesDeviceContract {
 
     static void settings() throws Exception {
         SharedPreferences p=guest();Object h=p.getAll().get(HINT), l=p.getAll().get(LEGACY),scale=p.getAll().get("dpi");
+        boolean originalForce=BiliTerminal.DPI_FORCE_CHANGE;
         assertTrue(p.edit().remove(HINT).remove(LEGACY).putFloat("dpi",1.8f).commit());
+        BiliTerminal.DPI_FORCE_CHANGE=true;
         try {
             // Existing user preference persists, independent of the new experimental switch.
             toggleSetting(HINT,HINT_LABEL,false,true,true,"reply-count");
@@ -102,6 +110,10 @@ final class ReplyPreferencesDeviceContract {
             witness("REPLY_SETTINGS_WITNESS defaults=off/off actualTouch=true recreated=true independent=true scale=1.8");
         } finally {
             restore(p,HINT,h);restore(p,LEGACY,l);restore(p,"dpi",scale);
+            try {
+                BiliTerminal.DPI_FORCE_CHANGE=true;
+                BiliTerminal.getFitDisplayContext(instrumentation().getTargetContext());
+            } finally {BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
         }
     }
 
@@ -117,6 +129,11 @@ final class ReplyPreferencesDeviceContract {
         assertEquals("one actual setting entry",1,matches);
         try(ActivityScenario<SettingRepliesActivity> scenario=ActivityScenario.launch(
                 new Intent(ctx,SettingRepliesActivity.class).putExtra(SettingSearchActivity.EXTRA_SCROLL_TITLE,title))) {
+            scenario.onActivity(a->{
+                float real=instrumentation().getContext().getResources().getDisplayMetrics().density;
+                float actual=a.getResources().getDisplayMetrics().density;
+                assertEquals("actual 1.8x layout density",real*1.8f,actual,real*.04f);
+            });
             Rect point=awaitToggle(scenario,d,index,title,before);
             if(shot!=null)screenshot(d,shot+"-off");
             assertTrue("physical switch click",d.click(point.centerX(),point.centerY()));
@@ -141,28 +158,39 @@ final class ReplyPreferencesDeviceContract {
         do {
             AtomicReference<Rect> point=new AtomicReference<>();
             AtomicReference<Rect> scroll=new AtomicReference<>();
+            AtomicBoolean forward=new AtomicBoolean(true);
             scene.onActivity(a->{
                 RecyclerView list=a.recyclerView;
                 if(!a.hasWindowFocus()||list.isComputingLayout()||list.hasPendingAdapterUpdates())return;
                 RecyclerView.ViewHolder h=list.findViewHolderForAdapterPosition(index);
-                if(h==null){scroll.set(visible(list));return;}
+                if(h==null){
+                    if(list.getLayoutManager() instanceof androidx.recyclerview.widget.LinearLayoutManager)
+                        forward.set(index>=((androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager()).findFirstVisibleItemPosition());
+                    scroll.set(visible(list));return;
+                }
                 View v=h.itemView.findViewById(R.id.setting_switch);
                 if(!(v instanceof CompoundButton)||!v.isEnabled()||!v.isShown())return;
                 CompoundButton toggle=(CompoundButton)v;
                 if(!title.contentEquals(toggle.getText())||toggle.isChecked()!=state)return;
                 Rect r=visible(v);
+                int[] xy=new int[2];v.getLocationOnScreen(xy);
+                forward.set(xy[1]+v.getHeight()/2>=visible(list).centerY());
                 if(!r.intersect(0,0,d.getDisplayWidth(),d.getDisplayHeight())||r.width()<12||r.height()<12
                         ||!safe(a,d,r.centerX(),r.centerY())){scroll.set(visible(list));return;}
                 // Require actual attached text and complete vertical title, not a detached holder.
-                if(toggle.getLayout()==null||r.height()<toggle.getLayout().getHeight()){
+                android.text.Layout layout=toggle.getLayout();
+                if(layout==null||layout.getLineCount()==0||r.height()<layout.getHeight()){
                     scroll.set(visible(list));return;
                 }
+                assertEquals("whole setting title",toggle.getText().length(),layout.getLineEnd(layout.getLineCount()-1));
+                for(int line=0;line<layout.getLineCount();line++)assertEquals("title not ellipsized",0,layout.getEllipsisCount(line));
                 point.set(r);
             });
             if(point.get()!=null)return point.get();
             Rect list=scroll.get();
             if(list!=null&&!list.isEmpty()&&drags<5){
-                d.swipe(list.centerX(),list.bottom-list.height()/5,list.centerX(),list.top+list.height()/5,25);drags++;
+                int lower=list.bottom-list.height()/5,upper=list.top+list.height()/5;
+                d.swipe(list.centerX(),forward.get()?lower:upper,list.centerX(),forward.get()?upper:lower,25);drags++;
             }
             SystemClock.sleep(100);
         }while(SystemClock.uptimeMillis()<end);
@@ -239,8 +267,17 @@ final class ReplyPreferencesDeviceContract {
             String off;
             try{off=new JSONObject(r.url().queryParameter("pagination_str")).getString("offset");}
             catch(Exception e){throw new AssertionError(e);}
-            assertNotNull(r.url().queryParameter("w_rid"));assertEquals("1",r.url().queryParameter("type"));
+            assertNotNull(r.url().queryParameter("w_rid"));
+            String commentType=r.url().queryParameter("type");
             String seek=r.url().queryParameter("seek_rpid");
+            if(Long.toString(TYPE_CHANGE).equals(oid)){
+                String mode=r.url().queryParameter("mode");
+                requests.add("wtype:"+commentType+":"+mode);
+                if("1".equals(commentType))return response(r,200,cursor("",",\"all_count\":104","",""));
+                assertEquals("17",commentType);
+                return response(r,200,cursor("",",\"all_count\":17",row(81,false),""));
+            }
+            assertEquals("1",commentType);
             requests.add("w:"+oid+":"+off+":"+seek);
             if(Long.toString(UNKNOWN).equals(oid)||Long.toString(KNOWN).equals(oid))return response(r,200,cursor("","",row(31,false),""));
             if(Long.toString(ZERO).equals(oid))return response(r,200,cursor("",",\"all_count\":0","",""));
@@ -316,11 +353,57 @@ final class ReplyPreferencesDeviceContract {
             release.countDown();SystemClock.sleep(350);
             assertFalse("stale result not visible",rowVisible(scene,f,"fixture 98"));
             assertRequests(requests,"p:"+RACE+":1:1","c:"+RACE,"w:"+RACE+"::null");
-            assertEquals(0,writes.get());screenshot(d,"reply-route-generation");
+            screenshot(d,"reply-route-generation");
+            // Same oid, new route and fallback type: actual writer must carry the accepted
+            // dynamic comment type, never the preceding legacy video adapter's final type.
+            requests.clear();
+            assertTrue(p.edit().putBoolean(LEGACY,true).commit());
+            f=mount(scene,hostId,TYPE_CHANGE,-1);
+            awaitHeader(scene,f,"共104条评论",false);
+            assertTrue(p.edit().putBoolean(LEGACY,false).commit());
+            ReplyFragment switchingType=f;
+            scene.onActivity(a->assertTrue(switchingType.triggerRefresh()));
+            awaitHeader(scene,f,"共17条评论",false);
+            assertRequests(requests,"p:"+TYPE_CHANGE+":1:1","wtype:1:3","wtype:1:2","wtype:17:3");
+            tapWriter(scene,d,f,TYPE_CHANGE,17);
+            assertEquals(0,writes.get());
+            screenshot(d,"reply-route-type-writer");
             witness("REPLY_PAGING_MODE_WITNESS wbiOpaque=true legacyShortTwoPages=true switchNextGeneration=true firstDenialNoMix=true nextDenialStopped=true seekWbi=true accountGenerationRetired=true writes=0");
         }finally{
             release.countDown();clients.set(previous);
             restore(p,HINT,h);restore(p,LEGACY,l);restore(p,SharedPreferencesUtil.API_ERROR_DETAIL,detail);
+        }
+    }
+
+    private static void tapWriter(ActivityScenario<SettingRepliesActivity> scene,UiDevice device,ReplyFragment f,
+                                  long oid,int type) throws Exception {
+        Instrumentation inst=instrumentation();
+        BlockingQueue<Intent> observed=new LinkedBlockingQueue<>();
+        IntentCallback callback=intent->{
+            if(intent.getComponent()!=null&&WriteReplyActivity.class.getName().equals(intent.getComponent().getClassName()))
+                observed.add(new Intent(intent));
+        };
+        Instrumentation.ActivityMonitor blocker=inst.addMonitor(WriteReplyActivity.class.getName(),
+                new Instrumentation.ActivityResult(0,null),true);
+        try {
+            inst.runOnMainSync(()->IntentMonitorRegistry.getInstance().addIntentCallback(callback));
+            AtomicReference<Rect> box=new AtomicReference<>();
+            scene.onActivity(a->{
+                RecyclerView.ViewHolder holder=f.recyclerView.findViewHolderForAdapterPosition(0);
+                if(holder==null||!a.hasWindowFocus())return;
+                Rect bounds=visible(holder.itemView.findViewById(R.id.write_reply));
+                if(!bounds.isEmpty()&&safe(a,device,bounds.centerX(),bounds.centerY()))box.set(bounds);
+            });
+            Rect r=box.get();assertNotNull("actual accessible writer",r);
+            assertTrue(device.click(r.centerX(),r.centerY()));
+            Intent next=observed.poll(5,TimeUnit.SECONDS);assertNotNull("real blocked writer intent",next);
+            assertEquals(oid,next.getLongExtra("oid",-1));assertEquals(type,next.getIntExtra("replyType",-1));
+            assertEquals(0L,next.getLongExtra("rpid",-1));assertEquals(0L,next.getLongExtra("parent",-1));
+            inst.waitForIdleSync();assertEquals(1,blocker.getHits());
+            witness("REPLY_ROUTE_WRITER type="+type+" oid="+oid+" actualTouch=true blocked=true");
+        }finally{
+            inst.runOnMainSync(()->IntentMonitorRegistry.getInstance().removeIntentCallback(callback));
+            inst.removeMonitor(blocker);
         }
     }
 

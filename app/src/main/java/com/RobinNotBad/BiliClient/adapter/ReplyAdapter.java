@@ -234,7 +234,7 @@ public class ReplyAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 writeReply.count_label.setVisibility(View.GONE);
             } else {
                 label.setVisibility(View.VISIBLE);
-                label.setText("共" + count + "条评论");
+                label.setText(count >= 0 ? "共" + count + "条评论" : context.getString(R.string.reply_count_unknown));
                 if (loadedRoots >= 0 && loadedPreviews >= 0 && SharedPreferencesUtil.getBoolean(
                         SharedPreferencesUtil.FOLDED_REPLY_HINT, false)) {
                     String totals = reportedTotal >= 0 ? "共" + reportedTotal + "条评论"
