@@ -6,9 +6,11 @@ import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
@@ -39,6 +41,8 @@ public final class RoundPlayerUi {
      * 停止操作满 5 秒自动重新聚焦当前播放句。
      */
     public static final long LYRIC_REFOCUS_MS = 5000L;
+    /** 长按「更多」按钮进入排序设置的按住时长。 */
+    public static final long MORE_SORT_HOLD_MS = 5000L;
     /** 保留标准表冠在 100% 灵敏度下的原档位，不使用滚动像素系数。 */
     public static final float VOLUME_AXIS_PER_STEP = RoundSystemVolume.CROWN_AXIS_PER_STEP;
 
@@ -534,6 +538,54 @@ public final class RoundPlayerUi {
      * 圆屏轻提示（crownHint）：显示约 1.2 秒后淡出。
      * 连续调用会重置计时，只保留最后一次的隐藏任务。
      */
+    /**
+     * 给「更多」按钮挂「按住 {@link #MORE_SORT_HOLD_MS} 毫秒进入排序」：
+     * 短按仍走 OnClickListener（打开更多页）；按住满 5 秒触发 onHold 且不再触发短按；
+     * 手指移动超出触摸阈值视为滑动/取消，停止计时。
+     */
+    public static void attachLongHoldForSort(final View view, final Runnable onHold) {
+        if (view == null || onHold == null) return;
+        final int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+        final float[] down = new float[2];
+        final boolean[] fired = new boolean[1];
+        final Runnable trigger = () -> {
+            fired[0] = true;
+            view.setPressed(false);
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            onHold.run();
+        };
+        view.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    fired[0] = false;
+                    down[0] = ev.getRawX();
+                    down[1] = ev.getRawY();
+                    v.removeCallbacks(trigger);
+                    v.postDelayed(trigger, MORE_SORT_HOLD_MS);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (!fired[0]
+                            && (Math.abs(ev.getRawX() - down[0]) > slop
+                            || Math.abs(ev.getRawY() - down[1]) > slop)) {
+                        v.removeCallbacks(trigger);
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                    v.removeCallbacks(trigger);
+                    if (fired[0]) {
+                        v.cancelLongPress();
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_CANCEL:
+                    v.removeCallbacks(trigger);
+                    return false;
+                default:
+                    return false;
+            }
+        });
+    }
+
     public static void showHint(final TextView hint, String text) {
         if (hint == null || text == null) return;
         try {

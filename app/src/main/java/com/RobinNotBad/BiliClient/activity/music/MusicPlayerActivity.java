@@ -31,6 +31,7 @@ import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.MusicQueue;
+import com.RobinNotBad.BiliClient.activity.settings.MusicPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
@@ -258,7 +259,12 @@ public class MusicPlayerActivity extends BaseActivity {
             btnVolume.setOnLongClickListener(v -> { if (!playActionsAllowed()) return false; showFineGain(); return true; });
         }
         if (btnPlayMode != null) btnPlayMode.setOnClickListener(v -> { if (playActionsAllowed()) togglePlayMode(); });
-        if (btnMore != null) btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+        if (btnMore != null) {
+            btnMore.setOnClickListener(v -> { if (playActionsAllowed()) showRoundMoreMenu(); });
+            //短按打开更多页；长按 5 秒进入本页「更多」菜单排序设置
+            RoundPlayerUi.attachLongHoldForSort(btnMore,
+                    () -> startActivity(new Intent(this, MusicPlayerMoreSortActivity.class)));
+        }
         if (tabPlay != null) tabPlay.setOnClickListener(v -> setRoundPage(0));
         if (tabLyric != null) tabLyric.setOnClickListener(v -> setRoundPage(1));
         if (pageMore != null) roundMorePage = new RoundMorePage(this, pageMore);
