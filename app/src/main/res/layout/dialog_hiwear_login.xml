@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HiWear 登录输入框；两步验证时只显示 hiwear_login_tfa（另两个字段由代码隐藏）。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="4dp">
+
+    <EditText
+        android:id="@+id/hiwear_login_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="HiWear 用户名或邮箱"
+        android:imeOptions="actionNext"
+        android:inputType="text"
+        android:maxLines="1"
+        android:singleLine="true"
+        android:textSize="14sp" />
+
+    <EditText
+        android:id="@+id/hiwear_login_password"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="密码"
+        android:imeOptions="actionDone"
+        android:inputType="textPassword"
+        android:maxLines="1"
+        android:singleLine="true"
+        android:textSize="14sp" />
+
+    <EditText
+        android:id="@+id/hiwear_login_tfa"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="两步验证码"
+        android:imeOptions="actionDone"
+        android:inputType="text"
+        android:maxLines="1"
+        android:singleLine="true"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+</LinearLayout>

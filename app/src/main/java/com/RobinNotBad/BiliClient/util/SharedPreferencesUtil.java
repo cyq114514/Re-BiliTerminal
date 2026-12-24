@@ -324,6 +324,8 @@ public class SharedPreferencesUtil {
     public static final String REFIX_NOTIFY_ENABLE = "refix_notify_enable_v2";
     /** 任意前台页面都能弹出的全局未读气泡（默认关；消息页自带气泡不受此键影响） */
     public static final String GLOBAL_UNREAD_BUBBLE_ENABLE = "global_unread_bubble_enable";
+    /** 自动检查 HiWear 公告并弹窗（默认开；连续获取失败 5 次后自动关闭，可在设置重新开启） */
+    public static final String HIWEAR_ANNOUNCEMENT_AUTO_CHECK = "hiwear_announcement_auto_check";
 
     // ================= 1.4.5 追加：刷新逻辑 =================
     /** 进入页面自动刷新开关（默认开：每次切页重新加载；动态、消息页不受影响）（偏好设置） */

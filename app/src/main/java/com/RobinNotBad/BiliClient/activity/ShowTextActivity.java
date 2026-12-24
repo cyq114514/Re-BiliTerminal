@@ -4,11 +4,14 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAttachmentViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.android.material.card.MaterialCardView;
 
@@ -60,6 +63,29 @@ public class ShowTextActivity extends BaseActivity {
         textView.setText(content);
         StringUtil.setCopy(textView);
 
+        bindAnnouncementAttachments();
+    }
 
+    /** 公告详情附带附件时，在正文下方列出可点击的下载按钮。 */
+    @SuppressWarnings("unchecked")
+    private void bindAnnouncementAttachments() {
+        java.io.Serializable extra = getIntent().getSerializableExtra("hiwear_attachments");
+        if (!(extra instanceof java.util.ArrayList)) return;
+        java.util.ArrayList<HiwearAnnouncement.Attachment> attachments;
+        try {
+            attachments = (java.util.ArrayList<HiwearAnnouncement.Attachment>) extra;
+        } catch (ClassCastException e) {
+            return;
+        }
+        if (attachments.isEmpty()) return;
+        LinearLayout root = findViewById(R.id.linearLayout);
+        if (root == null) return;
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Math.round(8 * getResources().getDisplayMetrics().density);
+        root.addView(container, lp);
+        HiwearAttachmentViews.bind(this, container, attachments);
     }
 }

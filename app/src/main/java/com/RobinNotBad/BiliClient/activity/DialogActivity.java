@@ -9,9 +9,11 @@ import android.text.TextPaint;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.view.View;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAttachmentViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -52,6 +54,8 @@ public class DialogActivity extends BaseActivity {
             contentView.setText(content);
         }
 
+        bindAnnouncementAttachments(intent);
+
         if (intent.getIntExtra("wait_time", -1) > 0) {
             close_btn.setEnabled(false);
             wait_time = intent.getIntExtra("wait_time", 0);
@@ -75,6 +79,23 @@ public class DialogActivity extends BaseActivity {
             }, 0, 1000);
         } else close_btn.setEnabled(true);
         close_btn.setOnClickListener(view -> finish());
+    }
+
+    /** 公告弹窗附带附件时，在正文下方列出可点击的下载按钮。 */
+    @SuppressWarnings("unchecked")
+    private void bindAnnouncementAttachments(Intent intent) {
+        java.io.Serializable extra = intent.getSerializableExtra("hiwear_attachments");
+        if (!(extra instanceof java.util.ArrayList)) return;
+        java.util.ArrayList<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment> attachments;
+        try {
+            attachments = (java.util.ArrayList<com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment>) extra;
+        } catch (ClassCastException e) {
+            return;
+        }
+        if (attachments.isEmpty()) return;
+        LinearLayout container = findViewById(R.id.attachment_container);
+        if (container == null) return;
+        HiwearAttachmentViews.bind(this, container, attachments);
     }
 
     /**

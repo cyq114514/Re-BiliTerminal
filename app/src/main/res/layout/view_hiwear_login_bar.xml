@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 公告页顶部 HiWear 登录条：左侧状态文字，右侧登录/退出按钮。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/hiwear_login_bar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/activity_padding_horizontal"
+    android:paddingTop="2dp"
+    android:paddingEnd="@dimen/activity_padding_horizontal"
+    android:paddingBottom="2dp">
+
+    <TextView
+        android:id="@+id/hiwear_login_status"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:paddingEnd="4dp"
+        android:text="未登录 HiWear，登录后可下载公告附件"
+        android:textSize="11sp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/hiwear_login_button"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingLeft="10dp"
+        android:paddingTop="0dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="0dp"
+        android:text="登录"
+        android:textSize="11sp" />
+
+</LinearLayout>

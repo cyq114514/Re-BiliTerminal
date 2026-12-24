@@ -16,11 +16,14 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
+import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -115,6 +118,9 @@ public class AboutActivity extends BaseActivity {
                 //应用内检查更新（进入页面自动检查，支持镜像切换）
                 findViewById(R.id.check_update_entry).setOnClickListener(v ->
                         startActivity(new Intent(this, UpdateActivity.class)));
+
+                //查看公告（出处是 HiWear 公告帖，点开时现拉）
+                findViewById(R.id.hiwear_announcement_entry).setOnClickListener(v -> openAnnouncement());
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }
@@ -251,6 +257,26 @@ public class AboutActivity extends BaseActivity {
             scrollView.requestFocus();
         });
 
+    }
+
+    /** 手动查看公告：现拉 HiWear 公告帖，成功用文本页展示，失败给提示。 */
+    private void openAnnouncement() {
+        CenterThreadPool.run(() -> {
+            try {
+                HiwearAnnouncement announcement = HiwearAnnouncementApi.fetchLatest();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    HiwearAnnouncementManager.markRead(announcement);
+                    MsgUtil.showText(announcement.displayTitle(), announcement.toDetailText(), announcement.attachments);
+                });
+            } catch (Exception e) {
+                Log.e("announcement", "公告加载失败", e);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    MsgUtil.showMsg("公告加载失败，请检查网络");
+                });
+            }
+        });
     }
 
     private void showWolfSslLicense() {
