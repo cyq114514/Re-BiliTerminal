@@ -25,6 +25,7 @@ public class FavoriteFolderAdapterTest {
     private static final int TYPE_FOLDER = 1;
     private static final int TYPE_OPUS = 2;
     private static final int TYPE_AGGREGATE = 3;
+    private static final int TYPE_SUBSCRIPTIONS = 4;
 
     @Test
     public void readOnlyAdapterOnlyKeepsFolderRows() {
@@ -56,6 +57,70 @@ public class FavoriteFolderAdapterTest {
         assertEquals(TYPE_CREATE, editable.getItemViewType(0));
         assertEquals(TYPE_AGGREGATE, editable.getItemViewType(1));
         assertEquals(TYPE_OPUS, editable.getItemViewType(2));
+    }
+
+    @Test
+    public void subscriptionsUsesFirstScrollingPositionAndDoesNotReplaceOtherEntries() {
+        FavoriteFolderAdapter adapter = new FavoriteFolderAdapter(null, folders(2), 1L, false, () -> {});
+        assertEquals(6, adapter.getItemCount());
+        assertEquals(TYPE_SUBSCRIPTIONS, adapter.getItemViewType(0));
+        assertEquals(TYPE_CREATE, adapter.getItemViewType(1));
+        assertEquals(TYPE_AGGREGATE, adapter.getItemViewType(2));
+        assertEquals(TYPE_FOLDER, adapter.getItemViewType(3));
+        assertEquals(TYPE_FOLDER, adapter.getItemViewType(4));
+        assertEquals(TYPE_OPUS, adapter.getItemViewType(5));
+    }
+
+    @Test
+    public void emptyOwnFoldersKeepSubscriptionAndOtherAccountCannotAdvertiseIt() {
+        FavoriteFolderAdapter editable = new FavoriteFolderAdapter(null, new ArrayList<>(), 1L, false, () -> {});
+        assertEquals(4, editable.getItemCount());
+        assertEquals(TYPE_SUBSCRIPTIONS, editable.getItemViewType(0));
+        assertEquals(TYPE_CREATE, editable.getItemViewType(1));
+        assertEquals(TYPE_AGGREGATE, editable.getItemViewType(2));
+        assertEquals(TYPE_OPUS, editable.getItemViewType(3));
+
+        FavoriteFolderAdapter readOnly = new FavoriteFolderAdapter(null, folders(2), 1L, true, () -> {});
+        assertEquals(2, readOnly.getItemCount());
+        assertEquals(TYPE_FOLDER, readOnly.getItemViewType(0));
+        assertEquals(TYPE_FOLDER, readOnly.getItemViewType(1));
+
+        FavoriteFolderAdapter guest = new FavoriteFolderAdapter(null, folders(2), 0L, false, () -> {});
+        assertEquals(4, guest.getItemCount());
+        assertEquals(TYPE_CREATE, guest.getItemViewType(0));
+        assertEquals(TYPE_FOLDER, guest.getItemViewType(1));
+    }
+
+    @Test
+    public void firstLoadExposesOnlyOriginalSubscriptionUntilSuccessfulRowsBecomeAvailable() {
+        ArrayList<FavoriteFolder> data = folders(2);
+        FavoriteFolderAdapter own = new FavoriteFolderAdapter(null, data, 1L, false, () -> {}, false);
+        // Even if the list object contains values, an unfinished/failed first load
+        // may only advertise what the old fixed subscription action advertised.
+        assertEquals(1, own.getItemCount());
+        assertEquals(TYPE_SUBSCRIPTIONS, own.getItemViewType(0));
+        own.markFoldersLoaded();
+        assertEquals(6, own.getItemCount());
+        assertEquals(TYPE_SUBSCRIPTIONS, own.getItemViewType(0));
+        assertEquals(TYPE_CREATE, own.getItemViewType(1));
+        assertEquals(TYPE_AGGREGATE, own.getItemViewType(2));
+        assertEquals(TYPE_FOLDER, own.getItemViewType(3));
+        assertEquals(TYPE_OPUS, own.getItemViewType(5));
+        // Reapplying after a later successful refresh cannot offset the rows again.
+        own.markFoldersLoaded();
+        assertEquals(6, own.getItemCount());
+
+        FavoriteFolderAdapter guest = new FavoriteFolderAdapter(null, data, 0L, false, null, false);
+        assertEquals(0, guest.getItemCount());
+        guest.markFoldersLoaded();
+        assertEquals(4, guest.getItemCount());
+        assertEquals(TYPE_CREATE, guest.getItemViewType(0));
+
+        FavoriteFolderAdapter readOnly = new FavoriteFolderAdapter(null, data, 1L, true, () -> {}, false);
+        assertEquals(0, readOnly.getItemCount());
+        readOnly.markFoldersLoaded();
+        assertEquals(2, readOnly.getItemCount());
+        assertEquals(TYPE_FOLDER, readOnly.getItemViewType(0));
     }
 
     private static ArrayList<FavoriteFolder> folders(int count) {

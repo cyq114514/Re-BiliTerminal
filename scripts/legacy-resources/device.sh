@@ -62,7 +62,7 @@ cleanup() {
             if timeout 5 adb shell run-as "$app" ls "files/qookie-geometry/$shot.b64" >/dev/null 2>&1; then
                 copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
             fi
-        done < <(qookie_shots)
+        done < <(qookie_shots; printf 'qookie-attach-failure.png\n')
     fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.

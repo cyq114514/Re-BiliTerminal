@@ -82,6 +82,7 @@ final class QookieGeometryEvidence {
                                           String id, int width, int dpi, float orbit) throws Exception {
         final QookieHudView[] view = {null};
         CountDownLatch rendered = new CountDownLatch(1);
+        final int[] preDrawCalls={0};
         inst.runOnMainSync(() -> {
             FrameLayout root = new FrameLayout(host);
             root.setBackgroundColor(0xff101010);
@@ -98,6 +99,7 @@ final class QookieGeometryEvidence {
             host.setContentView(root);
             hud.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {
+                    preDrawCalls[0]++;
                     if (hud.isAttachedToWindow() && hud.getWidth() == width && hud.getHeight() == 240
                             && host.hasWindowFocus()) {
                         hud.getViewTreeObserver().removeOnPreDrawListener(this);
@@ -115,7 +117,46 @@ final class QookieGeometryEvidence {
                 warningAcknowledged = true;
             inst.runOnMainSync(() -> view[0].invalidate());
         }
-        require(rendered.getCount()==0, "actual focused HUD pre-draw not delivered " + id + " orbit=" + orbit);
+        if (rendered.getCount()!=0) {
+            String[] detail={""};
+            inst.runOnMainSync(() -> {
+                QookieHudView hud=view[0];
+                View decor=host.getWindow().getDecorView();
+                String lifecycle=host instanceof androidx.lifecycle.LifecycleOwner
+                        ? ((androidx.lifecycle.LifecycleOwner)host).getLifecycle().getCurrentState().name() : "unavailable";
+                detail[0]="preDrawCalls="+preDrawCalls[0]+" actual="+hud.getWidth()+"x"+hud.getHeight()
+                        +" measured="+hud.getMeasuredWidth()+"x"+hud.getMeasuredHeight()+" attached="+hud.isAttachedToWindow()
+                        +" shown="+hud.isShown()+" visibility="+hud.getVisibility()+" token="+(hud.getWindowToken()!=null)
+                        +" parent="+(hud.getParent()==null?"none":hud.getParent().getClass().getSimpleName())
+                        +" rootOwned="+(hud.getRootView()==decor.getRootView())+" decor="+decor.getWidth()+"x"+decor.getHeight()
+                        +" hudFocus="+hud.hasWindowFocus()+" hostFocus="+host.hasWindowFocus()+" finishing="+host.isFinishing()
+                        +" destroyed="+host.isDestroyed()+" lifecycle="+lifecycle;
+            });
+            android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+            boolean ours=false; int ownedWindow=-1;
+            if(root!=null) try {
+                ours=root.getPackageName()!=null && host.getPackageName().contentEquals(root.getPackageName());
+                if(ours) ownedWindow=root.getWindowId();
+                // Only fixed component metadata: never inspect text or unknown window contents.
+                detail[0]+=" activeOwnPackage="+ours+" rootClass="+root.getClassName()+" ownWindow="+ownedWindow;
+            } finally {root.recycle();}
+            String msg="actual focused HUD pre-draw not delivered " + id + " orbit=" + orbit + " " + detail[0];
+            Bundle failed=new Bundle();failed.putString("stream", "QOOKIE_HUD_ATTACH_FAILED "+msg);inst.sendStatus(2,failed);
+            if(ours && ownedWindow>=0) try {
+                Bitmap screen=inst.getUiAutomation().takeScreenshot();
+                if(screen!=null)try {
+                    android.view.accessibility.AccessibilityNodeInfo after=inst.getUiAutomation().getRootInActiveWindow();
+                    boolean same=false;
+                    if(after!=null)try{same=after.getWindowId()==ownedWindow && after.getPackageName()!=null
+                            && host.getPackageName().contentEquals(after.getPackageName());}finally{after.recycle();}
+                    if(same)saveBitmap(host.getFilesDir(),"qookie-attach-failure",screen);
+                }finally{screen.recycle();}
+            } catch(Exception | AssertionError diagnostic) {
+                Bundle supplement=new Bundle();supplement.putString("stream", "QOOKIE_HUD_ATTACH_DIAGNOSTIC_UNAVAILABLE "
+                        +diagnostic.getClass().getSimpleName());inst.sendStatus(2,supplement);
+            }
+            throw new AssertionError(msg);
+        }
         inst.waitForIdleSync();
         // Waiting for the real frame, not setting TextView.scrollX programmatically.
         SystemClock.sleep(100);
@@ -170,7 +211,7 @@ final class QookieGeometryEvidence {
         });
         if (failure[0] != null) throw new AssertionError(failure[0]);
         Bundle status = new Bundle();
-        status.putString("stream", "QOOKIE_HUD_PRE_DRAW " + id + " orbit=" + orbit + " " + ink[0].describe());
+        status.putString("stream", "QOOKIE_HUD_PRE_DRAW " + id + " orbit=" + orbit + " calls="+preDrawCalls[0]+" " + ink[0].describe());
         inst.sendStatus(2, status);
     }
 

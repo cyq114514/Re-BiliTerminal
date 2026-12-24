@@ -184,6 +184,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 180000)
+    public void favoriteSubscriptionCardScrollsAndOpens() throws Exception {
+        FavoriteSubscriptionScrollContract.run();
+    }
+
     @Test(timeout = 60000)
     public void honestCommentCountOnNormalPaging() throws Exception {
         ReplyLoadedCountContract.run();

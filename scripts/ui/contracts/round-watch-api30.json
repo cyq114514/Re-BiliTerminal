@@ -12,6 +12,7 @@
     "com.RobinNotBad.BiliClient.ui.RoundLayoutDeviceTest#listEdgesStayInsideCircle",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#defaultGridRefreshesAccountOwnedBadges",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentReadDenialStopsAlternateRequests",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#favoriteSubscriptionCardScrollsAndOpens",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#honestCommentCountOnNormalPaging",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyMenuRefreshesAccountOwnedBadges",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#qookieHudTextAndPlayCoordinate",
