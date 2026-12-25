@@ -239,3 +239,27 @@ wait() { return 1; }
                      "app/src/androidTest/res/xml/rotary_fixture_ime.xml",
                      "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RotaryFixtureImeService.java"):
             self.assertEqual(workflow.count("      - '"+path+"'"),1)
+
+    def test_cross_package_fixture_uses_guarded_actual_touch_stream_not_app_pointer_sync(self):
+        # Supplemental exact-scope contract for the actual N API28 red. Source
+        # inspection isn't device acceptance: the real fixture-owned window,
+        # each buffered digit, Done/cancel and resulting editor still must pass.
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java").read_text()
+        self.assertNotIn("runner.sendPointerSync(", source)
+        self.assertIn("    private void tap(Keyboard", source)
+        tap = source[source.index("    private void tap(Keyboard"):source.index("    private static void check(")]
+        self.assertNotIn("performAction(", source)
+        self.assertIn("runner.getUiAutomation().injectInputEvent(event, true)", tap)
+        self.assertIn("event.recycle()", tap)
+        self.assertIn("Build.VERSION.SDK_INT == 28", tap)
+        self.assertEqual(tap.count("revalidate(window, key, role);"), 2)
+        self.assertLess(tap.index("revalidate(window, key, role);"), tap.index("MotionEvent.ACTION_DOWN, key.bounds"))
+        self.assertLess(tap.rindex("revalidate(window, key, role);"), tap.index("MotionEvent.ACTION_UP, key.bounds"))
+        self.assertIn("check(downAccepted,", tap)
+        self.assertIn("check(injectFixtureTouch(down, MotionEvent.ACTION_UP, key.bounds)", tap)
+        self.assertIn("if (downAccepted) try", tap)
+        self.assertIn("MotionEvent.ACTION_CANCEL, key.bounds", tap)
+        self.assertIn("failure.addSuppressed(cancelFailure)", tap)
+        self.assertIn("now.clearAt(oldKey.bounds.centerX(), oldKey.bounds.centerY())", source)
+        self.assertIn("window.getLayer() <= result.layer", source)

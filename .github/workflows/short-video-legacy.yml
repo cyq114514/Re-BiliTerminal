@@ -96,8 +96,9 @@ jobs:
           app=com.RobinNotBad.BiliClient.re.test
           adb shell svc wifi disable; adb shell svc data disable
           adb shell input keyevent 82
-          adb install -r app/build/outputs/apk/debug/app-debug.apk
-          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb install -r app/build/outputs/apk/debug/app-debug.apk | tr -d '\r' | grep -Fx Success
+          adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | tr -d '\r' | grep -Fx Success
+          adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest (target=$app)"
           # Dalvik's adb predates shell-v2 (-T). Keep binary bytes inside the device pipe.
           adb push "$RUNNER_TEMP/clip.mp4" /data/local/tmp/short-offline-clip.mp4
           adb shell run-as "$app" mkdir -p files

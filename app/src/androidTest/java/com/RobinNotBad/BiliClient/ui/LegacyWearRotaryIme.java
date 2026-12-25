@@ -115,13 +115,19 @@ final class LegacyWearRotaryIme {
         String diagnostic() { return text + "/" + description + "/" + id + ":" + bounds + ":" + enabled + ":" + actionable; }
     }
     private static final class Keyboard {
-        int windowId = -1, count;
+        int windowId = -1, layer = -1, count;
+        final List<Rect> higherWindows = new ArrayList<>();
         Rect bounds;
         String windowPackage = "";
         boolean selectedOwner;
         final List<Key> keys = new ArrayList<>();
         final List<String> numericEditors = new ArrayList<>();
         boolean present() { return count == 1 && bounds != null && !bounds.isEmpty() && selectedOwner; }
+        boolean clearAt(int x, int y) {
+            if (!present() || !bounds.contains(x, y)) return false;
+            for (Rect higher : higherWindows) if (higher.contains(x, y)) return false;
+            return true;
+        }
         String describe() {
             StringBuilder out = new StringBuilder("IME windows=" + count + " owner=" + windowId + " bounds=" + bounds
                     + " package=" + windowPackage + " selectedOwner=" + selectedOwner);
@@ -158,8 +164,7 @@ final class LegacyWearRotaryIme {
             // The screenshot itself may block. Re-read the actual IME window
             // and the exact visible Done key just before real physical input.
             requireBufferedState(digits);
-            revalidate(keyWindow, done, "done");
-            tap(done.bounds);
+            tap(keyWindow, done, "done");
             awaitCommittedWindowClosed();
             // The caller must now assert the exact actual app-editor text before
             // sending a real activity Back. This helper never writes its text.
@@ -223,8 +228,7 @@ final class LegacyWearRotaryIme {
         Keyboard keyboard = awaitKey(role, optional);
         if (keyboard == null) return false;
         Key key = keyboard.unique(role);
-        revalidate(keyboard, key, role);
-        tap(key.bounds);
+        tap(keyboard, key, role);
         return true;
     }
 
@@ -266,11 +270,12 @@ final class LegacyWearRotaryIme {
             }
         }});
         check(sameEditorFocused() && sameWindow(previous, now) && oldKey != null && actual != null
-                && oldKey.bounds.equals(actual.bounds) && safePoint[0], "actual IME owner or key changed before physical touch");
+                && oldKey.bounds.equals(actual.bounds) && safePoint[0]
+                && now.clearAt(oldKey.bounds.centerX(), oldKey.bounds.centerY()), "actual IME owner or key changed before physical touch");
     }
 
     private static boolean sameWindow(Keyboard a, Keyboard b) {
-        return a.present() && b.present() && a.windowId == b.windowId && a.bounds.equals(b.bounds)
+        return a.present() && b.present() && a.windowId == b.windowId && a.layer == b.layer && a.bounds.equals(b.bounds)
                 && a.windowPackage.equals(b.windowPackage);
     }
     private boolean sameEditorFocused() {
@@ -340,7 +345,7 @@ final class LegacyWearRotaryIme {
                 if (window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
                 Rect r = new Rect(); window.getBoundsInScreen(r);
                 if (!r.intersect(0, 0, display.widthPixels, display.heightPixels)) continue;
-                result.count++; result.windowId = window.getId(); result.bounds = r;
+                result.count++; result.windowId = window.getId(); result.layer = window.getLayer(); result.bounds = r;
                 AccessibilityNodeInfo node = window.getRoot();
                 if (node != null) try {
                     CharSequence observed = node.getPackageName();
@@ -348,6 +353,15 @@ final class LegacyWearRotaryIme {
                     result.selectedOwner = selectedPackage.equals(result.windowPackage) && selected.equals(currentIme());
                     if (result.selectedOwner) collect(node, result, new int[]{0});
                 } finally { node.recycle(); }
+            }
+            // No cross-package tap may land under another higher interactive
+            // window. UiAutomation reports window layers and actual bounds.
+            if (result.present()) for (AccessibilityWindowInfo window : windows) {
+                if (window.getId() == result.windowId || window.getLayer() <= result.layer) continue;
+                Rect higher = new Rect();
+                window.getBoundsInScreen(higher);
+                if (higher.intersect(0, 0, display.widthPixels, display.heightPixels))
+                    result.higherWindows.add(higher);
             }
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
         return result;
@@ -389,15 +403,46 @@ final class LegacyWearRotaryIme {
         for (String candidate : candidates) if (candidate.equals(value)) return true;
         return false;
     }
-    private void tap(Rect location) {
+    private void tap(Keyboard window, Key key, String role) {
+        check(Build.VERSION.SDK_INT == 28 && (role.matches("[0-9]") || oneOf(role, "delete", "done")),
+                "only physical fixture keys on the actual Android 9 test guest");
+        // UiAutomation is the Android instrumentation API for a real cross-app
+        // touch. The IME lives in the separate, exact test APK, not the app
+        // under instrumentation. Do not grant INJECT_EVENTS or invoke a click.
+        check(originalAppText.equals(readAppEditor()), "target changed before fixture key DOWN");
+        revalidate(window, key, role);
         long down = SystemClock.uptimeMillis();
-        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, location.centerX(), location.centerY(), 0);
-            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            try { runner.sendPointerSync(event); } finally { event.recycle(); }
+        boolean downAccepted = false;
+        try {
+            downAccepted = injectFixtureTouch(down, MotionEvent.ACTION_DOWN, key.bounds);
+            check(downAccepted, "actual fixture key DOWN injection failed");
             SystemClock.sleep(80);
+            check(originalAppText.equals(readAppEditor()), "target changed before fixture key UP");
+            revalidate(window, key, role);
+            check(injectFixtureTouch(down, MotionEvent.ACTION_UP, key.bounds),
+                    "actual fixture key UP injection failed");
+            downAccepted = false;
+        } catch (RuntimeException | Error failure) {
+            // Only terminate an already accepted DOWN with the same pointer
+            // coordinates and downTime. CANCEL cannot initiate another click.
+            if (downAccepted) try {
+                check(injectFixtureTouch(down, MotionEvent.ACTION_CANCEL, key.bounds),
+                        "partial fixture key gesture CANCEL failed");
+            } catch (RuntimeException | Error cancelFailure) {
+                failure.addSuppressed(cancelFailure);
+            }
+            throw failure;
         }
         runner.waitForIdleSync(); SystemClock.sleep(100);
+    }
+
+    private boolean injectFixtureTouch(long down, int action, Rect location) {
+        check(action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL,
+                "unsupported fixture touch action");
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, location.centerX(), location.centerY(), 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { return runner.getUiAutomation().injectInputEvent(event, true); }
+        finally { event.recycle(); }
     }
     private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
 }

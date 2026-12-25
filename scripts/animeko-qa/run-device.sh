@@ -7,8 +7,9 @@ bash scripts/ci-isolate-emulator.sh
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
 mkdir -p third-qa-results
-adb install -r third-qa-apks/debug.apk
-adb install -r third-qa-apks/tests.apk
+adb install -r third-qa-apks/debug.apk | tr -d '\r' | grep -Fx Success
+adb install -r -t third-qa-apks/tests.apk | tr -d '\r' | grep -Fx Success
+adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"
 adb shell input keyevent 82 || true
 lanes=(manual auto denied refresh-manual refresh-auto)
 if [[ -f app/src/androidTest/java/com/RobinNotBad/BiliClient/source/SourceCatalogRestoreDeviceTest.java ]]; then lanes+=(catalog); fi
