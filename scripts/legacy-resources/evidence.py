@@ -223,7 +223,10 @@ def hiwear_shape(lines, shape, scale):
 
 
 def hiwear_transcript(text,api,scale):
-    lines=[line for line in text.splitlines() if line.strip()]
+    # API19's boxed linker prints a benign startup warning to stdout before
+    # instrumentation output. It is not a runner status and has no owner.
+    lines=[line for line in text.splitlines() if line.strip()
+           and not line.startswith("WARNING: linker: ")]
     end=["INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK "+api,"INSTRUMENTATION_CODE: -1"]
     check(len(lines)==22 and lines[-2:]==end,"missing/extra/truncated HiWear transcript")
     receipts=[]

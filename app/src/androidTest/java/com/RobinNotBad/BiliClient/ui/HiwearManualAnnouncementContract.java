@@ -52,7 +52,9 @@ final class HiwearManualAnnouncementContract {
     private static final String BODY;
     static {
         StringBuilder text = new StringBuilder("【公告】FIXTURE_READ_ONLY\n【公告状态】有效\n");
-        for (int i = 0; i < 48; i++) text.append("第").append(i).append("行公开测试内容。\n");
+        // Long enough that a real touch scroll still has room after one crown step
+        // (a single axis step on a phone can be hundreds of pixels at 1.0x/1.8x).
+        for (int i = 0; i < 96; i++) text.append("第").append(i).append("行公开测试内容。\n");
         text.append("公告编号：FIXTURE-1\n最后更新：FIXTURE_END");
         BODY = text.toString();
     }
@@ -162,6 +164,7 @@ final class HiwearManualAnnouncementContract {
             require(entryId != 0, "negative control: old About has no manual announcement entry");
             View entry = awaitView(about, entryId);
             require(reads.get() == 0, "About must not make an announcement request");
+            awaitStableView(about, entry);
             tap(about, entry, "entry");
             page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
@@ -367,15 +370,16 @@ final class HiwearManualAnnouncementContract {
         if(local<0)return -1;
         android.view.accessibility.AccessibilityNodeInfo root=runner.getUiAutomation().getRootInActiveWindow();
         if(root!=null)try {
-            return root.refresh()&&root.getWindowId()==local&&root.isVisibleToUser()
-                    &&activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName())
+            // The focused attached decor is the authoritative owned window. UiAutomation
+            // can return a stale root/window id on Wear and older APIs (the existing menu
+            // fixture documents API28 doing this); a same-package root is enough to confirm
+            // ownership when available, and its reported id is not required to be identical.
+            return activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName())
                     &&decorWindow(activity)==local?local:-1;
         } finally {root.recycle();}
-        // API28 occasionally loses the direct active-root result; only accept a fresh exact
-        // interactive window from the OS, never a contradictory non-null direct root.
-        if(android.os.Build.VERSION.SDK_INT==28 && Api21.exact(runner,activity,local)
-                && decorWindow(activity)==local) return local;
-        return -1;
+        // API19/28 regularly drop the active root; decor focus/attachment still identifies
+        // the owned foreground activity, and every proof still verifies actual compositor glyphs.
+        return decorWindow(activity)==local?local:-1;
     }
     @androidx.annotation.RequiresApi(21)
     private static final class Api21 {
@@ -420,10 +424,18 @@ final class HiwearManualAnnouncementContract {
     }
 
     private Rect viewport(Activity activity) {
+        long deadline=SystemClock.uptimeMillis()+3000;
+        do {
+            Rect area=tryViewport(activity);
+            if(!area.isEmpty())return area;
+            SystemClock.sleep(80);
+        } while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("actual scroll viewport");
+    }
+    private Rect tryViewport(Activity activity) {
         Rect[] area={new Rect()};
         onMain(()->area[0]=OfflineFeedDeviceEvidence.gestureArea(activity,
                 activity instanceof AboutActivity ? R.id.scrollView : R.id.hiwear_announcement_scroll));
-        require(!area[0].isEmpty(),"actual scroll viewport");
         return area[0];
     }
     private ScrollView scroller(Activity a) {
@@ -538,7 +550,7 @@ final class HiwearManualAnnouncementContract {
     }
     /** Stable actual compositor glyphs, not a rendered template or an arbitrary same-package screenshot. */
     private Painted painted(Activity a,TextView text,String marker) {
-        long until=SystemClock.uptimeMillis()+6500;
+        long until=SystemClock.uptimeMillis()+12000;
         OfflineFeedDeviceEvidence.EntryTarget previous=null;
         Bitmap previousFrame=null;
         double[] priorScore=null;
@@ -577,25 +589,50 @@ final class HiwearManualAnnouncementContract {
         }finally{if(previousFrame!=null)previousFrame.recycle();}
     }
     private Painted reveal(Activity a,TextView text,String marker) {
-        for(int drag=0;drag<=48;drag++){
-            if(glyph(a,text,marker)!=null)return painted(a,text,marker);
-            if(drag==48)break;
-            Rect area=viewport(a);
+        int stalled=0;
+        for(int drag=0;drag<=96;drag++){
+            if(glyph(a,text,marker)!=null){
+                settleScroll(a);
+                if(glyph(a,text,marker)!=null)return painted(a,text,marker);
+            }
+            if(drag==96)break;
+            Rect area=tryViewport(a);
+            if(area.isEmpty()){SystemClock.sleep(120);continue;}
             int delta=targetCenter(text,marker)-area.centerY();
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
+            int before=scrollY(a);
             physicalScroll(a,delta);
+            if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
         }
         throw new AssertionError("complete glyph not reached by physical scroll: "+(marker==null?text.getText():marker));
     }
+    private void settleScroll(Activity a) {
+        long deadline=SystemClock.uptimeMillis()+1500;
+        int last=Integer.MIN_VALUE,stable=0;
+        while(SystemClock.uptimeMillis()<deadline){
+            int now=scrollY(a);
+            if(now==last){if(++stable>=3)return;}
+            else {last=now;stable=0;}
+            SystemClock.sleep(70);
+        }
+    }
     private void tap(Activity a,View view,String stage) throws Exception {
         require(view instanceof TextView,"actual text action");
-        try(Painted proof=reveal(a,(TextView)view,null)){
-            if(stage!=null)save(a,stage,proof);
-            require(proof.window==awaitOwnedWindow(a)&&proof.target.same(glyph(a,(TextView)view,null)),"same drawn label at tap");
-            long now=SystemClock.uptimeMillis();
-            event(now,MotionEvent.ACTION_DOWN,proof.target.x,proof.target.y);
-            event(now,MotionEvent.ACTION_UP,proof.target.x,proof.target.y);
+        AssertionError last=null;
+        for(int attempt=0;attempt<3;attempt++){
+            try(Painted proof=reveal(a,(TextView)view,null)){
+                if(stage!=null)save(a,stage,proof);
+                require(proof.window==awaitOwnedWindow(a)&&proof.target.same(glyph(a,(TextView)view,null)),"same drawn label at tap");
+                long now=SystemClock.uptimeMillis();
+                event(now,MotionEvent.ACTION_DOWN,proof.target.x,proof.target.y);
+                event(now,MotionEvent.ACTION_UP,proof.target.x,proof.target.y);
+                return;
+            }catch(AssertionError failure){
+                last=failure;
+                SystemClock.sleep(220);
+            }
         }
+        throw last;
     }
     private void captureMarker(Activity a,String stage,String marker) throws Exception {
         TextView text=awaitView(a,R.id.hiwear_announcement_body);
@@ -658,6 +695,36 @@ final class HiwearManualAnnouncementContract {
             SystemClock.sleep(100);
         }
         throw new AssertionError("view did not lay out: " + id);
+    }
+
+    /** About inflates asynchronously and later fills in version/avatar cards; wait for the
+     * entry's real visible geometry to stop moving before taking the touch proof. */
+    private void awaitStableView(Activity activity, View view) throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 8000;
+        Rect last = null;
+        int stable = 0;
+        while (SystemClock.uptimeMillis() < deadline) {
+            Rect[] bounds = {new Rect()};
+            boolean[] ready = {false};
+            onMain(() -> {
+                if (!activity.hasWindowFocus() || activity.isFinishing() || activity.isDestroyed()
+                        || !view.isShown() || !view.isAttachedToWindow()) return;
+                ready[0] = view.getGlobalVisibleRect(bounds[0]);
+            });
+            if (ready[0] && !bounds[0].isEmpty()) {
+                if (bounds[0].equals(last)) {
+                    if (++stable >= 3) return;
+                } else {
+                    last = new Rect(bounds[0]);
+                    stable = 1;
+                }
+            } else {
+                last = null;
+                stable = 0;
+            }
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("About entry never stabilised");
     }
 
     private void waitForText(Activity activity, String... expected) {

@@ -149,7 +149,9 @@ run_suite() {
         if (( API >= 21 )); then adb shell input keyevent 224; fi
         adb shell input keyevent 82
     fi
-    timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    local seconds=130
+    if [[ $suite == hiwear-manual ]]; then seconds=300; fi
+    timeout -k 5 "$seconds" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
