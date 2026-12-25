@@ -99,39 +99,55 @@ jobs:
                               break
               return found
 
-          def scan_artifacts(run_id, label):
+          artifact_cache = {}
+          evidence_files = {}
+
+          def load_artifacts(run_id):
+              if run_id in artifact_cache:
+                  return artifact_cache[run_id]
+              entries = []
+              error_text = None
               try:
                   artifacts = call(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
               except Exception as error:
-                  return [], f"artifact list {type(error).__name__}: {error}"
-              found = []
+                  artifact_cache[run_id] = ([], f"artifact list {type(error).__name__}: {error}")
+                  return artifact_cache[run_id]
               wanted = ("ui-report", "legacy-resources", "episode-results", "unit-test-results")
               for artifact in artifacts:
                   if not any(artifact.get("name", "").startswith(prefix) for prefix in wanted):
                       continue
                   try:
                       blob = call(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
-                      archive = zipfile.ZipFile(io.BytesIO(blob))
+                      entries.append((artifact.get("name", "artifact"), zipfile.ZipFile(io.BytesIO(blob))))
                   except Exception as error:
-                      found.append(f"artifact {artifact.get('name')} {type(error).__name__}: {error}")
+                      entries.append((artifact.get("name", "artifact"), error))
+              artifact_cache[run_id] = (entries, None)
+              return artifact_cache[run_id]
+
+          def scan_artifacts(run_id, label):
+              entries, error_text = load_artifacts(run_id)
+              found = []
+              if error_text:
+                  return found, error_text
+              if not entries:
+                  return found, None
+              for name, archive in entries:
+                  if isinstance(archive, Exception):
+                      found.append(f"artifact {name} {type(archive).__name__}: {archive}")
                       continue
                   for member in archive.infolist():
-                      if member.is_dir() or member.file_size > 4_000_000:
+                      if member.is_dir() or member.file_size > 1_500_000:
                           continue
-                      if not member.filename.lower().endswith((".xml", ".txt", ".log", ".md", ".json")):
+                      if not member.filename.lower().endswith((".xml", ".txt", ".log", ".md", ".json", ".html")):
                           continue
                       try:
-                          text = archive.read(member).decode("utf-8", "replace")
+                          raw = archive.read(member)
                       except Exception:
                           continue
-                      for line in lines_for(text, 10):
-                          found.append(f"artifact {artifact['name']} {member.filename}: {line}")
-                          if len(found) >= 12:
-                              break
-                      if len(found) >= 12:
-                          break
-                  if len(found) >= 12:
-                      break
+                      text = raw.decode("utf-8", "replace")
+                      evidence_files[f"artifacts/{run_id}/{name}/{member.filename}"] = raw
+                      for line in lines_for(text, 40):
+                          found.append(f"artifact {name} {member.filename}: {line}")
               return found, None
 
           results = {}
@@ -144,19 +160,26 @@ jobs:
                   continue
               name = job.get("name", label)
               conclusion = job.get("conclusion")
+              lines = []
               try:
                   log = call(f"/repos/{repo}/actions/jobs/{job_id}/logs", raw=True).decode("utf-8", "replace")
               except Exception as error:
-                  found, detail = scan_artifacts(job.get("run_id"), label)
-                  if found:
-                      results[label] = found
-                  else:
-                      inaccessible.append(f"{label} {name} logs {type(error).__name__}/{getattr(error, 'code', '')}; {detail or 'no artifacts'}")
-                  continue
-              found = lines_for(log, 10)
-              if not found and log:
-                  found = ["tail: " + " | ".join(" ".join(line.split()) for line in log.splitlines()[-4:] if line.strip())]
-              results[label] = found or ["empty log"]
+                  log = ""
+                  lines.append(f"log error {type(error).__name__}/{getattr(error, 'code', '')}: {error}")
+              else:
+                  if len(log) <= 2_000_000:
+                      evidence_files[f"logs/{label}.log"] = log.encode("utf-8", "replace")
+                  for line in lines_for(log, 20):
+                      lines.append("log: " + line)
+                  if not lines_for(log, 1) and log:
+                      lines.append("log tail: " + " | ".join(" ".join(line.split()) for line in log.splitlines()[-30:] if line.strip()))
+              artifact_lines, detail = scan_artifacts(job.get("run_id"), label)
+              lines.extend(artifact_lines)
+              if detail:
+                  lines.append(detail)
+              if not lines:
+                  inaccessible.append(f"{label} {name} logs/artifacts unavailable")
+              results[label] = lines or ["empty evidence"]
 
           groups = {}
           for label, lines in results.items():
@@ -177,11 +200,10 @@ jobs:
               report.extend(inaccessible)
           report_text = "\n".join(report)
           if os.environ.get("RUN_ID"):
-              try:
-                  filename = f"ci-report-{os.environ['RUN_ID']}.txt"
+              def put_file(filename, content, message):
                   payload = json.dumps({
-                      "message": f"ci probe report {os.environ['RUN_ID']}",
-                      "content": base64.b64encode(report_text.encode("utf-8")).decode("ascii"),
+                      "message": message,
+                      "content": base64.b64encode(content).decode("ascii"),
                       "branch": "diag/ci-report",
                   }).encode("utf-8")
                   req = urllib.request.Request(
@@ -194,8 +216,20 @@ jobs:
                           "User-Agent": "rebili-ci-probe",
                       })
                   with urllib.request.urlopen(req, timeout=60) as response:
-                      print("report written", response.status, filename, flush=True)
+                      print("written", response.status, filename, flush=True)
+              try:
+                  filename = f"ci-report-{os.environ['RUN_ID']}.txt"
+                  put_file(filename, report_text.encode("utf-8"), f"ci probe report {os.environ['RUN_ID']}")
               except Exception as error:
                   emit("warning", f"probe report write failed {type(error).__name__}: {error}")
+              try:
+                  buffer = io.BytesIO()
+                  with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+                      for path, data in evidence_files.items():
+                          bundle.writestr(path, data)
+                  put_file(f"ci-evidence-{os.environ['RUN_ID']}.zip", buffer.getvalue(),
+                           f"ci probe evidence {os.environ['RUN_ID']}")
+              except Exception as error:
+                  emit("warning", f"probe evidence write failed {type(error).__name__}: {error}")
           print("probe complete", flush=True)
           PY
