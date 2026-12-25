@@ -17,7 +17,9 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsCrownAdjustsOnlyFocusedSoftwareGain",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#switchingEpisodeNeverWritesToPreviousCommentTarget",
     "com.RobinNotBad.BiliClient.ui.UserInfoRotaryDeviceTest#rotaryScrollStaysOnVisibleProfileTabAndRespectsSearchFocus",
-    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll"
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentPreferenceSwitchesAreRealAndIndependent",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial"
   ],
   "allowed_skips": {
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke": "Wear OS reports FEATURE_WATCH; system portrait/landscape rotation is intentionally not exercised here.",

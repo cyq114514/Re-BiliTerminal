@@ -84,6 +84,27 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void legacyCommentRouteIsSeparatelyOptInAndBackedUpWithoutResettingExistingHint() throws Exception {
+        final String legacy = "reply_legacy_paging", hint = SharedPreferencesUtil.FOLDED_REPLY_HINT;
+        sp.edit().putBoolean(hint, true).commit();
+        assertFalse(sp.contains(legacy));
+        assertEquals("false", SettingSchema.defaultText(legacy, "true"));
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"reply_legacy_paging\":true}"));
+        assertTrue(sp.getBoolean(hint, false));
+        assertTrue(sp.getBoolean(legacy, false));
+        File exported = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(exported);
+        String json = new String(Files.readAllBytes(exported.toPath()), StandardCharsets.UTF_8);
+        sp.edit().remove(legacy).commit();
+        assertEquals(2, SettingsBackupUtil.importFromJson(json));
+        assertTrue(sp.getBoolean(legacy, false));
+        assertTrue(sp.getBoolean(hint, false));
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"reply_legacy_paging\":false}"));
+        assertFalse(sp.getBoolean(legacy, true));
+        assertTrue(sp.getBoolean(hint, false));
+    }
+
+    @Test
     public void exportRecordsTypesAndImportRestoresThem() throws Exception {
         sp.edit()
                 .putFloat("dpi", 1.0f)

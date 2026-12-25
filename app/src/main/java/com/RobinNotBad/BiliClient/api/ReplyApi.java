@@ -201,6 +201,14 @@ public class ReplyApi {
 
     @NonNull
     public static ReplyResult getRepliesLazy(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList, boolean useWbi) throws IOException, JSONException {
+        return getRepliesLazy(oid, rpid, pagination, type, sort, replyArrayList, useWbi,
+                NetWorkUtil.getAccountGeneration());
+    }
+
+    private static ReplyResult getRepliesLazy(long oid, long rpid, String pagination, int type, int sort,
+                                               List<Reply> replyArrayList, boolean useWbi, long generation)
+            throws IOException, JSONException {
+        if (generation != NetWorkUtil.getAccountGeneration()) return ReplyResult.netError("会话已变更");
         NetWorkUtil.FormData reqData = new NetWorkUtil.FormData().setUrlParam(true)
                 .put("type", type).put("oid", oid).put("plat", 1).put("web_location", "1315875").put("mode", sort);
         reqData.put("pagination_str", new JSONObject().put("offset", TextUtils.isEmpty(pagination) ? "" : pagination));
@@ -209,10 +217,9 @@ public class ReplyApi {
         String path = useWbi ? "/x/v2/reply/wbi/main" : "/x/v2/reply/main";
         String url = "https://api.bilibili.com" + path + reqData;
         String endpoint = path + "?type=" + type + "&mode=" + sort;
-        final long generation = NetWorkUtil.getAccountGeneration();
         String finalUrl;
         try {
-            finalUrl = useWbi ? ConfInfoApi.signWBI(url) : url;
+            finalUrl = useWbi ? ConfInfoApi.signWBIForComment(url, generation) : url;
         } catch (IOException | JSONException | RuntimeException ex) {
             // A failed signing/key request is not permission to try an unsigned endpoint.
             ReplyResult err = ReplyResult.netError("评论签名暂不可用");
@@ -222,7 +229,7 @@ public class ReplyApi {
         if (generation != NetWorkUtil.getAccountGeneration()) return ReplyResult.netError("会话已变更");
         JSONObject root;
         try {
-            root = requestCommentPage(finalUrl);
+            root = requestCommentPage(finalUrl, generation, false);
         } catch (ReplyReadRejected rejected) {
             ReplyResult err = ReplyResult.apiError(rejected.code, "评论接口拒绝请求");
             err.endpoint = endpoint;
@@ -264,7 +271,7 @@ public class ReplyApi {
             if (topReplies != null) analyzeReplyArray(true, topReplies, replyArrayList);
         }
         ReplyResult ok = (isEnd || TextUtils.isEmpty(nextOffset)) ? ReplyResult.end() : ReplyResult.hasMore(nextOffset);
-        ok.allCount = cursor.optLong("all_count", -1);
+        ok.allCount = nonnegativeLongOrUnknown(cursor.opt("all_count"));
         ok.endpoint = endpoint;
         ok.detail = "endpoint=" + endpoint
                 + "\n本次解析到 " + replyArrayList.size() + " 条"
@@ -286,7 +293,11 @@ public class ReplyApi {
      * @param out 置顶评论追加到这里；没有置顶时保持为空
      */
     public static void fillTopReplies(long oid, int type, int sort, List<Reply> out) {
-        if (out == null || oid <= 0) return;
+        fillTopReplies(oid, type, sort, out, NetWorkUtil.getAccountGeneration());
+    }
+
+    public static void fillTopReplies(long oid, int type, int sort, List<Reply> out, long accountGeneration) {
+        if (out == null || oid <= 0 || accountGeneration != NetWorkUtil.getAccountGeneration()) return;
         NetWorkUtil.FormData reqData = new NetWorkUtil.FormData().setUrlParam(true)
                 .put("type", type).put("oid", oid).put("plat", 1)
                 .put("web_location", "1315875").put("mode", sort);
@@ -297,11 +308,10 @@ public class ReplyApi {
         }
         // A successful empty top list is authoritative, and a denial is terminal.
         // Never probe another endpoint merely because it might show more comments.
-        long accountGeneration = NetWorkUtil.getAccountGeneration();
         try {
-            String url = ConfInfoApi.signWBI("https://api.bilibili.com/x/v2/reply/wbi/main" + reqData);
+            String url = ConfInfoApi.signWBIForComment("https://api.bilibili.com/x/v2/reply/wbi/main" + reqData, accountGeneration);
             if (accountGeneration != NetWorkUtil.getAccountGeneration()) return;
-            JSONObject root = requestCommentPage(url);
+            JSONObject root = requestCommentPage(url, accountGeneration, false);
             if (accountGeneration != NetWorkUtil.getAccountGeneration()) return;
             JSONObject data = root.optJSONObject("data");
             JSONArray topReplies = data != null ? data.optJSONArray("top_replies") : null;
@@ -363,8 +373,10 @@ public class ReplyApi {
     }
 
     /** Preserve HTTP status and Bilibili business codes before considering retry/fallback. */
-    private static JSONObject requestCommentPage(String url) throws IOException, JSONException {
-        try (Response response = NetWorkUtil.getApiOnce(url, NetWorkUtil.webHeaders)) {
+    private static JSONObject requestCommentPage(String url, long generation, boolean legacy) throws IOException, JSONException {
+        try (Response response = NetWorkUtil.getCommentApiOnce(url, generation, legacy)) {
+            if (generation != NetWorkUtil.getAccountGeneration())
+                throw new java.io.InterruptedIOException("评论会话已变更");
             JSONObject json = null;
             ResponseBody body = response.body();
             if (body != null) {
@@ -372,9 +384,10 @@ public class ReplyApi {
                     json = new JSONObject(body.string());
                 } catch (JSONException malformed) {
                     if (response.isSuccessful()) throw malformed;
+                    if (legacy) throw new ReplyReadRejected(response.code(), response.code());
                 } catch (IOException unreadable) {
                     // A broken denial body must not erase the known HTTP status.
-                    if (response.code() >= 400 && response.code() < 500)
+                    if ((legacy && !response.isSuccessful()) || (response.code() >= 400 && response.code() < 500))
                         throw new ReplyReadRejected(response.code(), response.code());
                     throw unreadable;
                 }
@@ -385,7 +398,7 @@ public class ReplyApi {
             if (!response.isSuccessful()) {
                 // A gateway/server failure may merit a retry of the SAME request.
                 // HTTP 4xx (including 401/403/412/429), redirects and business errors do not.
-                if (response.code() >= 500 && response.code() < 600)
+                if (!legacy && response.code() >= 500 && response.code() < 600)
                     throw new IOException("评论服务暂不可用");
                 throw new ReplyReadRejected(response.code(), response.code());
             }
@@ -409,7 +422,7 @@ public class ReplyApi {
             }
             List<Reply> page = new ArrayList<>();
             try {
-                ReplyResult result = getRepliesLazy(oid, rpid, pagination, type, sort, page, useWbi);
+                ReplyResult result = getRepliesLazy(oid, rpid, pagination, type, sort, page, useWbi, accountGeneration);
                 if (accountGeneration != NetWorkUtil.getAccountGeneration()) {
                     return ReplyResult.netError("会话已变更");
                 }
@@ -444,7 +457,12 @@ public class ReplyApi {
 
     @NonNull
     public static ReplyResult getRepliesLazyWithRetry(long oid, long rpid, String pagination, int type, int sort, List<Reply> replyArrayList) {
-        long generation = NetWorkUtil.getAccountGeneration();
+        return getRepliesCursorForGeneration(oid, rpid, pagination, type, sort, replyArrayList,
+                NetWorkUtil.getAccountGeneration());
+    }
+
+    private static ReplyResult getRepliesCursorForGeneration(long oid, long rpid, String pagination,
+            int type, int sort, List<Reply> replyArrayList, long generation) {
         // Once a page is accepted, keep its endpoint for the lifetime of this
         // cursor. The route prefix is internal; never send it to the server.
         boolean useWbi = pagination == null || !pagination.startsWith(UNSIGNED_CURSOR);
@@ -462,6 +480,164 @@ public class ReplyApi {
         if (result.isSuccess() && !result.isEnd())
             result.nextOffset = (useWbi ? SIGNED_CURSOR : UNSIGNED_CURSOR) + result.nextOffset;
         return result;
+    }
+
+    /**
+     * One ordinary list generation owns its protocol, account and cursor. The old six-argument
+     * entry remains WBI-first, including opaque server offsets beginning with "p:".
+     * Legacy pagination is selected explicitly by ReplyFragment only at a fresh non-seek load.
+     */
+    @NonNull
+    public static ReplyResult getRepliesForGeneration(long oid, long rpid, String cursor, int type,
+            int sort, List<Reply> out, boolean legacy, boolean firstPage, long generation) {
+        if (generation != NetWorkUtil.getAccountGeneration() || Thread.currentThread().isInterrupted())
+            return ReplyResult.netError("评论请求或会话已变更");
+        if (legacy && rpid <= 0) return readLegacyPage(oid, cursor, type, sort, out, firstPage, generation);
+        return getRepliesCursorForGeneration(oid, rpid, cursor, type, sort, out, generation);
+    }
+
+    private static final String LEGACY_CURSOR = "p:";
+    private static final int LEGACY_PAGE_SIZE = 20;
+
+    private static int legacyPageNumber(String cursor, boolean firstPage) {
+        if (firstPage) return TextUtils.isEmpty(cursor) ? 1 : -1;
+        if (cursor == null || !cursor.startsWith(LEGACY_CURSOR)) return -1;
+        String number = cursor.substring(LEGACY_CURSOR.length());
+        try {
+            int page = Integer.parseInt(number);
+            // No whitespace, signs, leading zeros, opaque tokens, reset to page one or overflow.
+            return page >= 2 && Integer.toString(page).equals(number) ? page : -1;
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
+    }
+
+    private static long nonnegativeLongOrUnknown(Object value) {
+        if (!(value instanceof Number) && !(value instanceof String)) return -1;
+        try {
+            long n = Long.parseLong(value.toString());
+            return n >= 0 ? n : -1;
+        } catch (NumberFormatException invalid) { return -1; }
+    }
+
+    private static long optionalLegacyCount(JSONObject page, String field) throws JSONException {
+        if (!page.has(field) || page.isNull(field)) return -1;
+        long n = nonnegativeLongOrUnknown(page.opt(field));
+        if (n < 0) throw new JSONException("旧版评论计数格式异常");
+        return n;
+    }
+
+    private static Reply parseLegacyRoot(JSONObject row, long oid, int type, boolean pinned) throws JSONException {
+        if (row == null || nonnegativeLongOrUnknown(row.opt("rpid")) <= 0
+                || row.optJSONObject("content") == null
+                || (row.has("oid") && nonnegativeLongOrUnknown(row.opt("oid")) != oid)
+                || (row.has("type") && nonnegativeLongOrUnknown(row.opt("type")) != type)
+                || (row.has("root") && nonnegativeLongOrUnknown(row.opt("root")) != 0))
+            throw new JSONException("旧版评论行格式异常");
+        if (!hasIdentifiedReply(new JSONArray().put(row)))
+            throw new JSONException("旧版评论正文格式异常");
+        Reply reply = new Reply(true, row);
+        // Missing oid is an old response convention; the accepted page belongs to this exact oid.
+        reply.oid = oid;
+        if (pinned) reply.setTopFlag(true);
+        return reply;
+    }
+
+    private static void addLegacyRows(JSONObject data, String field, boolean required,
+                                      long oid, int type, boolean pinned, List<Reply> rows)
+            throws JSONException {
+        if (!data.has(field)) {
+            if (required) throw new JSONException("旧版评论列表缺失");
+            return;
+        }
+        if (data.isNull(field)) return; // explicit null is the endpoint's valid empty list
+        JSONArray array = data.optJSONArray(field);
+        if (array == null) throw new JSONException("旧版评论列表格式异常");
+        for (int i = 0; i < array.length(); i++)
+            rows.add(parseLegacyRoot(array.optJSONObject(i), oid, type, pinned));
+    }
+
+    private static ReplyResult parseLegacyPage(JSONObject root, long oid, int type, int pn,
+                                               List<Reply> out) throws JSONException {
+        JSONObject data = root.optJSONObject("data");
+        JSONObject page = data == null ? null : data.optJSONObject("page");
+        if (page == null || nonnegativeLongOrUnknown(page.opt("num")) != pn)
+            throw new JSONException("旧版评论页码不匹配");
+        long size = nonnegativeLongOrUnknown(page.opt("size"));
+        if (size <= 0 || size > LEGACY_PAGE_SIZE) throw new JSONException("旧版评论页大小异常");
+        // count describes root pagination, acount the aggregate, never substitute one for the other.
+        long rootCount = optionalLegacyCount(page, "count"), total = optionalLegacyCount(page, "acount");
+        List<Reply> rows = new ArrayList<>();
+        if (pn == 1) {
+            Object upper = data.opt("upper");
+            if (upper != null && upper != JSONObject.NULL) {
+                if (!(upper instanceof JSONObject)) throw new JSONException("旧版置顶格式异常");
+                Object top = ((JSONObject) upper).opt("top");
+                if (top != null && top != JSONObject.NULL) {
+                    if (!(top instanceof JSONObject)) throw new JSONException("旧版置顶格式异常");
+                    rows.add(parseLegacyRoot((JSONObject) top, oid, type, true));
+                }
+            }
+            addLegacyRows(data, "top_replies", false, oid, type, true, rows);
+        }
+        int pinned = rows.size();
+        addLegacyRows(data, "replies", true, oid, type, false, rows);
+        int ordinary = rows.size() - pinned;
+        if ((ordinary > 0 && rootCount == 0) || (total == 0 && !rows.isEmpty())
+                || (rootCount >= 0 && total >= 0 && rootCount > total))
+            throw new JSONException("旧版评论页总量不一致");
+        boolean end = ordinary == 0 || (rootCount >= 0 && ((long) pn * size) >= rootCount);
+        if (!end && pn == Integer.MAX_VALUE) throw new JSONException("旧版评论页码已达上限");
+        ReplyResult result = end ? ReplyResult.end() : ReplyResult.hasMore(LEGACY_CURSOR + (pn + 1));
+        result.allCount = total;
+        result.detail = "旧版分页 pn=" + pn + "，收到 " + ordinary + " 条主评论";
+        // Keep duplicate returned roots for the existing honest preview tally; display dedup
+        // happens in ReplyFragment before UI append. Do not commit a partially parsed page.
+        out.addAll(rows);
+        return result;
+    }
+
+    private static ReplyResult readLegacyPage(long oid, String cursor, int type, int sort, List<Reply> out,
+                                              boolean firstPage, long generation) {
+        int pn = legacyPageNumber(cursor, firstPage);
+        if (oid <= 0 || type <= 0 || pn < 1 || (sort != 2 && sort != 3))
+            return ReplyResult.netError("旧版评论分页参数异常");
+        String endpoint = "/x/v2/reply?pn=" + pn + "&type=" + type + "&sort=" + (sort == 2 ? 0 : 1);
+        String url = "https://api.bilibili.com" + endpoint + "&oid=" + oid + "&ps=" + LEGACY_PAGE_SIZE;
+        for (int attempt = 0; ; attempt++) {
+            ReplyResult result;
+            List<Reply> staged = new ArrayList<>();
+            try {
+                if (generation != NetWorkUtil.getAccountGeneration() || Thread.currentThread().isInterrupted())
+                    return ReplyResult.netError("评论请求或会话已变更");
+                result = parseLegacyPage(requestCommentPage(url, generation, true), oid, type, pn, staged);
+                if (generation != NetWorkUtil.getAccountGeneration())
+                    return ReplyResult.netError("评论会话已变更");
+                out.addAll(staged);
+            } catch (ReplyReadRejected rejected) {
+                result = ReplyResult.apiError(rejected.code, "旧版评论接口拒绝请求");
+                result.detail = "HTTP " + rejected.httpStatus + " / code=" + rejected.code;
+            } catch (JSONException malformed) {
+                result = ReplyResult.netError("旧版评论返回格式异常");
+            } catch (IOException transport) {
+                if (attempt == 0 && !(transport instanceof java.io.InterruptedIOException)
+                        && !(transport instanceof javax.net.ssl.SSLException)
+                        && generation == NetWorkUtil.getAccountGeneration()
+                        && !Thread.currentThread().isInterrupted()) {
+                    try { Thread.sleep(1000L); }
+                    catch (InterruptedException canceled) {
+                        Thread.currentThread().interrupt();
+                        return ReplyResult.netError("评论请求已取消");
+                    }
+                    continue; // at most once, same exact URL and account
+                }
+                result = ReplyResult.netError("旧版评论网络请求失败");
+            } catch (RuntimeException malformed) {
+                result = ReplyResult.netError("旧版评论返回格式异常");
+            }
+            result.endpoint = endpoint;
+            return result;
+        }
     }
 
     /**
@@ -734,8 +910,14 @@ public class ReplyApi {
     }
 
     public static long getReplyCount(long oid, int type) throws IOException, JSONException {
-        String json = NetWorkUtil.getJson("https://api.bilibili.com/x/v2/reply/count?oid=" + oid + "&type=" + type).toString();
-        ApiResponse<ReplyCountData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<ReplyCountData>>(){}.getType());
-        return (resp != null && resp.data != null) ? resp.data.count : 0;
+        return getReplyCount(oid, type, NetWorkUtil.getAccountGeneration());
+    }
+
+    public static long getReplyCount(long oid, int type, long generation) throws IOException, JSONException {
+        JSONObject root = NetWorkUtil.getCommentMetadataJson(
+                "https://api.bilibili.com/x/v2/reply/count?oid=" + oid + "&type=" + type, generation);
+        Integer code = readCommentCode(root);
+        JSONObject data = root.optJSONObject("data");
+        return code != null && code == 0 && data != null ? nonnegativeLongOrUnknown(data.opt("count")) : -1;
     }
 }

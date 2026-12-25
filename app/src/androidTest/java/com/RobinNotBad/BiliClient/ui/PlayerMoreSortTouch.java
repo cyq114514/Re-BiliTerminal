@@ -418,6 +418,29 @@ public final class PlayerMoreSortTouch {
         await(() -> row(inst, activity, 0, target.label(order.get(0))) != null
                         && row(inst, activity, 1, target.label(order.get(1))) != null,
                 7000, "actual first two rows not visible in saved order: " + order);
+        inst.runOnMainSync(() -> {
+            com.RobinNotBad.BiliClient.util.ScreenProfile.Profile profile =
+                    com.RobinNotBad.BiliClient.util.ScreenProfile.current(activity);
+            float sideDp = Math.min(profile.widthPx, profile.heightPx) / profile.density;
+            if (!profile.roundUi || SharedPreferencesUtil.getFloat("dpi", 1f) < 1.5f
+                    || !(sideDp > 0f && sideDp <= 128f)) return;
+            android.util.DisplayMetrics physical = new android.util.DisplayMetrics();
+            activity.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+            int touchFloor = Math.round(48f * physical.density);
+            float labelPixels = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                    14f, activity.getResources().getDisplayMetrics());
+            RecyclerView rv = activity.findViewById(R.id.recyclerView);
+            for (int i = 0; i < 2; i++) {
+                RecyclerView.ViewHolder holder = rv.findViewHolderForAdapterPosition(i);
+                require(holder != null, "compact sort row detached " + i);
+                TextView text = holder.itemView.findViewById(R.id.item);
+                require(text.getHeight() >= touchFloor
+                                && Math.abs(text.getTextSize() - labelPixels) <= 1f,
+                        "compact round row reduced touch area or font " + i + " height="
+                                + text.getHeight() + "/" + touchFloor + " text="
+                                + text.getTextSize() + "/" + labelPixels);
+            }
+        });
     }
 
     /** Center the actual two text rows by a short normal scroll if the next row is cut by

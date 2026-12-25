@@ -284,6 +284,8 @@ public class SharedPreferencesUtil {
     public static final String REPLY_LONG_CLICK_MENU = "reply_long_click_menu";
     /** 评论区：在头部展示自然翻页实际获取的主评论和子回复预览（默认关） */
     public static final String FOLDED_REPLY_HINT = "folded_reply_hint";
+    /** 实验性旧版主评论分页，独立默认关闭；不影响楼中楼或定位评论。 */
+    public static final String REPLY_LEGACY_PAGING = "reply_legacy_paging";
     /** 网络从断开恢复时弹提示并刷新当前页面（默认开）（偏好设置） */
     public static final String REFIX_NETWORK_RESTORE_TOAST = "refix_network_restore_toast";
     /** 消息页展示模式：0 = 14 大列表 / 1 = 22 小列表 / 2 = 41 小图标（界面设置） */

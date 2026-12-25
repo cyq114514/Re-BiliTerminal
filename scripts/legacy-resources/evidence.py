@@ -184,7 +184,7 @@ def qookie_progress(lines, result_index, suite, api, sort_codes):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -222,6 +222,17 @@ def verify_result(text, api, suite, scale):
         spec.loader.exec_module(module)
         stages = re.findall(r"NOTIFY_STAGE ([a-z-]+)", text)
         check(stages == list(module.STAGES), "missing or repeated notification stages")
+    if suite == "comment-paging":
+        marker = "INSTRUMENTATION_STATUS: stream=COMMENT_PAGING_STAGE "
+        stages = []
+        for i, line in enumerate(lines):
+            if line.startswith(marker):
+                after = next((j for j in range(i + 1, len(lines)) if lines[j].strip()), len(lines))
+                check(after < lines.index(results[0]) and lines[after] == "INSTRUMENTATION_STATUS_CODE: 0",
+                      "unpaired comment paging stage")
+                stages.append(line[len(marker):])
+        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
+              "missing, repeated or out-of-order comment pagination stages")
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

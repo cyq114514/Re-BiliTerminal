@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -17,6 +18,7 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.ArrayList;
@@ -160,9 +162,42 @@ public abstract class PlayerMoreSortActivity extends BaseActivity {
         view.setScaleY(1f);
     }
 
+    /**
+     * The inherited Material minimum adds a full 48 scaled dp to every drag row.
+     * On a very small effective round viewport at large UI scale, consecutive
+     * labels can then only both fit inside the circular chord at a near-exact
+     * scroll offset. Compact only this new page's vertical whitespace.
+     */
+    private void fitCompactRoundRow(TextView text) {
+        ScreenProfile.Profile profile = ScreenProfile.current(this);
+        float scale = SharedPreferencesUtil.getFloat("dpi", 1f);
+        float sideDp = Math.min(profile.widthPx, profile.heightPx) / profile.density;
+        if (!profile.roundUi || !(scale >= 1.5f) || !(sideDp > 0f && sideDp <= 128f)) return;
+
+        float physicalDensity = profile.density / scale;
+        try {
+            DisplayMetrics physical = new DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+            if (physical.density > 0f) physicalDensity = physical.density;
+        } catch (RuntimeException ignored) {
+            // Fitted resources divided by the selected UI scale are the fallback.
+        }
+        int touchFloor = Math.round(48f * physicalDensity);
+        float compactDp = Math.max(36f, Math.min(42f, sideDp * .375f));
+        // Keep the existing padding, 14sp label, and wrap_content. A larger
+        // system font or a wrapped label still grows to its natural height.
+        android.graphics.Paint.FontMetricsInt font = text.getPaint().getFontMetricsInt();
+        int textFloor = font.bottom - font.top + text.getPaddingTop() + text.getPaddingBottom();
+        int minimum = Math.max(Math.max(touchFloor, textFloor), profile.dp(compactDp));
+        text.setMinimumHeight(minimum);
+        text.setMinHeight(minimum);
+    }
+
     private final class Rows extends RecyclerView.Adapter<Rows.Holder> {
         @NonNull @Override public Holder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
-            return new Holder(LayoutInflater.from(parent.getContext()).inflate(R.layout.item_drag_grid, parent, false));
+            Holder holder = new Holder(LayoutInflater.from(parent.getContext()).inflate(R.layout.item_drag_grid, parent, false));
+            fitCompactRoundRow(holder.text);
+            return holder;
         }
         @Override public void onBindViewHolder(@NonNull Holder holder, int position) {
             holder.text.setText(target().label(data.get(position)));

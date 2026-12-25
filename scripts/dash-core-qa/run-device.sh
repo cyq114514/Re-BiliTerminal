@@ -6,6 +6,7 @@ mode=${4:?au/core}
 shard=$mode
 case "$api/$mode" in 19/au|19/core|21/au|21/core|28/au|28/core) ;;*) echo 'unexpected API/shard'; exit 2;;esac
 script="$(cd "$(dirname "$0")" && pwd)"
+source "$script/queue-first-black.sh"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
 aapt="${AAPT:-$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}/build-tools" -name aapt | sort -V | tail -1)}"
@@ -195,13 +196,16 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
         # Optional diagnostic is the first actual all-black frame from the same fixture
         # owner, whether or not the ordinary strict two-frame gate later recovers.
         shot="au-queue-$shape-$stage-first-black"
-        if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+        if queue_first_black_presence "$dp" "$shape" "$stage" "$out/au-queue-$shape-logcat.txt"; then
             if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
 import base64,pathlib,sys
 b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
 assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
 assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
 pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then queue_failed=1; fi
+        elif [[ $? != 1 ]]; then
+            echo "unverified first-black frame presence ($shape/$stage)"
+            queue_failed=1
         fi
         shot="au-queue-$shape-$stage-failure"
         if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
