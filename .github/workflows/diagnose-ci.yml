@@ -19,7 +19,7 @@ jobs:
   diagnose:
     name: Diagnose CI failure details
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - name: Fetch failed job logs or artifacts and annotate exact failures
         env:
@@ -44,32 +44,15 @@ jobs:
                   return new
 
           opener = urllib.request.build_opener(NoAuthRedirect())
-          jobs = {
-              "265-ui-standard": 160076839219,
-              "265-ui-small": 160076839196,
-              "265-ui-round": 160076839162,
-              "265-ui-square": 160076839149,
-              "265-device19": 160076770423,
-              "265-device21": 160076770385,
-              "265-device28": 160076770420,
-              "266-ui-square": 160085235302,
-              "266-ui-round": 160085235263,
-              "266-device19": 160085375273,
-              "266-device21": 160085375294,
-              "266-device28": 160085375321,
-              "261-animeko-lollipop": 160087398091,
-              "261-animeko-phone": 160087398117,
-              "261-animeko-kitkat": 160087398119,
-              "261-animeko-square": 160087398122,
-              "261-animeko-round": 160087398123,
-          }
+          jobs = {}
           interesting = re.compile(
               r"AssertionError|FAIL:|FAILURES!!!|test timed out|Test failed|"
               r"INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS: stack=|"
               r"Process crashed|EPISODE_WINDOW|EPISODE-PIXELS|WATCH_LATER_|HIWEAR_|"
               r"Traceback \(most recent|ValueError:|missing/ambiguous|"
               r"required method|not reached|reported a failure|junit\.framework|"
-              r"expected:|but was:|expected=", re.I)
+              r"expected:|but was:|expected=|FAILED|Execution failed|Compilation failed|"
+              r"error: |> Task .* FAILED", re.I)
 
           def call(path, raw=False):
               req = urllib.request.Request(
@@ -87,6 +70,41 @@ jobs:
               message = str(message).replace("\r", " ").replace("\n", " ")
               message = message.replace("%", "%25")[:5000]
               print(f"::{level}::{message}", flush=True)
+
+          def check_runs_for(pr):
+              head = call(f"/repos/{repo}/pulls/{pr}")["head"]["sha"]
+              data = call(f"/repos/{repo}/commits/{head}/check-runs?per_page=100&filter=all")
+              return head, data.get("check_runs", [])
+
+          # Wait for the currently running sibling workflows so this probe reports
+          # the latest head's real failures (the probe's own job is excluded).
+          deadline = time.time() + 44 * 60
+          while True:
+              discovered = {}
+              all_done = True
+              for pr in (265, 266, 261):
+                  try:
+                      head, checks = check_runs_for(pr)
+                  except Exception as error:
+                      print(f"check-runs PR {pr}: {error}", flush=True)
+                      all_done = False
+                      continue
+                  for check in checks:
+                      if check.get("name") == "Diagnose CI failure details":
+                          continue
+                      if check.get("status") != "completed":
+                          all_done = False
+                      if check.get("status") == "completed" and check.get("conclusion") in ("failure", "timed_out", "cancelled"):
+                          match = re.search(r"/actions/runs/(\d+)/job/(\d+)", check.get("details_url") or "")
+                          if match:
+                              label = f"{pr}-{re.sub(r'[^a-z0-9]+', '-', check.get('name', '').lower()).strip('-')[:24]}-{match.group(2)}"
+                              discovered[label] = int(match.group(2))
+              if all_done or time.time() >= deadline:
+                  jobs = discovered
+                  break
+              print(f"waiting for sibling checks; currently {len(discovered)} failed", flush=True)
+              time.sleep(30)
+          print("discovered failed jobs: " + ", ".join(f"{k}:{v}" for k, v in jobs.items()), flush=True)
 
           def lines_for(text, limit=8):
               found = []
