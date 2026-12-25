@@ -202,6 +202,14 @@ public final class SettingsBackupUtil {
                     continue;
                 }
                 Object v = root.get(key);
+                // The two menu orders are strings regardless of a stale type hint.
+                if (SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER.equals(key)
+                        || SharedPreferencesUtil.PLAYER_MUSIC_MORE_ORDER.equals(key)) {
+                    if (!(v instanceof String)) { skipped++; continue; }
+                    ed.putString(key, (String) v);
+                    count++;
+                    continue;
+                }
                 // Known settings win over stale or conflicting JSON type hints.
                 SettingSchema.Rule rule = SettingSchema.rule(key);
                 if (rule != null) {
@@ -321,6 +329,7 @@ public final class SettingsBackupUtil {
             "myspace_round_buttons", "myspace_show_labels", "new_danmaku_api", "new_ui_design",
             "night_reminder_enable", "no_medal", "no_vip_color", "paddingH_percent",
             "paddingV_percent", "other_paddingH_percent", "other_paddingV_percent", "play_qn", "player", "player_audio", "player_audio_only", "player_battery_audio_offer",
+            "player_audio_more_order", "player_music_more_order",
             "player_auto_next_default", "player_autolandscape", "player_background",
             "player_codec", "player_danmaku_airborne", "player_danmaku_allowoverlap",
             "player_danmaku_feed_mode", "player_danmaku_forceR2L", "player_danmaku_max_visible",

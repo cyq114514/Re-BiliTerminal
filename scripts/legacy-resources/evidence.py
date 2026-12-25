@@ -85,7 +85,41 @@ def verify_native_seek(width, values, pixels, inputs, api):
               "native seek callback does not match delivered integer pixel")
 
 
-def qookie_progress(lines, result_index, suite, api):
+SORT_DIAGNOSTIC_PREFIXES = (
+    "PLAYER_MORE_PAIR_MEASURE_UNAVAILABLE", "PLAYER_MORE_PAIR_GEOMETRY",
+    "PLAYER_MORE_PAIR", "PLAYER_MORE_RETIRE", "PLAYER_MORE_STALE_KNOWN_WINDOW",
+    "PLAYER_MORE_DENSITY_PROBE",
+)
+
+
+def sort_diagnostic_progress(lines, result_index, suite):
+    """Allow only the known multiline diagnostic envelopes, not acceptance witnesses."""
+    compact = [(index, line.strip()) for index, line in enumerate(lines) if line.strip()]
+    stream = "INSTRUMENTATION_STATUS: stream="
+    pattern = re.compile(r"(" + "|".join(map(re.escape, SORT_DIAGNOSTIC_PREFIXES)) +
+                         r") diagSeq=([1-9][0-9]*) (.+)")
+    paired_codes = set()
+    next_sequence = 1
+    for position, (index, value) in enumerate(compact):
+        if value.startswith(stream + "PLAYER_MORE_"):
+            raise ValueError("sorting progress must be an actual multiline stream envelope")
+        if not value.startswith("PLAYER_MORE_") or value.startswith("PLAYER_MORE_SORT "):
+            continue
+        m = pattern.fullmatch(value)
+        check(suite == "player-more-sort" and m is not None and
+              0 < position < len(compact) - 1 and lines[index] == value
+              and lines[compact[position - 1][0]] == stream
+              and lines[compact[position + 1][0]] == "INSTRUMENTATION_STATUS_CODE: 2"
+              and compact[position + 1][0] < result_index,
+              "unknown or unpaired sorting diagnostic")
+        check(int(m[2]) == next_sequence and "INSTRUMENTATION_" not in m[3]
+              and "PLAYER_MORE_SORT " not in m[3], "duplicate, reordered or malformed sorting diagnostic")
+        paired_codes.add(compact[position + 1][0])
+        next_sequence += 1
+    return paired_codes
+
+
+def qookie_progress(lines, result_index, suite, api, sort_codes):
     """Only the legacy resource runner emits the fixed Qookie evidence sequence."""
     status = "INSTRUMENTATION_STATUS: stream="
     marker = status + "QOOKIE_"
@@ -94,7 +128,7 @@ def qookie_progress(lines, result_index, suite, api):
     for index, line in enumerate(lines):
         if not line.startswith("INSTRUMENTATION_STATUS_CODE:"):
             continue
-        if line == "INSTRUMENTATION_STATUS_CODE: 0":
+        if line == "INSTRUMENTATION_STATUS_CODE: 0" or index in sort_codes:
             continue
         check(suite == "legacy-resources" and line == "INSTRUMENTATION_STATUS_CODE: 2" and
               0 < index < result_index and lines[index - 1].startswith(marker), "unexpected progress code")
@@ -201,8 +235,12 @@ def verify_rotary_receipts(lines, terminal, api):
         check(len(parts) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
               for p, k in zip(parts, keys)), "malformed, missing or repeated rotary leave field")
         v = dict(p.split("=") for p in parts)
-        check(v["tier"] == tier and all(v[k] == str(stored) for k in
-              ("ownerAtPause", "targetAtPause", "app", "target")), "wrong saved rotary tier or owner value")
+        if stored is None:
+            check(v["tier"] == tier and all(v[k] == "null" for k in ("ownerAtPause", "targetAtPause"))
+                  and all(v[k] == "-1" for k in ("app", "target")), "deliberate empty/cancel changed an unset rotary tier")
+        else:
+            check(v["tier"] == tier and all(v[k] == str(stored) for k in
+                  ("ownerAtPause", "targetAtPause", "app", "target")), "wrong saved rotary tier or owner value")
         check(all(v[k] == "true" for k in ("sameOwner", "resumed", "paused", "stopped", "destroyed",
               "parentReturned", "actualBack", "disk", "created", "callbackMain")),
               "missing actual lifecycle, return, disk or Back evidence")
@@ -255,6 +293,7 @@ def verify_rotary_receipts(lines, terminal, api):
                   and b["windowDismissed"] == window_dismissed and (frame_dismissed or window_dismissed)
                   and (not occluded or frame_dismissed) and (not first_visible or window_dismissed)
                   and not after_visible, "second Back without actual owned IME visible-to-hidden proof")
+        return v
 
     def glyph_proof(parts, name, expected_glyphs, physical):
         keys = [name + suffix for suffix in ("Glyphs", "Frames", "Corr", "Ink", "Blank", "TitleCorr", "Frame", "Sha")]
@@ -288,9 +327,39 @@ def verify_rotary_receipts(lines, terminal, api):
         check(physical is None or physical == size, "rotary screenshots have different physical displays")
         physical = size
         parts = match[3].split(" ")
-        check(len(parts) == 16, "missing actual label/editor compositor evidence")
+        check(len(parts) >= 16 and (api == "28" or len(parts) == 16), "missing/extra actual label/editor compositor evidence")
         glyph_proof(parts[:8], "label", label_count, size)
-        glyph_proof(parts[8:], "editor", 2, size)
+        glyph_proof(parts[8:16], "editor", 2, size)
+        if api == "28":
+            # Full-screen Wear IME must commit via its actual visible Done key;
+            # a discarded IME edit is not an app settings persistence failure.
+            proof = parts[16:24]
+            keys = ("imeDigits imeDeleteTouches imeDone imeWindowClosed imeCommitted imeDoneFrame imeDoneSha imeDonePoint").split()
+            check(len(proof) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+                  for p, k in zip(proof, keys)), "missing actual Wear IME Done/commit proof")
+            v = dict(p.split("=") for p in proof)
+            check(v["imeDigits"] == str(raw) and v["imeCommitted"] == str(raw)
+                  and v["imeDeleteTouches"] in ("0", "1", "2", "3") and v["imeDone"] == v["imeWindowClosed"] == "true"
+                  and v["imeDoneFrame"] == f"{size[0]}x{size[1]}" and re.fullmatch(r"[0-9a-f]{64}", v["imeDoneSha"]),
+                  "actual Wear numeric/Done committed value or compositor binding missing")
+            hit = re.fullmatch(r"(\d+),(\d+)", v["imeDonePoint"])
+            check(hit is not None and 0 <= int(hit[1]) < size[0] and 0 <= int(hit[2]) < size[1],
+                  "actual Wear Done touch outside physical display")
+            cancel = parts[24:]
+            if tier == "detail":
+                check(len(cancel) > 14 and cancel[:2] == ["imeCancelTyped=9", "imeCancelDelete=true"]
+                      and cancel[2] == f"imeCancelFrame={size[0]}x{size[1]}"
+                      and re.fullmatch(r"imeCancelSha=[0-9a-f]{64}", cancel[3]) is not None
+                      and cancel[4] == "imeCancelOld=50" and cancel[13] == "wearCancelProof",
+                      "missing real deliberate-empty Wear IME cancellation proof")
+                # Old 50 before the actual cancel touch is itself an independently
+                # paired genuine editor frame, not merely an existing PNG file.
+                glyph_proof(cancel[5:13], "cancelEditor", 2, size)
+                negative = leave("CANCEL " + " ".join(cancel[14:]), "detail", None)
+                check(negative["backCount"] == "2" and negative["firstWindowVisible"] == "true"
+                      and negative["windowDismissed"] == "true", "Wear cancel must prove actual IME dismissal and parent Back")
+            else:
+                check(not cancel, "extra Wear cancel proof outside the detail negative control")
     positions.append(reopened[0][0])
     check(positions == sorted(positions) and len(set(positions)) == len(positions),
           "out-of-order rotary leave/field/reopen receipts")
@@ -313,7 +382,7 @@ def verify_rotary_receipts(lines, terminal, api):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("comment-paging", "100"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("rotary-sensitivity", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -327,7 +396,23 @@ def verify_result(text, api, suite, scale):
     bad = ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!", "FAIL:",
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
-    qookie_progress(lines, lines.index(results[0]), suite, api)
+    result_index = lines.index(results[0])
+    sort_codes = sort_diagnostic_progress(lines, result_index, suite)
+    qookie_progress(lines, result_index, suite, api, sort_codes)
+    if suite == "player-more-sort":
+        expected_sort = [f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true"
+                         for target in ("audio", "music")]
+        actual = []
+        compact = [line.strip() for line in lines if line.strip()]
+        result_index = compact.index(results[0])
+        for index,line in enumerate(compact):
+            if line.startswith("PLAYER_MORE_SORT "):
+                check(0 < index < result_index-1 and compact[index-1] == "INSTRUMENTATION_STATUS: stream="
+                      and compact[index+1] == "INSTRUMENTATION_STATUS_CODE: 0", "unpaired real sorting receipt")
+                actual.append(line)
+        check(actual == expected_sort, "missing, reordered or repeated real sorting receipts")
+    elif any("PLAYER_MORE_SORT " in line for line in lines):
+        raise ValueError("unexpected sorting receipt in another suite")
     if suite == "notifications":
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
@@ -391,8 +476,12 @@ def verify_rotary_screenshots(raw, api, folder):
     reopened = re.search(r"^ROTARY_REOPEN_WITNESS [^\n]*", raw, re.MULTILINE)[0]
     for tier in ("detail", "comment", "general"):
         field = re.search(r"^ROTARY_LEGACY " + tier + r" [^\n]*", raw, re.MULTILINE)[0]
-        for suffix, part, line in (("", "editor", field), ("-label", "label", field),
-                                   ("-reopened", tier, reopened)):
+        pairs = [("", "editor", field), ("-label", "label", field), ("-reopened", tier, reopened)]
+        if api == "28":
+            pairs.append(("-ime-done", "imeDone", field))
+            if tier == "detail":
+                pairs.extend((("-ime-cancel", "imeCancel", field), ("-cancel-editor", "cancelEditor", field)))
+        for suffix, part, line in pairs:
             receipt = re.search(r" " + part + r"Frame=(\d+)x(\d+) " + part + r"Sha=([0-9a-f]{64})(?: |$)", line)
             check(receipt is not None, "missing paired rotary PNG identity")
             data = (folder / ("rotary-legacy-" + tier + suffix + ".png")).read_bytes()

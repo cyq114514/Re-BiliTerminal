@@ -41,10 +41,14 @@ offline_log_start() {
     OFFLINE_CAPTURE_STATUS=ok
     OFFLINE_LOG_RAW=$(mktemp "${RUNNER_TEMP:-/tmp}/rebili-offline-feed-log.XXXXXX")
     OFFLINE_CAPTURE_ID=${OFFLINE_LOG_RAW##*.}
-    if ! timeout 5 adb logcat -c >/dev/null 2>&1; then
-        offline_log_fail clear
-        return 0
-    fi
+    # Only during preflight, before the reader/READY marker and app instrumentation.
+    # A busy emulator can temporarily reject logcat -c. Never clear during capture.
+    local attempt rc
+    for attempt in 1 2; do
+        if timeout 5 adb logcat -c >/dev/null 2>&1; then break; else rc=$?; fi
+        printf 'offline capture preflight: clear attempt %d exited %d\n' "$attempt" "$rc" >&2
+        if (( attempt == 2 )); then offline_log_fail clear; return 0; fi
+    done
     adb logcat -v brief > "$OFFLINE_LOG_RAW" 2>/dev/null &
     OFFLINE_LOG_PID=$!
     if ! offline_log_signal "RB_OFFLINE_CAPTURE_READY:$OFFLINE_CAPTURE_ID"; then offline_log_fail ready; fi

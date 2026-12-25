@@ -72,8 +72,26 @@ class LegacyEvidence(unittest.TestCase):
                  "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 "
                  "callbackMain=true order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
             labels = {"detail": 12, "comment": 12, "general": 13}
+            wear = ""
+            if api == "28":
+                wear = (f" imeDigits={raw} imeDeleteTouches=2 imeDone=true imeWindowClosed=true imeCommitted={raw} "
+                        f"imeDoneFrame={w}x{w} imeDoneSha=" + "a"*64 + " imeDonePoint=160,160")
+                if tier == "detail":
+                    # Independent literal negative control receipt, actual IME
+                    # cancel followed by a real owned parent Back, unchanged key.
+                    wear += (f" imeCancelTyped=9 imeCancelDelete=true imeCancelFrame={w}x{w} imeCancelSha=" + "a"*64
+                             + " imeCancelOld=50 " + glyph("cancelEditor", 2)
+                             + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null "
+                             "app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true "
+                             "actualBack=true disk=true backCount=2 pairsBeforeFinalBack=0 imeInitiallyVisible=true imeDismissed=true "
+                             "frameOccluded=false frameDismissed=false windowDismissed=true "
+                             f"threshold={threshold} tolerance=8 baseline={frame} beforeBack={frame} dismissalFrame={frame} "
+                             f"firstWindowAvailable=true firstWindowVisible=true firstWindowBounds=[0,0][{w},{w}]; "
+                             "dismissalWindowAvailable=true dismissalWindowVisible=false dismissalWindowBounds=none "
+                             "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 callbackMain=true "
+                             "order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
             emit(f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame={w}x{w} "
-                 + glyph("label", labels[tier]) + " " + glyph("editor", 2))
+                 + glyph("label", labels[tier]) + " " + glyph("editor", 2) + wear)
         emit("ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true "
              + " ".join(glyph(name, count) for name, count in (("detail", 3), ("comment", 2), ("general", 2))))
         return "".join(lines)
@@ -86,6 +104,10 @@ class LegacyEvidence(unittest.TestCase):
             frames = "".join(LegacyEvidence.qookie_receipts())
         elif suite == "rotary-sensitivity":
             frames = LegacyEvidence.rotary_receipts(api, second)
+        elif suite == "player-more-sort":
+            frames = "".join("INSTRUMENTATION_STATUS: stream=\n"
+                             f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
+                             "INSTRUMENTATION_STATUS_CODE: 0\n" for target in ("audio","music"))
         elif suite != "codename":
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
@@ -158,6 +180,51 @@ class LegacyEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_rotary_screenshots(good, "19", folder)
 
+    def test_wear_done_and_cancel_pngs_are_bound_to_the_actual_ime_receipts(self):
+        import hashlib
+        import struct
+        import zlib
+        def chunk(tag, payload):
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+        def png(rgb):
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 320, 320, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + rgb * 320) * 320)) + chunk(b"IEND", b""))
+        actual, stale = png(b"\x22\x33\x44"), png(b"\x22\x33\x45")
+        good = self.transcript("rotary-sensitivity", "28", "180").replace("a"*64, hashlib.sha256(actual).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for tier in ("detail", "comment", "general"):
+                for suffix in ("", "-label", "-reopened", "-ime-done") + (("-ime-cancel", "-cancel-editor") if tier == "detail" else ()):
+                    (folder / ("rotary-legacy-" + tier + suffix + ".png")).write_bytes(actual)
+            verify_rotary_screenshots(good, "28", folder)
+            for name in ("rotary-legacy-general-ime-done.png", "rotary-legacy-detail-ime-cancel.png", "rotary-legacy-detail-cancel-editor.png"):
+                (folder/name).write_bytes(stale)
+                with self.assertRaises(ValueError): verify_rotary_screenshots(good, "28", folder)
+                (folder/name).write_bytes(actual)
+
+    def test_wear_rotary_requires_physical_ime_done_and_separate_empty_cancel(self):
+        good = self.transcript("rotary-sensitivity", "28", "180")
+        verify_result(good, "28", "rotary-sensitivity", "180")
+        for bad in (good.replace("imeDone=true", "imeDone=false", 1),
+                    good.replace("imeCommitted=999", "imeCommitted=50", 1),
+                    good.replace("imeWindowClosed=true", "imeWindowClosed=false", 1),
+                    good.replace("imeDonePoint=160,160", "imeDonePoint=320,160", 1),
+                    good.replace("imeCancelDelete=true", "imeCancelDelete=false", 1),
+                    good.replace("wearCancelProof", "missingCancelProof", 1),
+                    good.replace("ownerAtPause=null", "ownerAtPause=150", 1),
+                    good.replace("imeCancelOld=50", "imeCancelOld=150", 1),
+                    good.replace("imeCancelSha=" + "a"*64, "imeCancelSha=" + "a"*63, 1),
+                    good.replace("cancelEditorGlyphs=2", "cancelEditorGlyphs=1", 1),
+                    good.replace("cancelEditorFrames=2", "cancelEditorFrames=1", 1),
+                    good.replace("cancelEditorCorr=681", "cancelEditorCorr=449", 1),
+                    good.replace("cancelEditorTitleCorr=715", "cancelEditorTitleCorr=449", 1),
+                    good.replace("cancelEditorFrame=320x320", "cancelEditorFrame=320x240", 1),
+                    good.replace("cancelEditorSha=" + "a"*64, "cancelEditorSha=" + "a"*63, 1),
+                    good.replace("firstWindowBounds=[0,0][320,320];", "firstWindowBounds=none", 1),
+                    good.replace("windowDismissed=true", "windowDismissed=false", 1)):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "28", "rotary-sensitivity", "180")
+
     def test_rotary_lifecycle_and_reopen_must_be_paired_and_exact(self):
         good = self.transcript("rotary-sensitivity", "19", "180")
         verify_result(good, "19", "rotary-sensitivity", "180")
@@ -222,6 +289,102 @@ class LegacyEvidence(unittest.TestCase):
                          ("28", window.replace("windowDismissed=true", "windowDismissed=false", 1))):
             with self.subTest(api=api, output=bad[:200]), self.assertRaises(ValueError):
                 verify_result(bad, api, "rotary-sensitivity", "180")
+    def test_real_sorting_requires_both_ordered_receipts_and_scale(self):
+        for api in ("19","21","28"):
+            for scale in ("100","180"):
+                good = self.transcript("player-more-sort",api,scale)
+                verify_result(good,api,"player-more-sort",scale)
+                for bad in (good.replace("player-more-music","player-more-audio"),
+                            good.replace("drag=true","drag=false"),
+                            good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+                            good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 2",1),
+                            good.replace("recreated=true","recreated=false"),
+                            good.replace("player-more-audio-"+scale,"player-more-audio-999"),
+                            good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0")):
+                    with self.assertRaises(ValueError):
+                        verify_result(bad,api,"player-more-sort",scale)
+
+    @staticmethod
+    def sorting_diagnostics():
+        # Independent literal raw Android Instrumentation status2 envelopes,
+        # intentionally NOT derived from the validator's own allowlist.
+        payloads = (
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=1 before activity=101 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+            "PLAYER_MORE_PAIR_MEASURE_UNAVAILABLE diagSeq=2 attempt=0 first=true second=false viewport=Rect(0, 129 - 384, 384)",
+            "PLAYER_MORE_PAIR_GEOMETRY diagSeq=3 attempt=0 viewport=Rect(0, 129 - 384, 384) possible=true shifts=2..19",
+            "PLAYER_MORE_PAIR diagSeq=4 direction=up dy=10 actualStroke=25",
+            "PLAYER_MORE_STALE_KNOWN_WINDOW diagSeq=5 old=119 destroyed=true detached=true",
+            "PLAYER_MORE_RETIRE diagSeq=6 old=119 destroyed=true detached=true reused=false rebound=true",
+            # Equal actual measurements may be truthful at separate routes; only a
+            # repeated sequence number, not equal measurement content, is invalid.
+            "PLAYER_MORE_PAIR diagSeq=7 direction=up dy=10 actualStroke=25",
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=8 forced-rebuild activity=202 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=9 ordinary-after-restore activity=303 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+        )
+        return ["INSTRUMENTATION_STATUS: stream=\n" + item + "\n\nINSTRUMENTATION_STATUS_CODE: 2\n"
+                for item in payloads]
+
+    def test_sort_diagnostics_accept_real_multiline_status_only(self):
+        receipts = self.sorting_diagnostics()
+        for api in ("19", "21", "28"):
+            for scale in ("100", "180"):
+                base = self.transcript("player-more-sort", api, scale)
+                # Interleave diagnostics with the two original independently paired
+                # status0 sorting witnesses; no count of status2 can replace either.
+                terminal = "INSTRUMENTATION_RESULT: stream=PASS player more sort SDK " + api
+                good = "".join(receipts[:4]) + base.replace(terminal, "".join(receipts[4:]) + terminal)
+                verify_result(good,api,"player-more-sort",scale)
+                missing = good.replace("INSTRUMENTATION_STATUS: stream=\nPLAYER_MORE_SORT player-more-music-"+scale+
+                        " actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
+                        "INSTRUMENTATION_STATUS_CODE: 0\n","")
+                self.assertNotEqual(missing,good)
+                with self.assertRaises(ValueError):
+                    verify_result(missing,api,"player-more-sort",scale)
+
+    def test_sort_diagnostics_reject_unpaired_duplicate_unknown_and_other_suite(self):
+        receipts = self.sorting_diagnostics()
+        base = self.transcript("player-more-sort","19","100")
+        good = "".join(receipts) + base
+        cases = (
+            good.replace("diagSeq=2","diagSeq=1",1),
+            good.replace("diagSeq=2","diagSeq=4",1),
+            good.replace("diagSeq=2","diagSeq=0",1),
+            good.replace("diagSeq=2","diagSeq=02",1),
+            receipts[0]+good,
+            good.replace(receipts[1]+receipts[2],receipts[2]+receipts[1],1),
+            good.replace("PLAYER_MORE_PAIR_GEOMETRY", "PLAYER_MORE_UNKNOWN",1),
+            good.replace("PLAYER_MORE_PAIR_GEOMETRY", "PLAYER_MORE_PAIR_GEOMETRY_FAKE",1),
+            good.replace("diagSeq=3 ","",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: -2",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 3",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2"," INSTRUMENTATION_STATUS_CODE: 2",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\n"," INSTRUMENTATION_STATUS: stream=\n",1),
+            good.replace("PLAYER_MORE_DENSITY_PROBE diagSeq=1"," PLAYER_MORE_DENSITY_PROBE diagSeq=1",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\nPLAYER_MORE_","INSTRUMENTATION_STATUS: stream=PLAYER_MORE_",1),
+            good.replace(" titlePx=28.0"," INSTRUMENTATION_CODE: -1",1),
+            good.replace(" titlePx=28.0"," PLAYER_MORE_SORT bogus",1),
+            "".join(receipts[:-1])+base+receipts[-1],
+            # A progress record does not count as the required runner terminal.
+            good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0",1),
+            "".join(receipts)+"INSTRUMENTATION_RESULT: stream=PASS player more sort SDK 19\nINSTRUMENTATION_CODE: -1\n",
+        )
+        for bad in cases:
+            with self.subTest(output=bad[:190]),self.assertRaises(ValueError):
+                verify_result(bad,"19","player-more-sort","100")
+        for suite,scale in (("legacy-resources","100"),("codename","100"),("codename","180"),("menu-glyphs","180")):
+            foreign=self.transcript(suite,"19",scale)
+            for envelope in (receipts[0],receipts[0].replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0")):
+                with self.subTest(suite=suite),self.assertRaises(ValueError):
+                    verify_result(envelope+foreign,"19",suite,scale)
+        from test_notification_evidence import module
+        notify = "".join("INSTRUMENTATION_STATUS: stream=NOTIFY_STAGE "+x+
+                         "\nINSTRUMENTATION_STATUS_CODE: 0\n" for x in module.STAGES)
+        notify += "INSTRUMENTATION_RESULT: stream=PASS notifications SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        with self.assertRaises(ValueError):
+            verify_result(receipts[0]+notify,"19","notifications","100")
 
     def test_notification_receipt_requires_every_stage(self):
         from test_notification_evidence import module

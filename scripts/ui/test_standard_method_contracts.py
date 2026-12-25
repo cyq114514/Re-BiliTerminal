@@ -61,7 +61,7 @@ class StandardContracts(unittest.TestCase):
                     "legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial",
                     "favoriteSubscriptionCardScrollsAndOpens",
                     "crownPagingRespectsTheOwnedListAndInitialLoad",
-                    "notificationSettingsOptInViaActualTouch",
+                    "notificationSettingsOptInViaActualTouch", "playerMoreSortViaActualSettingsAndDrag",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}

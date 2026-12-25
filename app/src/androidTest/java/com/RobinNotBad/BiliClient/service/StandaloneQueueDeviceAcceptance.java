@@ -255,6 +255,50 @@ public final class StandaloneQueueDeviceAcceptance {
         inst.waitForIdleSync();
         return true;
     }
+    /** Additional animation fixture: prove a current image control is actually composited
+     *  before a touch (including a caller's multi-pointer/held sequence). This does not replace
+     *  or alter the original standalone queue touch regression or its <=2-drag square gate. */
+    public static Rect settledImageControl(Instrumentation inst,Activity activity,View target) throws Exception {
+        long end=SystemClock.elapsedRealtime()+7000;
+        TouchTarget previous=null,last=null; int consecutive=0,drags=0,previousWindow=-1;
+        android.graphics.Bitmap diagnostic=null;
+        try {
+            while(SystemClock.elapsedRealtime()<end){
+                int window=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                TouchTarget[] state={null};inst.runOnMainSync(()->state[0]=inspectTarget(activity,target));
+                last=state[0];
+                if(window>=0&&last.focus&&last.x>=0){
+                    android.graphics.Bitmap frame=actualFrame(inst);
+                    try{
+                        double[] score=controlScore(frame,last.mask);
+                        int light=brightTarget(frame,last.visible);
+                        inst.runOnMainSync(()->state[0]=inspectTarget(activity,target));
+                        int after=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                        boolean match=window==after&&light>=8&&score[0]>=.45&&score[1]>=20&&last.same(state[0]);
+                        consecutive=match?(window==previousWindow&&last.same(previous)?consecutive+1:1):0;
+                        android.util.Log.i("AU-QA","ANIMATED_CONTROL id="+target.getId()+" xy="+last.x+","+last.y
+                                +" window="+window+" score="+java.util.Arrays.toString(score)+" stable="+consecutive+" drags="+drags);
+                        if(consecutive>=2)return new Rect(last.x-1,last.y-1,last.x+1,last.y+1);
+                        previous=match?last:null;previousWindow=match?window:-1;
+                        if(frame!=null&&window==after){
+                            if(diagnostic!=null)diagnostic.recycle();
+                            diagnostic=frame.copy(android.graphics.Bitmap.Config.ARGB_8888,false);
+                        }
+                    }finally{if(frame!=null)frame.recycle();}
+                }else{
+                    consecutive=0;previous=null;previousWindow=-1;
+                    if(window>=0&&last.focus&&last.dragDirection!=0&&drags<8&&realScroll(inst,last))drags++;
+                }
+                SystemClock.sleep(90);
+            }
+            String surface=activity instanceof com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity?"music":"queue";
+            if(diagnostic!=null)try{writeControlFrame(inst,diagnostic,"au-animation-"+surface+"-control-failure");}
+            catch(Exception|AssertionError failed){android.util.Log.w("AU-QA","actual control diagnostic unavailable: "+failed.getClass().getSimpleName());}
+            throw new AssertionError("animation current actual control not composited/reachable id="+target.getId()
+                    +" drags="+drags+" "+(last==null?"no target":last.detail));
+        }finally{if(diagnostic!=null)diagnostic.recycle();}
+    }
+
     private static android.graphics.Bitmap actualFrame(Instrumentation inst) {
         try{
             if(Build.VERSION.SDK_INT>=21){
@@ -286,13 +330,24 @@ public final class StandaloneQueueDeviceAcceptance {
         }
         return bright;
     }
+    /** Diagnostic only: count genuinely blank/null frames while keeping the original touch gate.
+     * Do not invalidate, wake, relaunch, or otherwise repair the tested product window. */
+    private static int rgbMaximum(android.graphics.Bitmap bitmap) {
+        if(bitmap==null)return -1;
+        if(bitmap.getWidth()!=240||bitmap.getHeight()!=240)return -2;
+        int[] rgba=new int[240*240];bitmap.getPixels(rgba,0,240,0,0,240,240);
+        int max=0;
+        for(int p:rgba)max=Math.max(max,Math.max((p>>>16)&255,Math.max((p>>>8)&255,p&255)));
+        return max;
+    }
+
     private static void tap(Instrumentation inst,Activity activity,int id,String stage) throws Exception {
         View target=activity.findViewById(id);check(target!=null,"missing control "+stage);
         String shape=activity.findViewById(R.id.roundRoot)!=null?"round":"square";
         String name="au-queue-"+shape+"-"+stage;
         long until=SystemClock.elapsedRealtime()+6500L;
         TouchTarget previous=null,last=new TouchTarget();android.graphics.Bitmap frame=null;
-        int consecutive=0,drags=0;boolean warned=false;
+        int consecutive=0,drags=0,black=0,missing=0;boolean warned=false,firstBlackSaved=false;
         try{
             do{
                 TouchTarget[] observation={null};
@@ -300,6 +355,22 @@ public final class StandaloneQueueDeviceAcceptance {
                 last=observation[0];
                 if(last.focus&&last.x>=0){
                     if(frame!=null)frame.recycle();frame=actualFrame(inst);
+                    int peak=rgbMaximum(frame);
+                    if(peak<0)missing++;
+                    if(peak==0){
+                        black++;
+                        if(black==1){
+                        android.os.PowerManager pm=(android.os.PowerManager)activity.getSystemService(Context.POWER_SERVICE);
+                        int observedWindow=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                        android.util.Log.w("AU-QA","QUEUE_COMPOSITOR_BLACK stage="+stage+" count="+black
+                                +" screenOn="+(pm!=null&&pm.isScreenOn())+" exactWindow="+observedWindow
+                                +" size="+frame.getWidth()+"x"+frame.getHeight()+" peakRGB="+peak);
+                        if(observedWindow>=0&&!firstBlackSaved){
+                            writeControlFrame(inst,frame,name+"-first-black");
+                            firstBlackSaved=true;
+                        }
+                        }
+                    }
                     // Require two actual stable target glyph frames, not merely a
                     // nonblack region. Recheck focused geometry after each compositor read.
                     int light=brightTarget(frame,last.visible);double[] score=controlScore(frame,last.mask);
@@ -348,6 +419,7 @@ public final class StandaloneQueueDeviceAcceptance {
             if(root!=null){try{focusOwner=root.getPackageName()+"/"+root.getClassName();}finally{root.recycle();}}
             throw new AssertionError("touch control not reachable stage="+stage+" id="+id+
                     " drags="+drags+" active="+focusOwner+" "+last.detail+" bright="+brightTarget(frame,last.visible)
+                    +" blackFrames="+black+" missingFrames="+missing+" actualFramePeak="+rgbMaximum(frame)
                     +" finalScore="+java.util.Arrays.toString(controlScore(frame,last.mask)));
         }finally{if(frame!=null)frame.recycle();}
     }

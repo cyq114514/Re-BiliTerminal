@@ -60,6 +60,30 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void roundMoreOrdersAreIndependentReadOnlyAndStringBacked() throws Exception {
+        PlayerMoreOrder.Target audio = PlayerMoreOrder.Target.AUDIO, music = PlayerMoreOrder.Target.MUSIC;
+        assertEquals("", PlayerMoreOrder.stored(audio));
+        assertFalse(sp.contains(audio.key));
+        sp.edit().putInt(audio.key, 12).commit();
+        assertEquals("", PlayerMoreOrder.stored(audio));
+        assertEquals(12, sp.getInt(audio.key, 0));
+        assertEquals(2, SettingsBackupUtil.importFromJson(
+                "{\"player_audio_more_order\":\"queue,lyric_page\",\"player_music_more_order\":\"gain,play_mode\"}"));
+        assertEquals("queue,lyric_page", PlayerMoreOrder.stored(audio));
+        assertEquals("gain,play_mode", PlayerMoreOrder.stored(music));
+        File file = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(file);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        sp.edit().remove(audio.key).remove(music.key).commit();
+        assertEquals(2, SettingsBackupUtil.importFromJson(json));
+        assertEquals("queue,lyric_page", PlayerMoreOrder.stored(audio));
+        assertEquals("gain,play_mode", PlayerMoreOrder.stored(music));
+        assertEquals(0, SettingsBackupUtil.importFromJson("{\"player_audio_more_order\":false,\"player_music_more_order\":12}"));
+        assertEquals("queue,lyric_page", PlayerMoreOrder.stored(audio));
+        assertEquals("gain,play_mode", PlayerMoreOrder.stored(music));
+    }
+
+    @Test
     public void legacyCommentRouteIsSeparatelyOptInAndBackedUpWithoutResettingExistingHint() throws Exception {
         final String legacy = "reply_legacy_paging", hint = SharedPreferencesUtil.FOLDED_REPLY_HINT;
         sp.edit().putBoolean(hint, true).commit();

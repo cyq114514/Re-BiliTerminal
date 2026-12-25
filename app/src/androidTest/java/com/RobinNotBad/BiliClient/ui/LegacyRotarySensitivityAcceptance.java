@@ -89,6 +89,9 @@ final class LegacyRotarySensitivityAcceptance {
             try (AutoCloseable parentCleanup = retireParent(parent)) {
                 check(parent.getApplication() == app && PARENT.equals(parent.getClass().getName()),
                         "actual settings parent belongs to another Application");
+                // API28 Wear has a separate full-screen IME buffer. First prove
+                // a deliberate empty/cancel leaves the original value intact.
+                final String wearCancel = Build.VERSION.SDK_INT == 28 ? verifyWearImeCancel(parent, app, owner, prefs, glyphs) : "";
                 for (int n = 0; n < TIERS.length; n++) {
                     final int index = n;
                     final int viewId = id("rotary_sensitivity_" + TIERS[n] + "_input");
@@ -145,16 +148,25 @@ final class LegacyRotarySensitivityAcceptance {
                                         check(input.isFocused() && input.hasFocus(), "actual tap did not focus " + TIERS[index]);
                                     }
                                 });
-                                runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MOVE_END);
-                                for (int k = 0; k < 4; k++) runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DEL);
-                                for (char digit : RAW[index].toCharArray())
-                                    runner.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit - '0');
+                                String committedIme = "";
+                                if (Build.VERSION.SDK_INT == 28) {
+                                    LegacyWearRotaryIme keyboard = new LegacyWearRotaryIme(runner, screen, viewId, glyphs,
+                                            "rotary-legacy-" + TIERS[index]);
+                                    committedIme = keyboard.enterAndCommit(RAW[index]).receipt();
+                                } else {
+                                    runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MOVE_END);
+                                    for (int k = 0; k < 4; k++) runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DEL);
+                                    for (char digit : RAW[index].toCharArray())
+                                        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit - '0');
+                                }
                                 runner.waitForIdleSync();
                                 onMain(new Runnable() {
                                     @Override public void run() {
                                         EditText input = (EditText) screen.findViewById(viewId);
-                                        check(input.isFocused() && RAW[index].equals(input.getText().toString()),
-                                                "actual key events not received by the intended editor");
+                                        check(input == life.trace.input && life.screen == screen && screen.hasWindowFocus()
+                                                        && (Build.VERSION.SDK_INT == 28 || input.isFocused())
+                                                        && RAW[index].equals(input.getText().toString()),
+                                                "actual committed key events not received by the intended editor");
                                         life.trace.record("typed-exact");
                                     }
                                 });
@@ -204,7 +216,8 @@ final class LegacyRotarySensitivityAcceptance {
                                 Bundle status = new Bundle();
                                 status.putString("stream", "\nROTARY_LEGACY " + TIERS[index] + " dpi=288 initial=50 raw="
                                         + RAW[index] + " stored=" + RESULT[index] + " touched=true frame=" + frame
-                                        + " " + labelFrame.receipt("label") + " " + editorFrame.receipt("editor") + "\n");
+                                        + " " + labelFrame.receipt("label") + " " + editorFrame.receipt("editor")
+                                        + (Build.VERSION.SDK_INT == 28 ? " " + committedIme + (index == 0 ? " " + wearCancel : "") : "") + "\n");
                                 runner.sendStatus(0, status);
                             } catch (Exception | Error failure) {
                                 if (life.trace != null) failure.addSuppressed(new AssertionError(life.trace.describe()));
@@ -243,6 +256,49 @@ final class LegacyRotarySensitivityAcceptance {
                                 + actualReopen + "\n");
                         runner.sendStatus(0, reopenedStatus);
                     }
+                }
+            }
+        }
+    }
+
+    /** Separate actual Wear IME deliberate-empty/Back cancellation. No synthetic
+     * setText, editor action, direct setting write, or simulated lifecycle. */
+    private String verifyWearImeCancel(final Activity parent, Application app, SharedPreferences owner,
+                                      SharedPreferences prefs, LegacyRotaryGlyphEvidence glyphs) throws Exception {
+        final int field = id("rotary_sensitivity_detail_input");
+        final String key = PREFIX + "_detail";
+        final LifecycleProbe life = new LifecycleProbe(owner, prefs, key, parent);
+        check(!owner.contains(key) && !prefs.contains(key), "cancel fixture originally had a tier value");
+        try (AutoCloseable registration = observe(app, life)) {
+            final Activity screen = openFromParent(parent, life);
+            try (AutoCloseable retirement = retire(screen, life);
+                 AutoCloseable observer = observeBack(screen, life)) {
+                LegacyRotaryGlyphEvidence.Hit frame = glyphs.capture(screen, field, false, "50", "rotary-legacy-detail-cancel-editor");
+                try (AutoCloseable trace = observeTrace(screen, field, life)) {
+                    Rect baseline = visibleWindow(screen);
+                    check(!baseline.isEmpty(), "missing physical pre-cancel frame");
+                    tap(glyphs.revalidateEditor(screen, field, "50", frame));
+                    runner.waitForIdleSync();
+                    onMain(new Runnable() { @Override public void run() {
+                        check(life.trace.input.isFocused() && life.screen == screen, "cancel did not focus actual editor");
+                    }});
+                    LegacyWearRotaryIme keyboard = new LegacyWearRotaryIme(runner, screen, field, glyphs, "rotary-legacy-detail");
+                    LegacyWearRotaryIme.Frame cancelFrame = keyboard.prepareDeliberateEmpty();
+                    BackProof back = leaveWithBack(screen, baseline, life);
+                    check(back.count == 2 && back.windowDismissed && life.retired(screen) && life.parentResumes > 0
+                                    && screenState(parent)[2], "actual Wear IME cancel/parent return not witnessed " + back.describe());
+                    check(owner == prefs && life.ownerAtPause == null && life.targetAtPause == null
+                                    && !owner.contains(key) && !prefs.contains(key),
+                            "actual deliberate empty/cancel must preserve original unset tier: " + life.describe());
+                    awaitDiskValue(key, null);
+                    return "imeCancelTyped=9 imeCancelDelete=true " + cancelFrame.receipt("imeCancel")
+                            + " imeCancelOld=50 " + frame.receipt("cancelEditor")
+                            + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null"
+                            + " app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true actualBack=true disk=true "
+                            + back.receipt() + " " + life.receipt();
+                } catch (Exception | Error failure) {
+                    if (life.trace != null) failure.addSuppressed(new AssertionError(life.trace.describe()));
+                    throw failure;
                 }
             }
         }
@@ -616,6 +672,7 @@ final class LegacyRotarySensitivityAcceptance {
             AccessibilityServiceInfo info = automation.getServiceInfo();
             final int original = info.flags;
             info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            if (Build.VERSION.SDK_INT == 28) info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
             automation.setServiceInfo(info);
             return new AutoCloseable() {
                 @Override public void close() {
@@ -823,7 +880,7 @@ final class LegacyRotarySensitivityAcceptance {
 
     /** SharedPreferences.apply() can flush asynchronously. Verify the app-private
      * default.xml itself (only the owned synthetic tier key, not any other values). */
-    private void awaitDiskValue(String key, int expected) throws Exception {
+    private void awaitDiskValue(String key, Integer expected) throws Exception {
         File file = new File(target.getApplicationInfo().dataDir, "shared_prefs/default.xml");
         long deadline = SystemClock.uptimeMillis() + 6000;
         Integer observed = null;
@@ -839,7 +896,7 @@ final class LegacyRotarySensitivityAcceptance {
                     observed = Integer.valueOf(xml.getAttributeValue(null, "value"));
                 }
                 readError = null;
-                if (Integer.valueOf(expected).equals(observed)) return;
+                if (expected == null ? observed == null : expected.equals(observed)) return;
             } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) {
                 readError = e;
             }

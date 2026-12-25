@@ -11,6 +11,7 @@ on:
       - 'app/src/main/java/**/ShortMediaAttempts.java'
       - 'app/src/main/java/**/video/local/**'
       - 'app/src/androidTest/java/**/OfflineFeedPlaybackDeviceTest.java'
+      - 'app/src/androidTest/java/**/OfflineFeedDeviceEvidence.java'
       - 'app/src/main/java/**/LocalPlaybackPosition.java'
       - 'app/src/main/java/**/ShortVideoPagerAdapter.java'
       - 'scripts/ui/prepare-offline-feed-fixtures.sh'
@@ -135,23 +136,24 @@ jobs:
             audit=0
             offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
-            # Both shape jobs and the final API21 aggregation use the same strict
-            # stream/status2 receipt verifier. Terminal/privacy/PNG gates remain separate.
-            if ! python3 -B scripts/ui/verify_short_hidden_receipts.py "$out"; then failed=1; fi
             # Export every actual proof available, including failure; do not stop after one
             # failed shape or treat a missing PNG as an achieved rendering result.
-            for proof in entry-before-touch mp4-playing ts-playing controls-hidden-overlap controls-visible-paused paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
+            for proof in entry-before-touch mp4-playing ts-playing controls-hidden-overlap-first controls-hidden-overlap controls-hidden-unmatched controls-visible-paused paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
               file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
               capture=0
               adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
                 | tr -d '\r\n' | base64 -d > "$file" || capture=$?
-              if [[ ( "$proof" == failure || "$proof" == entry-unmatched || "$proof" == entry-reentry-unmatched || "$proof" == entry-last-drag || "$proof" == entry-reentry-last-drag ) && ! -s "$file" ]]; then rm -f "$file"; continue; fi
+              if [[ ( "$proof" == failure || "$proof" == controls-hidden-unmatched || "$proof" == entry-unmatched || "$proof" == entry-reentry-unmatched || "$proof" == entry-last-drag || "$proof" == entry-reentry-last-drag ) && ! -s "$file" ]]; then rm -f "$file"; continue; fi
               if [[ "$capture" != 0 ]] \
                  || ! python3 -B -c 'import sys,struct; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82") and struct.unpack(">II",b[16:24])==(240,240)' "$file"; then
                 rm -f "$file"
                 if [[ "$proof" != failure && "$proof" != entry-unmatched && "$proof" != entry-reentry-unmatched && "$proof" != entry-last-drag && "$proof" != entry-reentry-last-drag ]]; then failed=1; fi
               fi
             done
+            # Both shape jobs and the final API21 aggregation use the same strict
+            # paired receipt plus independent full pixel decoding of the two actual
+            # hidden PNGs. Terminal/privacy and all original PNG gates remain separate.
+            if ! python3 -B scripts/ui/verify_short_hidden_receipts.py "$out"; then failed=1; fi
             # Bounded KitKat round sampling evidence, separate from the mandatory verdict
             # images above. A real PNG receipt must map to exactly one intact 240x240 PNG;
             # missing evidence is a failure, never a substitute for the existing cover proof.
@@ -273,6 +275,7 @@ jobs:
               assert a["capture_status"] == "ok" and a["markers_ordered"] is True and a["harness_sentinels_match"] is True
               assert a["marker_counts"] == {"ready": 1, "begin": 1, "end": 1, "drain": 1}
               assert a["private_path_matches"] == a["source_basename_matches"] == 0
+              assert type(a["native_source_log_records"]) is int and a["native_source_log_records"] > 0
               lines = Path(base).read_text().splitlines()
               marker = f"PASS offline-cache-feed {shape} SDK 21"
               assert sum(line in (marker, "INSTRUMENTATION_RESULT: stream=" + marker) for line in lines) == 1

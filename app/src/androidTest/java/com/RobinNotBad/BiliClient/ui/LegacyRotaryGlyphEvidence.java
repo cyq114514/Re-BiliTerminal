@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -71,7 +72,8 @@ final class LegacyRotaryGlyphEvidence {
         Score previousScore = null;
         Bitmap lastDiagnostic = null;
         String diagnostic = "no actual layout";
-        int gestures = 0;
+        int gestures = 0, stagnant = 0;
+        String scrollTrace = "";
         try {
             do {
                 Geometry current = measure(screen, inputId, label, expected, true);
@@ -84,8 +86,14 @@ final class LegacyRotaryGlyphEvidence {
                     previous = null; previousScore = null;
                     diagnostic = current.reason + " delta=" + current.delta + " clip=" + current.clip
                             + " viewport=" + current.viewport + " alpha=" + current.alpha;
-                    if (current.delta != 0 && current.alpha >= .95f && gestures < 24 && current.viewport != null && drag(current)) gestures++;
-                    else SystemClock.sleep(100);
+                    if (current.delta != 0 && current.alpha >= .95f && gestures < 32 && current.viewport != null) {
+                        DragProof move = drag(current, stagnant);
+                        if (move.sent) {
+                            gestures++;
+                            stagnant = move.advanced ? 0 : stagnant + 1;
+                            scrollTrace = move.describe() + " stagnant=" + stagnant;
+                        } else { stagnant++; scrollTrace = move.describe(); SystemClock.sleep(100); }
+                    } else SystemClock.sleep(100);
                     continue;
                 }
                 runner.waitForIdleSync();
@@ -122,7 +130,7 @@ final class LegacyRotaryGlyphEvidence {
                 SystemClock.sleep(80);
             } while (SystemClock.uptimeMillis() < deadline);
             AssertionError error = new AssertionError("actual owned rotary glyph frame not established: " + file
-                    + " scrollGestures=" + gestures + " " + diagnostic);
+                    + " scrollGestures=" + gestures + " " + diagnostic + " lastPhysicalScroll=" + scrollTrace);
             // Failure evidence is diagnostic only. Even if geometry never became
             // admissible, retain a genuine compositor frame rather than a View render.
             if (lastDiagnostic == null) {
@@ -160,38 +168,85 @@ final class LegacyRotaryGlyphEvidence {
         return result[0];
     }
 
-    private boolean drag(Geometry g) {
-        Rect r = g.viewport;
-        if (r == null || r.height() < 42) return false;
-        final boolean[] focused = new boolean[1];
+    private static final class DragProof {
+        boolean sent, advanced;
+        int before, after, x, y0, y1;
+        String reason = "no safe non-editor origin";
+        String describe() { return "sent=" + sent + " advanced=" + advanced + " scrollY=" + before + "->" + after
+                + " stroke=" + x + "," + y0 + "->" + y1 + " " + reason; }
+    }
+
+    private DragProof drag(final Geometry g, final int stagnant) {
+        final DragProof proof = new DragProof();
+        final Rect r = g.viewport;
+        if (r == null || r.height() < 42) return proof;
+        final ScrollView[] owned = new ScrollView[1];
         runner.runOnMainSync(new Runnable() {
-            @Override public void run() { focused[0] = g.owner.hasWindowFocus() && !g.owner.isFinishing(); }
+            @Override public void run() {
+                if (!g.owner.hasWindowFocus() || g.owner.isFinishing()) return;
+                View view = g.owner.findViewById(g.owner.getResources().getIdentifier("scrollView", "id", g.owner.getPackageName()));
+                if (!(view instanceof ScrollView)) return;
+                ScrollView port = (ScrollView) view;
+                Rect now = visible(port);
+                if (now == null || !now.intersect(0, 0, g.displayW, g.displayH) || !now.equals(r)) return;
+                proof.before = port.getScrollY();
+                int sign = Integer.signum(g.delta);
+                // Start on actual non-editable content, never inside an EditText
+                // whose touch selection can disallow parent interception on API19.
+                List<Rect> editors = new ArrayList<>();
+                collectEditors(port, editors);
+                int[] starts = {65, 75, 55, 85, 45};
+                int[] columns = {50, 30, 70};
+                for (int attempt = 0; attempt < starts.length * columns.length; attempt++) {
+                    int variant = (attempt + stagnant) % (starts.length * columns.length);
+                    int percent = starts[variant % starts.length];
+                    int y0 = r.top + r.height() * (sign > 0 ? percent : 100 - percent) / 100;
+                    int x = r.left + r.width() * columns[variant / starts.length] / 100;
+                    if (!g.safe(x, y0) || touchesEditor(editors, x, y0)) continue;
+                    int available = sign > 0 ? y0 - r.top - 2 : r.bottom - 2 - y0;
+                    int amount = Math.min(available, Math.min(r.height() * 3 / 4,
+                            Math.max(g.slop + 8, Math.abs(g.delta) + g.slop + 4)));
+                    while (amount > g.slop + 2 && !g.safe(x, y0 - sign * amount)) amount--;
+                    if (amount <= g.slop + 2) continue;
+                    proof.x = x; proof.y0 = y0; proof.y1 = y0 - sign * amount;
+                    owned[0] = port; return;
+                }
+            }
         });
-        if (!focused[0]) return false;
-        int sign = Integer.signum(g.delta), x = r.centerX();
-        int max = Math.max(0, Math.min(r.height() / 2,
-                2 * Math.min(r.centerY() - r.top, r.bottom - 1 - r.centerY())));
-        int amount = Math.min(max, Math.max(g.slop + 8, Math.abs(g.delta) + g.slop + 4));
-        int y0, y1;
-        do {
-            y0 = r.centerY() + sign * amount / 2; y1 = y0 - sign * amount;
-            if (g.safe(x, y0) && g.safe(x, y1)) break;
-            amount--;
-        } while (amount > g.slop + 2);
-        if (amount <= g.slop + 2) return false;
+        if (owned[0] == null) return proof;
         long down = SystemClock.uptimeMillis();
-        send(down, MotionEvent.ACTION_DOWN, x, y0);
+        send(down, MotionEvent.ACTION_DOWN, proof.x, proof.y0);
         for (int i = 1; i <= 8; i++) {
-            send(down, MotionEvent.ACTION_MOVE, x, y0 + (y1 - y0) * i / 8f);
+            send(down, MotionEvent.ACTION_MOVE, proof.x, proof.y0 + (proof.y1 - proof.y0) * i / 8f);
             SystemClock.sleep(18);
         }
-        // Preserve the same real gesture but prevent a high-velocity fling.
         SystemClock.sleep(65);
-        send(down, MotionEvent.ACTION_MOVE, x, y1);
-        send(down, MotionEvent.ACTION_UP, x, y1);
+        send(down, MotionEvent.ACTION_MOVE, proof.x, proof.y1);
+        send(down, MotionEvent.ACTION_UP, proof.x, proof.y1);
         runner.waitForIdleSync();
         SystemClock.sleep(90);
-        return true;
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                proof.after = owned[0].getScrollY();
+                proof.advanced = g.owner.hasWindowFocus() && !g.owner.isFinishing()
+                        && Integer.signum(proof.after - proof.before) == Integer.signum(g.delta);
+            }
+        });
+        proof.sent = true;
+        proof.reason = proof.advanced ? "actual parent scroll moved" : "actual parent scroll did not advance";
+        return proof;
+    }
+
+    private static void collectEditors(View v, List<Rect> out) {
+        if (v instanceof EditText) { Rect r = visible(v); if (r != null) out.add(r); }
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) collectEditors(group.getChildAt(i), out);
+        }
+    }
+    private static boolean touchesEditor(List<Rect> editors, int x, int y) {
+        for (Rect r : editors) if (r.contains(x, y)) return true;
+        return false;
     }
 
     private void send(long down, int action, float x, float y) {
@@ -200,7 +255,7 @@ final class LegacyRotaryGlyphEvidence {
         try { runner.sendPointerSync(event); } finally { event.recycle(); }
     }
 
-    private String save(Bitmap actual, String name) throws Exception {
+    String save(Bitmap actual, String name) throws Exception {
         File dir = new File(target.getFilesDir(), "rotary-sensitivity");
         check(dir.isDirectory() || dir.mkdir(), "private actual screenshot directory");
         MessageDigest sha = MessageDigest.getInstance("SHA-256");

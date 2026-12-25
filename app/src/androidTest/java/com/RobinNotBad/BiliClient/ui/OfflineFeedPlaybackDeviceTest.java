@@ -483,10 +483,14 @@ public class OfflineFeedPlaybackDeviceTest {
         if(!r.intersect(0,0,screen.getWidth(),screen.getHeight()))return 0;
         int step=Math.max(1,Math.min(screen.getWidth(),screen.getHeight())/80);
         int green=0,count=0,rad=Math.min(screen.getWidth(),screen.getHeight())/2-3;
-        for(int y=r.top;y<r.bottom;y+=step)for(int x=r.left;x<r.right;x+=step){
+        int[] scan=new int[r.width()];
+        for(int y=r.top;y<r.bottom;y+=step){
+            screen.getPixels(scan,0,scan.length,r.left,y,scan.length,1);
+            for(int x=r.left;x<r.right;x+=step){
             int dx=x-screen.getWidth()/2,dy=y-screen.getHeight()/2;
             if(round && ((long)dx*dx+(long)dy*dy>(long)rad*rad))continue;
-            count++;if(greenPixel(screen.getPixel(x,y)))green++;
+            count++;if(greenPixel(scan[x-r.left]))green++;
+            }
         }
         return count==0?0:(double)green/count;
     }
@@ -553,9 +557,42 @@ public class OfflineFeedPlaybackDeviceTest {
         return out.length()==0?"none":out.toString();
     }
 
-    // Keep both real independent captures inside the original 6.5s window.
-    // The measured KitKat transition is compositor state plus transient Snackbar,
-    // not capture latency; no confirmation grace is justified.
+    /** Diagnostic compression and binder receipts must not consume the real sampling
+     * window. Retain the exact original bitmaps (at most 67 native 240² frames on the
+     * diagnostic API19 round lane; <16 MiB). Serialize and recycle after the verdict,
+     * also when the real proof fails. Try-with-resources preserves the first failure. */
+    private static final class CoverSamples implements AutoCloseable {
+        final Instrumentation inst;final Context ctx;final String name;final boolean diagnostic;
+        final java.util.ArrayList<String> compositor=new java.util.ArrayList<>(),detail=new java.util.ArrayList<>();
+        final java.util.ArrayList<Bitmap> frames=new java.util.ArrayList<>();
+        Bitmap accepted;
+        CoverSamples(Instrumentation inst,Context ctx,String name,boolean diagnostic){
+            this.inst=inst;this.ctx=ctx;this.name=name;this.diagnostic=diagnostic;
+        }
+        void add(Bitmap frame,String observed,String sample,boolean confirm){
+            assertTrue("bounded diagnostic samples",frames.size()<67);
+            compositor.add(observed);detail.add(sample);frames.add(diagnostic?frame:null);
+            if(confirm)accepted=frame;
+        }
+        public void close(){
+            try {
+                for(int i=0;i<frames.size();i++){
+                    Bitmap frame=frames.get(i);
+                    if(frame!=null)saveProof(ctx,frame,name+"-sample-"+(i+1));
+                    if(compositor.get(i)!=null)receipt(inst,compositor.get(i));
+                    if(detail.get(i)!=null)receipt(inst,detail.get(i));
+                }
+                if(accepted!=null)saveProof(ctx,accepted,name);
+            }finally{
+                for(Bitmap frame:frames)if(frame!=null&&frame!=accepted)frame.recycle();
+                if(accepted!=null)accepted.recycle();
+            }
+        }
+    }
+
+    // Keep both independent captures AND their actual owner/glyph observations within
+    // the same original 6.5s deadline; only serializing already recorded evidence is
+    // deferred. Never dismiss, mask, or accelerate the intentional Snackbar.
     private static void coverProof(Instrumentation inst,Context ctx,OfflineFeedActivity a,String name,boolean valid) {
         assertTrue("actual current error page cover and visible terminal glyph",await(inst,5000,()->coverTarget(a,valid)!=null));
         final long started=SystemClock.uptimeMillis(),deadline=started+6500;
@@ -563,57 +600,70 @@ public class OfflineFeedPlaybackDeviceTest {
         long totalCaptureMs=0,lastValidEnd=-1;
         int sample=0;
         CoverFrameTarget anchor=null;
-        while(SystemClock.uptimeMillis()<deadline){
-            AtomicReference<CoverFrameTarget> before=new AtomicReference<>(),after=new AtomicReference<>();
-            AtomicReference<String> snackBefore=new AtomicReference<>("not-sampled"),snackAfter=new AtomicReference<>("not-sampled");
-            OfflineFeedDeviceEvidence.main(()->{
-                before.set(coverTarget(a,valid));
-                if(diagnostic)snackBefore.set(snackbarGeometry(a,before.get()));
-            });
-            CoverFrameTarget target=before.get();
-            long request=SystemClock.uptimeMillis();
-            if(request>=deadline)break;
-            Bitmap screen=captureScreen(inst,a);
-            long returned=SystemClock.uptimeMillis(),captureMs=returned-request;
-            totalCaptureMs+=captureMs;
-            sample++;
-            assertTrue("bounded independent compositor samples",sample<=67);
-            boolean match=false,confirm=false;
-            try {
+        try(CoverSamples samples=new CoverSamples(inst,ctx,name,diagnostic)){
+            while(SystemClock.uptimeMillis()<deadline){
+                AtomicReference<CoverFrameTarget> before=new AtomicReference<>(),after=new AtomicReference<>();
+                AtomicReference<String> snackBefore=new AtomicReference<>("not-sampled"),snackAfter=new AtomicReference<>("not-sampled");
+                android.util.DisplayMetrics displayBefore=new android.util.DisplayMetrics(),displayAfter=new android.util.DisplayMetrics();
                 OfflineFeedDeviceEvidence.main(()->{
-                    after.set(coverTarget(a,valid));
-                    if(diagnostic)snackAfter.set(snackbarGeometry(a,after.get()));
+                    before.set(coverTarget(a,valid));
+                    a.getWindowManager().getDefaultDisplay().getRealMetrics(displayBefore);
+                    if(diagnostic)snackBefore.set(snackbarGeometry(a,before.get()));
                 });
-                if(screen!=null){
-                    double[] glyph=target==null?new double[]{-1,-1}:target.hint.score(screen);
-                    double green=target==null?0:greenShare(screen,target.bounds,target.round);
-                    match=target!=null&&target.same(after.get())&&glyph[0]>=.45&&glyph[1]>=20
-                            &&(valid?green>=.10:green<=.01);
-                    // A preceding independently captured frame must be timely and from the
-                    // exact owner/generation/drawable/geometry of this new capture.
-                    confirm=match&&returned<=deadline&&anchor!=null&&anchor.same(target)&&lastValidEnd<=deadline;
-                    if(diagnostic)saveProof(ctx,screen,name+"-sample-"+sample);
-                    receipt(inst,"OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]
-                            +" stable="+(confirm?2:match&&returned<=deadline?1:0));
-                    if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=true "
-                            +" request_ms="+(request-started)+" returned_ms="+(returned-started)+" capture_ms="+captureMs
-                            +" totalCapture_ms="+totalCaptureMs+" observed_ms="+(SystemClock.uptimeMillis()-started)
-                            +" deadline_ms=6500 extra=false match="+match
-                            +" before="+(target==null?"none":target.geometry())
-                            +" after="+(after.get()==null?"none":after.get().geometry())
-                            +" snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
-                    if(confirm){saveProof(ctx,screen,name);return;}
-                }else if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=false "
+                CoverFrameTarget target=before.get();
+                long request=SystemClock.uptimeMillis();
+                if(request>=deadline)break;
+                // Geometry measured in the actual before snapshot, checked again after.
+                Bitmap screen=OfflineFeedDeviceEvidence.capture(inst,displayBefore.widthPixels,displayBefore.heightPixels);
+                long returned=SystemClock.uptimeMillis(),captureMs=returned-request;
+                totalCaptureMs+=captureMs;
+                sample++;
+                assertTrue("bounded independent compositor samples",sample<=67);
+                boolean match=false,timely=false,confirm=false,retained=false;
+                String observed=null,detail=null;
+                try {
+                    OfflineFeedDeviceEvidence.main(()->{
+                        after.set(coverTarget(a,valid));
+                        a.getWindowManager().getDefaultDisplay().getRealMetrics(displayAfter);
+                        if(diagnostic)snackAfter.set(snackbarGeometry(a,after.get()));
+                    });
+                    if(screen!=null){
+                        if(diagnostic)assertTrue("bounded native diagnostic framebuffer",
+                                screen.getWidth()==240&&screen.getHeight()==240);
+                        double[] glyph=target==null?new double[]{-1,-1}:target.hint.score(screen);
+                        double green=target==null?0:greenShare(screen,target.bounds,target.round);
+                        match=target!=null&&target.same(after.get())&&glyph[0]>=.45&&glyph[1]>=20
+                                &&displayBefore.widthPixels==displayAfter.widthPixels
+                                &&displayBefore.heightPixels==displayAfter.heightPixels
+                                &&(valid?green>=.10:green<=.01);
+                        long scored=SystemClock.uptimeMillis();
+                        timely=match&&returned<=deadline&&scored<=deadline;
+                        confirm=timely&&anchor!=null&&anchor.same(target)&&lastValidEnd<=deadline;
+                        observed="OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]
+                                +" stable="+(confirm?2:timely?1:0);
+                        if(diagnostic)detail="OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=true "
+                                +" request_ms="+(request-started)+" returned_ms="+(returned-started)+" capture_ms="+captureMs
+                                +" totalCapture_ms="+totalCaptureMs+" observed_ms="+(scored-started)
+                                +" deadline_ms=6500 extra=false match="+match
+                                +" before="+(target==null?"none":target.geometry())
+                                +" after="+(after.get()==null?"none":after.get().geometry())
+                                +" snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get()
+                                +" diagnosticsDeferred=true";
+                    }else if(diagnostic)detail="OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=false "
                             +" request_ms="+(request-started)+" returned_ms="+(returned-started)
                             +" capture_ms="+captureMs+" totalCapture_ms="+totalCaptureMs
-                            +" extra=false snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
-            }finally{if(screen!=null)screen.recycle();}
-            anchor=match&&returned<=deadline?target:null;
-            lastValidEnd=anchor!=null?returned:-1;
-            if(SystemClock.uptimeMillis()+100>=deadline)break;
-            SystemClock.sleep(100); // Keep original independent-sample interval.
+                            +" extra=false snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get()
+                            +" diagnosticsDeferred=true";
+                    samples.add(screen,observed,detail,confirm);retained=screen!=null&&(diagnostic||confirm);
+                    if(confirm)return;
+                }finally{if(screen!=null&&!retained)screen.recycle();}
+                anchor=timely?target:null;
+                lastValidEnd=anchor!=null?returned:-1;
+                if(SystemClock.uptimeMillis()+100>=deadline)break;
+                SystemClock.sleep(100); // Original independent-sample interval.
+            }
+            throw new AssertionError("no two real composited terminal cover frames for "+name);
         }
-        throw new AssertionError("no two real composited terminal cover frames for "+name);
     }
     private static void rebindCurrentCover(Instrumentation inst,OfflineFeedActivity a,boolean valid) {
         AtomicReference<ShortVideoPagerAdapter.Holder> prior=new AtomicReference<>();
@@ -758,6 +808,119 @@ public class OfflineFeedPlaybackDeviceTest {
                 &&item(a)==item&&nativePlayer(a)==player;
     }
 
+    /** Actual full hidden-viewport color proof for this deliberately uniform red
+     * MP4 fixture, including the letterbox/Back arrow outside the video rectangle.
+     * Not a general video-image comparison. Every physical safe pixel is tested. */
+    private static final class HiddenPixels {
+        final int red,black,bad;
+        HiddenPixels(int red,int black,int bad){this.red=red;this.black=black;this.bad=bad;}
+        boolean valid(){return red>0&&black>0&&bad==0;}
+    }
+    private static HiddenPixels hiddenPixels(Bitmap frame,Rect video,int radius){
+        int w=frame.getWidth(),h=frame.getHeight();
+        assertTrue("actual video bounds inside the native frame",new Rect(0,0,w,h).contains(video)&&!video.isEmpty());
+        int[] pixels=new int[w*h];frame.getPixels(pixels,0,w,0,0,w,h);
+        int red=0,black=0,bad=0;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            int dx=x-w/2,dy=y-h/2;
+            if(radius>0&&(long)dx*dx+(long)dy*dy>(long)radius*radius)continue;
+            int c=pixels[y*w+x],r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+            if(video.contains(x,y)){
+                red++;
+                if(r<235||g>12||b>12)bad++;
+            }else{
+                black++;
+                if(r>12||g>12||b>12)bad++;
+            }
+        }
+        return new HiddenPixels(red,black,bad);
+    }
+
+    private static Rect rawBounds(View v){
+        int[] xy=new int[2];v.getLocationOnScreen(xy);
+        return new Rect(xy[0],xy[1],xy[0]+v.getWidth(),xy[1]+v.getHeight());
+    }
+    private static boolean exactHiddenOwner(OfflineFeedActivity a,ShortVideoItem owner,IjkMediaPlayer player,
+                                            Rect hidden,Rect video,Rect back){
+        View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
+        View backView=a.findViewById(R.id.btnBack),action=cell==null?null:cell.findViewById(R.id.actionColumn);
+        View playIcon=cell==null?null:cell.findViewById(R.id.playIcon),buffering=cell==null?null:cell.findViewById(R.id.buffering);
+        View hint=a.findViewById(R.id.textPlayHint);
+        Rect check=new Rect(),movie=new Rect();
+        return sameMedia(a,owner,player)&&nativePlaying(a)&&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                &&bottom!=null&&bottom.isAttachedToWindow()&&bottom.getVisibility()==View.INVISIBLE&&!bottom.isShown()
+                &&bottom.getGlobalVisibleRect(check)&&check.equals(hidden)
+                &&backView!=null&&backView.isAttachedToWindow()&&backView.getVisibility()==View.INVISIBLE&&!backView.isShown()
+                &&!back.isEmpty()&&rawBounds(backView).equals(back)
+                &&action!=null&&action.getVisibility()==View.GONE&&!action.isShown()
+                &&playIcon!=null&&!playIcon.isShown()&&buffering!=null&&!buffering.isShown()
+                &&hint!=null&&!hint.isShown()
+                &&OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),movie)&&movie.equals(video);
+    }
+
+    /** Keep the original 6s natural-hide deadline, true same-owner checks before and
+     * after each independent compositor capture, and no extra reveal input. A stale
+     * red screen containing any visible text, progress, Back or playback controls
+     * is NOT hidden proof; all safe video + letterbox pixels must match. */
+    private static Bitmap captureHiddenControls(Instrumentation inst,Context ctx,OfflineFeedActivity a,
+            ShortVideoItem owner,IjkMediaPlayer player,Rect hidden,Rect video,Rect back,long started,long deadline,int radius){
+        Bitmap first=null,second=null,firstRejected=null;
+        boolean rejectedWriteAttempted=false;
+        long firstAt=-1,secondAt=-1;HiddenPixels proof=null;
+        try{
+            while(SystemClock.uptimeMillis()<deadline){
+                OfflineFeedDeviceEvidence.main(()->assertTrue("hidden owner/geometry changed before compositor",
+                        exactHiddenOwner(a,owner,player,hidden,video,back)));
+                if(SystemClock.uptimeMillis()>=deadline)break;
+                Bitmap frame=captureScreen(inst,a);
+                long returned=SystemClock.uptimeMillis();
+                boolean retained=false;
+                try{
+                    OfflineFeedDeviceEvidence.main(()->assertTrue("hidden owner/geometry changed after compositor",
+                            exactHiddenOwner(a,owner,player,hidden,video,back)));
+                    HiddenPixels count=frame==null?null:hiddenPixels(frame,video,radius);
+                    boolean pixels=count!=null&&count.valid()&&colorVotes(frame,new Rect(video),false)>=16;
+                    long observed=SystemClock.uptimeMillis();
+                    boolean matched=pixels&&returned<=deadline&&observed<=deadline;
+                    if(matched){
+                        if(first==null){first=frame;firstAt=observed;retained=true;}
+                        else if(observed-firstAt>=100){
+                            assertTrue("independent exact native frame geometry",first.getWidth()==frame.getWidth()
+                                    &&first.getHeight()==frame.getHeight());
+                            second=frame;secondAt=observed;proof=count;retained=true;break;
+                        }
+                    }else{
+                        if(first!=null){first.recycle();first=null;firstAt=-1;}
+                        if(frame!=null&&firstRejected==null){firstRejected=frame;retained=true;}
+                    }
+                }finally{if(frame!=null&&!retained)frame.recycle();}
+                if(SystemClock.uptimeMillis()+100>=deadline)break;
+                SystemClock.sleep(100);
+            }
+            assertNotNull("two timely actual no-controls compositor frames required",second);
+            assertNotNull(first);
+            // Evidence writes only after sampling. Both files are required by the host
+            // and independently decoded and checked against the exact video geometry.
+            saveProof(ctx,first,"controls-hidden-overlap-first");
+            saveProof(ctx,second,"controls-hidden-overlap");
+            receipt(inst,"OFFLINE_HIDDEN_CONTROL_VISUAL frames=2 sameOwner=true fullRegion=true width="+second.getWidth()
+                    +" height="+second.getHeight()+" radius="+radius+" video="+video.left+","+video.top+","+video.right+","+video.bottom
+                    +" red="+proof.red+" black="+proof.black+" bad="+proof.bad
+                    +" firstMs="+(firstAt-started)+" secondMs="+(secondAt-started)+" budget=6000");
+            if(firstRejected!=null){rejectedWriteAttempted=true;saveProof(ctx,firstRejected,"controls-hidden-unmatched");}
+            Bitmap result=second;second=null;return result;
+        } catch(RuntimeException|Error failure){
+            if(firstRejected!=null&&!rejectedWriteAttempted)try{
+                saveProof(ctx,firstRejected,"controls-hidden-unmatched");
+            }catch(RuntimeException|Error diagnostic){if(diagnostic!=failure)failure.addSuppressed(diagnostic);}
+            throw failure;
+        } finally{
+            if(first!=null)first.recycle();
+            if(second!=null)second.recycle();
+            if(firstRejected!=null)firstRejected.recycle();
+        }
+    }
+
     private static void verifyHiddenControlHit(Instrumentation inst,Context ctx,OfflineFeedActivity a,SeekWitness seek) {
         assertNotNull("preceding real MP4 seek",seek);
         assertFalse("hidden fixture follows the real MP4 seek",seek.blue);
@@ -765,6 +928,7 @@ public class OfflineFeedPlaybackDeviceTest {
         final ShortVideoItem[] owner={seek.item};final IjkMediaPlayer[] player={seek.player};
         OfflineFeedDeviceEvidence.main(()->assertTrue("same actual MP4 owner from before physical seek",
                 owner[0]!=null&&player[0]!=null&&sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)));
+        long hideStarted=SystemClock.uptimeMillis(),hideDeadline=hideStarted+6000;
         boolean hiddenNaturally=await(inst,6000,()->{
             seek.observe(a);
             View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
@@ -782,8 +946,9 @@ public class OfflineFeedPlaybackDeviceTest {
         assertTrue("first observed hide must follow full existing actual seek timer",
                 seek.firstHiddenAt>=seek.touchStarted&&naturalHideElapsed>=3500&&earlyShownElapsed<naturalHideElapsed);
         OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
-        Rect hiddenGeometry=new Rect(),video=new Rect();
+        Rect hiddenGeometry=new Rect(),video=new Rect(),backGeometry=new Rect();
         final int[][] point={null};
+        final int[] radius={0};
         OfflineFeedDeviceEvidence.main(()->{
             View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
             assertTrue("same native media remains naturally auto-hidden",sameMedia(a,owner[0],player[0])&&nativePlaying(a)
@@ -801,24 +966,22 @@ public class OfflineFeedPlaybackDeviceTest {
             assertNotNull("actual old hidden hit region has no round-safe point",point[0]);
             assertTrue(hiddenGeometry.contains(point[0][0],point[0][1])&&video.contains(point[0][0],point[0][1]));
             View hint=a.findViewById(R.id.textPlayHint);assertTrue(hint==null||!hint.isShown());
+            View back=a.findViewById(R.id.btnBack);assertNotNull(back);backGeometry.set(rawBounds(back));
+            ScreenProfile.Profile profile=ScreenProfile.current(a);
+            radius[0]=profile.roundUi?Math.max(1,profile.radius-2):0;
+            assertTrue("actual hidden control owner and regions",exactHiddenOwner(a,owner[0],player[0],hiddenGeometry,video,backGeometry));
         });
         receipt(inst,"OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs="+naturalHideElapsed
                 +" earlyShownMs="+earlyShownElapsed);
         receipt(inst,"OFFLINE_HIDDEN_HIT_GEOMETRY rawHidden="+hiddenGeometry+" actualVideo="+video+" point="+point[0][0]+","+point[0][1]);
-        Bitmap hidden=captureScreen(inst,a);
-        assertNotNull("actual hidden controls compositor frame",hidden);
+        Bitmap hidden=captureHiddenControls(inst,ctx,a,owner[0],player[0],hiddenGeometry,video,backGeometry,hideStarted,hideDeadline,radius[0]);
         try {
             OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
             OfflineFeedDeviceEvidence.main(()->{
-                View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
-                Rect check=new Rect();
                 assertTrue("hidden overlap changed before physical reveal",
-                        sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)
-                                &&bottom!=null&&!bottom.isShown()&&bottom.getGlobalVisibleRect(check)&&check.equals(hiddenGeometry)
-                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible")));
+                        exactHiddenOwner(a,owner[0],player[0],hiddenGeometry,video,backGeometry)&&foregroundFrameVisible(a,false));
             });
             assertTrue("actual hidden frame must show the red MP4",colorVotes(hidden,new Rect(video),false)>=16);
-            saveProof(ctx,hidden,"controls-hidden-overlap");
             // EXACTLY ONE real touch at the old incorrectly blocked point. Do not retry.
             touch(inst,point[0][0],point[0][1]);
             assertTrue("a real tap on hidden old control geometry must reveal controls, without changing playback",
@@ -868,18 +1031,77 @@ public class OfflineFeedPlaybackDeviceTest {
         }finally{hidden.recycle();}
     }
 
+    /** Observe the real media owner and control visibility together. A reveal may race
+     * the production auto-hide timer; issue at most two ordinary video taps within the
+     * original 3s window, only when that exact focused native owner is still hidden. */
     private static void showControls(Instrumentation inst,OfflineFeedActivity a) {
-        if (!activeVisible(inst,a,R.id.btnPlayPause)) {
-            Rect video=bounds(inst,a,R.id.videoTexture);
-            assertTrue("no usable video for controls gesture",!video.isEmpty());
-            int[] point=safePoint(a,video); assertNotNull(point);
-            touch(inst,point[0],point[1]);
-        }
-        assertTrue("real playback controls are not reachable",await(inst,3000,() -> {
-            View cell=activeCell(a);
-            View button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
-            return button!=null && button.isShown();
-        }));
+        final Object[] owner={null,null};
+        OfflineFeedDeviceEvidence.main(()->{owner[0]=item(a);owner[1]=field(fragment(a),"player");});
+        assertTrue("no real media owner for controls",owner[0]!=null&&owner[1]!=null);
+        long deadline=SystemClock.uptimeMillis()+3000L,nextReveal=0;
+        int reveals=0,lastWindow=-1;
+        String state="unobserved";
+        do{
+            int window=PlayerMoreSortTouch.currentWindow(inst,a);
+            final boolean[] seen={false,false};
+            final int[][] point={null};
+            final String[] detail={""};
+            OfflineFeedDeviceEvidence.main(()->{
+                View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                boolean exact=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                        &&a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()&&cell!=null;
+                boolean controls=Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+                Rect hit=new Rect();
+                seen[0]=exact&&controls&&button!=null&&button.isEnabled()
+                        &&OfflineFeedDeviceEvidence.screenBounds(button,hit)&&safePoint(a,hit)!=null;
+                // A clipped or disabled but shown control is a layout/product problem,
+                // not a reason to toggle the current controls arbitrarily.
+                seen[1]=exact&&!controls&&button!=null&&!button.isShown();
+                View texture=a.findViewById(R.id.videoTexture);Rect clip=new Rect();
+                if(seen[1]&&OfflineFeedDeviceEvidence.screenBounds(texture,clip)){
+                    int[] candidate=safePoint(a,clip);
+                    if(candidate!=null){
+                        // Do not click a visible loading/error hint or dismiss unknown UI.
+                        View hint=a.findViewById(R.id.textPlayHint);Rect obstruction=new Rect();
+                        if(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                ||!obstruction.contains(candidate[0],candidate[1]))point[0]=candidate;
+                    }
+                }
+                detail[0]="exactOwner="+exact+" controlsVisible="+controls+" buttonShown="+(button!=null&&button.isShown())
+                        +" buttonSafe="+seen[0]+" video="+clip+" tap="+java.util.Arrays.toString(point[0]);
+            });
+            state=detail[0];lastWindow=window;
+            if(window>=0&&PlayerMoreSortTouch.currentWindow(inst,a)==window){
+                if(seen[0]){
+                    receipt(inst,"OFFLINE_CONTROLS_READY window="+window+" realReveals="+reveals+" "+state);
+                    return;
+                }
+                if(reveals<2&&seen[1]&&point[0]!=null&&SystemClock.uptimeMillis()>=nextReveal
+                        &&SystemClock.uptimeMillis()<deadline){
+                    boolean[] stillHidden={false};
+                    OfflineFeedDeviceEvidence.main(()->{
+                        View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                        Rect now=new Rect(),obstruction=new Rect();
+                        View hint=a.findViewById(R.id.textPlayHint);
+                        stillHidden[0]=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                                &&a.hasWindowFocus()&&button!=null&&!button.isShown()
+                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                                &&OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),now)
+                                &&now.contains(point[0][0],point[0][1])&&insideRound(a,point[0][0],point[0][1])
+                                &&(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                      ||!obstruction.contains(point[0][0],point[0][1]));
+                    });
+                    if(!stillHidden[0]||PlayerMoreSortTouch.currentWindow(inst,a)!=window)continue;
+                    receipt(inst,"OFFLINE_CONTROLS_REVEAL window="+window+" gesture="+(reveals+1)+" "+state);
+                    // Preserve native tap semantics (including double-tap arbitration) rather than
+                    // setting production flags or calling an internal control method.
+                    touch(inst,point[0][0],point[0][1]);reveals++;
+                    nextReveal=SystemClock.uptimeMillis()+android.view.ViewConfiguration.getDoubleTapTimeout()+100L;
+                }
+            }
+            SystemClock.sleep(70);
+        }while(SystemClock.uptimeMillis()<deadline);
+        fail("real playback controls are not reachable: window="+lastWindow+" realReveals="+reveals+" "+state);
     }
 
     private static boolean activeVisible(Instrumentation inst,OfflineFeedActivity a,int id) {
