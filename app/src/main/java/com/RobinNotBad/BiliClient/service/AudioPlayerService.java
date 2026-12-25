@@ -246,6 +246,8 @@ public class AudioPlayerService extends Service {
     private Timer progressTimer;
     /** 播放位置专用后台采样器：每 200ms 刷一次 positionMs，供歌词逐字高亮/进度条平滑使用 */
     private Timer positionSampleTimer;
+    /** 位置采样锁：暂停落定位与后台采样写 positionMs 互斥，保证暂停后不被迟到的采样覆盖 */
+    private final Object positionSampleLock = new Object();
     /** seek 后给原生解码器的生效保护窗：这段时间内不用可能还是旧值的 getCurrentPosition() 覆盖 positionMs */
     private volatile long positionSampleHoldUntilMs;
 
@@ -1899,7 +1901,14 @@ public class AudioPlayerService extends Service {
         try {
             if (playing) {
                 mp.pause();
-                playing = false;
+                synchronized (positionSampleLock) {
+                    playing = false;
+                    //暂停瞬间落定一次精确位置；此后暂停期间后台定时器不再改 positionMs（拖动 seek 仍会更新）
+                    try {
+                        positionMs = (int) Math.max(0, mp.getCurrentPosition());
+                    } catch (Throwable ignored) {
+                    }
+                }
                 //暂停是最容易"退出应用"的时刻：立刻落盘，不等 5 秒节流
                 persistProgressNow();
             } else {
@@ -2377,8 +2386,10 @@ public class AudioPlayerService extends Service {
                     IjkMediaPlayer mp = player;
                     if (mp == null || !prepared || !playing || destroyed) return;
                     if (SystemClock.uptimeMillis() < positionSampleHoldUntilMs) return;
-                    int pos = (int) Math.max(0, mp.getCurrentPosition());
-                    positionMs = pos;
+                    synchronized (positionSampleLock) {
+                        if (!playing || destroyed) return;
+                        positionMs = (int) Math.max(0, mp.getCurrentPosition());
+                    }
                 } catch (Throwable ignored) {
                     // 后台采样失败时保留上次值，下一轮（200ms 后）再试
                 }
@@ -2396,7 +2407,12 @@ public class AudioPlayerService extends Service {
                 try {
                     IjkMediaPlayer mp = player;
                     if (mp != null && prepared) {
-                        positionMs = (int) Math.max(0, mp.getCurrentPosition());
+                        //只在播放中刷新 positionMs：暂停时冻结时钟（否则 ijk 声道上冲会让暂停位置继续往前走）
+                        if (playing) {
+                            synchronized (positionSampleLock) {
+                                if (playing) positionMs = (int) Math.max(0, mp.getCurrentPosition());
+                            }
+                        }
                         int d = (int) mp.getDuration();
                         if (d > 0) durationMs = d;
                     }
