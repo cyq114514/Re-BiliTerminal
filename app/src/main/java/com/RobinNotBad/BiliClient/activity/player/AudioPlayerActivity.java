@@ -877,6 +877,16 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             lyricWaitTicks = 0;
             //切到音乐条目时先把上一首视频的字幕清掉，别让它挂在屏幕上
             hideLyricImmediately();
+            if (kuwoLyric) {
+                //命中逐字歌词内存缓存：本机直接解析，零网络等待且不闪「歌词加载中」
+                String cachedElrc = KuwoApi.peekLyricElrc(item.aid);
+                if (cachedElrc != null && !cachedElrc.isEmpty()) {
+                    LyricProvider.Lyrics cachedLines = new LyricProvider.Lyrics();
+                    fillKuwoLines(cachedLines, cachedElrc);
+                    applyLyrics(cachedLines);
+                    return;
+                }
+            }
             final VideoCard target = item;
             new Thread(() -> {
                 LyricProvider.Lyrics loaded = new LyricProvider.Lyrics();
@@ -884,14 +894,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     if (kuwoLyric) {
                         String elrc = KuwoApi.fetchLyricElrc(target.aid);
                         if (elrc != null && !elrc.isEmpty()) {
-                            for (LrcParser.WordLine wl : LrcParser.parseElrc(elrc)) {
-                                LyricProvider.Line out = new LyricProvider.Line();
-                                out.timeMs = wl.timeMs;
-                                out.text = wl.text;
-                                out.words = wl.hasWordTiming ? wl.words : null;
-                                loaded.lines.add(out);
-                            }
-                            if (!loaded.lines.isEmpty()) loaded.source = "酷我歌词";
+                            fillKuwoLines(loaded, elrc);
                         }
                     } else {
                         String lrc = AudioApi.getLyric(target.aid);
@@ -971,6 +974,19 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 applyLyrics(loaded);
             });
         }).start();
+    }
+
+    /** 把酷我 ELRC 文本解析填充进播放器歌词模型（带逐字词区间；纯解析，可在任意线程执行） */
+    private static void fillKuwoLines(LyricProvider.Lyrics loaded, String elrc) {
+        if (elrc == null || elrc.isEmpty()) return;
+        for (LrcParser.WordLine wl : LrcParser.parseElrc(elrc)) {
+            LyricProvider.Line out = new LyricProvider.Line();
+            out.timeMs = wl.timeMs;
+            out.text = wl.text;
+            out.words = wl.hasWordTiming ? wl.words : null;
+            loaded.lines.add(out);
+        }
+        if (!loaded.lines.isEmpty()) loaded.source = "酷我歌词";
     }
 
     /** 立即隐藏当前歌词（切歌时清掉上一首残留，不经过淡出） */

@@ -864,10 +864,48 @@ public final class KuwoApi {
         return KuwoLyricDecoder.decodeToLrc(fetchLyricBytes(rid));
     }
 
-    /** 获取酷我增强歌词（ELRC，含 {@code <mm:ss.SSS>} 逐字标签）；无逐字时间轴的歌曲只有行级标签。 */
+    /** 逐字歌词内存缓存上限（8 首，命中直接返回不联网，避免重进播放页重复拉取） */
+    private static final int LYRIC_ELRC_CACHE_MAX = 8;
+    private static final java.util.LinkedHashMap<Long, String> LYRIC_ELRC_CACHE =
+            new java.util.LinkedHashMap<Long, String>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(java.util.Map.Entry<Long, String> eldest) {
+                    return size() > LYRIC_ELRC_CACHE_MAX;
+                }
+            };
+
+    /** 只读内存缓存（不发起网络请求）；未命中返回 null。 */
+    public static String peekLyricElrc(long rid) {
+        if (rid <= 0) return null;
+        synchronized (LYRIC_ELRC_CACHE) {
+            return LYRIC_ELRC_CACHE.get(rid);
+        }
+    }
+
+    static void rememberLyricElrc(long rid, String elrc) {
+        if (rid <= 0 || elrc == null || elrc.isEmpty()) return;
+        synchronized (LYRIC_ELRC_CACHE) {
+            LYRIC_ELRC_CACHE.put(rid, elrc);
+        }
+    }
+
+    static void clearLyricElrcCache() {
+        synchronized (LYRIC_ELRC_CACHE) {
+            LYRIC_ELRC_CACHE.clear();
+        }
+    }
+
+    /**
+     * 获取酷我增强歌词（ELRC，含 {@code <mm:ss.SSS>} 逐字标签）；无逐字时间轴的歌曲只有行级标签。
+     * 命中内存 LRU（8 首）直接返回，不重复请求网络。
+     */
     public static String fetchLyricElrc(long rid) throws IOException {
         if (rid <= 0) return "";
-        return KuwoLyricDecoder.decodeToElrc(fetchLyricBytes(rid));
+        String cached = peekLyricElrc(rid);
+        if (cached != null && !cached.isEmpty()) return cached;
+        String elrc = KuwoLyricDecoder.decodeToElrc(fetchLyricBytes(rid));
+        rememberLyricElrc(rid, elrc);
+        return elrc;
     }
 
     private static byte[] fetchLyricBytes(long rid) throws IOException {
