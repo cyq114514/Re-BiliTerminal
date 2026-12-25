@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 api=${1:?}; shape=${2:?}; dp=com.RobinNotBad.BiliClient.re.test; tp=$dp.test
+ci_error() {
+  local msg=$1
+  msg=${msg//%/%25}
+  msg=${msg//$'\r'/}
+  msg=${msg//$'\n'/%0A}
+  printf '%s\n' "CI_ERROR $msg" >&2
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then printf '::error::%s\n' "$msg"; fi
+}
 # Pin the same clean guest for the fence and every later adb command.
 serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
 bash scripts/ci-isolate-emulator.sh
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
 mkdir -p third-qa-results
-adb install -r third-qa-apks/debug.apk | tr -d '\r' | grep -Fx Success
-adb install -r -t third-qa-apks/tests.apk | tr -d '\r' | grep -Fx Success
-adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"
+install_out=$(adb install -r third-qa-apks/debug.apk 2>&1 | tr -d '\r') || install_out="adb install failed"
+if ! grep -Fxq Success <<<"$install_out"; then ci_error "Animeko $shape API$api debug APK install: $install_out"; exit 1; fi
+install_out=$(adb install -r -t third-qa-apks/tests.apk 2>&1 | tr -d '\r') || install_out="adb install failed"
+if ! grep -Fxq Success <<<"$install_out"; then ci_error "Animeko $shape API$api test APK install: $install_out"; exit 1; fi
+instrumentation_lines=$(adb shell pm list instrumentation | tr -d '\r') || instrumentation_lines="pm list failed"
+if ! grep -Fxq "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)" <<<"$instrumentation_lines"; then
+  ci_error "Animeko $shape API$api instrumentation declaration was not installed; expected $tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp); actual=$instrumentation_lines"
+  exit 1
+fi
 adb shell input keyevent 82 || true
 # Read only fixed, private fixture evidence; the original strict PNG CRC gate
 # also validates diagnostic images. Never let a diagnostic replace the first red.
@@ -51,6 +65,14 @@ preserve_failure() {
   local rc=$?
   trap - EXIT
   if (( rc != 0 )); then
+    if [[ -f "third-qa-results/$lane.txt" ]]; then
+      local failed_line
+      failed_line=$(grep -aE 'FAIL:|AssertionError|EPISODE_WINDOW|INSTRUMENTATION_FAILED|Process crashed|test timed out' \
+        "third-qa-results/$lane.txt" | tail -3 | tr '\n' ' ' || true)
+      [[ -z "$failed_line" ]] || ci_error "Animeko $shape API$api lane=$lane rc=$rc: $failed_line"
+    else
+      ci_error "Animeko $shape API$api lane=$lane failed rc=$rc before a result file was written"
+    fi
     # Prefer the original actual compositor captured before Activity cleanup.
     # If unavailable (including preflight failure), current guest screen is only
     # a separately named diagnostic, not a successful measurement or substitute.
@@ -84,7 +106,11 @@ for lane in "${lanes[@]}"; do
     grep -F "PASS EPISODE-PIXELS lane=$lane api=$api " "third-qa-results/$lane.txt"
     adb shell run-as "$dp" cat "files/episode-$lane.png.b64" | tr -d '[:space:]' | base64 --decode > "third-qa-results/$lane.png"
     validate_png "third-qa-results/$lane.png"
-    python3 -B scripts/animeko-qa/window-guard.py receipt "third-qa-results/$lane.txt" "$lane" "$api" "third-qa-results/$lane.png"
+    if ! python3 -B scripts/animeko-qa/window-guard.py receipt "third-qa-results/$lane.txt" "$lane" "$api" "third-qa-results/$lane.png" \
+        > "third-qa-results/$lane-receipt-gate.txt" 2>&1; then
+      ci_error "Animeko $shape API$api lane=$lane receipt gate: $(tail -3 "third-qa-results/$lane-receipt-gate.txt" | tr '\n' ' ')"
+      exit 1
+    fi
   fi
   observe_kitkat "post-$lane"
 done
