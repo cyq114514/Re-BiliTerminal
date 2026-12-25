@@ -500,7 +500,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
                 if (!roundMode) {
-                    AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                    //保留原有的播放操作保护：非圆屏下当前恒为 true，但避免以后扩展条件时漏判
+                    if (playActionsAllowed()) {
+                        AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                    }
                     return;
                 }
                 int target = bar.getProgress();

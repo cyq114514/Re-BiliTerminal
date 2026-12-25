@@ -125,10 +125,16 @@ jobs:
           python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}
       # API19 clamps wm size to <=2x each native dimension. Keep both actual stock
       # and watch viewports with two new disposable guests on this SAME job/SDK/APK.
+      # The KitKat guest can hit the AOSP ContactsProvider photo-dir boot race
+      # (android.process.acore) before any APK is installed. The wrapper retries
+      # that exact OS_INFRA_FAILURE once on a fresh guest; every other failure
+      # and the final AU/CORE gate stay terminal.
       - name: KitKat native watch guest (both AU shapes)
         id: kitkat-au
         if: matrix.api == 19
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
         with:
           api-level: 19
           target: default
@@ -138,11 +144,13 @@ jobs:
           force-avd-creation: true
           emulator-boot-timeout: 900
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh 19 dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+          script: export ANDROID_SERIAL=emulator-5554 && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard au --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
       - name: KitKat fresh stock guest (all UGC, DASH and short-video cases)
         id: kitkat-core
         if: ${{ !cancelled() && matrix.api == 19 && (steps.kitkat-au.outcome == 'success' || steps.kitkat-au.outcome == 'failure') }}
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
         with:
           api-level: 19
           target: default
@@ -152,7 +160,7 @@ jobs:
           force-avd-creation: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5556 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh 19 dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
+          script: export ANDROID_SERIAL=emulator-5556 && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard core --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
       - name: Require both terminal KitKat shards before exporting unified evidence
         if: ${{ !cancelled() && matrix.api == 19 }}
         env:

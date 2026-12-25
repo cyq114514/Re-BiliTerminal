@@ -1,0 +1,321 @@
+"""Offline contract: only the exact KitKat OS crash retries, once, on a fresh guest."""
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+BASE = Path(__file__).parent
+spec = importlib.util.spec_from_file_location("kitkat_retry", BASE / "kitkat-os-retry.py")
+retry = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(retry)
+WORKFLOW = BASE.parent.parent / ".github/workflows/indexed-dash-compat.yml"
+
+
+class KitKatOsRetryTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.env = {"DASH_REWRITE_OUTPUT": str(self.root)}
+
+    def retry(self, attempt, restart=None):
+        restarts = []
+
+        def restart_fn(env, shard, root):
+            restarts.append((env, shard, root))
+            if restart is not None:
+                restart(env, shard, root)
+
+        code = retry.retry_once(
+            "debug.apk",
+            "tests.apk",
+            "au",
+            self.env,
+            run_attempt_fn=attempt,
+            restart_fn=restart_fn,
+            root=self.root,
+        )
+        return code, restarts
+
+    def test_no_marker_fails_without_restart_or_archive(self):
+        calls = []
+
+        def attempt(debug, tests, shard, env):
+            calls.append(shard)
+            (self.root / shard).mkdir()
+            return 3
+
+        code, restarts = self.retry(attempt)
+        self.assertEqual((code, calls, restarts), (3, ["au"], []))
+        self.assertFalse((self.root / "kitkat-os-retry").exists())
+
+    def test_attempt_runs_the_fence_then_the_api19_shard(self):
+        calls = []
+
+        class Result:
+            returncode = 0
+
+        def fake_run(command, **kwargs):
+            calls.append((command, kwargs["env"]))
+            return Result()
+
+        env = {"PATH": "/usr/bin"}
+        with mock.patch.object(retry.subprocess, "run", side_effect=fake_run):
+            code = retry.run_attempt("debug.apk", "tests.apk", "core", env)
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            calls,
+            [
+                (
+                    ["bash", str(BASE.parent / "ci-isolate-emulator.sh"), "dash-fixture"],
+                    env,
+                ),
+                (
+                    [
+                        "bash",
+                        str(BASE / "run-device.sh"),
+                        "19",
+                        "debug.apk",
+                        "tests.apk",
+                        "core",
+                    ],
+                    env,
+                ),
+            ],
+        )
+
+    def test_wrong_or_non_exact_marker_is_terminal(self):
+        bad_markers = (
+            b"OS_INFRA_FAILURE: android.process.acore",
+            b"OS_INFRA_FAILURE: android.process.acore\r\n",
+            b" OS_INFRA_FAILURE: android.process.acore\n",
+            b"FAIL: java.lang.AssertionError\n",
+            b"",
+        )
+        for index, marker in enumerate(bad_markers):
+            with self.subTest(marker=marker):
+                root = self.root / ("case-%d" % index)
+                root.mkdir(parents=True, exist_ok=True)
+                self.root = root
+                self.env = {"DASH_REWRITE_OUTPUT": str(self.root)}
+
+                def attempt(debug, tests, shard, env, marker=marker):
+                    (self.root / shard).mkdir()
+                    (self.root / shard / "kitkat-os-failed.txt").write_bytes(marker)
+                    return 4
+
+                code, restarts = self.retry(attempt)
+                self.assertEqual((code, restarts), (4, []))
+                self.assertFalse((self.root / "kitkat-os-retry").exists())
+
+    def test_exact_marker_retries_once_and_preserves_the_failed_shard(self):
+        calls = []
+
+        def attempt(debug, tests, shard, env):
+            calls.append(shard)
+            out = self.root / shard
+            out.mkdir()
+            if len(calls) == 1:
+                (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+                (out / "partial.txt").write_text("original failed evidence")
+                return 1
+            (out / "fresh.txt").write_text("second guest")
+            return 0
+
+        def restart(env, shard, root):
+            self.assertEqual(env, self.env)
+            self.assertEqual(shard, "au")
+            self.assertEqual(root, self.root)
+            self.assertFalse((self.root / shard).exists())
+
+        code, restarts = self.retry(attempt, restart)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, ["au", "au"])
+        self.assertEqual(len(restarts), 1)
+        archived = self.root / "kitkat-os-retry" / "au-attempt1"
+        self.assertEqual((archived / "kitkat-os-failed.txt").read_bytes(), retry.MARKER)
+        self.assertEqual((archived / "partial.txt").read_text(), "original failed evidence")
+        self.assertEqual((self.root / "au" / "fresh.txt").read_text(), "second guest")
+        self.assertFalse((self.root / "au" / "kitkat-os-failed.txt").exists())
+
+    def test_second_os_failure_is_terminal_and_never_retried_again(self):
+        calls = []
+        restarts = []
+
+        def attempt(debug, tests, shard, env):
+            calls.append(shard)
+            out = self.root / shard
+            out.mkdir()
+            (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+            return 2 if len(calls) == 1 else 5
+
+        def restart(env, shard, root):
+            restarts.append(shard)
+
+        code = retry.retry_once(
+            "debug.apk",
+            "tests.apk",
+            "au",
+            self.env,
+            run_attempt_fn=attempt,
+            restart_fn=restart,
+            root=self.root,
+        )
+        self.assertEqual((code, calls, restarts), (5, ["au", "au"], ["au"]))
+        self.assertTrue((self.root / "au" / "kitkat-os-failed.txt").is_file())
+        self.assertTrue(
+            (self.root / "kitkat-os-retry" / "au-attempt1" / "kitkat-os-failed.txt").is_file()
+        )
+
+    def test_existing_archive_refuses_a_second_retry(self):
+        old = self.root / "kitkat-os-retry" / "au-attempt1"
+        old.mkdir(parents=True)
+        restarts = []
+
+        def attempt(debug, tests, shard, env):
+            out = self.root / shard
+            out.mkdir()
+            (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+            return 1
+
+        code = retry.retry_once(
+            "debug.apk",
+            "tests.apk",
+            "au",
+            self.env,
+            run_attempt_fn=attempt,
+            restart_fn=lambda *args: restarts.append(args),
+            root=self.root,
+        )
+        self.assertEqual((code, restarts), (1, []))
+        self.assertTrue(old.is_dir())
+
+    def test_fresh_guest_reuses_the_same_serial_port_and_avd_with_wipe_data(self):
+        sdk = self.root / "sdk"
+        (sdk / "emulator").mkdir(parents=True)
+        emulator = sdk / "emulator" / "emulator"
+        emulator.write_text("")
+        env = {
+            **self.env,
+            "ANDROID_SERIAL": "emulator-5556",
+            "EMULATOR_PORT": "5556",
+            "ANDROID_SDK_ROOT": str(sdk),
+            "ANDROID_AVD_HOME": str(self.root / "avd"),
+            "KITKAT_RETRY_EMULATOR_OPTIONS": (
+                "-no-window -gpu swiftshader_indirect -noaudio -no-snapshot"
+            ),
+        }
+        calls = []
+        launches = []
+
+        class Result:
+            def __init__(self, code, out=""):
+                self.returncode = code
+                self.stdout = out
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if command[-2:] == ["emu", "kill"]:
+                return Result(0)
+            if command[-1] == "get-state":
+                return Result(1)
+            if command[-2:] == ["getprop", "sys.boot_completed"]:
+                return Result(0, "1\n")
+            return Result(0)
+
+        class Process:
+            def poll(self):
+                return None
+
+        def popen(command, **kwargs):
+            launches.append((command, kwargs))
+            return Process()
+
+        retry.restart_emulator(
+            env,
+            "core",
+            self.root,
+            run=run,
+            popen=popen,
+            sleep=lambda seconds: None,
+            monotonic=lambda: 0,
+        )
+        self.assertEqual(
+            launches[0][0],
+            [
+                str(emulator),
+                "-port",
+                "5556",
+                "-avd",
+                "dash_core19",
+                "-no-window",
+                "-gpu",
+                "swiftshader_indirect",
+                "-noaudio",
+                "-no-snapshot",
+                "-wipe-data",
+            ],
+        )
+        self.assertTrue(launches[0][1]["start_new_session"])
+        self.assertEqual(launches[0][1]["env"], env)
+        self.assertIn(
+            ["adb", "-s", "emulator-5556", "shell", "input", "keyevent", "82"],
+            calls,
+        )
+        for setting in (
+            "window_animation_scale",
+            "transition_animation_scale",
+            "animator_duration_scale",
+        ):
+            self.assertIn(
+                [
+                    "adb",
+                    "-s",
+                    "emulator-5556",
+                    "shell",
+                    "settings",
+                    "put",
+                    "global",
+                    setting,
+                    "0.0",
+                ],
+                calls,
+            )
+
+    def test_workflow_wires_both_kitkat_guests_through_bounded_retry(self):
+        wf = WORKFLOW.read_text()
+        self.assertNotIn("continue-on-error:", wf)
+        options = {
+            "au": "-skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot",
+            "core": "-no-window -gpu swiftshader_indirect -noaudio -no-snapshot",
+        }
+        for shard, serial in (("au", "5554"), ("core", "5556")):
+            part = wf.split("id: kitkat-" + shard + "\n", 1)[1].split("\n      - ", 1)[0]
+            self.assertIn(
+                "env:\n          KITKAT_RETRY_EMULATOR_OPTIONS: " + options[shard] + "\n",
+                part,
+            )
+            self.assertIn("emulator-options: " + options[shard] + "\n", part)
+            self.assertIn(
+                "script: export ANDROID_SERIAL=emulator-" + serial
+                + " && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard " + shard
+                + " --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk",
+                part,
+            )
+        self.assertIn('test "$AU/$CORE" = success/success', wf)
+        self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device", wf)
+        # Android 5/9 keeps the direct, non-retrying path.
+        for shard, serial in (("au", "5554"), ("core", "5556")):
+            self.assertIn(
+                "script: export ANDROID_SERIAL=emulator-" + serial
+                + " && bash scripts/ci-isolate-emulator.sh dash-fixture"
+                + " && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }}"
+                + " dash-compat-apks/debug.apk dash-compat-apks/tests.apk " + shard + "\n",
+                wf,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
