@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.util;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Environment;
+import android.os.SystemClock;
 
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
@@ -13,7 +14,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -27,14 +30,64 @@ import okhttp3.ResponseBody;
  * 登录 HiWear 后由 {@link HiwearCookieJar} 自动带上会话 Cookie 即可下载。
  * 正文里提取出的直链（apk、压缩包、网盘分享等）直接下载。
  * 文件保存到公共「下载/Re-BiliTerminal/公告附件/」，公共目录不可写时退回应用外部下载目录。
+ *
+ * <p>下载过程按 200ms 节流回调进度与速度（测速交给 {@link DownloadSpeedMeter}），
+ * 返回的 {@link Task} 可随时 {@link Task#cancel()}：取消会中断 HTTP 请求并删掉 .part 临时文件。
  */
 public final class HiwearAttachmentDownloader {
     public static final String DOWNLOAD_SUBDIR = "公告附件";
+    /** 进度回调最小间隔：读循环每几十毫秒就产出一块，全部抛给主线程会把界面刷爆 */
+    static final long PROGRESS_INTERVAL_MS = 200L;
 
     public interface Callback {
+        /**
+         * 下载进度回调（切回主线程）。
+         *
+         * @param downloaded 已下载字节数
+         * @param total      总字节数；服务端没给 Content-Length 时为 -1
+         * @param speedText  估算速度文案，如「1.2 MB/s」；刚起步或停滞时为「--」
+         */
+        void onProgress(long downloaded, long total, String speedText);
+
         void onSuccess(File file);
 
         void onFailure(String message);
+
+        /** 用户主动取消：不提示失败，也不保留半截文件。 */
+        void onCancelled();
+    }
+
+    /** 一次下载任务的句柄，可随时取消。 */
+    public static final class Task {
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private volatile Call call;
+
+        void attach(Call call) {
+            this.call = call;
+        }
+
+        public void cancel() {
+            if (cancelled.compareAndSet(false, true)) {
+                Call running = call;
+                if (running != null) running.cancel();
+            }
+        }
+
+        public boolean isCancelled() {
+            return cancelled.get();
+        }
+    }
+
+    /** 取消下载时抛出，用来和真实网络错误区分：前者只回「已取消」，不弹失败提示。 */
+    static final class CancelledException extends IOException {
+        CancelledException() {
+            super("已取消");
+        }
+    }
+
+    /** 进度回调出口，由 {@link #download} 包一层切主线程；为 null 表示不需要进度。 */
+    interface ProgressSink {
+        void onProgress(long downloaded, long total, String speedText);
     }
 
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 12) BiliTerminal";
@@ -49,21 +102,36 @@ public final class HiwearAttachmentDownloader {
     }
 
     /**
-     * 在后台线程下载附件；回调切回 Activity 所在线程。调用前请确认 {@link #hasStoragePermission()}。
+     * 在后台线程下载附件；进度/结果回调切回 Activity 所在线程。
+     * 调用前请确认 {@link #hasStoragePermission()}。
+     *
+     * @return 可取消的任务句柄
      */
-    public static void download(final Activity activity, final HiwearAnnouncement.Attachment attachment,
+    public static Task download(final Activity activity, final HiwearAnnouncement.Attachment attachment,
                                 final Callback callback) {
-        if (activity == null || attachment == null) return;
+        final Task task = new Task();
+        if (activity == null || attachment == null) return task;
         final String url = attachment.downloadUrl();
         if (url.isEmpty()) {
             notifyFailure(activity, callback, "该附件没有可用的下载地址");
-            return;
+            return task;
         }
         final String fileName = sanitizeFileName(attachment.displayName());
         CenterThreadPool.run(() -> {
             try {
-                File saved = downloadToFile(activity, url, fileName);
+                File saved = downloadToFile(activity, url, fileName, task,
+                        (downloaded, total, speedText) ->
+                                notifyProgress(activity, callback, downloaded, total, speedText));
+                if (task.isCancelled()) {
+                    //取消刚好落在重命名成功之后：别把用户已经放弃的文件当成功交付
+                    //noinspection ResultOfMethodCallIgnored
+                    saved.delete();
+                    notifyCancelled(activity, callback);
+                    return;
+                }
                 notifySuccess(activity, callback, saved);
+            } catch (CancelledException e) {
+                notifyCancelled(activity, callback);
             } catch (IOException e) {
                 Logu.e("announcement", "附件下载失败：" + url + "，" + e);
                 String message = e.getMessage();
@@ -73,6 +141,15 @@ public final class HiwearAttachmentDownloader {
                 Logu.e("announcement", "附件下载异常：" + url + "，" + e);
                 notifyFailure(activity, callback, "附件下载失败，请检查网络");
             }
+        });
+        return task;
+    }
+
+    private static void notifyProgress(final Activity activity, final Callback callback,
+                                       final long downloaded, final long total, final String speedText) {
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            if (callback != null) callback.onProgress(downloaded, total, speedText);
         });
     }
 
@@ -90,15 +167,34 @@ public final class HiwearAttachmentDownloader {
         });
     }
 
-    /** 实际发起请求并落盘，调用方在后台线程执行。 */
-    static File downloadToFile(Context context, String url, String fileName) throws IOException {
+    private static void notifyCancelled(final Activity activity, final Callback callback) {
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            if (callback != null) callback.onCancelled();
+        });
+    }
+
+    /** 实际发起请求并落盘，调用方在后台线程执行；task / sink 可为 null。 */
+    static File downloadToFile(Context context, String url, String fileName, Task task, ProgressSink sink)
+            throws IOException {
+        if (task != null && task.isCancelled()) throw new CancelledException();
         Request request = new Request.Builder()
                 .url(url)
                 .header("Accept", "*/*")
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://bbs.hiwear.net/")
                 .build();
-        try (Response response = client().newCall(request).execute()) {
+        Call call = client().newCall(request);
+        if (task != null) {
+            task.attach(call);
+            //attach 与 cancel() 可能擦肩而过：挂上后再看一次标志，避免漏掉刚发出的取消
+            if (task.isCancelled()) {
+                call.cancel();
+                throw new CancelledException();
+            }
+        }
+        File part = null;
+        try (Response response = call.execute()) {
             int code = response.code();
             if (code == 401 || code == 403) {
                 String hint = HiwearAuth.isLoggedIn()
@@ -112,18 +208,19 @@ public final class HiwearAttachmentDownloader {
             ResponseBody body = response.body();
             if (body == null) throw new IOException("附件下载失败：没有响应内容");
             File target = resolveTargetFile(context, fileName);
-            File part = new File(target.getParentFile(), target.getName() + ".part");
+            part = new File(target.getParentFile(), target.getName() + ".part");
+            long total = body.contentLength();
+            if (total <= 0) total = -1;
             try (InputStream in = body.byteStream();
                  OutputStream out = new FileOutputStream(part)) {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, read);
-                }
+                copyWithProgress(in, out, total, task, sink);
                 out.flush();
             } catch (IOException e) {
                 //noinspection ResultOfMethodCallIgnored
                 part.delete();
+                if (e instanceof CancelledException || (task != null && task.isCancelled())) {
+                    throw new CancelledException();
+                }
                 throw e;
             }
             if (target.exists() && !target.delete()) {
@@ -135,6 +232,37 @@ public final class HiwearAttachmentDownloader {
             }
             if (!target.exists()) throw new IOException("附件保存失败");
             return target;
+        } catch (IOException e) {
+            if (e instanceof CancelledException) throw e;
+            if (task != null && task.isCancelled()) throw new CancelledException();
+            throw e;
+        }
+    }
+
+    /**
+     * 把响应流搬到文件流，顺带做节流进度回调与取消检查。
+     * 取消时抛 {@link CancelledException}；调用方负责删掉未写完的 .part。
+     */
+    static void copyWithProgress(InputStream in, OutputStream out, long total, Task task, ProgressSink sink)
+            throws IOException {
+        DownloadSpeedMeter meter = new DownloadSpeedMeter();
+        long start = SystemClock.elapsedRealtime();
+        meter.reset(start, 0);
+        long lastReport = start;
+        long downloaded = 0;
+        if (sink != null) sink.onProgress(0, total, DownloadSpeedMeter.formatSpeed(0));
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            if (task != null && task.isCancelled()) throw new CancelledException();
+            out.write(buffer, 0, read);
+            downloaded += read;
+            long now = SystemClock.elapsedRealtime();
+            double speed = meter.update(now, downloaded);
+            if (sink != null && (now - lastReport >= PROGRESS_INTERVAL_MS || (total > 0 && downloaded >= total))) {
+                lastReport = now;
+                sink.onProgress(downloaded, total, DownloadSpeedMeter.formatSpeed(speed));
+            }
         }
     }
 
