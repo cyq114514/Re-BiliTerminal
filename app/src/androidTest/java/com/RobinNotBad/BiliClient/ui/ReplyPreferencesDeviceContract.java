@@ -105,21 +105,39 @@ final class ReplyPreferencesDeviceContract {
         // instead of overwriting its reachability evidence and screenshot.
         try(AutoCloseable ignored=()->{
             restore(p,HINT,h);restore(p,LEGACY,l);restore(p,"dpi",scale);
-            int[] fitted={-1};
-            inst.runOnMainSync(()->{
-                try {
+            int[] fitted={-1,-1};
+            // The real settings editor requests a fitted context when changing the UI scale.
+            // Leave that request active through a REAL new activity, not merely the
+            // instrumentation target's Context (D failed here: fitted 320, activity 480).
+            try {
+                inst.runOnMainSync(()->{
                     BiliTerminal.DPI_FORCE_CHANGE=true;
                     fitted[0]=BiliTerminal.getFitDisplayContext(ctx).getResources().getDisplayMetrics().densityDpi;
-                } finally {BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
-            });
-            assertEquals("restored fitted density",originalActivityDpi,fitted[0]);
-            // A fresh Activity proves the actual density inherited by the following tests.
+                });
+                assertEquals("restored fitted density",originalActivityDpi,fitted[0]);
+                try(ActivityScenario<SettingRepliesActivity> rebuilt=ActivityScenario.launch(
+                        new Intent(ctx,SettingRepliesActivity.class))){
+                    rebuilt.onActivity(a->{
+                        fitted[0]=a.getResources().getDisplayMetrics().densityDpi;
+                        fitted[1]=a.getResources().getConfiguration().densityDpi;
+                    });
+                }
+                assertEquals("real activity rebuilding original fitted metrics",originalActivityDpi,fitted[0]);
+                assertEquals("real activity rebuilding original configuration density",originalActivityDpi,fitted[1]);
+            } finally {inst.runOnMainSync(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);}
+            // Verify a separate ordinary launch *after* the temporary force flag is restored.
+            // Assert the true metrics, not a synthetic override or merely the preference.
             try(ActivityScenario<SettingRepliesActivity> restored=ActivityScenario.launch(
                     new Intent(ctx,SettingRepliesActivity.class))){
-                restored.onActivity(a->fitted[0]=a.getResources().getDisplayMetrics().densityDpi);
+                restored.onActivity(a->{
+                    fitted[0]=a.getResources().getDisplayMetrics().densityDpi;
+                    fitted[1]=a.getResources().getConfiguration().densityDpi;
+                });
             }
             inst.waitForIdleSync();
-            assertEquals("fresh activity after 1.8x",originalActivityDpi,fitted[0]);
+            assertEquals("fresh activity metrics after 1.8x and flag restored",originalActivityDpi,fitted[0]);
+            assertEquals("fresh activity configuration after 1.8x and flag restored",originalActivityDpi,fitted[1]);
+            assertEquals("original force flag",originalForce,BiliTerminal.DPI_FORCE_CHANGE);
             assertEquals("target configuration after cleanup",originalConfig,ctx.getResources().getConfiguration().densityDpi);
             assertEquals("target display metrics after cleanup",originalMetrics,ctx.getResources().getDisplayMetrics().densityDpi);
             witness("REPLY_DENSITY_RESTORED activity="+originalActivityDpi+" config="+originalConfig+" metrics="+originalMetrics);
@@ -276,21 +294,57 @@ final class ReplyPreferencesDeviceContract {
                         }
                     }
                 }
-                boolean inside=withinViewport&&full.width()>=12&&full.height()>=12
-                        &&safe(a,d,full.centerX(),full.centerY());
-                if(inside&&(!readLabel||readable)){point.set(full);return;}
-                float x=target.getWidth()/2f;
-                float y0=screenPoint(target,x,readLabel?top:0)[1];
-                float y1=screenPoint(target,x,readLabel?bottom:target.getHeight())[1];
-                int half=readLabel?Math.min(Math.round(Math.abs(y1-y0)/2),viewport.height()/2):1;
+                // For a real tap, require the painted rail and thumb, not the possibly
+                // much taller clickable switch view or its empty minimum-height padding.
+                // D's screenshot showed that a sliver of empty 44dp padding was clickable
+                // even while the legacy rail itself was completely off the screen.
+                Rect ink=new Rect();
+                if(!readLabel){
+                    assertTrue("real SwitchCompat",toggle instanceof androidx.appcompat.widget.SwitchCompat);
+                    androidx.appcompat.widget.SwitchCompat sw=(androidx.appcompat.widget.SwitchCompat)toggle;
+                    android.graphics.drawable.Drawable track=sw.getTrackDrawable(),thumb=sw.getThumbDrawable();
+                    if(track==null||thumb==null||track.getBounds().isEmpty()||thumb.getBounds().isEmpty()){
+                        evidence.set("waiting for actual painted switch bounds");return;
+                    }
+                    // Bounds in the SwitchCompat local drawing coordinate system.
+                    ink.set(track.getBounds());ink.union(thumb.getBounds());
+                    ink.offset(-toggle.getScrollX(),-toggle.getScrollY());
+                }
+                boolean inside;
+                Rect tap=full;
+                if(readLabel){
+                    inside=withinViewport&&full.width()>=12&&full.height()>=12
+                            &&safe(a,d,full.centerX(),full.centerY())&&readable;
+                } else {
+                    inside=withinViewport
+                            &&visibleCorner(toggle,ink.left,ink.top,full,d)
+                            &&visibleCorner(toggle,ink.right-1,ink.top,full,d)
+                            &&visibleCorner(toggle,ink.left,ink.bottom-1,full,d)
+                            &&visibleCorner(toggle,ink.right-1,ink.bottom-1,full,d);
+                    Rect track=new Rect(((androidx.appcompat.widget.SwitchCompat)toggle).getTrackDrawable().getBounds());
+                    track.offset(-toggle.getScrollX(),-toggle.getScrollY());
+                    float[] center=screenPoint(toggle,track.exactCenterX(),track.exactCenterY());
+                    int cx=Math.round(center[0]),cy=Math.round(center[1]);
+                    inside=inside&&full.contains(cx,cy)&&safe(a,d,cx,cy);
+                    tap=new Rect(cx,cy,cx+1,cy+1);
+                }
+                if(inside){point.set(tap);return;}
+                float x=readLabel?target.getWidth()/2f:ink.exactCenterX();
+                float y0=screenPoint(target,x,readLabel?top:ink.top)[1];
+                float y1=screenPoint(target,x,readLabel?bottom:ink.bottom)[1];
+                int half=Math.min(Math.round(Math.abs(y1-y0)/2),viewport.height()/2);
                 int dest=Math.max(viewport.top+half,Math.min(viewport.bottom-half,d.getDisplayHeight()/2));
                 int dy=Math.round((y0+y1)/2)-dest;
-                if(readLabel&&dy==0)dy=y0<viewport.top?-8:8;
+                if(dy==0)dy=y0<viewport.top?-8:8;
                 distance.set(dy);scroll.set(viewport);
                 evidence.set("viewport="+viewport+" clipped="+full+" physicalY="+y0+".."+y1
-                        +" lines="+(last+1)+" textW="+layout.getWidth()+" targetH="+target.getHeight()+" delta="+dy);
+                        +" lines="+(last+1)+" textW="+layout.getWidth()+" targetH="+target.getHeight()
+                        +" paintedSwitchLocal="+ink+" delta="+dy);
             });
-            if(point.get()!=null)return point.get();
+            if(point.get()!=null){
+                if(!readLabel)witness("REPLY_TRACK_WITNESS index="+index+" checked="+state+" touch="+point.get().centerX()+","+point.get().centerY()+" fullyVisible=true");
+                return point.get();
+            }
             Rect r=scroll.get();
             if(r!=null&&drags<18&&distance.get()!=0){
                 int amount=Math.max(8,Math.min(Math.abs(distance.get()),Math.max(8,r.height()/3)));
