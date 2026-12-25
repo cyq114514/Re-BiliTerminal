@@ -96,7 +96,7 @@ public final class HiwearAnnouncementApi {
     static boolean isAllowedAuthor(String author) {
         if (author == null) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS)
-            if (allowed.equalsIgnoreCase(author.trim())) return true;
+            if (allowed.equals(author)) return true;
         return false;
     }
 
@@ -210,6 +210,17 @@ public final class HiwearAnnouncementApi {
                 .cookieJar(CookieJar.NO_COOKIES)
                 .followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false)
+                // The pinned OkHttp 3.12 still follows HTTP 503 Retry-After: 0 even when
+                // connection retry is disabled. Stop refusals below RetryAndFollowUp.
+                .addNetworkInterceptor(chain -> {
+                    Response response = chain.proceed(chain.request());
+                    if (!response.isSuccessful()) {
+                        int code = response.code();
+                        response.close();
+                        throw new IOException("HTTP " + code);
+                    }
+                    return response;
+                })
                 .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
                 .writeTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS);
     }

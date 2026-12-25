@@ -2,6 +2,16 @@ package com.RobinNotBad.BiliClient.api;
 
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import java.io.IOException;
+import java.io.BufferedInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import okhttp3.CookieJar;
 import okhttp3.MediaType;
@@ -39,7 +49,7 @@ public class HiwearAnnouncementReadOnlyTest {
         String meta = page(300, post(1, "Qcumber100", valid));
         String actual = page(300, post(299, "Qcumber100", valid),
                 post(300, "你滴勋宗", valid.replace("测试", "最新")),
-                post(298, "unlisted", valid),
+                post(298, "unlisted", valid.replace("正文", "正文\n【发布人】Qcumber100")),
                 post(297, "Qcumber100", "普通讨论"),
                 post(296, "Qcumber100", valid).put("isDeleted", true));
         AtomicInteger count = new AtomicInteger();
@@ -79,6 +89,91 @@ public class HiwearAnnouncementReadOnlyTest {
         assertEquals(299L, older.postId);
         assertTrue(older.toDetailText().contains("正文"));
         assertFalse(older.toDetailText().contains("[b]"));
+    }
+
+    @Test public void canonicalForumAuthorIsExactAndBodySignatureIsNotIdentity() {
+        for (String author : new String[]{"Qcumber100", "你滴勋宗", "紫色空灵_伊莲",
+                "zisekongling", "一只毛子球", "跃迁信绪"}) assertTrue(HiwearAnnouncementApi.isAllowedAuthor(author));
+        for (String author : new String[]{" Qcumber100 ", "qcumber100", "z\u0131sekongling",
+                "zi\u017fekongling", "zise\u212Aongling", "unlisted", ""})
+            assertFalse("noncanonical forum name", HiwearAnnouncementApi.isAllowedAuthor(author));
+        assertFalse(HiwearAnnouncementApi.isAllowedAuthor(null));
+    }
+
+    /** Actual socket-level fixture (not an app interceptor): the retry layer sees the HTTP 503. */
+    @Test public void retryAfterZeroCannotRepeatAnExplicitRead() throws Exception {
+        for (boolean strict : new boolean[]{false, true}) {
+            AtomicInteger requests = new AtomicInteger();
+            AtomicReference<Throwable> serverFailure = new AtomicReference<>();
+            try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))) {
+                server.setSoTimeout(3500);
+                Thread worker = new Thread(() -> {
+                    try {
+                        for (int i = 0; i < 2; i++) {
+                            try (Socket socket = server.accept()) {
+                                socket.setSoTimeout(2000);
+                                InputStream input = new BufferedInputStream(socket.getInputStream());
+                                String line;
+                                int contentLength = 0;
+                                while (!(line = readLine(input)).isEmpty()) {
+                                    if (line.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))
+                                        contentLength = Integer.parseInt(line.substring(line.indexOf(':')+1).trim());
+                                }
+                                assertEquals(2, contentLength);
+                                assertEquals('{', input.read());
+                                assertEquals('}', input.read());
+                                int number = requests.incrementAndGet();
+                                String response = number == 1
+                                        ? "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                        : "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                                OutputStream out = socket.getOutputStream();
+                                out.write(response.getBytes(StandardCharsets.US_ASCII));
+                                out.flush();
+                            }
+                        }
+                    } catch (SocketTimeoutException | java.net.SocketException expectedAtShutdown) {
+                        // The strict variant correctly never creates a second connection.
+                    } catch (Throwable failure) {
+                        serverFailure.set(failure);
+                    }
+                }, "Hiwear-loopback-fixture");
+                worker.start();
+                OkHttpClient.Builder builder = HiwearAnnouncementApi.anonymousClientBuilder().proxy(Proxy.NO_PROXY);
+                // Reproduce candidate A with only the new lower-layer refusal interceptor removed.
+                if (!strict) builder.networkInterceptors().clear();
+                OkHttpClient fixture = builder.build();
+                try {
+                    okhttp3.Request request = new okhttp3.Request.Builder()
+                            .url("http://127.0.0.1:" + server.getLocalPort() + "/synthetic")
+                            .post(okhttp3.RequestBody.create(JSON, "{}")).build();
+                    try (Response response = fixture.newCall(request).execute()) {
+                        if (strict) fail("a refusal cannot be followed");
+                        assertEquals(200, response.code());
+                        assertEquals(2, requests.get());
+                    } catch (IOException failure) {
+                        if (!strict) throw failure;
+                        assertEquals("HTTP 503", failure.getMessage());
+                        assertEquals(1, requests.get());
+                    }
+                } finally {
+                    fixture.connectionPool().evictAll();
+                    server.close();
+                    worker.join(4500);
+                    assertFalse("fixture stopped", worker.isAlive());
+                    if (serverFailure.get() != null) throw new AssertionError(serverFailure.get());
+                }
+            }
+        }
+    }
+
+    private static String readLine(InputStream input) throws IOException {
+        StringBuilder line = new StringBuilder();
+        for (int c; (c = input.read()) != -1;) {
+            if (c == '\n') return line.toString().trim();
+            if (line.length() > 4096) throw new IOException("fixture header too long");
+            line.append((char)c);
+        }
+        throw new IOException("fixture short request");
     }
 
     @Test public void deniedHttpAndRedirectDoNotRetryOrFollow() throws Exception {

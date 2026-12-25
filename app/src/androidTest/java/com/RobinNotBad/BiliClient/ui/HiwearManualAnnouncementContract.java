@@ -64,6 +64,8 @@ final class HiwearManualAnnouncementContract {
     private final AtomicBoolean hold = new AtomicBoolean(false);
     private final CountDownLatch inFlight = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
+    private final java.util.List<String> receipts=new java.util.ArrayList<>();
+    private String caseTag;
     private Activity about;
     private Activity page;
     private Instrumentation.ActivityMonitor monitor;
@@ -78,8 +80,15 @@ final class HiwearManualAnnouncementContract {
     }
 
     private void exercise(float scale, String shape) throws Exception {
+        caseTag=shape+"-"+Math.round(scale*100);
         SharedPreferences prefs = context.getSharedPreferences("default", 0);
-        require(prefs.getLong("mid", 0L) == 0L, "guest fixture only");
+        require(com.RobinNotBad.BiliClient.BuildConfig.DEBUG
+                && "com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName())
+                && ("goldfish".equals(android.os.Build.HARDWARE)||"ranchu".equals(android.os.Build.HARDWARE)),
+                "isolated debug emulator only");
+        require(prefs.getLong("mid",0L)==0L
+                && prefs.getString(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.cookies,"").isEmpty(),
+                "signed-out only");
         final boolean hadScale = prefs.contains("dpi"), hadRound = prefs.contains("player_ui_round"),
                 hadShape = prefs.contains("round_ui_mode"), hadRotary = prefs.contains("ui_rotatory_enable");
         final float beforeScale = prefs.getFloat("dpi", 1f);
@@ -87,6 +96,11 @@ final class HiwearManualAnnouncementContract {
         final boolean beforeEnabled = prefs.getBoolean("player_ui_round", false);
         final String beforeShape = prefs.getString("round_ui_mode", "auto");
         final boolean beforeRotary = prefs.getBoolean("ui_rotatory_enable", true);
+        final boolean originalForce=BiliTerminal.DPI_FORCE_CHANGE;
+        final int originalConfig=context.getResources().getConfiguration().densityDpi;
+        final int originalMetrics=context.getResources().getDisplayMetrics().densityDpi;
+        DensityWitness initialDensity=null,rebuilt=null,ordinary=null;
+        Throwable failure=null;
         Field field = HiwearAnnouncementApi.class.getDeclaredField("client");
         field.setAccessible(true);
         Object oldClient = field.get(null);
@@ -134,10 +148,13 @@ final class HiwearManualAnnouncementContract {
             net.set(new OkHttpClient.Builder().addInterceptor(chain -> new Response.Builder()
                     .request(chain.request()).protocol(Protocol.HTTP_1_1).code(503).message("offline fixture")
                     .body(ResponseBody.create(JSON, "{}")).build()).build());
+            initialDensity=densityProbe();
+            require(initialDensity.metrics==(int)(physicalDensity*160*beforeScale)
+                    && initialDensity.config==initialDensity.metrics && reads.get()==0,"baseline fitted activity");
             require(prefs.edit().putFloat("dpi", scale).putBoolean("player_ui_round", true)
                     .putString("round_ui_mode", shape).putBoolean("ui_rotatory_enable", true).commit(),
                     "display settings");
-            BiliTerminal.DPI_FORCE_CHANGE = true;
+            onMain(() -> BiliTerminal.DPI_FORCE_CHANGE = true);
             monitor = runner.addMonitor(HiwearAnnouncementActivity.class.getName(), null, false);
             about = runner.startActivitySync(new Intent(context, AboutActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -145,7 +162,7 @@ final class HiwearManualAnnouncementContract {
             require(entryId != 0, "negative control: old About has no manual announcement entry");
             View entry = awaitView(about, entryId);
             require(reads.get() == 0, "About must not make an announcement request");
-            tap(about, entry);
+            tap(about, entry, "entry");
             page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
             runner.waitForIdleSync();
@@ -158,8 +175,7 @@ final class HiwearManualAnnouncementContract {
             });
             require(reads.get() == 0, "opening page must not fetch");
             View button = awaitView(page, R.id.hiwear_announcement_load);
-            shot("hiwear-" + shape + "-" + Math.round(scale * 100) + "-before");
-            tap(page, button);
+            tap(page, button, "before");
             waitForText(page, HEAD, END);
             require(reads.get() == 1, "one explicit request for a one-page response");
             onMain(() -> {
@@ -167,49 +183,34 @@ final class HiwearManualAnnouncementContract {
                 require(text.getUrls().length == 0, "no executable links");
                 require(text.getText().toString().contains("论坛作者：Qcumber100"), "actual author visible");
             });
-            shot("hiwear-" + shape + "-" + Math.round(scale * 100) + "-loaded");
-            ScrollView scroll = page.findViewById(R.id.hiwear_announcement_scroll);
-            int initial = scroll.getScrollY();
-            // Exercise the real generic-motion dispatcher using a synthetic crown event.
+            captureMarker(page,"loaded",HEAD);
+            int initial=scrollY(page);
             onMain(() -> sendRotary(page));
             SystemClock.sleep(200);
-            require(scroll.getScrollY() > initial, "actual crown scroll must advance");
-            int first = scroll.getScrollY();
-            touchScroll(scroll);
-            require(scroll.getScrollY() > first, "actual touch scroll must advance");
-            onMain(() -> scroll.fullScroll(View.FOCUS_DOWN));
-            runner.waitForIdleSync();
-            SystemClock.sleep(300);
-            onMain(() -> {
-                TextView text = page.findViewById(R.id.hiwear_announcement_body);
-                int line = text.getLayout().getLineCount() - 1;
-                Rect bounds = new Rect();
-                text.getLayout().getLineBounds(line, bounds);
-                int[] textPos = new int[2];
-                text.getLocationOnScreen(textPos);
-                Rect visible = new Rect();
-                require(text.getGlobalVisibleRect(visible), "text visible at bottom");
-                int top = textPos[1] + text.getTotalPaddingTop() + bounds.top;
-                int bottom = textPos[1] + text.getTotalPaddingTop() + bounds.bottom;
-                require(top >= visible.top - 1 && bottom <= visible.bottom + 1, "full final text line reachable");
-                for (int i = 0; i < text.getLayout().getLineCount(); i++) {
-                    require(text.getLayout().getEllipsisCount(i) == 0, "announcement line not ellipsized");
-                    require(text.getLayout().getLineLeft(i) >= -1
-                            && text.getLayout().getLineRight(i) <= text.getLayout().getWidth() + 1,
-                            "announcement line not horizontally clipped");
+            require(scrollY(page)>initial,"actual crown scroll advanced");
+            int crown=scrollY(page);
+            physicalScroll(page,Math.max(32,viewport(page).height()/2));
+            require(scrollY(page)>crown,"actual touch scroll advanced");
+            onMain(()->{
+                TextView text=page.findViewById(R.id.hiwear_announcement_body);
+                android.text.Layout layout=text.getLayout();
+                require(layout.getLineEnd(layout.getLineCount()-1)==text.getText().length(),"no omitted body text");
+                for(int i=0;i<layout.getLineCount();i++){
+                    require(layout.getEllipsisCount(i)==0&&layout.getLineLeft(i)>=-1
+                            &&layout.getLineRight(i)<=layout.getWidth()+1,"body line horizontally complete");
                 }
             });
-            shot("hiwear-" + shape + "-" + Math.round(scale * 100) + "-bottom");
+            captureMarker(page,"bottom",END);
+            require(scrollY(page)>crown,"physical scroll reached final marker");
 
             responseCode.set(403);
-            onMain(() -> scroll.scrollTo(0, 0));
-            tap(page, button);
-            waitForText(page, "公告加载失败");
-            require(reads.get() == 2, "HTTP denial must not automatically retry");
+            tap(page,button,null);
+            waitForText(page,"公告加载失败");
+            require(reads.get()==2,"HTTP denial must not automatically retry");
 
             responseCode.set(200);
             hold.set(true);
-            tap(page, button);
+            tap(page, button, null);
             require(inFlight.await(5, TimeUnit.SECONDS), "held request reached transport");
             runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             runner.waitForIdleSync();
@@ -217,47 +218,78 @@ final class HiwearManualAnnouncementContract {
             long deadline = SystemClock.uptimeMillis() + 10000;
             while (busyFlag.get() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(40);
             require(!busyFlag.get(), "retired request must release global load slot");
-            require(page.isFinishing() || page.isDestroyed(), "back must retire page");
+            awaitOwnedWindow(about);
+            require(page.isFinishing()||page.isDestroyed(),"actual back closed first announcement");
+            retire(page);
             require(reads.get() == 3, "dismissal must not start more requests");
             // Reopening is a separate explicit user action; old callback must not carry across pages.
             runner.removeMonitor(monitor);
             monitor = runner.addMonitor(HiwearAnnouncementActivity.class.getName(), null, false);
             hold.set(false);
-            tap(about, entry);
+            tap(about, entry, null);
             Activity reopened = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(reopened != null && reopened != page, "new manual page");
             page = reopened;
             SystemClock.sleep(250);
             waitForText(page, "仅在点击加载时联网");
             require(reads.get() == 3, "no lifecycle-driven refetch on reentry");
-            tap(page, awaitView(page, R.id.hiwear_announcement_load));
+            tap(page, awaitView(page, R.id.hiwear_announcement_load), null);
             waitForText(page, HEAD, END);
             require(reads.get() == 4, "new explicit load succeeded after cancellation");
             runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
             runner.waitForIdleSync();
-            require(page.isFinishing() || page.isDestroyed(), "second return");
-            Bundle receipt = new Bundle();
-            receipt.putString("stream", "HIWEAR_MANUAL " + shape + "-" + Math.round(scale * 100)
-                    + " reads=" + reads.get() + " explicit=true denial=true retired=true touch=true crown=true");
-            if (runner instanceof KitkatWatchUiDeviceTest) runner.sendStatus(0, receipt);
+            awaitOwnedWindow(about);
+            require(page.isFinishing()||page.isDestroyed(),"actual second back closed announcement");
+            retire(page);
+        } catch (Exception | AssertionError t) {
+            failure=t;throw t;
         } finally {
             release.countDown();
-            if (monitor != null) runner.removeMonitor(monitor);
-            onMain(() -> {
-                if (page != null && !page.isDestroyed()) page.finish();
-                if (about != null && !about.isDestroyed()) about.finish();
-            });
-            runner.waitForIdleSync();
-            field.set(null, oldClient);
-            net.set(oldNet);
-            SharedPreferences.Editor restore = prefs.edit();
-            if (hadScale) restore.putFloat("dpi", beforeScale); else restore.remove("dpi");
-            if (hadRound) restore.putBoolean("player_ui_round", beforeEnabled); else restore.remove("player_ui_round");
-            if (hadShape) restore.putString("round_ui_mode", beforeShape); else restore.remove("round_ui_mode");
-            if (hadRotary) restore.putBoolean("ui_rotatory_enable", beforeRotary); else restore.remove("ui_rotatory_enable");
-            require(restore.commit(), "preferences restored");
-            BiliTerminal.DPI_FORCE_CHANGE = true;
+            try {
+                if(monitor!=null)runner.removeMonitor(monitor);
+                try{retire(page);}finally{retire(about);}
+                long until=SystemClock.uptimeMillis()+10000;
+                while(busyFlag.get()&&SystemClock.uptimeMillis()<until)SystemClock.sleep(50);
+                require(!busyFlag.get(),"fixture request retired before restoring client");
+            } catch(Exception|AssertionError cleanup) {
+                if(failure!=null)failure.addSuppressed(cleanup);
+                else {failure=cleanup;throw cleanup;}
+            } finally {
+                try {
+                    SharedPreferences.Editor restore=prefs.edit();
+                    if(hadScale)restore.putFloat("dpi",beforeScale);else restore.remove("dpi");
+                    if(hadRound)restore.putBoolean("player_ui_round",beforeEnabled);else restore.remove("player_ui_round");
+                    if(hadShape)restore.putString("round_ui_mode",beforeShape);else restore.remove("round_ui_mode");
+                    if(hadRotary)restore.putBoolean("ui_rotatory_enable",beforeRotary);else restore.remove("ui_rotatory_enable");
+                    require(restore.commit(),"preferences restored");
+                    try{
+                        onMain(()->{
+                            BiliTerminal.DPI_FORCE_CHANGE=true;
+                            int actual=BiliTerminal.getFitDisplayContext(context).getResources().getDisplayMetrics().densityDpi;
+                            require(actual==(int)(physicalDensity*160*beforeScale),"restored fitted context");
+                        });
+                        if(initialDensity!=null)rebuilt=densityProbe();
+                    }finally{onMain(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);}
+                    if(initialDensity!=null){
+                        ordinary=densityProbe();
+                        require(rebuilt.matches(initialDensity)&&ordinary.matches(initialDensity)
+                                &&rebuilt.activity!=ordinary.activity,"two real density restoration probes");
+                        require(context.getResources().getConfiguration().densityDpi==originalConfig
+                                &&context.getResources().getDisplayMetrics().densityDpi==originalMetrics
+                                &&BiliTerminal.DPI_FORCE_CHANGE==originalForce,"original context/metrics/force restored");
+                    }
+                }catch(Exception|AssertionError cleanup){
+                    if(failure!=null)failure.addSuppressed(cleanup);else throw cleanup;
+                }finally{
+                    onMain(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);
+                    field.set(null,oldClient);net.set(oldNet);
+                }
+            }
         }
+        require(initialDensity!=null&&rebuilt!=null&&ordinary!=null&&reads.get()==4,"complete restored fixture");
+        writeReceipts("HIWEAR_MANUAL "+caseTag+" reads="+reads.get()+" explicit=true denial=true retired=true touch=true crown=true"
+                +" density="+initialDensity.metrics+" owners="+System.identityHashCode(initialDensity.activity)+","
+                +System.identityHashCode(rebuilt.activity)+","+System.identityHashCode(ordinary.activity)+" restored=true");
     }
 
     private static void sendRotary(Activity activity) {
@@ -273,48 +305,342 @@ final class HiwearManualAnnouncementContract {
         finally { event.recycle(); }
     }
 
-    private void touchScroll(ScrollView scroll) {
-        Rect rect = new Rect();
-        onMain(() -> require(scroll.getGlobalVisibleRect(rect), "scroll region visible"));
-        float x = rect.centerX();
-        float y = rect.top + rect.height() * .70f;
-        float travel = rect.height() * .42f;
-        long start = SystemClock.uptimeMillis();
-        event(start, MotionEvent.ACTION_DOWN, x, y);
-        for (int i = 1; i <= 5; i++) {
-            SystemClock.sleep(20);
-            event(start, MotionEvent.ACTION_MOVE, x, y - travel * i / 5f);
+    private static final class DensityWitness {
+        final Activity activity;
+        final int config, metrics, appConfig, appMetrics, globalConfig, globalMetrics;
+        final float scaled, appScaled, globalScaled;
+        DensityWitness(Activity a) {
+            activity = a;
+            android.content.res.Resources local=a.getResources(), app=a.getApplicationContext().getResources(),
+                    global=BiliTerminal.context.getResources();
+            config=local.getConfiguration().densityDpi; metrics=local.getDisplayMetrics().densityDpi;
+            appConfig=app.getConfiguration().densityDpi; appMetrics=app.getDisplayMetrics().densityDpi;
+            globalConfig=global.getConfiguration().densityDpi; globalMetrics=global.getDisplayMetrics().densityDpi;
+            scaled=local.getDisplayMetrics().scaledDensity; appScaled=app.getDisplayMetrics().scaledDensity;
+            globalScaled=global.getDisplayMetrics().scaledDensity;
         }
-        event(start, MotionEvent.ACTION_UP, x, y - travel);
-        SystemClock.sleep(400);
+        boolean matches(DensityWitness before) {
+            return activity!=before.activity && config==before.config && metrics==before.metrics
+                    && appConfig==before.appConfig && appMetrics==before.appMetrics
+                    && globalConfig==before.globalConfig && globalMetrics==before.globalMetrics
+                    && Math.abs(scaled-before.scaled)<.001f && Math.abs(appScaled-before.appScaled)<.001f
+                    && Math.abs(globalScaled-before.globalScaled)<.001f;
+        }
+    }
+    private DensityWitness densityProbe() {
+        Activity probe = runner.startActivitySync(new Intent(context, HiwearAnnouncementActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            awaitView(probe, R.id.hiwear_announcement_load);
+            awaitOwnedWindow(probe);
+            DensityWitness[] result = new DensityWitness[1];
+            onMain(() -> result[0] = new DensityWitness(probe));
+            return result[0];
+        } finally { retire(probe); }
+    }
+    private void retire(Activity activity) {
+        if (activity == null) return;
+        onMain(() -> { if (!activity.isDestroyed() && !activity.isFinishing()) activity.finish(); });
+        long deadline=SystemClock.uptimeMillis()+6500;
+        while (SystemClock.uptimeMillis()<deadline) {
+            boolean[] retired={false};
+            onMain(() -> retired[0]=activity.isDestroyed() && !activity.getWindow().getDecorView().isAttachedToWindow());
+            if (retired[0]) return;
+            SystemClock.sleep(70);
+        }
+        throw new AssertionError("fixture activity did not retire: " + activity.getClass().getSimpleName());
     }
 
-    private void tap(Activity activity, View view) {
-        Rect rect = new Rect();
+    private int decorWindow(Activity activity) {
+        int[] local={-1};
         onMain(() -> {
-            require(view != null && view.isShown(), "target shown");
-            view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true);
+            View decor=activity.getWindow().getDecorView();
+            if(!activity.hasWindowFocus() || activity.isDestroyed() || activity.isFinishing()
+                    || !decor.isAttachedToWindow() || !decor.isShown()) return;
+            android.view.accessibility.AccessibilityNodeInfo node=decor.createAccessibilityNodeInfo();
+            if(node!=null) try {local[0]=node.getWindowId();} finally {node.recycle();}
         });
-        runner.waitForIdleSync();
-        long focusDeadline = SystemClock.uptimeMillis() + 5000;
-        while (!activity.hasWindowFocus() && SystemClock.uptimeMillis() < focusDeadline) SystemClock.sleep(100);
-        SystemClock.sleep(250);
-        onMain(() -> {
-            require(activity.hasWindowFocus(), "actual target activity focused");
-            require(view.getGlobalVisibleRect(rect) && rect.width() > 10 && rect.height() > 5, "visible target");
-            if (ScreenProfile.isRoundUi(activity)
-                    && Math.abs(activity.getResources().getDisplayMetrics().widthPixels
-                    - activity.getResources().getDisplayMetrics().heightPixels) <
-                    .20f * activity.getResources().getDisplayMetrics().widthPixels) {
-                float width = activity.getResources().getDisplayMetrics().widthPixels;
-                float height = activity.getResources().getDisplayMetrics().heightPixels;
-                double distance = Math.hypot(rect.centerX() - width / 2, rect.centerY() - height / 2);
-                require(distance < Math.min(width, height) / 2, "touch target within physical round display");
+        return local[0];
+    }
+    private int ownedWindow(Activity activity) {
+        int local=decorWindow(activity);
+        if(local<0)return -1;
+        android.view.accessibility.AccessibilityNodeInfo root=runner.getUiAutomation().getRootInActiveWindow();
+        if(root!=null)try {
+            return root.refresh()&&root.getWindowId()==local&&root.isVisibleToUser()
+                    &&activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName())
+                    &&decorWindow(activity)==local?local:-1;
+        } finally {root.recycle();}
+        // API28 occasionally loses the direct active-root result; only accept a fresh exact
+        // interactive window from the OS, never a contradictory non-null direct root.
+        if(android.os.Build.VERSION.SDK_INT==28 && Api21.exact(runner,activity,local)
+                && decorWindow(activity)==local) return local;
+        return -1;
+    }
+    @androidx.annotation.RequiresApi(21)
+    private static final class Api21 {
+        static boolean exact(Instrumentation runner,Activity activity,int id) {
+            android.app.UiAutomation automation=runner.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
+            if(info==null)return false;
+            int prior=info.flags,flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=null;
+            try {
+                if((prior&flag)==0){info.flags=prior|flag;automation.setServiceInfo(info);}
+                windows=automation.getWindows();
+                int active=0,focused=0,exact=0;
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                    if(w.isActive())active++;
+                    if(w.isFocused())focused++;
+                    if(w.getId()!=id||!w.isActive()||!w.isFocused()
+                            ||w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
+                    android.view.accessibility.AccessibilityNodeInfo root=w.getRoot();
+                    if(root!=null)try{
+                        if(root.refresh()&&root.getWindowId()==id&&root.isVisibleToUser()
+                                &&activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName()))exact++;
+                    }finally{root.recycle();}
+                }
+                return active==1&&focused==1&&exact==1;
+            }finally{
+                if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();
+                if((prior&flag)==0){info.flags=prior;automation.setServiceInfo(info);}
             }
-        });
-        long time = SystemClock.uptimeMillis();
-        event(time, MotionEvent.ACTION_DOWN, rect.centerX(), rect.centerY());
-        event(time, MotionEvent.ACTION_UP, rect.centerX(), rect.centerY());
+        }
+    }
+    private int awaitOwnedWindow(Activity activity) {
+        long until=SystemClock.uptimeMillis()+6500;
+        int last=-1;
+        while(SystemClock.uptimeMillis()<until){
+            int current=ownedWindow(activity);
+            if(current>=0&&current==last)return current;
+            last=current;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("no exact stable active window: "+activity.getClass().getSimpleName());
+    }
+
+    private Rect viewport(Activity activity) {
+        Rect[] area={new Rect()};
+        onMain(()->area[0]=OfflineFeedDeviceEvidence.gestureArea(activity,
+                activity instanceof AboutActivity ? R.id.scrollView : R.id.hiwear_announcement_scroll));
+        require(!area[0].isEmpty(),"actual scroll viewport");
+        return area[0];
+    }
+    private ScrollView scroller(Activity a) {
+        return a.findViewById(a instanceof AboutActivity?R.id.scrollView:R.id.hiwear_announcement_scroll);
+    }
+    private int scrollY(Activity a){
+        int[] y={0};onMain(()->y[0]=scroller(a).getScrollY());return y[0];
+    }
+    /** Only physical swipes in the owned, gesture-safe viewport; no requestRectangleOnScreen or scrollTo. */
+    private void physicalScroll(Activity activity,int wanted) {
+        require(wanted!=0,"nonzero gesture");
+        awaitOwnedWindow(activity);
+        Rect area=viewport(activity);
+        int x=area.centerX(),center=area.centerY(),margin=Math.max(6,area.height()/10);
+        int lo=area.top+margin,hi=area.bottom-margin;
+        while(lo<hi&&!OfflineFeedDeviceEvidence.inside(activity,x,lo))lo+=2;
+        while(hi>lo&&!OfflineFeedDeviceEvidence.inside(activity,x,hi))hi-=2;
+        require(hi-lo>24,"safe physical stroke available");
+        int distance=Math.min(Math.abs(wanted),hi-lo-4);
+        distance=Math.max(16,distance);
+        require(distance<=hi-lo,"gesture fits");
+        int from=wanted>0?(lo+hi+distance)/2:(lo+hi-distance)/2;
+        int to=wanted>0?from-distance:from+distance;
+        long time=SystemClock.uptimeMillis();
+        event(time, MotionEvent.ACTION_DOWN,x,from);
+        for(int i=1;i<=5;i++){
+            SystemClock.sleep(24);
+            event(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/5f);
+        }
+        SystemClock.sleep(80); // no fling overshoot / no programmatic reposition
+        event(time,MotionEvent.ACTION_UP,x,to);
+        SystemClock.sleep(100);
+    }
+    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a,TextView text,String marker) {
+        if(marker==null)return OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
+        android.text.Layout layout=text.getLayout();
+        if(layout==null)return null;
+        String raw=text.getText().toString();
+        int from=raw.indexOf(marker);
+        if(from<0)return null;
+        int first=layout.getLineForOffset(from),last=layout.getLineForOffset(from+marker.length()-1);
+        if(layout.getLineEnd(last)<from+marker.length())return null;
+        for(int i=first;i<=last;i++){
+            if(layout.getEllipsisCount(i)!=0||layout.getLineLeft(i)<-1
+                    ||layout.getLineRight(i)>layout.getWidth()+1)return null;
+        }
+        // Dedicated text page has no scale/rotation transforms; require that instead of
+        // approximating incorrectly. Location includes the real scroll translation.
+        for(View v=text;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(!v.getMatrix().isIdentity()||v.getAlpha()<.99f)return null;
+        Rect shown=new Rect();
+        if(!OfflineFeedDeviceEvidence.screenBounds(text,shown))return null;
+        int[] pos=new int[2];text.getLocationOnScreen(pos);
+        int margin=3;
+        int height=layout.getLineBottom(last)-layout.getLineTop(first);
+        int width=text.getWidth()+2*margin;
+        if(height<3||width<8||(long)width*(height+2*margin)>200000)return null;
+        int top=pos[1]+text.getTotalPaddingTop()-text.getScrollY()+layout.getLineTop(first);
+        int left=pos[0]-margin;
+        // Actual Android Layout draws the wrapped lines; crop only the target line band.
+        // Its horizontal margin reveals overhangs rather than clipping them in the mask.
+        Bitmap mask=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        try{
+            android.graphics.Canvas canvas=new android.graphics.Canvas(mask);
+            canvas.translate(margin+text.getCompoundPaddingLeft()-text.getScrollX(),-layout.getLineTop(first));
+            layout.draw(canvas);
+            int[] alpha=new int[width*height];
+            mask.getPixels(alpha,0,width,0,0,width,height);
+            Rect ink=new Rect();
+            int complete=0;
+            for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                int i=y*width+x;
+                alpha[i]>>>=24;
+                if(alpha[i]<96)continue;
+                int px=left+x,py=top+y;
+                if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(a,px,py))return null;
+                ink.union(px,py,px+1,py+1);complete++;
+            }
+            if(complete<8||ink.isEmpty()||!OfflineFeedDeviceEvidence.inside(a,ink.centerX(),ink.centerY()))return null;
+            Rect crop=new Rect(ink);crop.inset(-2,-2);
+            if(!crop.intersect(left,top,left+width,top+height)||!crop.intersect(shown))return null;
+            int[] pixels=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                pixels[y*crop.width()+x]=alpha[(crop.top-top+y)*width+crop.left-left+x];
+            return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,pixels);
+        }finally{mask.recycle();}
+    }
+    private OfflineFeedDeviceEvidence.EntryTarget glyph(Activity a,TextView text,String marker) {
+        OfflineFeedDeviceEvidence.EntryTarget[] result={null};
+        onMain(()->result[0]=markerGlyph(a,text,marker));
+        return result[0];
+    }
+    private int targetCenter(TextView text,String marker){
+        int[] center={0};onMain(()->{
+            int[] pos=new int[2];text.getLocationOnScreen(pos);
+            android.text.Layout layout=text.getLayout();
+            int first=0,last=layout.getLineCount()-1;
+            if(marker!=null){int at=text.getText().toString().indexOf(marker);require(at>=0,"marker exists");
+                first=layout.getLineForOffset(at);last=layout.getLineForOffset(at+marker.length()-1);}
+            center[0]=pos[1]+text.getTotalPaddingTop()-text.getScrollY()
+                    +(layout.getLineTop(first)+layout.getLineBottom(last))/2;
+        });return center[0];
+    }
+    private static final class Painted implements AutoCloseable {
+        final OfflineFeedDeviceEvidence.EntryTarget target; final Bitmap firstFrame,frame;
+        final int owner,window; final double[] first,second;
+        Painted(Activity activity,int window,OfflineFeedDeviceEvidence.EntryTarget t,Bitmap firstFrame,Bitmap frame,double[] first,double[] second){
+            this.target=t;this.firstFrame=firstFrame;this.frame=frame;this.window=window;this.owner=System.identityHashCode(activity);
+            this.first=first;this.second=second;
+        }
+        public void close(){firstFrame.recycle();frame.recycle();}
+    }
+    /** Stable actual compositor glyphs, not a rendered template or an arbitrary same-package screenshot. */
+    private Painted painted(Activity a,TextView text,String marker) {
+        long until=SystemClock.uptimeMillis()+6500;
+        OfflineFeedDeviceEvidence.EntryTarget previous=null;
+        Bitmap previousFrame=null;
+        double[] priorScore=null;
+        int priorWindow=-1;
+        try{
+            while(SystemClock.uptimeMillis()<until){
+                int id=ownedWindow(a);
+                OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                if(target!=null){
+                    Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
+                    if(frame!=null){
+                        boolean retain=false;
+                        try{
+                            OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
+                            double[] score=target.score(frame);
+                            boolean good=target.same(latest)&&ownedWindow(a)==id&&score[0]>=.45&&score[1]>=20;
+                            if(good&&priorWindow==id&&target.same(previous)&&priorScore!=null&&previousFrame!=null){
+                                Painted accepted=new Painted(a,id,target,previousFrame,frame,priorScore,score);
+                                previousFrame=null;retain=true;return accepted;
+                            }
+                            if(previousFrame!=null)previousFrame.recycle();
+                            previousFrame=good?frame:null;retain=good;
+                            previous=good?target:null;priorScore=good?score:null;priorWindow=good?id:-1;
+                        }finally{if(!retain)frame.recycle();}
+                    }else{
+                        if(previousFrame!=null)previousFrame.recycle();
+                        previousFrame=null;previous=null;priorScore=null;priorWindow=-1;
+                    }
+                }else{
+                    if(previousFrame!=null)previousFrame.recycle();
+                    previousFrame=null;previous=null;priorScore=null;priorWindow=-1;
+                }
+                SystemClock.sleep(90);
+            }
+            throw new AssertionError("no two real stable complete glyph frames");
+        }finally{if(previousFrame!=null)previousFrame.recycle();}
+    }
+    private Painted reveal(Activity a,TextView text,String marker) {
+        for(int drag=0;drag<=48;drag++){
+            if(glyph(a,text,marker)!=null)return painted(a,text,marker);
+            if(drag==48)break;
+            Rect area=viewport(a);
+            int delta=targetCenter(text,marker)-area.centerY();
+            if(Math.abs(delta)<12)delta=delta<0?-16:16;
+            physicalScroll(a,delta);
+        }
+        throw new AssertionError("complete glyph not reached by physical scroll: "+(marker==null?text.getText():marker));
+    }
+    private void tap(Activity a,View view,String stage) throws Exception {
+        require(view instanceof TextView,"actual text action");
+        try(Painted proof=reveal(a,(TextView)view,null)){
+            if(stage!=null)save(a,stage,proof);
+            require(proof.window==awaitOwnedWindow(a)&&proof.target.same(glyph(a,(TextView)view,null)),"same drawn label at tap");
+            long now=SystemClock.uptimeMillis();
+            event(now,MotionEvent.ACTION_DOWN,proof.target.x,proof.target.y);
+            event(now,MotionEvent.ACTION_UP,proof.target.x,proof.target.y);
+        }
+    }
+    private void captureMarker(Activity a,String stage,String marker) throws Exception {
+        TextView text=awaitView(a,R.id.hiwear_announcement_body);
+        try(Painted proof=reveal(a,text,marker)){save(a,stage,proof);}
+    }
+    private String saveOriginal(Bitmap frame,String name) throws Exception {
+        ByteArrayOutputStream png=new ByteArrayOutputStream();
+        require(frame.compress(Bitmap.CompressFormat.PNG,100,png),"original frame encode");
+        byte[] bytes=png.toByteArray();
+        byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder hex=new StringBuilder();for(byte raw:digest)hex.append(String.format(java.util.Locale.ROOT,"%02x",raw&255));
+        File privateDir=new File(context.getFilesDir(),"hiwear-manual");
+        require(privateDir.isDirectory()||privateDir.mkdirs(),"private evidence dir");
+        try(FileOutputStream out=new FileOutputStream(new File(privateDir,name+".b64"))){out.write(Base64.encode(bytes,Base64.NO_WRAP));}
+        if(!(runner instanceof KitkatWatchUiDeviceTest)){
+            File external=context.getExternalFilesDir(null);require(external!=null,"external evidence dir");
+            File dir=new File(external,"ui-shots");require(dir.isDirectory()||dir.mkdirs(),"screenshots dir");
+            try(FileOutputStream out=new FileOutputStream(new File(dir,name))){out.write(bytes);}
+        }
+        return hex.toString();
+    }
+    private void save(Activity a,String stage,Painted proof) throws Exception {
+        require(proof.window==ownedWindow(a),"frame owner still active");
+        int width=proof.frame.getWidth(),height=proof.frame.getHeight();
+        require(proof.firstFrame.getWidth()==width&&proof.firstFrame.getHeight()==height,"same physical display");
+        String name="hiwear-"+caseTag+"-"+stage;
+        String first=saveOriginal(proof.firstFrame,name+"-first.png"),second=saveOriginal(proof.frame,name+".png");
+        Rect ink=proof.target.ink;
+        receipts.add("HIWEAR_FRAME "+caseTag+" "+stage+" sha="+first+","+second+" px="+width+"x"+height
+                +" owner="+proof.owner+" window="+proof.window+" ink="+ink.left+","+ink.top+","+ink.right+","+ink.bottom
+                +" q="+(int)Math.round(proof.first[0]*1000)+","+(int)Math.round(proof.second[0]*1000)
+                +" contrast="+(int)Math.round(proof.first[1])+","+(int)Math.round(proof.second[1])
+                +" scroll="+scrollY(a));
+    }
+    private void writeReceipts(String last) throws Exception {
+        receipts.add(last);
+        File dir=new File(context.getFilesDir(),"hiwear-manual");
+        try(FileOutputStream out=new FileOutputStream(new File(dir,"hiwear-"+caseTag+".txt"))){
+            for(String receipt:receipts){
+                out.write((receipt+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                if(runner instanceof KitkatWatchUiDeviceTest){
+                    Bundle b=new Bundle();b.putString("stream",receipt);runner.sendStatus(0,b);
+                }
+            }
+        }
     }
 
     private void event(long down, int action, float x, float y) {
@@ -323,12 +649,12 @@ final class HiwearManualAnnouncementContract {
         try { runner.sendPointerSync(e); } finally { e.recycle(); }
     }
 
-    private View awaitView(Activity activity, int id) {
+    private <T extends View> T awaitView(Activity activity, int id) {
         long deadline = SystemClock.uptimeMillis() + 12000;
         while (SystemClock.uptimeMillis() < deadline) {
             View[] found = new View[1];
             onMain(() -> found[0] = activity.findViewById(id));
-            if (found[0] != null && found[0].getWidth() > 0) return found[0];
+            if (found[0] != null && found[0].getWidth() > 0) return (T)found[0];
             SystemClock.sleep(100);
         }
         throw new AssertionError("view did not lay out: " + id);
@@ -347,32 +673,6 @@ final class HiwearManualAnnouncementContract {
             SystemClock.sleep(80);
         }
         throw new AssertionError("expected announcement state not reached");
-    }
-
-    private void shot(String name) throws Exception {
-        runner.waitForIdleSync();
-        Bitmap bitmap = runner.getUiAutomation().takeScreenshot();
-        require(bitmap != null && bitmap.getWidth() > 0 && bitmap.getHeight() > 0, "actual screenshot");
-        try {
-            ByteArrayOutputStream png = new ByteArrayOutputStream();
-            require(bitmap.compress(Bitmap.CompressFormat.PNG, 100, png), "encode screenshot");
-            byte[] bytes = png.toByteArray();
-            File privateDir = new File(context.getFilesDir(), "hiwear-manual");
-            require(privateDir.isDirectory() || privateDir.mkdirs(), "private screenshot dir");
-            try (FileOutputStream out = new FileOutputStream(new File(privateDir, name + ".png.b64"))) {
-                out.write(Base64.encode(bytes, Base64.NO_WRAP));
-            }
-            // The legacy lane collects private bytes even on guests with no mounted external storage.
-            if (!(runner instanceof KitkatWatchUiDeviceTest)) {
-                File external = context.getExternalFilesDir(null);
-                require(external != null, "external screenshot directory");
-                File ext = new File(external, "ui-shots");
-                require(ext.isDirectory() || ext.mkdirs(), "screenshot output dir");
-                try (FileOutputStream out = new FileOutputStream(new File(ext, name + ".png"))) {
-                    out.write(bytes);
-                }
-            }
-        } finally { bitmap.recycle(); }
     }
 
     private void onMain(Runnable action) {

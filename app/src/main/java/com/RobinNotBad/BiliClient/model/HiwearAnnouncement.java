@@ -44,10 +44,10 @@ public class HiwearAnnouncement {
         return "公告 · " + title;
     }
 
-    /** 列表/详情展示的发布人：优先正文里的【发布人】，没写时退回楼层实际作者。 */
+    /** 正文自报署名，仅供阅读，不用于身份筛选。 */
     public String displayAuthor() {
         if (author != null && !author.trim().isEmpty()) return author.trim();
-        return authorName == null ? "" : authorName.trim();
+        return "";
     }
 
     /** 公告页展示文本：元数据行 + 正文 + 编号与更新时间。 */
@@ -65,7 +65,7 @@ public class HiwearAnnouncement {
         String publisher = displayAuthor();
         if (!publisher.isEmpty()) {
             if (sb.length() > 0) sb.append("\n");
-            sb.append("发布人：").append(publisher);
+            sb.append("正文署名：").append(publisher);
         }
         if (status != null && !status.isEmpty()) {
             if (sb.length() > 0) sb.append("\n");

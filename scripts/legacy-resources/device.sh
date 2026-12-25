@@ -157,9 +157,12 @@ run_suite hiwear-manual 100
 run_suite hiwear-manual 180
 for scale in 100 180; do
     for shape in square round; do
-        for stage in before loaded bottom; do
+        for stage in entry before loaded bottom; do
+            copy_menu_shot "hiwear-$shape-$scale-$stage-first.png" hiwear-manual
             copy_menu_shot "hiwear-$shape-$scale-$stage.png" hiwear-manual
         done
+        python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
+            "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
     done
 done
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
