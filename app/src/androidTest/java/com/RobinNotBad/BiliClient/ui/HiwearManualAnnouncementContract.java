@@ -600,13 +600,15 @@ final class HiwearManualAnnouncementContract {
             physicalScroll(a,delta);
             if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
         }
+        int[] textPosition = new int[2];
+        text.getLocationOnScreen(textPosition);
         throw new AssertionError("complete glyph not reached by physical scroll: "
                 +(marker==null?text.getText():marker)
                 +" focus="+a.hasWindowFocus()
                 +" viewport="+tryViewport(a)
                 +" target="+targetCenter(text,marker)
                 +" scrollY="+scrollY(a)
-                +" text="+java.util.Arrays.toString(text.getLocationOnScreen(new int[2])));
+                +" text="+java.util.Arrays.toString(textPosition));
     }
     private void tap(Activity a,View view,String stage) throws Exception {
         require(view instanceof TextView,"actual text action");
