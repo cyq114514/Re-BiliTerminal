@@ -39,6 +39,7 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -121,6 +122,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView crownHint;
     /** 圆屏歌词当前居中行：用于判断滚动方向并驱动滑入动效 */
     private int roundLyricCenter = -1;
+    private FocusedLyricFrame roundLyricFrame;
+    // Exact offsets of the logical lyric within the two styled text layers.
+    // A logical lyric may itself contain newlines, so counting newline characters
+    // from the preceding lyrics would select the wrong span.
+    private int roundFocusStart, roundFocusEnd;
     private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
     private float lyricSwipeLastY = 0f;
     private boolean lyricSwipeTracking = false;
@@ -1445,6 +1451,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         tabRow = findViewById(R.id.tabRow);
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
+        roundLyricFrame = findViewById(R.id.lyricBox);
         pageMore = findViewById(R.id.pageMore);
         crownHint = findViewById(R.id.crownHint);
         View volumeRoot = findViewById(R.id.volumeOverlay);
@@ -1898,6 +1905,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 lyricLine.setTextColor(ThemeManager.getOnSurfaceVariant());
                 lyricLine.setText(msg);
+                roundFocusStart = 0;
+                roundFocusEnd = msg.length();
+                roundLyricFrame.setFocusRange(lyricLine, roundFocusStart, roundFocusEnd);
             }
             return;
         }
@@ -1920,6 +1930,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int from = Math.max(0, center - 3);
         int to = Math.min(size - 1, center + 3);
+        int focusStart = 0, focusEnd = 0;
         for (int i = from; i <= to; i++) {
             if (i > from) sb.append('\n');
             int d = Math.abs(i - center);
@@ -1930,6 +1941,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             int start = sb.length();
             sb.append(lines.get(i).text);
             int end = sb.length();
+            if (i == center) {
+                focusStart = start;
+                focusEnd = end;
+            }
             if (end > start) {
                 sb.setSpan(new AbsoluteSizeSpan(Math.round(sizeSp * density)), start, end,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1943,6 +1958,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (animateOld) {
             lyricLineOld.animate().cancel();
             lyricLineOld.setText(lyricLine.getText());
+            roundLyricFrame.setFocusRange(lyricLineOld, roundFocusStart, roundFocusEnd);
             lyricLineOld.setTextSize(TypedValue.COMPLEX_UNIT_PX, lyricLine.getTextSize());
             lyricLineOld.setTextColor(lyricLine.getCurrentTextColor());
             lyricLineOld.setVisibility(View.VISIBLE);
@@ -1955,6 +1971,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setTextColor(onSurfaceVariant);
         lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(15f * density));
         lyricLine.setText(sb);
+        roundFocusStart = focusStart;
+        roundFocusEnd = focusEnd;
+        roundLyricFrame.setFocusRange(lyricLine, roundFocusStart, roundFocusEnd);
         RoundPlayerUi.animateLyricSwap(lyricLine, animateOld ? lyricLineOld : null, delta);
     }
 

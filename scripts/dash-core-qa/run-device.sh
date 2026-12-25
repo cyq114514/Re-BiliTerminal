@@ -133,7 +133,7 @@ for shape in square round; do
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
                 views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b); fi
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view-failure"
                     if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
@@ -146,7 +146,7 @@ for shape in square round; do
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
             for surface in music queue; do
                 views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b); fi
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '

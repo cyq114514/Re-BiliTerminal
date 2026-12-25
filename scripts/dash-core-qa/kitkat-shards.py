@@ -86,7 +86,7 @@ def export(root,api=19):
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
         copies.append((d,f))
     for surface in ("music","queue"):
-        for view in (("lyrics","more","cover-a","cover-b") if surface=="queue" else ("lyrics","more")):
+        for view in (("lyrics","more","cover-a","cover-b","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary") if surface=="queue" else ("lyrics","more")):
             f=f"au-animation-{surface}-{view}.png"
             b=(au/f).read_bytes()
             required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
