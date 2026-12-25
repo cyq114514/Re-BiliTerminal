@@ -555,6 +555,7 @@ final class AudioGainDeviceChecks {
         detail[0]+=" lines="+lineCount;
         if(requireWrapped&&last<=first)return rejectFocus(detail,"not-wrapped");
         if(boundary&&lineCount!=3)return rejectFocus(detail,"not-three-lines");
+        if(requireWrapped&&!boundary&&lineCount!=2)return rejectFocus(detail,"not-two-lines");
         for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
             if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<.99f||v.getTranslationX()!=0f
                     || v.getTranslationY()!=0f)return rejectFocus(detail,"ancestor-transform");
@@ -684,11 +685,14 @@ final class AudioGainDeviceChecks {
                 result.focusRows[i]=focusCrop(rowInk[i],available,visible,alpha);
                 if(result.focusRows[i]==null)return rejectFocus(detail,"empty-row-crop-"+i);
             }
-            if(boundary){
-                result.geometryReceipt="LYRIC_BOUNDARY_QA branch="+(fits?"clamp":"overflow-leading")
-                        +" lines=3 page="+pageCenter+" clip="+clipTop+","+clipBottom
+            if(requireWrapped){
+                StringBuilder rowCounts=new StringBuilder();
+                for(int count:counts){if(rowCounts.length()>0)rowCounts.append(',');rowCounts.append(count);}
+                result.geometryReceipt=(boundary?"LYRIC_BOUNDARY_QA":"LYRIC_WRAPPED_QA")
+                        +" branch="+(fits?"clamp":"overflow-leading")
+                        +" lines="+lineCount+" page="+pageCenter+" clip="+clipTop+","+clipBottom
                         +" block="+focusHeight+" center="+actualCenter+" expected="+expectedCenter
-                        +" ink="+allInk.top+","+allInk.bottom+" rows="+counts[0]+","+counts[1]+","+counts[2];
+                        +" ink="+allInk.top+","+allInk.bottom+" rows="+rowCounts;
             }
             return result;
         }finally{reference.recycle();}
@@ -774,6 +778,7 @@ final class AudioGainDeviceChecks {
 
     private static void captureAnimatedPage(Instrumentation inst, Activity a, String page,
                                             TextView expectedView, String expectedText) throws Exception {
+        require(!page.startsWith("lyrics-wrap"),"wrapped fixtures require owned quiet compositor pair");
         String owner=a instanceof MusicPlayerActivity?"music":"queue", frameName=owner+"-"+page;
         final int pageId=page.startsWith("lyrics")?R.id.pageLyric:R.id.pageMore;
         final boolean centeredRoute=a instanceof AudioPlayerActivity && page.startsWith("lyrics");
@@ -855,14 +860,6 @@ final class AudioGainDeviceChecks {
                     if(consecutive>=2){
                         writeAnimatedFrame(inst,bitmap,frameName);
                         android.util.Log.i("AU-QA","rendered "+diagnostic);
-                        if(page.equals("lyrics-wrap-boundary")){
-                            require(!geometryReceipt.isEmpty(),"missing actual three-line geometry");
-                            Bundle result=new Bundle();
-                            String receipt=geometryReceipt+" minRowScore="+minRowScore+" minRowContrast="+minRowContrast;
-                            result.putString("stream","\n"+receipt+"\n");
-                            inst.sendStatus(2,result);
-                            android.util.Log.i("AU-QA",receipt);
-                        }
                         return;
                     }
                 }
@@ -875,6 +872,274 @@ final class AudioGainDeviceChecks {
             android.util.Log.e("AU-QA","no consecutive target frames "+diagnostic);
             throw new AssertionError("no consecutive compositor target frames: "+diagnostic);
         }finally{if(last!=null)last.recycle();}
+    }
+
+    /** One real owner sampled before the original user gesture. Only the
+     * separate wrapped fixtures use this stricter quiet-compositor witness. */
+    private static final class WrappedOwner {
+        final AudioPlayerActivity activity;
+        final TextView lyric;
+        final View hint;
+        final android.os.IBinder window;
+        final CoverOwnerState nativeOwner;
+        final boolean motion;
+        int initialHint=-1;
+        boolean initialShown;
+        long actionMono=-1;
+
+        WrappedOwner(AudioPlayerActivity a,TextView v,boolean motion) throws Exception {
+            activity=a;lyric=v;this.motion=motion;
+            hint=a.findViewById(R.id.crownHint);
+            window=a.getWindow().getDecorView().getWindowToken();
+            nativeOwner=coverOwnerState(a);
+            require(hint!=null&&window!=null&&nativeOwner.service!=null&&nativeOwner.current!=null
+                    &&nativeOwner.item!=null&&nativeOwner.readable&&!nativeOwner.servicePlaying
+                    &&!nativeOwner.nativePlaying&&actualNative(a)==nativeOwner.current,
+                    "wrapped fixture lacks a real paused native/lyric owner");
+            checkOwner();
+        }
+
+        CoverOwnerState checkOwner() throws Exception {
+            AudioPlayerActivity a=activity;
+            Field page=AudioPlayerActivity.class.getDeclaredField("roundPage");page.setAccessible(true);
+            Field resumed=AudioPlayerActivity.class.getDeclaredField("roundResumed");resumed.setAccessible(true);
+            Field locked=AudioPlayerActivity.class.getDeclaredField("lockScreenActive");locked.setAccessible(true);
+            require(a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()&&resumed.getBoolean(a)
+                    &&!locked.getBoolean(a)&&page.getInt(a)==1&&a.getWindow().getDecorView().getWindowToken()==window
+                    &&lyric.getWindowToken()==window&&hint.getWindowToken()==window
+                    &&a.findViewById(R.id.lyricLine)==lyric&&a.findViewById(R.id.crownHint)==hint
+                    &&a.findViewById(R.id.pageLyric).isShown()&&a.findViewById(R.id.pageLyric).getAlpha()==1f
+                    &&!a.findViewById(R.id.pagePlay).isShown()&&!a.findViewById(R.id.pageMore).isShown()
+                    &&lyric.isShown(),"wrapped fixture window/active lyric owner changed");
+            CoverOwnerState current=coverOwnerState(a);
+            require(current.service==nativeOwner.service&&current.current==nativeOwner.current
+                    &&actualNative(a)==nativeOwner.current&&current.item==nativeOwner.item
+                    &&current.queueGeneration==nativeOwner.queueGeneration&&current.index==nativeOwner.index
+                    &&current.resolving==nativeOwner.resolving&&current.readable
+                    &&!current.servicePlaying&&!current.nativePlaying&&current.duration==nativeOwner.duration
+                    &&Math.abs(current.position-nativeOwner.position)<=150,
+                    "wrapped fixture paused native owner/clock changed");
+            require((com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0)==motion,
+                    "wrapped fixture actual motion preference changed");
+            return current;
+        }
+
+        void observeOriginalAction() throws Exception {
+            checkOwner();
+            initialHint=hint.getVisibility();initialShown=hint.isShown();
+            actionMono=SystemClock.elapsedRealtime();
+            // All three existing actions actually select a different lyric.
+            // scrollRoundLyrics synchronously shows the hint on that change,
+            // including the existing motion-off crown branch. Do not reveal it
+            // with a second gesture or certify disappearance if never observed.
+            require(initialHint==View.VISIBLE&&initialShown,
+                    "real changed lyric did not visibly show its crown hint");
+        }
+
+        String ownerReceipt(CoverOwnerState state) {
+            return System.identityHashCode(state.service)+","+System.identityHashCode(state.current)+","
+                    +System.identityHashCode(state.item)+","+state.queueGeneration+","+state.index+","+state.resolving+","
+                    +System.identityHashCode(window)+","+System.identityHashCode(lyric)+","+state.position+","+state.duration;
+        }
+    }
+
+    private static WrappedOwner beforeWrappedAction(Instrumentation inst,AudioPlayerActivity player,
+                                                    TextView lyric,boolean motion) throws Exception {
+        WrappedOwner[] owner={null};
+        ui(inst,()->owner[0]=new WrappedOwner(player,lyric,motion));
+        return owner[0];
+    }
+
+    private static final class WrappedSample {
+        CoverOwnerState owner;
+        int hintVisibility;
+        boolean hintShown;
+        long mono;
+        TextMask focus,context;
+        String detail="";
+        boolean gone(){return hintVisibility==View.GONE&&!hintShown;}
+    }
+
+    private static WrappedSample wrappedSample(WrappedOwner owner,String expected,boolean boundary,
+                                               boolean makeMasks) throws Exception {
+        WrappedSample sample=new WrappedSample();
+        sample.owner=owner.checkOwner();
+        sample.hintVisibility=owner.hint.getVisibility();sample.hintShown=owner.hint.isShown();
+        sample.mono=SystemClock.elapsedRealtime();
+        if(sample.gone()&&makeMasks){
+            String actual=owner.lyric.getText().toString();
+            require(actual.contains("fixture line")&&actual.contains("second line")&&actual.contains("third"),
+                    "centered lyric viewport dropped its surrounding rows");
+            require(owner.lyric.getParent() instanceof com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame,
+                    "service-backed lyric viewport lost focused layout");
+            String[] detail={""};
+            sample.focus=centeredLyricMask(owner.lyric,expected,true,boundary,detail);
+            sample.context=visibleLyricContextMask(owner.lyric);
+            sample.detail=detail[0];
+        }
+        return sample;
+    }
+
+    private static boolean sameWrappedMask(TextMask first,TextMask second) {
+        if(first==null||second==null||!first.bounds.equals(second.bounds)||!Arrays.equals(first.ink,second.ink)
+                ||!first.geometryReceipt.equals(second.geometryReceipt))return false;
+        if(first.focusRows==null||second.focusRows==null)return first.focusRows==null&&second.focusRows==null;
+        if(first.focusRows.length!=second.focusRows.length)return false;
+        for(int i=0;i<first.focusRows.length;i++)
+            if(!sameWrappedMask(first.focusRows[i],second.focusRows[i]))return false;
+        return true;
+    }
+
+    private static String hexDigest(byte[] bytes) {
+        StringBuilder hex=new StringBuilder(bytes.length*2);
+        for(byte b:bytes){int n=b&255;hex.append(Character.forDigit(n>>>4,16)).append(Character.forDigit(n&15,16));}
+        return hex.toString();
+    }
+
+    private static String sha256(String value) throws Exception {
+        return hexDigest(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")));
+    }
+
+    /** Hash the exact PNG bytes written to the existing base64 evidence file,
+     * not a second compression or a reference mask. The host checks both originals. */
+    private static String writeWrappedFrame(Instrumentation inst,android.graphics.Bitmap bitmap,String label) throws Exception {
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        File file=new File(inst.getTargetContext().getFilesDir(),"au-animation-"+label+".b64");
+        try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
+            java.security.DigestOutputStream stream=new java.security.DigestOutputStream(
+                    new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP),digest)){
+            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save actual quiet lyric screenshot");
+        }
+        return hexDigest(digest.digest());
+    }
+
+    private static final class WrappedFrame {
+        android.graphics.Bitmap bitmap;
+        WrappedSample pre,post;
+        long quietSince,begin,end;
+        int attempt,gridBright;
+        double[] focusScore,contextScore;
+        double minRowScore,minRowContrast;
+        String geometry;
+        String receipt(WrappedOwner owner,String stage,int seq,long start,String png) throws Exception {
+            return "LYRIC_WRAPPED_FRAME stage="+stage+" seq="+seq+" attempt="+attempt
+                    +" action="+owner.actionMono+" initialHint="+owner.initialHint+" initialShown="+owner.initialShown
+                    +" start="+start+" quiet="+quietSince+" pre="+pre.mono+" begin="+begin+" end="+end+" post="+post.mono
+                    +" hintPre="+pre.hintVisibility+" shownPre="+pre.hintShown
+                    +" hintPost="+post.hintVisibility+" shownPost="+post.hintShown+" motion="+owner.motion
+                    +" anchor="+owner.ownerReceipt(owner.nativeOwner)+" before="+owner.ownerReceipt(pre.owner)
+                    +" after="+owner.ownerReceipt(post.owner)+" page=lyric paused=true focusSame=true"
+                    +" geometry="+sha256(geometry)+" png="+png+" gridBright="+gridBright
+                    +" score="+focusScore[0]+" contrast="+focusScore[1]
+                    +" contextScore="+contextScore[0]+" contextContrast="+contextScore[1]
+                    +" minRowScore="+minRowScore+" minRowContrast="+minRowContrast;
+        }
+    }
+
+    private static void actualWrappedStatus(Instrumentation inst,String receipt) {
+        Bundle result=new Bundle();result.putString("stream","\n"+receipt+"\n");
+        inst.sendStatus(2,result);android.util.Log.i("AU-QA",receipt);
+    }
+
+    /** Existing hint feedback remains visible for its normal lifetime. No
+     * dismiss, invalidation, animation override or extra time budget: wait for
+     * natural GONE and observe two independently read 240x240 compositor frames,
+     * with the same complete focused/context masks and paused owner pre/post. */
+    private static void captureQuietWrappedPair(Instrumentation inst,WrappedOwner owner,
+                                                String stage,String expected) throws Exception {
+        boolean boundary=stage.equals("boundary");
+        require(boundary||stage.equals("wrap")||stage.equals("wrap-static"),"unknown wrapped stage");
+        require(owner.actionMono>=0,"wrapped stage did not observe its real gesture");
+        String page=boundary?"lyrics-wrap-boundary":"lyrics-"+stage, label="queue-"+page;
+        long start=SystemClock.elapsedRealtime(),until=start+3500,quietSince=-1;
+        String diagnostic="waiting for natural GONE crown hint";
+        int attempts=0;
+        android.graphics.Bitmap last=null;
+        WrappedFrame first=null;
+        try {
+            while(SystemClock.elapsedRealtime()<until){
+                WrappedSample[] before={null};
+                ui(inst,()->before[0]=wrappedSample(owner,expected,boundary,true));
+                WrappedSample pre=before[0];
+                if(!pre.gone()){
+                    quietSince=-1;diagnostic="crown hint still shown visibility="+pre.hintVisibility+" shown="+pre.hintShown;
+                }else{
+                    if(quietSince<0)quietSince=pre.mono;
+                    diagnostic=pre.detail;
+                    // Observe an additional naturally quiet sample after the
+                    // GONE traversal. The real PNGs still require visual review.
+                    if(pre.mono-quietSince>=90&&pre.focus!=null&&pre.context!=null&&SystemClock.elapsedRealtime()<until){
+                        long begin=SystemClock.elapsedRealtime();
+                        android.graphics.Bitmap actual=actualWatchFrame(inst);attempts++;
+                        long end=SystemClock.elapsedRealtime();
+                        if(actual!=null){
+                            if(last!=null&&(first==null||first.bitmap!=last))last.recycle();
+                            last=actual;
+                            WrappedSample[] after={null};
+                            ui(inst,()->after[0]=wrappedSample(owner,expected,boundary,true));
+                            WrappedSample post=after[0];
+                            if(!post.gone())quietSince=-1;
+                            if(post.gone()&&post.mono<=until&&SystemClock.elapsedRealtime()<=until
+                                    &&sameWrappedMask(pre.focus,post.focus)&&sameWrappedMask(pre.context,post.context)
+                                    &&actual.getWidth()==240&&actual.getHeight()==240){
+                                int[] pixels=new int[240*240];actual.getPixels(pixels,0,240,0,0,240,240);
+                                int light=0;
+                                for(int y=0;y<240;y+=4)for(int x=0;x<240;x+=4){
+                                    int c=pixels[y*240+x];
+                                    if(Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255))>=100)light++;
+                                }
+                                double[] score=glyphScore(pre.focus,pixels),context=glyphScore(pre.context,pixels);
+                                double minRowScore=1,minRowContrast=255;
+                                for(TextMask row:pre.focus.focusRows){
+                                    double[] rowScore=glyphScore(row,pixels);
+                                    minRowScore=Math.min(minRowScore,rowScore[0]);
+                                    minRowContrast=Math.min(minRowContrast,rowScore[1]);
+                                }
+                                diagnostic="quiet frame "+label+" attempt="+attempts+" focus="+score[0]+"/"+score[1]
+                                        +" context="+context[0]+"/"+context[1]+" rows="+minRowScore+"/"+minRowContrast+" "+pre.detail;
+                                if(light>=8&&score[0]>=0.45&&score[1]>=20&&context[0]>=0.45&&context[1]>=20
+                                        &&minRowScore>=0.45&&minRowContrast>=20&&SystemClock.elapsedRealtime()<=until){
+                                    WrappedFrame frame=new WrappedFrame();frame.bitmap=actual;frame.pre=pre;frame.post=post;
+                                    frame.quietSince=quietSince;frame.begin=begin;frame.end=end;frame.attempt=attempts;
+                                    frame.gridBright=light;frame.focusScore=score;frame.contextScore=context;
+                                    frame.minRowScore=minRowScore;frame.minRowContrast=minRowContrast;
+                                    frame.geometry=pre.focus.geometryReceipt;
+                                    require(!frame.geometry.isEmpty(),"missing actual wrapped geometry");
+                                    if(!boundary)frame.geometry=frame.geometry.replace("LYRIC_WRAPPED_QA ",
+                                            "LYRIC_WRAPPED_QA stage="+stage+" ");
+                                    if(first!=null&&first.attempt+1==frame.attempt&&first.quietSince==frame.quietSince
+                                            &&first.post.mono<frame.pre.mono&&first.geometry.equals(frame.geometry)
+                                            &&sameWrappedMask(first.post.focus,frame.pre.focus)
+                                            &&sameWrappedMask(first.post.context,frame.pre.context)){
+                                        String firstHash=writeWrappedFrame(inst,first.bitmap,label+"-first");
+                                        String secondHash=writeWrappedFrame(inst,frame.bitmap,label);
+                                        actualWrappedStatus(inst,first.receipt(owner,stage,1,start,firstHash));
+                                        actualWrappedStatus(inst,frame.receipt(owner,stage,2,start,secondHash));
+                                        actualWrappedStatus(inst,frame.geometry+" minRowScore="+minRowScore+" minRowContrast="+minRowContrast);
+                                        return;
+                                    }
+                                    if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+                                    first=frame;
+                                    SystemClock.sleep(Math.min(90,Math.max(0,until-SystemClock.elapsedRealtime())));
+                                    continue;
+                                }
+                            }else diagnostic="quiet frame changed hint/focus/geometry or exceeded original deadline "+pre.detail+" / "+post.detail;
+                        }else diagnostic="missing actual compositor frame";
+                    }
+                }
+                // A visible hint, null frame, changed owner/focus/mask or failed
+                // compositor score always breaks the consecutive-pair witness.
+                if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+                first=null;
+                SystemClock.sleep(Math.min(90,Math.max(0,until-SystemClock.elapsedRealtime())));
+            }
+            if(last!=null)writeAnimatedFrame(inst,last,label+"-failure");
+            android.util.Log.e("AU-QA","no quiet wrapped compositor pair "+diagnostic);
+            throw new AssertionError("no quiet wrapped compositor pair: "+diagnostic);
+        } finally {
+            if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+            if(last!=null)last.recycle();
+        }
     }
 
     private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
@@ -2157,18 +2422,22 @@ final class AudioGainDeviceChecks {
             require("fixture line".equals(selectedLyricText(inst,lyric)),"wrong initial focus in wrapped fixture");
             Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),
                     "wrapped lyric root not visible"));
+            WrappedOwner wrap=beforeWrappedAction(inst,a,lyric,true);
             bentLyricGesture(inst,screen);
+            ui(inst,wrap::observeOriginalAction);
             require("second line wraps here".equals(selectedLyricText(inst,lyric)),
                     "vertical gesture did not select the wrapped lyric");
-            captureAnimatedPage(inst,a,"lyrics-wrap",lyric,"second line wraps here");
+            captureQuietWrappedPair(inst,wrap,"wrap","second line wraps here");
+            WrappedOwner boundaryOwner=beforeWrappedAction(inst,a,lyric,true);
             ui(inst,()->{
                 MotionEvent ev=crown(1);
                 try {require(a.dispatchGenericMotionEvent(ev),"three-line lyric crown was lost");}
                 finally {ev.recycle();}
+                boundaryOwner.observeOriginalAction();
             });
             String boundaryText="third line\nthree rows\nboundary";
             require(boundaryText.equals(selectedLyricText(inst,lyric)),"three-line boundary focus not selected");
-            captureAnimatedPage(inst,a,"lyrics-wrap-boundary",lyric,boundaryText);
+            captureQuietWrappedPair(inst,boundaryOwner,"boundary",boundaryText);
             ui(inst,()->{
                 MotionEvent ev=crown(-1);
                 try {require(a.dispatchGenericMotionEvent(ev),"reverse from boundary was lost");}
@@ -2196,18 +2465,20 @@ final class AudioGainDeviceChecks {
             boolean motionWasDisabled=prefs.getBoolean(motionKey,false);
             require(prefs.edit().putBoolean(motionKey,true).commit(),"disable motion for static lyric check");
             try {
+                WrappedOwner staticOwner=beforeWrappedAction(inst,a,lyric,false);
                 ui(inst,()->{
                     MotionEvent ev=crown(1);
                     try {require(a.dispatchGenericMotionEvent(ev),"animation-off lyric crown was lost");}
                     finally {ev.recycle();}
+                    staticOwner.observeOriginalAction();
                 });
                 require("second line wraps here".equals(selectedLyricText(inst,lyric)),
                         "motion-off crown did not select wrapped lyric");
-                captureAnimatedPage(inst,a,"lyrics-wrap-static",lyric,"second line wraps here");
+                captureQuietWrappedPair(inst,staticOwner,"wrap-static","second line wraps here");
             } finally {
                 require(prefs.edit().putBoolean(motionKey,motionWasDisabled).commit(),"restore motion preference");
             }
-            android.util.Log.i("AU-QA","ROUND_LYRIC_CENTER wrapped=true native240 density288 physicalPixels=true reverseCrown=true motionOnOff=true threeLineAllInk=true boundaryGeometryRecorded=true");
+            android.util.Log.i("AU-QA","ROUND_LYRIC_CENTER wrapped=true native240 density288 physicalPixels=true reverseCrown=true motionOnOff=true threeLineAllInk=true boundaryGeometryRecorded=true quietPairs=3");
         }finally{
             if(player!=null)ui(inst,player::finish);
             AudioPlayerService.stopService(ctx);

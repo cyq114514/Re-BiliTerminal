@@ -1,5 +1,8 @@
 """Verify both same-build native AU/core shards and export compatibility evidence."""
 import json
+import hashlib
+import struct
+import zlib
 from pathlib import Path
 import re
 import shutil
@@ -64,7 +67,9 @@ def validate_native_shard(d,shard):
     return identity(d)
 
 MORE_FRAMES = ("lyrics","more","lyrics-seek","lyrics-manual","lyrics-follow","sort-before","sort-after","more-order")
-COVER_FRAMES = ("cover-a","cover-b","cover-pause-target","cover-resume-target","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary")
+COVER_FRAMES = ("cover-a","cover-b","cover-pause-target","cover-resume-target",
+                "lyrics-wrap","lyrics-wrap-first","lyrics-wrap-static","lyrics-wrap-static-first",
+                "lyrics-wrap-boundary","lyrics-wrap-boundary-first")
 MORE_RECEIPTS = [
     "PLAYER_MORE_QA "+owner+" holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true"
     for owner in ("music","queue")
@@ -218,53 +223,202 @@ def cover_transport_receipt(lines):
     required(all(first<=second for first,second in zip(ordered,ordered[1:])),
              "reversed cover elapsedRealtime receipt")
 
-def lyric_boundary_receipt(compact,api,terminal):
-    # One actual paired status after the original More witnesses. This does not
-    # replace the complete real 240x240 PNG or Java full unclipped ink checks.
-    # Recognize malformed/truncated members of this receipt family as well;
-    # an extra partial marker must not be hidden alongside one valid witness.
-    def is_boundary_line(line):
-        token=line.split(maxsplit=1)[0]
-        return (line.startswith("LYRIC_BOUNDARY") or
-                (token.startswith("LYRIC") and "LYRIC_BOUNDARY_QA".startswith(token)))
-    rows=[(i,x) for i,x in enumerate(compact) if is_boundary_line(x)]
-    required(len(rows)==1,"missing/duplicate three-line geometry receipt")
-    i,row=rows[0]
-    final=[j for j,line in enumerate(compact) if line.startswith("PASS AU-ANIMATION ")]
-    required(len(final)==1 and compact.index(MORE_RECEIPTS[-1])<i<terminal-1
-             and i+1<final[0]<terminal
-             and all(not line.startswith("INSTRUMENTATION_RESULT") for line in compact[:i+1])
-             and compact[i-1]=="INSTRUMENTATION_STATUS: stream="
-             and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 2","unpaired/out-of-order three-line receipt")
+
+def lyric_geometry(row,api,stage):
+    # Independent actual measured center/full-ink capacity checks, preserve
+    # original three-line fitting API28 positive control.
     num=r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
-    m=re.fullmatch(rf"LYRIC_BOUNDARY_QA branch=(clamp|overflow-leading) lines=3 page=({num})"
+    prefix="LYRIC_BOUNDARY_QA" if stage=="boundary" else "LYRIC_WRAPPED_QA stage="+stage
+    m=re.fullmatch(rf"{re.escape(prefix)} branch=(clamp|overflow-leading) lines=(\d+) page=({num})"
                    rf" clip=(\d+),(\d+) block=({num}) center=({num}) expected=({num})"
-                   rf" ink=(\d+),(\d+) rows=(\d+),(\d+),(\d+)"
+                   rf" ink=(\d+),(\d+) rows=(\d+(?:,\d+)*)"
                    rf" minRowScore=({num}) minRowContrast=({num})",row)
-    required(m is not None,"malformed three-line geometry")
-    branch=m[1];page=float(m[2]);top,bottom=int(m[3]),int(m[4])
-    block,center,expected=map(float,m.group(5,6,7))
-    ink_top,ink_bottom=map(int,m.group(8,9))
-    counts=tuple(map(int,m.group(10,11,12)))
-    score,contrast=map(float,m.group(13,14))
-    required(0<=top<bottom<=240 and 118<=page<=122 and 0<block<=480
+    required(m is not None,"malformed wrapped lyric geometry")
+    branch=m[1];lines=int(m[2]);page=float(m[3]);top,bottom=int(m[4]),int(m[5])
+    block,center,expected=map(float,m.group(6,7,8))
+    ink_top,ink_bottom=map(int,m.group(9,10))
+    counts=tuple(map(int,m[11].split(",")))
+    score,contrast=map(float,m.group(12,13))
+    required((lines==3 if stage=="boundary" else lines==2)
+             and len(counts)==lines
+             and 0<=top<bottom<=240 and 118<=page<=122 and 0<block<=480
              and top<=ink_top<ink_bottom<=bottom
              and all(8<=n<=57600 for n in counts)
              and 0.45<=score<=1.000001 and 20<=contrast<=255,
-             "invalid three-line ink or viewport")
-    # Counts are disjoint physical pixels of the selected rows, all inside
-    # this measured ink band and real screen circle. Contradictory total ink
-    # cannot become valid just because each individual count is numeric.
+             "invalid wrapped ink or viewport")
     capacity=sum(1 for y in range(ink_top,ink_bottom) for x in range(240)
                  if (x-120)**2+(y-120)**2<=119**2)
     required(sum(counts)<=capacity,"impossible disjoint focus ink count")
     minimum=top+block/2;maximum=bottom-block/2
     fits=minimum<=maximum
-    required((branch=="clamp")==fits and (api!=28 or fits),"wrong/missing fitting clamp branch")
+    required((branch=="clamp")==fits and (fits or (stage=="boundary" and api!=28)),
+             "wrong/missing fitting clamp branch")
     predicted=max(minimum,min(maximum,page)) if fits else (top+bottom)/2
-    required(abs(predicted-page)>=3 and abs(predicted-expected)<=0.01
-             and abs(center-expected)<=2 and abs((ink_top+ink_bottom-1)/2-expected)<=9,
+    required((abs(predicted-page)>=3 if stage=="boundary" else
+              lines>2 or abs(predicted-page)<=2)
+             and abs(predicted-expected)<=0.01 and abs(center-expected)<=2
+             and abs((ink_top+ink_bottom-1)/2-expected)<=9,
              "incorrect actual focus center")
+    geometry=row.rsplit(" minRowScore=",1)[0]
+    return hashlib.sha256(geometry.encode("utf-8")).hexdigest(),score,contrast
+
+
+def decoded_wrapped_grid(data):
+    """Decode the six new *actual* Bitmap.compress PNGs, not just headers.
+    RGB/RGBA noninterlaced native 240x240 screenshots only, all chunks CRC
+    checked, bounded exact zlib stream and every scanline filter decoded."""
+    required(len(data)<=1024*1024 and data.startswith(b"\x89PNG\r\n\x1a\n"),
+             "invalid wrapped PNG")
+    pos,channel,parts,ended=8,None,[],False
+    idat_closed=False
+    while pos<len(data):
+        required(len(data)-pos>=12,"truncated wrapped PNG")
+        size,kind=struct.unpack(">I4s",data[pos:pos+8])
+        stop=pos+12+size
+        required(stop<=len(data),"truncated wrapped PNG chunk")
+        chunk=data[pos+8:stop-4]
+        required(zlib.crc32(kind+chunk)==struct.unpack(">I",data[stop-4:stop])[0],
+                 "invalid wrapped PNG CRC")
+        if kind==b"IHDR":
+            required(pos==8 and size==13,"invalid wrapped PNG header")
+            w,h,depth,mode,comp,filt,interlace=struct.unpack(">IIBBBBB",chunk)
+            required((w,h,depth,comp,filt,interlace)==(240,240,8,0,0,0) and mode in (2,6),
+                     "invalid wrapped PNG geometry/mode")
+            channel=3 if mode==2 else 4
+        elif channel is None:
+            raise ValueError("wrapped PNG header missing")
+        elif kind==b"tRNS":
+            raise ValueError("transparent wrapped PNG")
+        elif kind==b"IDAT":
+            required(not idat_closed,"nonconsecutive wrapped PNG image chunks")
+            parts.append(chunk)
+        elif kind==b"IEND":
+            required(size==0 and stop==len(data),"invalid wrapped PNG terminal")
+            ended=True
+        else:
+            if parts:idat_closed=True
+            required(bool(kind[0]&32),"unexpected wrapped PNG critical chunk")
+        pos=stop
+    required(ended and channel is not None and bool(parts),"missing wrapped PNG data or end")
+    stride=240*channel
+    size=240*(stride+1)
+    try:
+        decoder=zlib.decompressobj()
+        raw=decoder.decompress(b"".join(parts),size+1)
+    except zlib.error as error:
+        raise ValueError("invalid wrapped PNG compressed pixels") from error
+    required(len(raw)==size and decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,
+             "invalid wrapped PNG pixel stream")
+    prior=bytearray(stride)
+    grid=0
+    for y in range(240):
+        offset=y*(stride+1)
+        mode=raw[offset]
+        row=bytearray(raw[offset+1:offset+1+stride])
+        required(mode<=4,"unknown wrapped PNG scan filter")
+        for i in range(stride):
+            a=row[i-channel] if i>=channel else 0
+            b=prior[i]
+            c=prior[i-channel] if i>=channel else 0
+            if mode==1:pred=a
+            elif mode==2:pred=b
+            elif mode==3:pred=(a+b)//2
+            elif mode==4:
+                p=a+b-c;pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+                pred=a if pa<=pb and pa<=pc else b if pb<=pc else c
+            else:pred=0
+            row[i]=(row[i]+pred)&255
+        if channel==4:
+            required(all(alpha==255 for alpha in row[3::4]),"nonopaque wrapped compositor pixels")
+        if y%4==0:
+            for x in range(0,240,4):
+                i=x*channel
+                if max(row[i:i+3])>=100:grid+=1
+        prior=row
+    return grid
+
+
+def lyric_boundary_receipt(compact,api,terminal,au):
+    """All three naturally quiet, paired real captures are mandatory. The old
+    terminal/More/cover validators stay separate and unchanged."""
+    def is_wrapped_line(line):
+        token=line.split(maxsplit=1)[0]
+        return (line.startswith(("LYRIC_BOUNDARY","LYRIC_WRAPPED")) or
+                (token.startswith("LYRIC") and any(mark.startswith(token) for mark in
+                    ("LYRIC_BOUNDARY_QA","LYRIC_WRAPPED_FRAME","LYRIC_WRAPPED_QA"))))
+    rows=[(i,x) for i,x in enumerate(compact) if is_wrapped_line(x)]
+    required(len(rows)==9,"missing/duplicate wrapped lyric receipts")
+    final=[j for j,line in enumerate(compact) if line.startswith("PASS AU-ANIMATION ")]
+    required(len(final)==1 and final[0]<terminal,"missing final AU animation pass")
+    previous=compact.index(MORE_RECEIPTS[-1])
+    for i,row in rows:
+        required(previous<i and i+1<final[0]
+                 and all(not line.startswith("INSTRUMENTATION_RESULT") for line in compact[:i+1])
+                 and compact[i-1]=="INSTRUMENTATION_STATUS: stream="
+                 and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 2",
+                 "unpaired/out-of-order wrapped lyric receipt")
+        previous=i+1
+    num=r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+    owner=r"-?\d+(?:,-?\d+){9}"
+    pattern=re.compile(
+        rf"LYRIC_WRAPPED_FRAME stage=(?P<stage>wrap|boundary|wrap-static) seq=(?P<seq>[12])"
+        rf" attempt=(?P<attempt>\d+) action=(?P<action>\d+) initialHint=(?P<ih>[08]) initialShown=(?P<is>true|false)"
+        rf" start=(?P<start>\d+) quiet=(?P<quiet>\d+) pre=(?P<pre>\d+) begin=(?P<begin>\d+)"
+        rf" end=(?P<end>\d+) post=(?P<post>\d+) hintPre=8 shownPre=false hintPost=8 shownPost=false"
+        rf" motion=(?P<motion>true|false) anchor=(?P<anchor>{owner}) before=(?P<before>{owner}) after=(?P<after>{owner})"
+        rf" page=lyric paused=true focusSame=true geometry=(?P<geometry>[0-9a-f]{{64}})"
+        rf" png=(?P<png>[0-9a-f]{{64}}) gridBright=(?P<grid>\d+)"
+        rf" score=(?P<score>{num}) contrast=(?P<contrast>{num})"
+        rf" contextScore=(?P<cs>{num}) contextContrast=(?P<cc>{num})"
+        rf" minRowScore=(?P<rs>{num}) minRowContrast=(?P<rc>{num})")
+    previous_post=-1
+    all_anchor=None
+    for offset,stage in enumerate(("wrap","boundary","wrap-static")):
+        first,second,summary=(r[1] for r in rows[offset*3:offset*3+3])
+        geometry,row_score,row_contrast=lyric_geometry(summary,api,stage)
+        parsed=[]
+        for seq,line in enumerate((first,second),1):
+            m=pattern.fullmatch(line)
+            required(m is not None,"malformed/not-quiet wrapped frame")
+            d=m.groupdict()
+            required(d["stage"]==stage and int(d["seq"])==seq and d["geometry"]==geometry
+                     and (d["motion"]=="true")==(stage!="wrap-static")
+                     and d["ih"]=="0" and d["is"]=="true",
+                     "wrong stage, hint, motion or focus geometry")
+            t={k:int(d[k]) for k in ("attempt","action","start","quiet","pre","begin","end","post")}
+            required(1<=t["attempt"] and previous_post<t["action"]<=t["start"]<=t["quiet"]
+                     <=t["pre"]<=t["begin"]<=t["end"]<=t["post"]<=t["start"]+3500
+                     and t["start"]-t["action"]<=3500 and t["pre"]-t["quiet"]>=90,
+                     "stale/unsettled wrapped frame clock")
+            owners=[tuple(map(int,d[k].split(","))) for k in ("anchor","before","after")]
+            anchor=owners[0]
+            required(all(anchor[i]!=0 for i in (0,1,2,6,7))
+                     and all(anchor[i]>=0 for i in (3,4,5))
+                     and all(0<=o[8]<=o[9] and o[9]>0 and o[:8]==anchor[:8]
+                             and o[9]==anchor[9] and abs(o[8]-anchor[8])<=150 for o in owners),
+                     "wrong/stale paused owner or clock")
+            if all_anchor is None:all_anchor=anchor
+            required(anchor[:8]==all_anchor[:8] and anchor[9]==all_anchor[9]
+                     and all(abs(o[8]-all_anchor[8])<=150 for o in owners),
+                     "wrapped stage replaced real paused owner")
+            required(8<=int(d["grid"])<=3600
+                     and all(0.45<=float(d[k])<=1.000001 for k in ("score","cs","rs"))
+                     and all(20<=float(d[k])<=255 for k in ("contrast","cc","rc")),
+                     "wrapped frame compositor score failed")
+            label="lyrics-wrap-boundary" if stage=="boundary" else "lyrics-"+stage
+            if seq==1:label+="-first"
+            png=(au/("au-animation-queue-"+label+".png")).read_bytes()
+            required(hashlib.sha256(png).hexdigest()==d["png"],"wrapped frame PNG mismatch/stale")
+            required(decoded_wrapped_grid(png)==int(d["grid"]),"wrapped PNG pixel/nonblank receipt mismatch")
+            parsed.append((d,t,anchor))
+        d1,t1,a1=parsed[0];d2,t2,a2=parsed[1]
+        required(t1["attempt"]+1==t2["attempt"] and t1["post"]<t2["pre"]
+                 and all(t1[k]==t2[k] for k in ("action","start","quiet"))
+                 and all(d1[k]==d2[k] for k in ("ih","is","motion","geometry","anchor"))
+                 and a1==a2 and float(d2["rs"])==row_score and float(d2["rc"])==row_contrast,
+                 "wrapped frames not the same consecutive quiet witness")
+        previous_post=t2["post"]
+
 
 def export(root,api=19):
     required(api in (19,21,28),"unknown API")
@@ -292,7 +446,7 @@ def export(root,api=19):
                              "unpaired actual More / lyric receipt")
                     receipts.append(line)
             required(receipts==MORE_RECEIPTS, "missing, repeated or out-of-order actual More / lyric receipts")
-            lyric_boundary_receipt(compact,api,terminal)
+            lyric_boundary_receipt(compact,api,terminal,au)
         copies.append((d,f))
     for surface in ("music","queue"):
         for view in MORE_FRAMES + (COVER_FRAMES + ("stale-seek",) if surface=="queue" else ()):

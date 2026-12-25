@@ -139,6 +139,8 @@ for shape in square round; do
         if [[ "$more_receipts" != "$expected_more" ]] \
             || [[ "$cover_receipt_failed" != 0 ]] \
             || [[ $(grep -c '^LYRIC_BOUNDARY_QA ' "$out/au-round-animation.txt") != 1 ]] \
+            || [[ $(grep -c '^LYRIC_WRAPPED_QA ' "$out/au-round-animation.txt") != 2 ]] \
+            || [[ $(grep -c '^LYRIC_WRAPPED_FRAME ' "$out/au-round-animation.txt") != 6 ]] \
             || [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
             || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
             || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
@@ -149,7 +151,7 @@ for shape in square round; do
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
                 views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order sort-readiness control)
-                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-first lyrics-wrap-static lyrics-wrap-static-first lyrics-wrap-boundary lyrics-wrap-boundary-first); fi
                 for view in "${views[@]}"; do
                     for suffix in "" "-failure"; do
                         shot="au-animation-$surface-$view$suffix"
@@ -167,7 +169,7 @@ for shape in square round; do
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
             for surface in music queue; do
                 views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order)
-                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-first lyrics-wrap-static lyrics-wrap-static-first lyrics-wrap-boundary lyrics-wrap-boundary-first); fi
                 for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
