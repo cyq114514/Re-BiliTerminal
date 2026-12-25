@@ -150,6 +150,7 @@ final class LegacyRotarySensitivityAcceptance {
                                 });
                                 String committedIme = "";
                                 if (Build.VERSION.SDK_INT == 28) {
+                                    onMain(new Runnable() { @Override public void run() { life.trace.armWearEdit(); } });
                                     LegacyWearRotaryIme keyboard = new LegacyWearRotaryIme(runner, screen, viewId, glyphs,
                                             "rotary-legacy-" + TIERS[index]);
                                     committedIme = keyboard.enterAndCommit(RAW[index]).receipt();
@@ -160,13 +161,22 @@ final class LegacyRotarySensitivityAcceptance {
                                         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit - '0');
                                 }
                                 runner.waitForIdleSync();
+                                final String[] wearEditWitness = {""};
                                 onMain(new Runnable() {
                                     @Override public void run() {
                                         EditText input = (EditText) screen.findViewById(viewId);
-                                        check(input == life.trace.input && life.screen == screen && screen.hasWindowFocus()
-                                                        && (Build.VERSION.SDK_INT == 28 || input.isFocused())
-                                                        && RAW[index].equals(input.getText().toString()),
-                                                "actual committed key events not received by the intended editor");
+                                        if (Build.VERSION.SDK_INT == 28) {
+                                            // Real Done can synchronously clear focus. Product saveRotaryInput
+                                            // then normalizes/clamps and persists before this main-thread
+                                            // read. Require the previously armed real TextWatcher event,
+                                            // then the actual ordered normalization/pref/focus callbacks,
+                                            // or the original focused raw state for later Back/pause-save.
+                                            wearEditWitness[0] = life.trace.finishWearEdit(RAW[index], RESULT[index]);
+                                        } else {
+                                            check(input == life.trace.input && life.screen == screen && screen.hasWindowFocus()
+                                                            && input.isFocused() && RAW[index].equals(input.getText().toString()),
+                                                    "actual committed key events not received by the intended editor");
+                                        }
                                         life.trace.record("typed-exact");
                                     }
                                 });
@@ -217,7 +227,8 @@ final class LegacyRotarySensitivityAcceptance {
                                 status.putString("stream", "\nROTARY_LEGACY " + TIERS[index] + " dpi=288 initial=50 raw="
                                         + RAW[index] + " stored=" + RESULT[index] + " touched=true frame=" + frame
                                         + " " + labelFrame.receipt("label") + " " + editorFrame.receipt("editor")
-                                        + (Build.VERSION.SDK_INT == 28 ? " " + committedIme + (index == 0 ? " " + wearCancel : "") : "") + "\n");
+                                        + (Build.VERSION.SDK_INT == 28 ? " " + committedIme + " " + wearEditWitness[0]
+                                                + (index == 0 ? " " + wearCancel : "") : "") + "\n");
                                 runner.sendStatus(0, status);
                             } catch (Exception | Error failure) {
                                 if (life.trace != null) failure.addSuppressed(new AssertionError(life.trace.describe()));
@@ -507,8 +518,9 @@ final class LegacyRotarySensitivityAcceptance {
     }
 
 
-    /** Failure-only, read-only trace of the one disposable numeric editor and its
-     * own synthetic preference. Never wraps or replaces its product text/focus
+    /** Read-only trace of the one disposable numeric editor and its own synthetic
+     * preference. On API28 it also records the armed real callback witness.
+     * Never wraps or replaces its product text/focus
      * listeners; the real pause callback is delegated exactly once by the runner. */
     private AutoCloseable observeTrace(final Activity screen, final int viewId, final LifecycleProbe life) {
         final RotaryTrace trace = new RotaryTrace(screen, viewId, life);
@@ -532,6 +544,67 @@ final class LegacyRotarySensitivityAcceptance {
         };
     }
 
+    /** Immutable actual snapshots. The expected values are only compared in
+     * require(), never written into the emitted receipt. */
+    private static final class WearEditSample {
+        final String stage, live, mapped, focus, ownerValue, targetValue;
+        final boolean window, sameScreen, sameEditor, sameMapped, samePrefs, source, main, active;
+
+        WearEditSample(String stage, String live, String mapped, String focus, boolean window,
+                       boolean sameScreen, boolean sameEditor, boolean sameMapped, boolean samePrefs,
+                       boolean source, boolean main, boolean active, String ownerValue, String targetValue) {
+            this.stage = stage; this.live = live; this.mapped = mapped; this.focus = focus;
+            this.window = window; this.sameScreen = sameScreen; this.sameEditor = sameEditor;
+            this.sameMapped = sameMapped; this.samePrefs = samePrefs; this.source = source;
+            this.main = main; this.active = active; this.ownerValue = ownerValue; this.targetValue = targetValue;
+        }
+        private static String bit(boolean value) { return value ? "1" : "0"; }
+        String receipt() {
+            return stage + "," + live + "," + mapped + "," + focus + "," + bit(window)
+                    + "," + bit(sameScreen) + "," + bit(sameEditor) + "," + bit(sameMapped)
+                    + "," + bit(samePrefs) + "," + bit(source) + "," + bit(main) + "," + bit(active)
+                    + "," + ownerValue + "," + targetValue;
+        }
+        void require(String event, String value, String actualFocus, String pref) {
+            check(event.equals(stage) && value.equals(live) && value.equals(mapped) && actualFocus.equals(focus)
+                            && window && sameScreen && sameEditor && sameMapped && samePrefs && source && main && active
+                            && pref.equals(ownerValue) && pref.equals(targetValue),
+                    "actual Wear editor callback/order/value/owner differs: " + receipt());
+        }
+    }
+
+    /** The exact real callback order is independently checked in the host receipt parser.
+     * A still-focused raw edit is valid only while the selected preference remains unset;
+     * a focus-lost edit must have normalized (if needed) and saved in the observed order. */
+    private static String verifyWearEdit(List<WearEditSample> records, String raw, int normalized) {
+        String saved = String.valueOf(normalized);
+        check(records.size() >= 3, "missing armed actual Wear TextWatcher or post-Done sample");
+        WearEditSample after = records.get(records.size() - 1);
+        records.get(0).require("arm", "50", "1", "unset");
+        records.get(1).require("text", raw, "1", "unset");
+        if ("1".equals(after.focus)) {
+            check(records.size() == 3, "focused raw path has unexpected callbacks");
+            after.require("after", raw, "1", "unset");
+        } else {
+            int next = 2;
+            if (!raw.equals(saved)) {
+                check(records.size() == 6, "missing ordered actual focus-loss normalization/persistence callbacks");
+                records.get(next++).require("text", saved, "0", "unset");
+            } else {
+                check(records.size() == 5, "missing ordered actual focus-loss persistence callbacks");
+            }
+            records.get(next++).require("pref", saved, "0", saved);
+            records.get(next++).require("loss", saved, "0", saved);
+            records.get(next).require("after", saved, "0", saved);
+        }
+        StringBuilder actual = new StringBuilder("wearEditWitness=");
+        for (WearEditSample item : records) {
+            if (actual.charAt(actual.length() - 1) != '=') actual.append(';');
+            actual.append(item.receipt());
+        }
+        return actual.toString();
+    }
+
     private final class RotaryTrace implements TextWatcher,
             SharedPreferences.OnSharedPreferenceChangeListener,
             ViewTreeObserver.OnGlobalFocusChangeListener,
@@ -542,6 +615,8 @@ final class LegacyRotarySensitivityAcceptance {
         final List<String> events = new ArrayList<>();
         EditText input;
         private boolean detached;
+        private volatile List<WearEditSample> wearEdit;
+        private volatile boolean wearSnapshotFailed;
 
         RotaryTrace(Activity screen, int viewId, LifecycleProbe life) {
             this.screen = screen; this.viewId = viewId; this.life = life;
@@ -570,12 +645,23 @@ final class LegacyRotarySensitivityAcceptance {
 
         @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
         @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
-        @Override public void afterTextChanged(Editable text) { record("text-changed"); }
+        @Override public void afterTextChanged(Editable text) {
+            record("text-changed");
+            if (wearEdit != null) recordWear("text", Looper.myLooper() == Looper.getMainLooper()
+                    && text != null && input != null && text == input.getText());
+        }
         @Override public void onGlobalFocusChanged(View oldFocus, View newFocus) {
-            if (oldFocus == input || newFocus == input) record("focus-changed");
+            if (oldFocus == input || newFocus == input) {
+                record("focus-changed");
+                if (wearEdit != null) recordWear(oldFocus == input && newFocus != input ? "loss" : "gain",
+                        oldFocus == input && newFocus != input);
+            }
         }
         @Override public void onSharedPreferenceChanged(SharedPreferences preferences, String key) {
-            if (life.key.equals(key)) record("tier-preference-changed");
+            if (life.key.equals(key)) {
+                record("tier-preference-changed");
+                if (wearEdit != null) recordWear("pref", preferences == life.owner && life.owner == life.target);
+            }
         }
         @Override public void beforePause(Activity activity) {
             if (activity == screen) record("instrumentation-before-actual-pause");
@@ -613,6 +699,56 @@ final class LegacyRotarySensitivityAcceptance {
             }
         }
 
+        void armWearEdit() {
+            check(Build.VERSION.SDK_INT == 28 && wearEdit == null && !detached,
+                    "wear edit witness only for the actual API28 fixture");
+            wearEdit = new ArrayList<>();
+            recordWear("arm", input != null && screen.findViewById(viewId) == input);
+            check(!wearSnapshotFailed && wearEdit.size() == 1, "could not arm actual owned Wear editor");
+            wearEdit.get(0).require("arm", "50", "1", "unset");
+        }
+
+        String finishWearEdit(String raw, int normalized) {
+            check(wearEdit != null && !detached, "Wear witness was not armed before keypad");
+            recordWear("after", input != null && screen.findViewById(viewId) == input);
+            check(!wearSnapshotFailed, "invalid or incomplete actual Wear callback snapshots");
+            String proof = verifyWearEdit(wearEdit, raw, normalized);
+            // The old physical Back/lifecycle/disk/reopen proof remains separate and mandatory.
+            wearEdit = null;
+            return proof;
+        }
+
+        private String observedValue(EditText editor) {
+            if (editor == null) return "missing";
+            String value = editor.getText().toString();
+            return value.matches("[0-9]{0,3}") ? (value.isEmpty() ? "empty" : value) : "invalid";
+        }
+
+        private void recordWear(String stage, boolean callbackOwned) {
+            if (wearEdit == null || detached) return;
+            if (Looper.myLooper() != Looper.getMainLooper() || wearEdit.size() >= 16) {
+                wearSnapshotFailed = true; return;
+            }
+            try {
+                EditText live = (EditText) screen.findViewById(viewId);
+                EditText mapped = mappedInput();
+                boolean focused = live != null && live.isFocused() && live.hasFocus();
+                boolean unfocused = live != null && !live.isFocused() && !live.hasFocus();
+                wearEdit.add(new WearEditSample(stage, observedValue(live), observedValue(mapped),
+                        focused ? "1" : (unfocused ? "0" : "ambiguous"), screen.hasWindowFocus(),
+                        life.screen == screen && life.resumes > 0 && life.pauses == 0 && life.otherChildren == 0,
+                        live != null && live == input, mapped != null && mapped == live,
+                        life.owner == life.target, callbackOwned, Looper.myLooper() == Looper.getMainLooper(),
+                        !screen.isFinishing() && !screen.isDestroyed() && live != null && live.isAttachedToWindow(),
+                        rawPref(life.owner), rawPref(life.target)));
+            } catch (Exception | Error failure) {
+                // Do not change product state or throw from its focus/text listeners;
+                // reject the entire owned witness at the instrumentation checkpoint.
+                wearSnapshotFailed = true;
+                if (events.size() < 64) events.add("wear-snapshot-error=" + failure.getClass().getSimpleName());
+            }
+        }
+
         private EditText mappedInput() throws Exception {
             Field field = screen.getClass().getDeclaredField("rotarySensitivityInputs");
             field.setAccessible(true);
@@ -640,6 +776,10 @@ final class LegacyRotarySensitivityAcceptance {
         synchronized String describe() {
             StringBuilder trace = new StringBuilder("ROTARY_FAILURE_DIAGNOSTIC (same owned synthetic tier only)");
             for (String event : events) trace.append('\n').append(event);
+            if (wearEdit != null) {
+                trace.append('\n').append("wearSnapshotFailed=").append(wearSnapshotFailed);
+                for (WearEditSample observed : wearEdit) trace.append('\n').append(observed.receipt());
+            }
             return trace.toString();
         }
     }

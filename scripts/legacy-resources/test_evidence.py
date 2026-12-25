@@ -38,6 +38,23 @@ class LegacyEvidence(unittest.TestCase):
         return lines
 
     @staticmethod
+    def wear_edit_receipt(raw, stored, focused=False):
+        # Independent literal callback fixture, not imported from the parser.
+        arm = "arm,50,50,1,1,1,1,1,1,1,1,1,unset,unset"
+        typed = f"text,{raw},{raw},1,1,1,1,1,1,1,1,1,unset,unset"
+        if focused:
+            final = f"after,{raw},{raw},1,1,1,1,1,1,1,1,1,unset,unset"
+            return "wearEditWitness=" + ";".join((arm, typed, final))
+        actual = [arm, typed]
+        if raw != stored:
+            actual.append(f"text,{stored},{stored},0,1,1,1,1,1,1,1,1,unset,unset")
+        actual.extend((
+            f"pref,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}",
+            f"loss,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}",
+            f"after,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}"))
+        return "wearEditWitness=" + ";".join(actual)
+
+    @staticmethod
     def rotary_receipts(api, second="single"):
         # Literal fixture cases independent of device or parser code. The original
         # physical field receipt remains paired with the real lifecycle/Back proof.
@@ -80,7 +97,8 @@ class LegacyEvidence(unittest.TestCase):
                         f"imeDoneFrame={w}x{w} imeDoneSha=" + "a"*64 + " imeDonePoint=160,160"
                         " imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
                         " imeDoneWindowPackage=com.RobinNotBad.BiliClient.re.test.test"
-                        f" imeDoneBuffered={raw} imeDoneAppBefore=50")
+                        f" imeDoneBuffered={raw} imeDoneAppBefore=50 "
+                        + LegacyEvidence.wear_edit_receipt(raw, stored))
                 if tier == "detail":
                     # Independent literal negative control receipt, actual IME
                     # cancel followed by a real owned parent Back, unchanged key.
@@ -256,6 +274,56 @@ class LegacyEvidence(unittest.TestCase):
                     good.replace("windowDismissed=true", "windowDismissed=false", 1)):
             with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
                 verify_result(bad, "28", "rotary-sensitivity", "180")
+
+    def test_wear_actual_owned_raw_callback_and_ordered_normalization_or_focused_raw(self):
+        good = self.transcript("rotary-sensitivity", "28", "180")
+        verify_result(good, "28", "rotary-sensitivity", "180")
+        # Each tier independently can remain focused until the old mandatory
+        # physical Back/pause/disk/reopen checks; mixing actual paths is legal.
+        for mask in range(1, 8):
+            actual = good
+            for bit, (raw, stored) in enumerate((("999", "150"), ("55", "55"), ("3", "10"))):
+                if mask & (1 << bit):
+                    actual = actual.replace(self.wear_edit_receipt(raw, stored),
+                                            self.wear_edit_receipt(raw, stored, focused=True), 1)
+            verify_result(actual, "28", "rotary-sensitivity", "180")
+
+        detail = self.wear_edit_receipt("999", "150")
+        events = detail.split("=", 1)[1].split(";")
+        def receipt(samples):
+            return "wearEditWitness=" + ";".join(samples)
+        def changed(index, field, value):
+            new = events[:]
+            parts = new[index].split(",")
+            parts[field] = value
+            new[index] = ",".join(parts)
+            return receipt(new)
+        bad = ["", "wearEditWitness=999", "wearEditWitness=999,150", "wearEditWitness=expected-only",
+               receipt(events[1:]), receipt(events[:1] + events[2:]),
+               receipt(events[:1] + [events[2], events[1]] + events[3:]),
+               receipt(events[:2] + [events[3], events[2]] + events[4:]),
+               receipt(events[:4] + [events[5], events[4]]), receipt(events + [events[-1]]),
+               receipt(events[:2] + [events[1]] + events[2:]),
+               changed(1, 1, "150"), changed(1, 2, "9999"), changed(1, 3, "0"),
+               changed(1, 12, "150"), changed(1, 13, "150"), changed(2, 1, "999"),
+               changed(2, 12, "150"), changed(3, 13, "149"), changed(4, 3, "1"),
+               changed(5, 0, "expected"), changed(5, 12, "unset")]
+        for field in range(4, 12):
+            for stage in (0, 1, 2, 3, 4, 5):
+                bad.append(changed(stage, field, "0"))
+        for invalid in bad:
+            with self.subTest(receipt=invalid), self.assertRaises(ValueError):
+                verify_result(good.replace(detail, invalid, 1), "28", "rotary-sensitivity", "180")
+
+        # A focus-retained snapshot still requires the independent armed raw
+        # callback and no selected-tier persistence before the real Back.
+        focused = self.wear_edit_receipt("999", "150", focused=True)
+        for invalid in (focused.replace("text,999,999", "text,150,150", 1),
+                        focused.replace("after,999,999", "after,150,150", 1),
+                        focused.replace("unset,unset", "150,150", 1),
+                        focused.replace(";text,999,999,1,1,1,1,1,1,1,1,1,unset,unset", "")):
+            with self.assertRaises(ValueError):
+                verify_result(good.replace(detail, invalid, 1), "28", "rotary-sensitivity", "180")
 
     def test_rotary_lifecycle_and_reopen_must_be_paired_and_exact(self):
         good = self.transcript("rotary-sensitivity", "19", "180")

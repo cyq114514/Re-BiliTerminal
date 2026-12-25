@@ -371,6 +371,30 @@ def verify_rotary_receipts(lines, terminal, api):
             check(re.fullmatch(r"\d+", value) is not None and minimum <= int(value) <= 1000,
                   "actual rotary compositor glyph/blank/owner-title evidence failed")
 
+    def wear_edit_witness(token, raw, stored):
+        # The physical IME buffer and Done receipt are NOT proof that the
+        # application's own EditText actually received the input. In particular,
+        # a real Done can clear focus and synchronously clamp/save before the
+        # instrumentation reads the field. Require actual same-owner callbacks in
+        # exact order, not values reconstructed from the expected buffer.
+        prefix = "wearEditWitness="
+        check(token.startswith(prefix), "missing armed actual Wear editor callback receipt")
+        samples = [part.split(",") for part in token[len(prefix):].split(";")]
+        raw, saved = str(raw), str(stored)
+
+        def sample(event, text, focus, pref):
+            # Ordered actual flags: window, same screen, live editor, mapped
+            # editor, same preferences, source callback, main thread, active.
+            return [event, text, text, focus] + ["1"] * 8 + [pref, pref]
+
+        entered = [sample("arm", "50", "1", "unset"), sample("text", raw, "1", "unset")]
+        focused = entered + [sample("after", raw, "1", "unset")]
+        normalized = entered + ([] if raw == saved else [sample("text", saved, "0", "unset")]) + [
+            sample("pref", saved, "0", saved), sample("loss", saved, "0", saved),
+            sample("after", saved, "0", saved)]
+        check(samples == focused or samples == normalized,
+              "wrong actual Wear editor raw/normalization/focus/pref order, identity or source")
+
     leaves, fields, reopened = markers("ROTARY_LEAVE_WITNESS"), markers("ROTARY_LEGACY"), markers("ROTARY_REOPEN_WITNESS")
     check(not any("ROTARY_TITLE_DIAGNOSTIC" in l for l in lines), "title diagnostic cannot replace a physical Back")
     check(len(leaves) == len(fields) == 3 and len(reopened) == 1, "missing or repeated rotary leave/field/reopen receipts")
@@ -412,7 +436,9 @@ def verify_rotary_receipts(lines, terminal, api):
             component = fixture_component(v["imeDoneComponent"], v["imeDoneWindowPackage"])
             check(selected_ime is None or component == selected_ime, "androidTest fixture keyboard owner changed across rotary tiers")
             selected_ime = component
-            cancel = parts[28:]
+            check(len(parts) >= 29, "missing actual Wear editor witness after physical Done")
+            wear_edit_witness(parts[28], raw, stored)
+            cancel = parts[29:]
             if tier == "detail":
                 check(len(cancel) > 19 and cancel[:2] == ["imeCancelTyped=9", "imeCancelDelete=true"]
                       and cancel[2] == f"imeCancelFrame={size[0]}x{size[1]}"
