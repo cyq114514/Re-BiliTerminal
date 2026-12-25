@@ -290,4 +290,24 @@ public class KuwoApiTest {
             com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = previous;
         }
     }
+
+    @Test
+    public void lyricElrcCacheKeepsRecentEightAndRejectsEmpty() {
+        KuwoApi.clearLyricElrcCache();
+        assertEquals(null, KuwoApi.peekLyricElrc(1L));
+        KuwoApi.rememberLyricElrc(1L, "");
+        assertEquals(null, KuwoApi.peekLyricElrc(1L)); // 空结果不缓存
+
+        for (long rid = 1; rid <= 10; rid++) KuwoApi.rememberLyricElrc(rid, "lrc-" + rid);
+        // 8 条上限：最老的 1、2 被淘汰，3~10 命中
+        assertEquals(null, KuwoApi.peekLyricElrc(1L));
+        assertEquals(null, KuwoApi.peekLyricElrc(2L));
+        assertEquals("lrc-3", KuwoApi.peekLyricElrc(3L));
+        assertEquals("lrc-10", KuwoApi.peekLyricElrc(10L));
+        // 访问 3 后更新其新近度，再插第 11 个时淘汰的是 4
+        KuwoApi.rememberLyricElrc(11L, "lrc-11");
+        assertEquals("lrc-3", KuwoApi.peekLyricElrc(3L));
+        KuwoApi.clearLyricElrcCache();
+        assertEquals(null, KuwoApi.peekLyricElrc(10L));
+    }
 }

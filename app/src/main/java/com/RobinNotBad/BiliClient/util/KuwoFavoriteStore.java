@@ -159,11 +159,12 @@ public final class KuwoFavoriteStore {
 
     /** 歌曲所在收藏夹名称；未收藏返回空串。 */
     public static synchronized String folderNameOfSong(Context context, long songId) {
-        int index = indexOfSongFolder(context, songId);
-        if (index < 0) return "";
+        if (context == null || songId <= 0) return "";
         List<Folder> folders = load(context);
-        if (index >= folders.size()) return "";
-        return folders.get(index).name == null ? "" : folders.get(index).name;
+        for (Folder folder : folders) {
+            if (containsSong(folder, songId)) return folder.name == null ? "" : folder.name;
+        }
+        return "";
     }
 
     /** 从所有收藏夹移除该歌曲（取消收藏）；至少移出一处返回 true。 */
