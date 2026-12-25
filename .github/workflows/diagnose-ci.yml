@@ -138,7 +138,15 @@ jobs:
                   for member in archive.infolist():
                       if member.is_dir() or member.file_size > 1_500_000:
                           continue
-                      if not member.filename.lower().endswith((".xml", ".txt", ".log", ".md", ".json", ".html")):
+                      lower_name = member.filename.lower()
+                      if lower_name.endswith(".png"):
+                          if "failure" in lower_name or "hiwear" in lower_name:
+                              try:
+                                  evidence_files[f"png/{run_id}/{name}/{member.filename}"] = archive.read(member)
+                              except Exception:
+                                  pass
+                          continue
+                      if not lower_name.endswith((".xml", ".txt", ".log", ".md", ".json", ".html")):
                           continue
                       try:
                           raw = archive.read(member)
