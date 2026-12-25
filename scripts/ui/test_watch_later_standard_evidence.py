@@ -11,12 +11,15 @@ import zlib
 from pathlib import Path
 
 UI = Path(__file__).resolve().parent
+# evidence.py now imports wear_ime once both legacy suites share it; put its
+# directory on the path before verify-watch-later-standard loads evidence.py
+# (this test is run directly from scripts/ui by unittest discover).
+sys.path.insert(0, str(UI.parent / "legacy-resources"))
 SPEC = importlib.util.spec_from_file_location("verify_watch_later_standard", UI / "verify-watch-later-standard.py")
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
 # The Legacy suite's independently constructed literal receipt ordering is
 # reused with *real* AndroidJUnitRunner form boundaries, not a fake terminal.
-sys.path.insert(0, str(UI.parent / "legacy-resources"))
 import test_evidence as legacy_cases
 
 DEVICE = {"device_id": "square-watch", "api": "30", "sdk": "30", "round": "0",
