@@ -64,6 +64,16 @@ class LegacyEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_result(bad, "19", "notifications", "100")
 
+    def test_comment_paging_requires_all_real_read_stage_receipts(self):
+        names = ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"]
+        good = "".join("INSTRUMENTATION_STATUS: stream=COMMENT_PAGING_STAGE " + name + "\nINSTRUMENTATION_STATUS_CODE: 0\n" for name in names)
+        good += self.transcript("comment-paging")
+        verify_result(good, "19", "comment-paging", "100")
+        for bad in (self.transcript("comment-paging"), good.replace("legacy-next", "legacy-short"),
+                    good.replace("denial-no-fallback", "fallback"), good.replace("CODE: -1", "CODE: 0")):
+            with self.assertRaises(ValueError):
+                verify_result(bad, "19", "comment-paging", "100")
+
     def test_reject_incomplete_or_conflicting_results(self):
         good = self.transcript()
         for bad in ("", good.replace("SDK 19", "SDK 21"), good.replace("stream=PASS", "stream=FAIL"),
