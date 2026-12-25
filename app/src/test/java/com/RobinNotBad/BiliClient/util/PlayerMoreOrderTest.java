@@ -12,8 +12,8 @@ public class PlayerMoreOrderTest {
         assertEquals(a.defaultIds(), PlayerMoreOrder.ids(a, "missing"));
         assertEquals(Arrays.asList("play_mode", "lyric_page", "volume", "gain", "close"),
                 PlayerMoreOrder.ids(m, "play_mode,old,play_mode"));
-        assertEquals(Arrays.asList("queue", "lyric_page", "speed", "effect", "gain",
-                "sleep_timer", "ab_loop", "lock_screen", "export_mp3", "stop_exit", "close"),
+        assertEquals(Arrays.asList("queue", "lyric_page", "favorite", "quality", "speed", "effect",
+                "gain", "sleep_timer", "lock_screen", "cache_audio", "stop_exit", "close"),
                 PlayerMoreOrder.ids(a, "queue,lyric_page,queue"));
         assertNotEquals(a.key, m.key);
     }

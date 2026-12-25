@@ -11,6 +11,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 
 import androidx.core.app.NotificationCompat;
 
@@ -19,9 +20,11 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
+import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.sql.DownloadSqlHelper;
+import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -36,11 +39,13 @@ import com.RobinNotBad.BiliClient.util.Mp4Resume;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.DownloadDestination;
 import com.RobinNotBad.BiliClient.util.DashTrackCheckpoint;
+import com.RobinNotBad.BiliClient.util.DownloadSpeedMeter;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -68,6 +73,11 @@ public class DownloadService extends Service {
     public static volatile int exitCode;
     public static volatile float percent = -1;
     public static volatile String state;
+    /** 当前下载文件的实时字节进度与平滑速度（供音乐下载页「正在下载」卡片展示 au/仅音频任务） */
+    public static volatile long doneBytes = 0L;
+    public static volatile long totalBytes = -1L;
+    public static volatile double speedBps = 0;
+    private static final DownloadSpeedMeter DOWNLOAD_SPEED_METER = new DownloadSpeedMeter();
     public static volatile DownloadSection section;
     private static long firstDown = -1;
 
@@ -244,6 +254,18 @@ public class DownloadService extends Service {
                         urls_video.add(task.mediaUrl);
                         urls_audio = null;
                         url_danmaku = null;   //第三方没有 cid，落盘分支会跳过字幕与弹幕
+                    } else if (task.isAuAudio()) {
+                        // B 站 au 音频条目：cid=0，不走 playurl，直接按 auid 取音频流，
+                        // 落盘仍走「仅音频」缓存方案（audio.m4a + cover + lyrics）
+                        AudioStream stream;
+                        try {
+                            stream = AudioApi.getStream(task.aid);
+                        } catch (Exception webError) {
+                            stream = AudioApi.getStream(task.aid, AudioApi.QUALITY_HIGH);
+                        }
+                        urls_audio = stream == null || stream.cdns == null
+                                ? new ArrayList<>() : new ArrayList<>(stream.cdns);
+                        urls_video = null;
                     } else if (task.isAudioOnly()) {
                         PlayerApi.getVideoDash(data);
                         //优先用刚拉取的新链接：数据库里持久化的 URL 数小时就过期，
@@ -597,6 +619,16 @@ public class DownloadService extends Service {
     private void toastState(String newState) {
         state = newState;
         percent = 0;
+        doneBytes = 0L;
+        totalBytes = -1L;
+        speedBps = 0;
+        DOWNLOAD_SPEED_METER.invalidate();
+    }
+
+    private static void onDownloadBytes(long done, long total) {
+        doneBytes = Math.max(0L, done);
+        totalBytes = total;
+        speedBps = DOWNLOAD_SPEED_METER.update(SystemClock.elapsedRealtime(), doneBytes);
     }
 
     private void startNotifyProgress() {
@@ -916,7 +948,10 @@ public class DownloadService extends Service {
                             ArrayList<String> headers = buildDownloadHeaders(source.trusted, null);
                             headers.addAll(extra);
                             return NetWorkUtil.getMediaOnce(source.url, headers);
-                        }, file, (done, total) -> percent = total > 0 ? Math.min(.99f, 1f * done / total) : 0);
+                        }, file, (done, total) -> {
+                            percent = total > 0 ? Math.min(.99f, 1f * done / total) : 0;
+                            onDownloadBytes(done, total);
+                        });
                 if (saved == CompletedDownload.Result.CANCELED) return ERR_UNKNOWN;
                 if (saved == CompletedDownload.Result.FILE_ERROR) return ERR_FILE;
                 result = saved == CompletedDownload.Result.OK ? NORMAL : ERR_NETWORK;
@@ -1162,7 +1197,10 @@ public class DownloadService extends Service {
         boolean binary = name.endsWith(".mp4") || name.endsWith(".m4a") || name.endsWith(".png");
         try (Response response = NetWorkUtil.get(source.url, headers)) {
             CompletedDownload.Result result = CompletedDownload.save(response, file, binary,
-                    this::transferActive, (done, total) -> percent = total > 0 ? 1f * done / total : 0);
+                    this::transferActive, (done, total) -> {
+                        percent = total > 0 ? 1f * done / total : 0;
+                        onDownloadBytes(done, total);
+                    });
             switch (result) {
                 case OK: return NORMAL;
                 case CANCELED: return ERR_UNKNOWN;
@@ -1241,7 +1279,28 @@ public class DownloadService extends Service {
      * 失败静默：没写成时播放侧仍会按联网逻辑再试。
      */
     private void saveLyricsToCache(DownloadSection done, File destination, long durationMs) {
-        if (done == null || done.cid <= 0) return;
+        if (done == null) return;
+        if (done.isAuAudio()) {
+            try {
+                String lrc = AudioApi.getLyric(done.aid);
+                if (lrc != null && !lrc.isEmpty()) {
+                    LyricProvider.Lyrics lyrics = new LyricProvider.Lyrics();
+                    for (LrcParser.Line line : LrcParser.parse(lrc)) {
+                        LyricProvider.Line out = new LyricProvider.Line();
+                        out.timeMs = line.timeMs;
+                        out.text = line.text;
+                        lyrics.lines.add(out);
+                    }
+                    if (!lyrics.lines.isEmpty()) {
+                        lyrics.source = "B站歌词";
+                        LyricProvider.writeLocal(destination, lyrics);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        if (done.cid <= 0) return;
         try {
             VideoCard card = new VideoCard();
             card.aid = done.aid;
@@ -1556,6 +1615,51 @@ public class DownloadService extends Service {
     }
 
     /**
+     * 缓存 B 站 au 音频条目：与视频「仅音频」共用同一缓存方案
+     * （{@code audio.m4a} + cover.png + lyrics.json），完成后可在缓存/听歌模式页导出 MP3。
+     *
+     * @param title 标题（目录名）
+     * @param auid  音频 auid（写库到 aid，cid=0）
+     * @param cover 封面地址
+     */
+    public static void startDownloadAuAudio(String title, long auid, String cover) {
+        if (auid <= 0) return;
+        CenterThreadPool.run(() -> {
+            Cursor cursor = null;
+            try {
+                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
+                cursor = database.rawQuery("select aid from download where aid=? and cid=0",
+                        new String[]{String.valueOf(auid)});
+                if (cursor != null && cursor.getCount() > 0) {
+                    MsgUtil.showMsg("该音频已在缓存队列中");
+                    return;
+                }
+                if (cursor != null) {
+                    cursor.close();
+                    cursor = null;
+                }
+                File cached = DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, null,
+                        auid, 0, 0, true, "");
+                if (new File(cached, "audio.m4a").isFile()
+                        && !new File(cached, ".DOWNLOADING").exists()) {
+                    MsgUtil.showMsg("该音频已缓存");
+                    return;
+                }
+                database.execSQL(
+                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
+                        new Object[]{"video_single", "none", auid, 0L, 0,
+                                title == null ? "" : title, "", GlideUtil.url(cover), "au_audio", ""});
+                MsgUtil.showMsg("已加入音频缓存");
+                start(-1);
+            } catch (Exception e) {
+                MsgUtil.err(e);
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+        });
+    }
+
+    /**
      * 批量加入下载（收藏夹「下载全部」用）。
      *
      * <p>不能逐条调 {@link #startDownload}：那是异步插库，worker 可能在全部插完前
@@ -1596,7 +1700,10 @@ public class DownloadService extends Service {
             String doneName = "audio_only".equals(downloadType) ? "audio.m4a" : "video.mp4";
             for (VideoCard item : items) {
                 if (maxAdd > 0 && added >= maxAdd) break;
-                if (item == null || item.aid <= 0 || item.cid <= 0 || item.invalid) continue;
+                if (item == null || item.aid <= 0 || item.invalid) continue;
+                boolean auAudio = "audio_only".equals(downloadType) && "audio".equals(item.type)
+                        && (item.audioSource == null || item.audioSource.isEmpty()) && item.cid <= 0;
+                if (item.cid <= 0 && !auAudio) continue;
                 cursor = database.rawQuery("select aid from download where aid=? and cid=?",
                         new String[]{String.valueOf(item.aid), String.valueOf(item.cid)});
                 boolean exists = cursor != null && cursor.getCount() > 0;
@@ -1614,7 +1721,7 @@ public class DownloadService extends Service {
                 database.execSQL(
                         "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
                         new Object[]{"video_single", "none", item.aid, item.cid, qn, item.title, "",
-                                GlideUtil.url(item.cover), downloadType, null});
+                                GlideUtil.url(item.cover), auAudio ? "au_audio" : downloadType, null});
 
                 added++;
             }

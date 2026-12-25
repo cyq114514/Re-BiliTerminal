@@ -295,6 +295,20 @@ public class DownloadSectionTest {
     }
 
     @Test
+    public void auAudioUsesAudioOnlyCacheFlagsAndZeroCid() {
+        insertRow(11, "video_single", "none", 778899L, 0L, 0, "一首au", "",
+                "http://cover/au", "au_audio", "", 0L, 0L, 0);
+        DownloadSection section = load(11);
+        assertTrue(section.isAuAudio());
+        assertTrue(section.isAudioOnly());
+        assertFalse(section.isThirdCache());
+        assertEquals("一首au[音频]", section.name_short);
+        assertEquals(778899L, section.aid);
+        assertEquals(0L, section.cid);
+        assertEquals("au_audio", section.downloadType);
+    }
+
+    @Test
     public void playerDataMidComesFromSharedPreferences() {
         SharedPreferences sp = context.getSharedPreferences("download_section_test_sp", Context.MODE_PRIVATE);
         sp.edit().putLong("mid", 42424242L).commit();
