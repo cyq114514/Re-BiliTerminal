@@ -9,7 +9,7 @@ on:
 permissions:
   actions: read
   checks: read
-  contents: read
+  contents: write
 
 concurrency:
   group: diagnose-ci-${{ github.event.pull_request.number }}
@@ -25,9 +25,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           python3 - <<'PY'
-          import io, json, os, re, time, urllib.error, urllib.parse, urllib.request, zipfile
+          import base64, io, json, os, re, time, urllib.error, urllib.parse, urllib.request, zipfile
 
           repo = os.environ["REPO"]
           token = os.environ["GH_TOKEN"]
@@ -166,5 +167,35 @@ jobs:
           if inaccessible:
               emit("warning", "unavailable job evidence: " + " || ".join(inaccessible)[:2000])
           emit("notice", "probe complete; jobs=" + ",".join(f"{k}:{len(v)}" for k, v in results.items()))
+          report = [f"probe run {os.environ.get('RUN_ID', '?')}", ""]
+          for label in jobs:
+              report.append("== " + label + " ==")
+              report.extend(results.get(label, ["missing"]))
+              report.append("")
+          if inaccessible:
+              report.append("== unavailable ==")
+              report.extend(inaccessible)
+          report_text = "\n".join(report)
+          if os.environ.get("RUN_ID"):
+              try:
+                  filename = f"ci-report-{os.environ['RUN_ID']}.txt"
+                  payload = json.dumps({
+                      "message": f"ci probe report {os.environ['RUN_ID']}",
+                      "content": base64.b64encode(report_text.encode("utf-8")).decode("ascii"),
+                      "branch": "diag/ci-report",
+                  }).encode("utf-8")
+                  req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/contents/{filename}",
+                      data=payload, method="PUT",
+                      headers={
+                          "Authorization": "Bearer " + token,
+                          "Accept": "application/vnd.github+json",
+                          "Content-Type": "application/json",
+                          "User-Agent": "rebili-ci-probe",
+                      })
+                  with urllib.request.urlopen(req, timeout=60) as response:
+                      print("report written", response.status, filename, flush=True)
+              except Exception as error:
+                  emit("warning", f"probe report write failed {type(error).__name__}: {error}")
           print("probe complete", flush=True)
           PY
