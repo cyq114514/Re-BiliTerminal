@@ -123,6 +123,11 @@ public class OpusInfoActivity extends BaseActivity {
     }
 
     @Override
+    protected View rotaryScrollScope() {
+        return selectedPagerRotaryScope(findViewById(R.id.viewPager), loadingView);
+    }
+
+    @Override
     protected boolean eventBusEnabled() {
         return true;
     }

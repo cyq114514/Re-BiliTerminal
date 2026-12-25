@@ -24,6 +24,7 @@ import com.RobinNotBad.BiliClient.ui.RoundPagesTest;
 import com.RobinNotBad.BiliClient.util.AppBuvid;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 
 import org.junit.After;
 import org.junit.Before;
@@ -115,10 +116,59 @@ public class SettingsNavigationTest {
             assertEquals(SettingQualityActivity.class.getName(), wifi.getComponent().getClassName());
             assertEquals(NetworkPlaybackQuality.WIFI, wifi.getStringExtra(NetworkPlaybackQuality.EXTRA_KEY));
             Intent rotary = clickResult(search, "表冠灵敏度");
-            assertEquals(R.id.rotary_sensitivity_slider, rotary.getIntExtra(SettingUIActivity.EXTRA_ANCHOR, 0));
+            assertEquals(R.id.rotary_sensitivity_container, rotary.getIntExtra(SettingUIActivity.EXTRA_ANCHOR, 0));
             Intent device = clickResult(search, "推荐请求设备标识");
             assertEquals(RecommendSearchSettingsActivity.class.getName(), device.getComponent().getClassName());
             assertFalse("仅搜索不得生成持久设备标识", prefs.contains(AppBuvid.KEY));
+        }
+    }
+
+    @Test
+    public void rotarySensitivityInputsClampAndSavePerPage() {
+        try (var controller = Robolectric.buildActivity(SettingUIActivity.class).setup()) {
+            SettingUIActivity ui = controller.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            EditText detail = ui.findViewById(R.id.rotary_sensitivity_detail_input);
+            EditText comment = ui.findViewById(R.id.rotary_sensitivity_comment_input);
+            EditText general = ui.findViewById(R.id.rotary_sensitivity_general_input);
+            assertEquals("100", detail.getText().toString());
+            assertEquals("100", comment.getText().toString());
+            assertEquals("100", general.getText().toString());
+            detail.setText("999");
+            comment.setText("55");
+            general.setText("3");
+            controller.pause();
+            assertEquals(150, prefs.getInt("ui_rotatory_sensitivity_detail", -1));
+            assertEquals(55, prefs.getInt("ui_rotatory_sensitivity_comment", -1));
+            assertEquals(10, prefs.getInt("ui_rotatory_sensitivity_general", -1));
+            assertEquals("150", detail.getText().toString());
+            assertEquals("10", general.getText().toString());
+            assertFalse("旧版按页面细分的键不应再出现", prefs.contains("ui_rotatory_sensitivity_video"));
+            assertFalse("旧版按页面细分的键不应再出现", prefs.contains("ui_rotatory_sensitivity_qookie_more"));
+            controller.resume();
+        }
+    }
+
+    @Test
+    public void showingMigratedValuesAndInvalidInputNeverCreatesOverrides() {
+        prefs.edit().putFloat("ui_rotatory_scroll", 0.25f).commit();
+        try (var controller = Robolectric.buildActivity(SettingUIActivity.class).setup()) {
+            SettingUIActivity ui = controller.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            EditText detail = ui.findViewById(R.id.rotary_sensitivity_detail_input);
+            EditText comment = ui.findViewById(R.id.rotary_sensitivity_comment_input);
+            EditText general = ui.findViewById(R.id.rotary_sensitivity_general_input);
+            assertEquals("50", detail.getText().toString());
+            assertEquals("50", comment.getText().toString());
+            assertEquals("50", general.getText().toString());
+            detail.setText("");
+            controller.pause();
+            assertEquals("50", detail.getText().toString());
+            for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
+                assertFalse(prefs.contains(page.prefKey()));
+            }
+            assertEquals(0.25f, prefs.getFloat("ui_rotatory_scroll", 0f), 0f);
+            controller.resume();
         }
     }
 
@@ -135,6 +185,9 @@ public class SettingsNavigationTest {
             assertEquals(125, prefs.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, -1));
             assertFalse("不应把默认缩放写入旧配置", prefs.contains("dpi"));
             assertFalse("不应把默认表冠灵敏度写入旧配置", prefs.contains(SharedPreferencesUtil.ROTARY_SENSITIVITY));
+            for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
+                assertFalse("不应把默认页面灵敏度写入配置 " + page, prefs.contains(page.prefKey()));
+            }
             assertFalse("不应把默认透明度写入旧配置", prefs.contains(SharedPreferencesUtil.UI_PANEL_ALPHA));
             controller.resume();
         }

@@ -59,7 +59,9 @@ python3 "$script/fixture.py" serve "$priv/media" --port 18726 --trace "$out/orig
 server=$!
 for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
 curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
-adb install -r "$debug";adb install -r "$tests"
+adb install -r "$debug" | tr -d '\r' | grep -Fx Success
+adb install -r -t "$tests" | tr -d '\r' | grep -Fx Success
+adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"
 # Fresh debug guest only: set a test decision BEFORE the first Application.onCreate.
 # The verified dual-stack fence was installed before either APK; prefs are defense in depth.
 cat > "$priv/privacy.xml" <<'XML'

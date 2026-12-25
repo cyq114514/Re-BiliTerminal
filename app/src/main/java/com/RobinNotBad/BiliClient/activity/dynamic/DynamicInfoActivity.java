@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.dynamic;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.fragment.app.Fragment;
@@ -106,6 +107,11 @@ public class DynamicInfoActivity extends BaseActivity {
                     });
                 }));
 
+    }
+
+    @Override
+    protected View rotaryScrollScope() {
+        return selectedPagerRotaryScope(findViewById(R.id.viewPager), findViewById(R.id.loading));
     }
 
     @Override

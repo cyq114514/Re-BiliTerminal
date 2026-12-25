@@ -106,6 +106,23 @@ final class OfflineFeedDeviceEvidence {
         return area.intersect(physical)?area:new Rect();
     }
 
+    // BEGIN ENTRY INTERIOR PURE GEOMETRY (host-tested from this exact source).
+    static int[] entryInteriorBounds(int left,int top,int right,int bottom,int width,int height,
+                                     int insetLeft,int insetTop,int insetRight,int insetBottom,
+                                     int slop,float density) {
+        if(width<=0||height<=0||slop<=0||Float.isNaN(density)||Float.isInfinite(density)||density<=0
+                ||insetLeft<0||insetTop<0||insetRight<0||insetBottom<0)return null;
+        // The system edge hit region can be larger than published gesture insets
+        // on Wear. Reserve a physical-density and touch-slop based interior too.
+        int reserve=Math.max(2*slop+1,Math.round(16f*density));
+        int l=Math.max(left,Math.max(insetLeft,reserve));
+        int t=Math.max(top,Math.max(insetTop,reserve));
+        int r=Math.min(right,width-Math.max(insetRight,reserve));
+        int b=Math.min(bottom,height-Math.max(insetBottom,reserve));
+        return r>l&&b-t>slop+15?new int[]{l,t,r,b,reserve}:null;
+    }
+    // END ENTRY INTERIOR PURE GEOMETRY.
+
     @androidx.annotation.RequiresApi(29)
     private static final class Insets29 {
         static void reduce(View decor,Rect physical) {
@@ -114,11 +131,104 @@ final class OfflineFeedDeviceEvidence {
             android.graphics.Insets gesture=insets.getSystemGestureInsets();
             physical.set(physical.left+gesture.left,physical.top+gesture.top,physical.right-gesture.right,physical.bottom-gesture.bottom);
         }
+        static Rect roundEntryInterior(Activity a,Rect area,int slop) {
+            android.view.WindowInsets insets=a.getWindow().getDecorView().getRootWindowInsets();
+            assertNotNull("actual round entry window insets unavailable",insets);
+            android.graphics.Insets g=insets.getSystemGestureInsets(),m=insets.getMandatorySystemGestureInsets(),
+                    t=insets.getTappableElementInsets();
+            android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+            a.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            int[] safe=entryInteriorBounds(area.left,area.top,area.right,area.bottom,dm.widthPixels,dm.heightPixels,
+                    Math.max(g.left,Math.max(m.left,t.left)),Math.max(g.top,Math.max(m.top,t.top)),
+                    Math.max(g.right,Math.max(m.right,t.right)),Math.max(g.bottom,Math.max(m.bottom,t.bottom)),
+                    slop,dm.density);
+            assertNotNull("actual app viewport has no gesture-safe interior",safe);
+            return new Rect(safe[0],safe[1],safe[2],safe[3]);
+        }
+    }
+
+    /** Scope interactive-window observation to this physical round-entry drag only. */
+    @androidx.annotation.RequiresApi(29)
+    private static final class RoundEntryWindows implements AutoCloseable {
+        final android.app.UiAutomation ui;
+        final android.accessibilityservice.AccessibilityServiceInfo info;
+        final int priorFlags;
+        RoundEntryWindows(Instrumentation inst) {
+            ui=inst.getUiAutomation();info=ui.getServiceInfo();
+            assertNotNull("actual accessibility window service unavailable",info);
+            priorFlags=info.flags;
+            if((priorFlags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)==0) {
+                info.flags=priorFlags|android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+                ui.setServiceInfo(info);
+            }
+        }
+        void requirePath(Activity a,int x,int from,int to) {
+            android.view.accessibility.AccessibilityNodeInfo active=ui.getRootInActiveWindow();
+            assertNotNull("no actual active window for round entry drag",active);
+            final int activeId;
+            try {
+                assertTrue("round entry drag active root is not the actual app",
+                        active.isVisibleToUser()&&active.getPackageName()!=null&&a.getPackageName().contentEquals(active.getPackageName()));
+                activeId=active.getWindowId();
+            } finally {active.recycle();}
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=ui.getWindows();
+            assertNotNull("actual interactive windows unavailable",windows);
+            try {
+                Rect path=new Rect(x,Math.min(from,to),x+1,Math.max(from,to)+1);
+                int ownerLayer=Integer.MIN_VALUE; int matches=0;
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()==activeId){
+                    Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+                    assertTrue("actual round entry path outside active app window",w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                            &&w.isActive()&&bounds.contains(path));ownerLayer=w.getLayer();matches++;
+                }
+                assertEquals("actual round entry active app window absent or ambiguous",1,matches);
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()!=activeId&&w.getLayer()>=ownerLayer){
+                    Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+                    assertFalse("actual round entry path overlaps a higher/ambiguous window",Rect.intersects(path,bounds));
+                }
+            } finally {for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
+            main(()->assertTrue("actual cache owner lost focus before guarded round drag",
+                    a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()));
+        }
+        @Override public void close() {
+            if(info.flags!=priorFlags){info.flags=priorFlags;ui.setServiceInfo(info);}
+        }
+    }
+
+    /** Read-only witness of the exact RecyclerView's movement during injected input. */
+    private static final class EntryScrollWitness implements AutoCloseable {
+        final AtomicReference<RecyclerView> owner=new AtomicReference<>();
+        final AtomicInteger movement=new AtomicInteger();
+        final AtomicBoolean armed=new AtomicBoolean();
+        final RecyclerView.OnScrollListener observer=new RecyclerView.OnScrollListener(){
+            @Override public void onScrolled(RecyclerView rv,int dx,int dy){
+                if(armed.get()&&rv==owner.get())movement.addAndGet(dy);
+            }
+        };
+        EntryScrollWitness(Activity a) {
+            main(()->{RecyclerView rv=a.findViewById(R.id.recyclerView);assertNotNull("actual entry list absent",rv);
+                owner.set(rv);rv.addOnScrollListener(observer);});
+        }
+        void arm(){movement.set(0);armed.set(true);}
+        int requireMovement(Activity a,boolean up) {
+            main(()->assertSame("actual entry list changed during drag",owner.get(),a.findViewById(R.id.recyclerView)));
+            int dy=movement.get();
+            assertTrue("guarded physical entry drag did not move the actual list in requested direction",up?dy>0:dy<0);
+            return dy;
+        }
+        @Override public void close(){main(()->owner.get().removeOnScrollListener(observer));}
     }
 
     static Bitmap capture(Instrumentation inst,Activity a) {
         android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
         main(()->a.getWindowManager().getDefaultDisplay().getRealMetrics(metrics));
+        return capture(inst,metrics.widthPixels,metrics.heightPixels);
+    }
+
+    // Caller may measure these actual display dimensions in its existing before-frame
+    // main-thread snapshot. No screenshot rescaling or additional guest main task.
+    static Bitmap capture(Instrumentation inst,int width,int height) {
+        assertTrue("actual display geometry unavailable",width>0&&height>0);
         AtomicReference<ParcelFileDescriptor> pipe=new AtomicReference<>();
         AtomicBoolean expired=new AtomicBoolean();
         FutureTask<Bitmap> work=new FutureTask<>(()->{
@@ -147,9 +257,9 @@ final class OfflineFeedDeviceEvidence {
             if(stalled instanceof InterruptedException)Thread.currentThread().interrupt();
             throw new AssertionError("real compositor capture stalled >5s",stalled);
         }catch(ExecutionException failed){throw new AssertionError("real compositor capture failed",failed.getCause());}
-        if(frame!=null&&(frame.getWidth()!=metrics.widthPixels||frame.getHeight()!=metrics.heightPixels)){
+        if(frame!=null&&(frame.getWidth()!=width||frame.getHeight()!=height)){
             int w=frame.getWidth(),h=frame.getHeight();frame.recycle();
-            throw new AssertionError("actual screenshot "+w+"x"+h+" differs from real display "+metrics.widthPixels+"x"+metrics.heightPixels);
+            throw new AssertionError("actual screenshot "+w+"x"+h+" differs from real display "+width+"x"+height);
         }
         return frame;
     }
@@ -186,20 +296,38 @@ final class OfflineFeedDeviceEvidence {
             Rect patch=new Rect(crop);patch.inset(-1,-1);
             if(!patch.intersect(0,0,screen.getWidth(),screen.getHeight()))return new double[]{best,contrast};
             int stride=patch.width();int[] pixels=new int[stride*patch.height()];
-            screen.getPixels(pixels,0,stride,patch.left,patch.top,stride,patch.height());
+            screen.getPixels(pixels,0,stride,patch.left,patch.top,patch.width(),patch.height());
+            // Same exact integer luminance and nine alignments. Hoist invariant
+            // integer mask/luminance work and accumulate exact integer sums; convert
+            // once for the original Pearson/contrast arithmetic (all sums < 2^53).
+            for(int i=0;i<pixels.length;i++){
+                int c=pixels[i];pixels[i]=(((c>>16)&255)+2*((c>>8)&255)+(c&255))/4;
+            }
+            long maskSum=0,maskSquared=0;
+            int n=mask.length,strong=0,clear=0;
+            for(int m:mask){
+                maskSum+=m;maskSquared+=m*m;
+                if(m>=160)strong++;else if(m<=8)clear++;
+            }
+            if(n==0||strong<8||clear<8)return new double[]{best,contrast};
+            double a=maskSum,aa=maskSquared,va=aa-a*a/n;
+            if(va<=0)return new double[]{best,contrast};
+            Rect display=new Rect(0,0,screen.getWidth(),screen.getHeight());
             for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
                 Rect r=new Rect(crop);r.offset(dx,dy);
-                if(!new Rect(0,0,screen.getWidth(),screen.getHeight()).contains(r))continue;
-                double a=0,b=0,aa=0,bb=0,ab=0,in=0,out=0;int n=0,strong=0,clear=0;
-                for(int j=0;j<r.height();j++)for(int i=0;i<r.width();i++){
-                    int m=mask[j*r.width()+i],c=pixels[(r.top-patch.top+j)*stride+r.left-patch.left+i];
-                    int v=(((c>>16)&255)+2*((c>>8)&255)+(c&255))/4;
-                    a+=m;b+=v;aa+=m*m;bb+=v*v;ab+=m*v;n++;
-                    if(m>=160){in+=v;strong++;}else if(m<=8){out+=v;clear++;}
+                if(!display.contains(r))continue;
+                long sum=0,squared=0,product=0,in=0,out=0;
+                for(int j=0;j<r.height();j++){
+                    int pixel=(r.top-patch.top+j)*stride+r.left-patch.left,at=j*r.width();
+                    for(int i=0;i<r.width();i++){
+                        int m=mask[at+i],v=pixels[pixel+i];
+                        sum+=v;squared+=v*v;product+=m*v;
+                        if(m>=160)in+=v;else if(m<=8)out+=v;
+                    }
                 }
-                double va=aa-a*a/n,vb=bb-b*b/n;
-                if(va<=0||vb<=0||strong<8||clear<8)continue;
-                double corr=Math.abs((ab-a*b/n)/Math.sqrt(va*vb)),delta=Math.abs(in/strong-out/clear);
+                double b=sum,bb=squared,ab=product,vb=bb-b*b/n;
+                if(vb<=0)continue;
+                double corr=Math.abs((ab-a*b/n)/Math.sqrt(va*vb)),delta=Math.abs((double)in/strong-(double)out/clear);
                 if(corr>best){best=corr;contrast=delta;}
             }
             return new double[]{best,contrast};
@@ -404,10 +532,16 @@ final class OfflineFeedDeviceEvidence {
                 int[] xy=new int[2];title.getLocationOnScreen(xy);int y=xy[1]+title.getHeight()/2;
                 up[0]=y>area.centerY();distance[0]=Math.abs(y-area.centerY());
             });
-            int x=area.centerX(),top=area.top+4,bottom=area.bottom-5;
+            int slop=android.view.ViewConfiguration.get(a).getScaledTouchSlop();
+            // Only the real modern circular display has this system-edge risk;
+            // keep all legacy 240px/forced-shape gestures exactly as before.
+            boolean guardedRound=Build.VERSION.SDK_INT>=29&&a.getResources().getConfiguration().isScreenRound();
+            Rect safe=new Rect(area);
+            if(guardedRound)main(()->safe.set(Insets29.roundEntryInterior(a,area,slop)));
+            int x=safe.centerX(),top=safe.top+4,bottom=safe.bottom-5;
             while(top<bottom&&!inside(a,x,top))top++;
             while(bottom>top&&!inside(a,x,bottom))bottom--;
-            int span=bottom-top,slop=android.view.ViewConfiguration.get(a).getScaledTouchSlop();
+            int span=bottom-top;
             // The 240px round list may have only ~95px after its fixed header. A real
             // 44%-height gesture leaves little motion after slop. Use the available chord.
             int travel=(int)Math.min(span,Math.max(span*2L/3,(long)distance[0]+slop+4));
@@ -421,12 +555,26 @@ final class OfflineFeedDeviceEvidence {
             AtomicReference<Rect> current=new AtomicReference<>();
             main(()->current.set(gestureArea(a,R.id.recyclerView)));
             assertEquals("actual app gesture region changed before injection",area,current.get());
-            receipt(inst,"OFFLINE_ENTRY_PRE_DRAG rect="+area+" from="+x+","+from+" to="+x+","+to+" sameAppFocused=true");
-            long now=SystemClock.uptimeMillis();pointer(inst,now,MotionEvent.ACTION_DOWN,x,from);
-            for(int n=1;n<=7;n++){SystemClock.sleep(45);pointer(inst,now,MotionEvent.ACTION_MOVE,x,from+(to-from)*n/7);}
-            pointer(inst,now,MotionEvent.ACTION_UP,x,to);
-            assertTrue("cache RecyclerView did not settle after real drag",await(4000,()->a.hasWindowFocus()&&a.<RecyclerView>findViewById(R.id.recyclerView).getScrollState()==RecyclerView.SCROLL_STATE_IDLE));
-            receipt(inst,"OFFLINE_ENTRY_DRAG direction="+(up[0]?"up":"down")+" count="+(drag+1)+" physicalTravel="+travel+" slop="+slop);
+            try(RoundEntryWindows windows=guardedRound?new RoundEntryWindows(inst):null;
+                EntryScrollWitness scroll=guardedRound?new EntryScrollWitness(a):null) {
+                if(guardedRound) {
+                    AtomicReference<Rect> nowSafe=new AtomicReference<>();
+                    main(()->nowSafe.set(Insets29.roundEntryInterior(a,gestureArea(a,R.id.recyclerView),slop)));
+                    assertEquals("actual system-safe entry path changed before drag",safe,nowSafe.get());
+                    assertTrue("entry path not within measured safe viewport",safe.contains(x,from)&&safe.contains(x,to));
+                    windows.requirePath(a,x,from,to);
+                    receipt(inst,"OFFLINE_ENTRY_SAFE_DRAG rect="+safe+" from="+x+","+from+" to="+x+","+to+" sameAppPath=true");
+                }
+                receipt(inst,"OFFLINE_ENTRY_PRE_DRAG rect="+area+" from="+x+","+from+" to="+x+","+to+" sameAppFocused=true");
+                if(guardedRound)windows.requirePath(a,x,from,to); // Recheck after binder receipts, immediately before DOWN.
+                if(guardedRound)scroll.arm();
+                long now=SystemClock.uptimeMillis();pointer(inst,now,MotionEvent.ACTION_DOWN,x,from);
+                for(int n=1;n<=7;n++){SystemClock.sleep(45);pointer(inst,now,MotionEvent.ACTION_MOVE,x,from+(to-from)*n/7);}
+                pointer(inst,now,MotionEvent.ACTION_UP,x,to);
+                assertTrue("cache RecyclerView did not settle after real drag",await(4000,()->a.hasWindowFocus()&&a.<RecyclerView>findViewById(R.id.recyclerView).getScrollState()==RecyclerView.SCROLL_STATE_IDLE));
+                if(guardedRound)receipt(inst,"OFFLINE_ENTRY_SCROLL_WITNESS dy="+scroll.requireMovement(a,up[0])+" actualSameList=true");
+                receipt(inst,"OFFLINE_ENTRY_DRAG direction="+(up[0]?"up":"down")+" count="+(drag+1)+" physicalTravel="+travel+" slop="+slop);
+            }
         }
         throw new AssertionError("complete composited 刷视频 glyph was not touchable after nine actual drags");
     }

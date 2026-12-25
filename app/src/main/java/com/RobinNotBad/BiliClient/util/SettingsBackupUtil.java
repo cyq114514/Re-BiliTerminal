@@ -256,7 +256,7 @@ public final class SettingsBackupUtil {
             if (restoreLegacyRotary) {
                 float legacy = legacyRecycler > 0f ? legacyRecycler : legacyScroll;
                 if (legacy > 0f) {
-                    ed.putInt(rotarySensitivity, RotaryScrollHelper.clampSensitivity(Math.round(legacy * 100f)));
+                    ed.putInt(rotarySensitivity, RotaryScrollHelper.clampLegacySensitivity(Math.round(legacy * 100f)));
                 }
             }
             //保存类型快照供启动自愈；旧备份没有元数据则清掉过期快照
@@ -450,7 +450,10 @@ public final class SettingsBackupUtil {
      * 只列被 org.json 破坏后会直接让启动链崩溃的键；其余靠读取端的类型兜底。
      */
     private static String knownTag(String key) {
-        if ("ui_rotatory_sensitivity".equals(key)) return "i";
+        if (SharedPreferencesUtil.ROTARY_SENSITIVITY.equals(key)) return "i";
+        for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
+            if (page.prefKey().equals(key)) return "i";
+        }
         if ("dpi".equals(key) || "player_volume_gain".equals(key) || "player_speed_value".equals(key)
                 || SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED.equals(key)
                 || "ui_rotatory_recycler".equals(key) || "ui_rotatory_scroll".equals(key)
