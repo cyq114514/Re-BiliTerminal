@@ -879,97 +879,151 @@ final class AudioGainDeviceChecks {
     private static long coverNativeClock(Instrumentation inst,IjkMediaPlayer expected,boolean playing,String stage) throws Exception {
         long[] clock={-1};
         ui(inst,()->{
-            require(coverNative()==expected&&expected!=null&&expected.isPlaying()==playing,
-                    "actual native audio identity/playback changed: "+stage);
+            IjkMediaPlayer current=coverNative();
+            require(current==expected&&expected!=null,"actual native audio owner changed: "+stage
+                    +" expected="+System.identityHashCode(expected)+" actual="+System.identityHashCode(current));
+            boolean nativePlaying=expected.isPlaying(),servicePlaying=AudioPlayerService.isPlaying();
             clock[0]=expected.getCurrentPosition();
+            require(nativePlaying==playing&&servicePlaying==playing,
+                    "actual native audio playback changed: "+stage+" service="+servicePlaying
+                            +" native="+nativePlaying+" expected="+playing+" clock="+clock[0]);
             require(clock[0]>=0,"native clock unavailable: "+stage);
         });
         return clock[0];
     }
 
+    /** A real pause tap can return before IJK's asynchronous native state changes.
+     * Every sample must still be the same owner; require two consecutive real
+     * paused samples within the existing 3.5s budget, then independently verify
+     * the original 1350ms frozen-clock and animator/angle gates. */
+    private static void awaitCoverPause(Instrumentation inst,AudioPlayerActivity player,
+                                        Object owner,IjkMediaPlayer expected) throws Exception {
+        long until=SystemClock.elapsedRealtime()+3500;
+        int consecutive=0,samples=0;
+        String[] diagnostic={""};boolean[] paused={false};
+        do {
+            ui(inst,()->{
+                IjkMediaPlayer current=coverNative();
+                require(current==expected&&expected!=null&&song(player)==owner,
+                        "cover pause replaced native/song owner: expected="+System.identityHashCode(expected)
+                                +" actual="+System.identityHashCode(current));
+                boolean servicePlaying=AudioPlayerService.isPlaying(),nativePlaying=current.isPlaying();
+                long clock=current.getCurrentPosition();
+                diagnostic[0]=" owner="+System.identityHashCode(current)+" service="+servicePlaying
+                        +" native="+nativePlaying+" clock="+clock;
+                require(clock>=0,"native pause clock unavailable"+diagnostic[0]);
+                paused[0]=!nativePlaying&&!servicePlaying;
+            });
+            samples++;
+            consecutive=paused[0]?consecutive+1:0;
+            if(consecutive>=2){
+                android.util.Log.i("AU-QA","ROUND_COVER_PAUSE sameNative=true stableSamples="+consecutive
+                        +" samples="+samples+diagnostic[0]);
+                return;
+            }
+            SystemClock.sleep(50);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("cover did not reach stable native pause after one tap"+diagnostic[0]);
+    }
+
     /** Two actual focused compositor frames of offline asymmetric art, not a View.draw mock. */
     private static final class CoverFrame {
         android.graphics.Bitmap bitmap;
-        float angle;
-        double red,green;
+        float angle,cx,cy,inner,outer;
+        CoverPhaseFit.Fit fit;
     }
 
-    private static double markerAngle(double dx,double dy){
-        return (Math.toDegrees(Math.atan2(dy,dx))+360d)%360d;
+    /** A stationary sibling is the rotation center reference; also verify that
+     * the cover's own transformed pivot agrees in actual screen coordinates. */
+    private static boolean coverGeometry(View cover,View play,float[] geometry) {
+        if(cover.getParent()!=play.getParent()||cover.getWidth()<=0||cover.getHeight()<=0
+                ||play.getWidth()<=0||play.getHeight()<=0)return false;
+        float px=cover.getPivotX(),py=cover.getPivotY();
+        if(Math.abs(cover.getLeft()+px-play.getLeft()-play.getWidth()/2f)>2f
+                ||Math.abs(cover.getTop()+py-play.getTop()-play.getHeight()/2f)>2f)return false;
+        int[] coverAt=new int[2],playAt=new int[2];
+        cover.getLocationOnScreen(coverAt);play.getLocationOnScreen(playAt);
+        float[] transformed={0f,0f,px,py};cover.getMatrix().mapPoints(transformed);
+        float cx=playAt[0]+play.getWidth()/2f,cy=playAt[1]+play.getHeight()/2f;
+        if(Math.abs(coverAt[0]+transformed[2]-transformed[0]-cx)>2f
+                ||Math.abs(coverAt[1]+transformed[3]-transformed[1]-cy)>2f)return false;
+        geometry[0]=cover.getRotation();geometry[1]=cx;geometry[2]=cy;
+        geometry[3]=Math.min(cover.getWidth(),cover.getHeight())*.49f;
+        geometry[4]=Math.min(play.getWidth(),play.getHeight())*.46f;
+        return geometry[3]>geometry[4];
     }
 
-    private static CoverFrame coverFrame(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
+    private static CoverFrame coverFrame(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected,
+                                         String label) throws Exception {
         View cover=a.findViewById(R.id.coverCard),play=a.findViewById(R.id.btnPlay);
         awaitTargetFocus(inst,cover);reveal(inst,cover);
         long until=SystemClock.elapsedRealtime()+6000;
-        do{
-            float[] geometry=new float[5];boolean[] usable={false};
-            ui(inst,()->{
-                Rect r=new Rect();int[] pos=new int[2];play.getLocationOnScreen(pos);
-                usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
-                        &&cover.getLocalVisibleRect(r)&&r.width()>0&&r.height()>0&&coverNative()==expected
-                        &&expected.isPlaying();
-                geometry[0]=cover.getRotation();geometry[1]=pos[0]+play.getWidth()/2f;
-                geometry[2]=pos[1]+play.getHeight()/2f;
-                geometry[3]=Math.min(cover.getWidth(),cover.getHeight())*.49f;
-                geometry[4]=Math.min(play.getWidth(),play.getHeight())*.46f;
-            });
-            if(!usable[0]){SystemClock.sleep(80);continue;}
-            android.graphics.Bitmap shot=actualWatchFrame(inst);
-            if(shot==null){SystemClock.sleep(80);continue;}
-            boolean retained=false;
-            try{
-                float[] after={0};
+        android.graphics.Bitmap last=null;
+        String diagnostic="no focused stable pivot";
+        try {
+            do{
+                float[] geometry=new float[5];boolean[] usable={false};
                 ui(inst,()->{
-                    int[] pos=new int[2];play.getLocationOnScreen(pos);
-                    usable[0]=a.hasWindowFocus()&&cover.isShown()&&coverNative()==expected
-                            &&Math.abs(pos[0]+play.getWidth()/2f-geometry[1])<2
-                            &&Math.abs(pos[1]+play.getHeight()/2f-geometry[2])<2;
-                    after[0]=cover.getRotation();
+                    Rect r=new Rect();
+                    usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
+                            &&cover.getLocalVisibleRect(r)&&r.width()>0&&r.height()>0&&coverNative()==expected
+                            &&expected.isPlaying()&&coverGeometry(cover,play,geometry);
                 });
-                float lag=forwardAngle(geometry[0],after[0]);
-                if(!usable[0]||lag>12f||shot.getWidth()!=240||shot.getHeight()!=240)continue;
-                int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
-                int[] count={0,0};double[] xSum={0,0},ySum={0,0};
-                for(int y=0;y<240;y++)for(int x=0;x<240;x++){
-                    double dx=x-geometry[1],dy=y-geometry[2],r=Math.hypot(dx,dy);
-                    if(r<geometry[4]||r>geometry[3])continue; // exclude the stationary center play key
-                    int c=pixels[y*240+x],red=(c>>>16)&255,green=(c>>>8)&255,blue=c&255;
-                    int marker=red>=210&&green<40&&blue<40?0:green>=210&&red<40&&blue<40?1:-1;
-                    if(marker>=0){count[marker]++;xSum[marker]+=dx;ySum[marker]+=dy;}
-                }
-                if(count[0]<8||count[1]<8||Math.hypot(xSum[0],ySum[0])/count[0]<3
-                        ||Math.hypot(xSum[1],ySum[1])/count[1]<3)continue;
-                CoverFrame frame=new CoverFrame();frame.bitmap=shot;
-                frame.angle=(geometry[0]+lag/2f)%360f;
-                frame.red=markerAngle(xSum[0],ySum[0]);frame.green=markerAngle(xSum[1],ySum[1]);
-                retained=true;return frame;
-            }finally{if(!retained)shot.recycle();}
-        }while(SystemClock.elapsedRealtime()<until);
-        throw new AssertionError("no focused asymmetric red/green cover ink from actual compositor");
-    }
-
-    private static double angularError(double a,double b){
-        double delta=Math.abs(a-b)%360d;return Math.min(delta,360d-delta);
+                if(!usable[0]){SystemClock.sleep(80);continue;}
+                android.graphics.Bitmap shot=actualWatchFrame(inst);
+                if(shot==null){SystemClock.sleep(80);continue;}
+                boolean retained=false;
+                try{
+                    float[] after=new float[5];
+                    ui(inst,()->usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
+                            &&coverNative()==expected&&expected.isPlaying()&&coverGeometry(cover,play,after)
+                            &&Math.abs(after[1]-geometry[1])<2&&Math.abs(after[2]-geometry[2])<2
+                            &&Math.abs(after[3]-geometry[3])<1&&Math.abs(after[4]-geometry[4])<1);
+                    float lag=forwardAngle(geometry[0],after[0]);
+                    if(!usable[0]||lag>12f||shot.getWidth()!=240||shot.getHeight()!=240)continue;
+                    int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                    CoverPhaseFit.Fit fit=CoverPhaseFit.fit(pixels,240,240,geometry[1],geometry[2],
+                            geometry[4],geometry[3]);
+                    diagnostic="pivot="+geometry[1]+","+geometry[2]+" inner="+geometry[4]
+                            +" outer="+geometry[3]+" lag="+lag+" "+fit;
+                    if(!fit.accepted()){
+                        if(last!=null)last.recycle();
+                        last=shot;retained=true;
+                        continue;
+                    }
+                    CoverFrame frame=new CoverFrame();frame.bitmap=shot;
+                    frame.angle=(geometry[0]+lag/2f)%360f;frame.cx=geometry[1];frame.cy=geometry[2];
+                    frame.inner=geometry[4];frame.outer=geometry[3];frame.fit=fit;
+                    android.util.Log.i("AU-QA","ROUND_COVER_FRAME "+label+" "+diagnostic+" viewAngle="+frame.angle);
+                    retained=true;return frame;
+                }finally{if(!retained)shot.recycle();}
+            }while(SystemClock.elapsedRealtime()<until);
+            if(last!=null)writeAnimatedFrame(inst,last,label+"-failure");
+            throw new AssertionError("no unambiguous focused red/green cover phase from actual compositor: "+diagnostic);
+        }finally{if(last!=null)last.recycle();}
     }
 
     private static void verifyCoverPixels(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
-        CoverFrame first=coverFrame(inst,a,expected),second=null;
+        CoverPhaseFit.assertControls();
+        CoverFrame first=coverFrame(inst,a,expected,"queue-cover-a"),second=null;
         try{
             long before=coverNativeClock(inst,expected,true,"first pixel frame");
             long until=SystemClock.elapsedRealtime()+7000;
             while(forwardAngle(first.angle,coverAngle(inst,a))<32f&&SystemClock.elapsedRealtime()<until)
                 SystemClock.sleep(80);
-            second=coverFrame(inst,a,expected);
+            second=coverFrame(inst,a,expected,"queue-cover-b");
             float turn=forwardAngle(first.angle,second.angle);
-            double red=(second.red-first.red+360d)%360d,green=(second.green-first.green+360d)%360d;
-            boolean actual=turn>=25f&&turn<120f&&angularError(red,turn)<=20f&&angularError(green,turn)<=20f
-                    &&coverNativeClock(inst,expected,true,"second pixel frame")>before+200;
+            double inkTurn=CoverPhaseFit.forward(first.fit.angle,second.fit.angle);
+            long elapsed=coverNativeClock(inst,expected,true,"second pixel frame")-before;
+            boolean samePivot=Math.abs(first.cx-second.cx)<2f&&Math.abs(first.cy-second.cy)<2f
+                    &&Math.abs(first.inner-second.inner)<1f&&Math.abs(first.outer-second.outer)<1f;
+            boolean actual=CoverPhaseFit.matches(first.fit,second.fit,turn)&&samePivot&&elapsed>200;
             writeAnimatedFrame(inst,first.bitmap,"queue-cover-a"+(actual?"":"-failure"));
             writeAnimatedFrame(inst,second.bitmap,"queue-cover-b"+(actual?"":"-failure"));
-            require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: turn="
-                    +turn+" red="+red+" green="+green);
-            android.util.Log.i("AU-QA","ROUND_COVER_PIXELS turn="+turn+" red="+red+" green="+green+" sameNative=true");
+            String diagnostic="turn="+turn+" inkTurn="+inkTurn+" samePivot="+samePivot
+                    +" clockMs="+elapsed+" first="+first.fit+" second="+second.fit;
+            require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: "+diagnostic);
+            android.util.Log.i("AU-QA","ROUND_COVER_PIXELS "+diagnostic+" sameNative=true");
         }finally{first.bitmap.recycle();if(second!=null)second.bitmap.recycle();}
     }
 
@@ -1064,9 +1118,7 @@ final class AudioGainDeviceChecks {
         float angle=awaitCoverRotation(inst,player,expected,coverAngle(inst,player),"playing");
         verifyCoverPixels(inst,player,expected);
         tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
-        long until=SystemClock.elapsedRealtime()+3500;
-        while(playing(player)&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(50);
-        require(!playing(player)&&song(player)==owner,"cover pause did not pause the same audio");
+        awaitCoverPause(inst,player,owner,expected);
         angle=requireFrozenCover(inst,player,expected,false,"pause");
         tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
         awaitCoverRotation(inst,player,expected,angle,"resume");
