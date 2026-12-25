@@ -931,6 +931,7 @@ final class AudioGainDeviceChecks {
         android.graphics.Bitmap bitmap;
         float angle,cx,cy,inner,outer;
         CoverPhaseFit.Fit fit;
+        CoverPhaseFit.PlayDisk disk;
     }
 
     /** A stationary sibling is the rotation center reference; also verify that
@@ -950,20 +951,26 @@ final class AudioGainDeviceChecks {
         geometry[0]=cover.getRotation();geometry[1]=cx;geometry[2]=cy;
         geometry[3]=Math.min(cover.getWidth(),cover.getHeight())*.49f;
         geometry[4]=Math.min(play.getWidth(),play.getHeight())*.46f;
+        geometry[5]=play.getWidth();geometry[6]=play.getHeight();
         return geometry[3]>geometry[4];
     }
 
     private static CoverFrame coverFrame(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected,
                                          String label) throws Exception {
         View cover=a.findViewById(R.id.coverCard),play=a.findViewById(R.id.btnPlay);
-        awaitTargetFocus(inst,cover);reveal(inst,cover);
+        // The initial awaitCoverRotation already revealed the real cover. Observing
+        // either rotating frame must not request its changing transformed bounds
+        // on screen again: that can scroll the window or outrun the compositor.
+        awaitTargetFocus(inst,cover);
         long until=SystemClock.elapsedRealtime()+6000;
         android.graphics.Bitmap last=null;
         String diagnostic="no focused stable pivot";
         try {
             do{
-                float[] geometry=new float[5];boolean[] usable={false};
+                float[] geometry=new float[7];boolean[] usable={false};int[] colors=new int[2];
                 ui(inst,()->{
+                    colors[0]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+                    colors[1]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText();
                     Rect r=new Rect();
                     usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
                             &&cover.getLocalVisibleRect(r)&&r.width()>0&&r.height()>0&&coverNative()==expected
@@ -974,26 +981,34 @@ final class AudioGainDeviceChecks {
                 if(shot==null){SystemClock.sleep(80);continue;}
                 boolean retained=false;
                 try{
-                    float[] after=new float[5];
+                    float[] after=new float[7];
                     ui(inst,()->usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
                             &&coverNative()==expected&&expected.isPlaying()&&coverGeometry(cover,play,after)
                             &&Math.abs(after[1]-geometry[1])<2&&Math.abs(after[2]-geometry[2])<2
-                            &&Math.abs(after[3]-geometry[3])<1&&Math.abs(after[4]-geometry[4])<1);
+                            &&Math.abs(after[3]-geometry[3])<1&&Math.abs(after[4]-geometry[4])<1
+                            &&after[5]==geometry[5]&&after[6]==geometry[6]
+                            &&colors[0]==com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary()
+                            &&colors[1]==com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText());
                     float lag=forwardAngle(geometry[0],after[0]);
                     if(!usable[0]||lag>12f||shot.getWidth()!=240||shot.getHeight()!=240)continue;
                     int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                    CoverPhaseFit.PlayDisk disk=CoverPhaseFit.playDisk(pixels,240,240,geometry[1],geometry[2],
+                            (int)geometry[5],(int)geometry[6],colors[0],colors[1]);
                     CoverPhaseFit.Fit fit=CoverPhaseFit.fit(pixels,240,240,geometry[1],geometry[2],
                             geometry[4],geometry[3]);
                     diagnostic="pivot="+geometry[1]+","+geometry[2]+" inner="+geometry[4]
-                            +" outer="+geometry[3]+" lag="+lag+" "+fit;
-                    if(!fit.accepted()){
+                            +" outer="+geometry[3]+" lag="+lag+" "+disk+" "+fit;
+                    // A correct-looking colour phase around stale Java geometry is
+                    // not proof: the physically rendered stationary play disc and
+                    // its theme-foreground glyph must agree with that pivot.
+                    if(!disk.accepted()||!fit.accepted()){
                         if(last!=null)last.recycle();
                         last=shot;retained=true;
                         continue;
                     }
                     CoverFrame frame=new CoverFrame();frame.bitmap=shot;
                     frame.angle=(geometry[0]+lag/2f)%360f;frame.cx=geometry[1];frame.cy=geometry[2];
-                    frame.inner=geometry[4];frame.outer=geometry[3];frame.fit=fit;
+                    frame.inner=geometry[4];frame.outer=geometry[3];frame.fit=fit;frame.disk=disk;
                     android.util.Log.i("AU-QA","ROUND_COVER_FRAME "+label+" "+diagnostic+" viewAngle="+frame.angle);
                     retained=true;return frame;
                 }finally{if(!retained)shot.recycle();}
@@ -1016,12 +1031,16 @@ final class AudioGainDeviceChecks {
             double inkTurn=CoverPhaseFit.forward(first.fit.angle,second.fit.angle);
             long elapsed=coverNativeClock(inst,expected,true,"second pixel frame")-before;
             boolean samePivot=Math.abs(first.cx-second.cx)<2f&&Math.abs(first.cy-second.cy)<2f
-                    &&Math.abs(first.inner-second.inner)<1f&&Math.abs(first.outer-second.outer)<1f;
+                    &&Math.abs(first.inner-second.inner)<1f&&Math.abs(first.outer-second.outer)<1f
+                    &&Math.abs(first.disk.centerX-second.disk.centerX)<2d
+                    &&Math.abs(first.disk.centerY-second.disk.centerY)<2d
+                    &&first.disk.expectedWidth==second.disk.expectedWidth
+                    &&first.disk.expectedHeight==second.disk.expectedHeight;
             boolean actual=CoverPhaseFit.matches(first.fit,second.fit,turn)&&samePivot&&elapsed>200;
             writeAnimatedFrame(inst,first.bitmap,"queue-cover-a"+(actual?"":"-failure"));
             writeAnimatedFrame(inst,second.bitmap,"queue-cover-b"+(actual?"":"-failure"));
             String diagnostic="turn="+turn+" inkTurn="+inkTurn+" samePivot="+samePivot
-                    +" clockMs="+elapsed+" first="+first.fit+" second="+second.fit;
+                    +" clockMs="+elapsed+" first="+first.disk+" "+first.fit+" second="+second.disk+" "+second.fit;
             require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: "+diagnostic);
             android.util.Log.i("AU-QA","ROUND_COVER_PIXELS "+diagnostic+" sameNative=true");
         }finally{first.bitmap.recycle();if(second!=null)second.bitmap.recycle();}

@@ -77,10 +77,116 @@ final class CoverPhaseFit {
                 &&angularError(forward(first.angle,second.angle),viewTurn)<=20d;
     }
 
+    /** The unrotated sibling's real themed oval and foreground glyph localize
+     * the center in the same actual compositor frame as the moving cover ink.
+     * This deliberately rejects a screen frame lagging behind View geometry. */
+    static final class PlayDisk {
+        final int left,top,right,bottom,count,inkLeft,inkRight,expectedWidth,expectedHeight;
+        final double centerX,centerY,pivotX,pivotY;
+        PlayDisk(int left,int top,int right,int bottom,int count,int inkLeft,int inkRight,
+                 double pivotX,double pivotY,int expectedWidth,int expectedHeight) {
+            this.left=left;this.top=top;this.right=right;this.bottom=bottom;
+            this.count=count;this.inkLeft=inkLeft;this.inkRight=inkRight;
+            this.pivotX=pivotX;this.pivotY=pivotY;
+            this.expectedWidth=expectedWidth;this.expectedHeight=expectedHeight;
+            centerX=(left+right+1)/2d;centerY=(top+bottom+1)/2d;
+        }
+        boolean accepted() {
+            double area=(double)expectedWidth*expectedHeight;
+            int width=right-left+1,height=bottom-top+1;
+            return expectedWidth>0&&expectedHeight>0&&width>=expectedWidth-3&&width<=expectedWidth+2
+                    &&height>=expectedHeight-3&&height<=expectedHeight+2
+                    &&count>=.55d*area&&count<=.83d*area
+                    &&Math.abs(centerX-pivotX)<=2d&&Math.abs(centerY-pivotY)<=2d
+                    &&inkLeft>=6&&inkRight>=6;
+        }
+        @Override public String toString() {
+            return "diskCenter="+centerX+","+centerY+" diskBounds="+left+","+top+","+right+","+bottom
+                    +" button="+expectedWidth+"x"+expectedHeight+" diskN="+count
+                    +" glyphL="+inkLeft+" glyphR="+inkRight;
+        }
+    }
+
+    private static boolean nearColor(int pixel,int color) {
+        return Math.abs(((pixel>>>16)&255)-((color>>>16)&255))<=4
+                &&Math.abs(((pixel>>>8)&255)-((color>>>8)&255))<=4
+                &&Math.abs((pixel&255)-(color&255))<=4;
+    }
+
+    static PlayDisk playDisk(int[] pixels,int width,int height,double cx,double cy,
+                             int playWidth,int playHeight,int primary,int foreground) {
+        // Search a bounded margin so a stale screenshot is measured rather than
+        // silently cropped to the newer position. The largest primary-colour
+        // 4-connected component must be the complete oval, not isolated text.
+        int l=Math.max(0,(int)Math.floor(cx-playWidth/2d-16d));
+        int t=Math.max(0,(int)Math.floor(cy-playHeight/2d-16d));
+        int r=Math.min(width,(int)Math.ceil(cx+playWidth/2d+16d));
+        int b=Math.min(height,(int)Math.ceil(cy+playHeight/2d+16d));
+        int rw=r-l,rh=b-t;
+        if(rw<=0||rh<=0||playWidth<=0||playHeight<=0||nearColor(primary,foreground))
+            return new PlayDisk(0,0,-1,-1,0,0,0,cx,cy,playWidth,playHeight);
+        boolean[] remaining=new boolean[rw*rh];int[] queue=new int[remaining.length];
+        for(int y=0;y<rh;y++)for(int x=0;x<rw;x++)
+            remaining[y*rw+x]=nearColor(pixels[(y+t)*width+x+l],primary);
+        int best=0,bl=0,bt=0,br=-1,bb=-1;
+        for(int start=0;start<remaining.length;start++){
+            if(!remaining[start])continue;
+            int read=0,tail=1;
+            remaining[start]=false;queue[0]=start;
+            int ml=rw,mt=rh,mr=-1,mb=-1;
+            while(read<tail){
+                int index=queue[read++],x=index%rw,y=index/rw;
+                ml=Math.min(ml,x);mr=Math.max(mr,x);mt=Math.min(mt,y);mb=Math.max(mb,y);
+                if(x>0)tail=add(remaining,queue,tail,index-1);
+                if(x+1<rw)tail=add(remaining,queue,tail,index+1);
+                if(y>0)tail=add(remaining,queue,tail,index-rw);
+                if(y+1<rh)tail=add(remaining,queue,tail,index+rw);
+            }
+            if(tail>best){best=tail;bl=ml+l;br=mr+l;bt=mt+t;bb=mb+t;}
+        }
+        double diskX=(bl+br+1)/2d,diskY=(bt+bb+1)/2d;
+        int leftInk=0,rightInk=0;
+        // The actual pause glyph is tinted by the same theme foreground as the
+        // real button. Count visible foreground ink on both halves, strictly
+        // inside the central oval and away from the cover's moving pixels.
+        if(best>0)for(int y=bt;y<=bb;y++)for(int x=bl;x<=br;x++){
+            if(Math.abs(x+.5d-diskX)>.32d*playWidth||Math.abs(y+.5d-diskY)>.32d*playHeight
+                    ||!nearColor(pixels[y*width+x],foreground))continue;
+            if(x+.5d<diskX)leftInk++;else rightInk++;
+        }
+        return new PlayDisk(bl,bt,br,bb,best,leftInk,rightInk,cx,cy,playWidth,playHeight);
+    }
+
+    private static int add(boolean[] remaining,int[] queue,int tail,int index) {
+        if(remaining[index]){remaining[index]=false;queue[tail++]=index;}
+        return tail;
+    }
+
+    /** Pixel geometry controls independent of the expected rotating phase. */
+    private static void assertPlayDiskControls() {
+        final int side=240,primary=0xfffe679a,foreground=0xff252525;
+        int[] pixels=new int[side*side];
+        for(int y=65;y<137;y++)for(int x=88;x<152;x++){
+            double dx=(x+.5d-120d)/32d,dy=(y+.5d-101d)/36d;
+            if(dx*dx+dy*dy<=1d)pixels[y*side+x]=primary;
+        }
+        // Complete oval but missing foreground glyph may not pass.
+        if(playDisk(pixels,side,side,120,101,64,72,primary,foreground).accepted())
+            throw new AssertionError("play disc accepted missing glyph");
+        for(int y=92;y<110;y++)for(int x=110;x<130;x++)
+            if(x<115||x>=125)pixels[y*side+x]=foreground;
+        PlayDisk aligned=playDisk(pixels,side,side,120,101,64,72,primary,foreground);
+        PlayDisk stale=playDisk(pixels,side,side,120,89,64,72,primary,foreground);
+        PlayDisk shifted=playDisk(pixels,side,side,120,121,64,72,primary,foreground);
+        if(!aligned.accepted()||stale.accepted()||shifted.accepted())
+            throw new AssertionError("play disc geometry controls failed: "+aligned+" / "+stale+" / "+shifted);
+    }
+
     /** Deterministic measurement negative controls, not substitute images for
      * compositor evidence. Also exercises a 359/0 phase boundary and asymmetric
      * occlusion. Called before every actual cover fixture. */
     static void assertControls() {
+        assertPlayDiskControls();
         Fit first=synthetic(350,0),turned=synthetic(23,0),reversed=synthetic(317,0);
         Fit uniform=synthetic(0,1),ambiguous=synthetic(0,2);
         if(!matches(first,turned,33d)||matches(first,first,33d)
