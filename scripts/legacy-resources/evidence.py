@@ -26,6 +26,18 @@ def apk_hash(path):
         return digest.hexdigest()
 
 
+def positive_number(value, field, max_digits=20):
+    check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0," + str(max_digits - 1) + r"}", value) is not None,
+          "missing or invalid " + field)
+    return value
+
+
+def sha256_value(value, field):
+    check(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None,
+          "missing or invalid " + field)
+    return value
+
+
 def subject(folder, env, event, sha, raw):
     check(env["GITHUB_EVENT_NAME"] == "pull_request", "not a pull_request")
     check(event["pull_request"]["base"]["ref"] == "main", "not main")
@@ -36,10 +48,59 @@ def subject(folder, env, event, sha, raw):
     ordered = [event["pull_request"][key]["sha"] for key in ("base", "head")]
     check(env["GITHUB_SHA"] == sha and len(trees) == 1 and parents == ordered, "checkout/parents mismatch")
     check(all(re.fullmatch("[0-9a-f]{40}", x) for x in [sha, *parents, *trees]), "invalid object id")
-    return {"repo": env["GITHUB_REPOSITORY"], "run": env["GITHUB_RUN_ID"],
-            "attempt": env["GITHUB_RUN_ATTEMPT"], "pr": event["number"],
+    return {"repo": env["GITHUB_REPOSITORY"], "run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
+            "attempt": positive_number(env.get("GITHUB_RUN_ATTEMPT"), "producing attempt", 9), "pr": event["number"],
             "merge": sha, "tree": trees[0], "base": parents[0], "head": parents[1],
             "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
+
+
+def canonical_subject(data):
+    return json.dumps(data, sort_keys=True).encode("utf-8")
+
+
+def producer_outputs(data):
+    """Build-step outputs survive a GitHub failed-job-only retry."""
+    return {"producer_attempt": positive_number(data["attempt"], "producing attempt", 9),
+            "subject_sha256": hashlib.sha256(canonical_subject(data)).hexdigest()}
+
+
+def producer_binding(env):
+    """Validate successful upstream outputs before the artifact action runs.
+
+    In particular, a blank artifact-ids input means download all artifacts. A
+    single positive ID is mandatory; never probe an earlier attempt or run.
+    """
+    producer = positive_number(env.get("PAIR_PRODUCER_ATTEMPT"), "successful pair attempt", 9)
+    device = positive_number(env.get("GITHUB_RUN_ATTEMPT"), "device attempt", 9)
+    check(int(producer) <= int(device), "pair producer belongs to a future attempt")
+    artifact_id = positive_number(env.get("PAIR_ARTIFACT_ID"), "successful pair artifact ID")
+    # v4 parses artifact IDs as JavaScript numbers. Reject integer aliases.
+    check(int(artifact_id) <= 2**53 - 1, "artifact ID outside exact integer range")
+    return {"run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
+            "producer_attempt": producer, "device_attempt": device,
+            "artifact_name": "legacy-resources-pair-" + producer,
+            "artifact_id": artifact_id,
+            "artifact_digest": sha256_value(env.get("PAIR_ARTIFACT_DIGEST"), "successful pair archive digest"),
+            "subject_sha256": sha256_value(env.get("PAIR_SUBJECT_SHA256"), "successful pair subject digest")}
+
+
+def verify_pair(folder, env, event, sha, raw):
+    binding = producer_binding(env)
+    # download-artifact selects the successful producer's immutable artifact ID
+    # in the current run. The action checks its service archive digest (v4 may
+    # warn on mismatch); we retain the producer's archive identity and enforce
+    # exact canonical subject bytes and both individual APK hashes ourselves.
+    expected_names = {"subject.json", "app-debug.apk", "app-debug-androidTest.apk"}
+    check(folder.is_dir() and not folder.is_symlink() and {p.name for p in folder.iterdir()} == expected_names
+          and all((folder/n).is_file() and not (folder/n).is_symlink() for n in expected_names),
+          "missing or unexpected pair contents")
+    producer_env = dict(env, GITHUB_RUN_ATTEMPT=binding["producer_attempt"])
+    data = subject(folder, producer_env, event, sha, raw)
+    record = (folder/"subject.json").read_bytes()
+    check(hashlib.sha256(record).hexdigest() == binding["subject_sha256"]
+          and record == canonical_subject(data), "APK pair/subject/run/producer attempt mismatch")
+    return data, dict(binding, repo=data["repo"], pr=data["pr"], merge=data["merge"], tree=data["tree"],
+                      base=data["base"], head=data["head"], apks=data["apks"])
 
 
 def verify_native_seek(width, values, pixels, inputs, api):
@@ -501,18 +562,29 @@ def main(argv):
     if len(argv) == 5 and argv[0] == "result":
         verify_result(Path(argv[1]).read_text(), *argv[2:])
         return
-    check(len(argv) == 2 and argv[0] in ("build", "verify"), "expected build|verify FOLDER, or result FILE API SUITE SCALE")
+    if argv == ["producer"]:
+        binding = producer_binding(os.environ)
+        print("Legacy pair producer:", binding["run"], binding["producer_attempt"], binding["device_attempt"], binding["artifact_id"])
+        return
+    check((len(argv) == 2 and argv[0] == "build") or (len(argv) == 3 and argv[0] == "verify"),
+          "expected build FOLDER, verify FOLDER HANDOFF, producer, or result FILE API SUITE SCALE")
     folder = Path(argv[1])
     def git(*args):
         return subprocess.check_output(["git", *args], text=True)
-    data = subject(folder, os.environ, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-                   git("rev-parse", "HEAD").strip(), git("cat-file", "-p", "HEAD"))
-    location = folder / "subject.json"
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    sha, raw = git("rev-parse", "HEAD").strip(), git("cat-file", "-p", "HEAD")
     if argv[0] == "build":
-        with location.open("x") as out:
-            json.dump(data, out, sort_keys=True)
+        data = subject(folder, os.environ, event, sha, raw)
+        with (folder/"subject.json").open("xb") as out:
+            out.write(canonical_subject(data))
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+            for name, value in producer_outputs(data).items():
+                out.write(f"{name}={value}\n")
     else:
-        check(json.loads(location.read_text()) == data, "APK pair/subject/run/attempt mismatch")
+        data, handoff = verify_pair(folder, os.environ, event, sha, raw)
+        with Path(argv[2]).open("x", encoding="utf-8") as out:
+            json.dump(handoff, out, sort_keys=True)
+        print("Legacy pair accepted:", handoff["artifact_id"], handoff["producer_attempt"], handoff["device_attempt"])
     print("Legacy resource acceptance:", data["merge"], data["tree"], data["run"], data["attempt"])
 
 

@@ -10,7 +10,7 @@ case ${API:?} in
 esac
 mkdir legacy-evidence
 trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
-python3 -B scripts/legacy-resources/evidence.py verify pair
+python3 -B scripts/legacy-resources/evidence.py verify pair legacy-evidence/handoff.json
 cp pair/subject.json legacy-evidence/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/legacy-resource-avd"

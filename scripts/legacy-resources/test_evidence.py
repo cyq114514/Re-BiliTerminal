@@ -1,7 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
-from evidence import screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots
+from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
+                      canonical_subject, producer_outputs, producer_binding, verify_pair)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -549,3 +550,175 @@ class LegacyEvidence(unittest.TestCase):
             (p/"app-debug-androidTest.apk").write_bytes(b"")
             with self.assertRaises(ValueError):
                 subject(p, env, event, "a"*40, raw)
+
+    @staticmethod
+    def pair_fixture(folder, attempt="1"):
+        env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/211/merge", GITHUB_SHA="a"*40,
+                   GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="8", GITHUB_RUN_ATTEMPT=attempt)
+        event = {"number": 211, "pull_request": {"head": {"sha": "b"*40}, "base": {"sha": "c"*40, "ref": "main"}}}
+        raw = "tree " + "d"*40 + "\nparent " + "c"*40 + "\nparent " + "b"*40 + "\n\ncommit message"
+        (folder/"app-debug.apk").write_bytes(b"synthetic application")
+        (folder/"app-debug-androidTest.apk").write_bytes(b"synthetic test")
+        data = subject(folder, env, event, "a"*40, raw)
+        (folder/"subject.json").write_bytes(canonical_subject(data))
+        outputs = producer_outputs(data)
+        # Actual successful uploader action supplies immutable ID/ZIP digest.
+        # These literal synthetic fixture values exercise host receipt binding,
+        # not a claim that a remote runner/archive has been exercised.
+        env.update(PAIR_PRODUCER_ATTEMPT=outputs["producer_attempt"], PAIR_SUBJECT_SHA256=outputs["subject_sha256"],
+                   PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
+        return env, event, raw, data
+
+    def test_legacy_pair_first_attempt_and_partial_retry_share_exact_successful_producer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env, event, raw, first = self.pair_fixture(folder)
+            data, receipt = verify_pair(folder, env, event, "a"*40, raw)
+            self.assertEqual(first, data)
+            self.assertEqual((receipt["producer_attempt"], receipt["device_attempt"], receipt["artifact_name"],
+                              receipt["artifact_id"], receipt["artifact_digest"]),
+                             ("1", "1", "legacy-resources-pair-1", "12345", "e"*64))
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2")
+            again, receipt2 = verify_pair(folder, retry, event, "a"*40, raw)
+            self.assertEqual(first, again)
+            self.assertEqual(receipt2, dict(receipt, device_attempt="2"))
+            # In a full retry the successful new pair publishes its own attempt
+            # and identity; old attempt1 outputs must not accept its manifest.
+            rebuilt_env, event, raw, rebuilt = self.pair_fixture(folder, "2")
+            rebuilt_env.update(PAIR_ARTIFACT_ID="67890", PAIR_ARTIFACT_DIGEST="f"*64)
+            actual, new_receipt = verify_pair(folder, rebuilt_env, event, "a"*40, raw)
+            self.assertEqual(rebuilt, actual)
+            self.assertEqual((new_receipt["producer_attempt"], new_receipt["device_attempt"], new_receipt["artifact_id"]),
+                             ("2", "2", "67890"))
+            with self.assertRaises(ValueError): verify_pair(folder, retry, event, "a"*40, raw)
+
+    def test_legacy_pair_producer_outputs_fail_closed_before_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, _, _ = self.pair_fixture(Path(tmp))
+            for key in ("PAIR_PRODUCER_ATTEMPT", "PAIR_ARTIFACT_ID", "PAIR_ARTIFACT_DIGEST", "PAIR_SUBJECT_SHA256"):
+                missing = dict(env); del missing[key]
+                with self.subTest(key=key), self.assertRaises(ValueError): producer_binding(missing)
+            for key, values in (("PAIR_PRODUCER_ATTEMPT", ("", "0", "2", "01", "1,2")),
+                                ("PAIR_ARTIFACT_ID", ("", "0", "12,34", "012", " 12", "9007199254740992")),
+                                ("PAIR_ARTIFACT_DIGEST", ("", "f"*63, "x"*64)),
+                                ("PAIR_SUBJECT_SHA256", ("", "f"*63, "x"*64)),
+                                ("GITHUB_RUN_ATTEMPT", ("", "0", "01")),
+                                ("GITHUB_RUN_ID", ("", "08", "other-run"))):
+                for value in values:
+                    with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                        producer_binding(dict(env, **{key: value}))
+
+    def test_legacy_pair_rejects_wrong_commit_or_run_and_modified_or_missing_pair(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp); env, event, raw, data = self.pair_fixture(p)
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2")
+            for changed in (dict(retry, GITHUB_RUN_ID="9"), dict(retry, GITHUB_REPOSITORY="other/repo"),
+                            dict(retry, GITHUB_SHA="e"*40), dict(retry, GITHUB_REF="refs/pull/212/merge"),
+                            dict(retry, PAIR_PRODUCER_ATTEMPT="2"), dict(retry, PAIR_SUBJECT_SHA256="f"*64)):
+                with self.subTest(env=changed), self.assertRaises(ValueError): verify_pair(p, changed, event, "a"*40, raw)
+            for changed_raw in (raw.replace("tree " + "d"*40, "tree " + "e"*40),
+                                raw.replace("parent " + "c"*40, "parent " + "f"*40)):
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, changed_raw)
+            for which in ("app-debug.apk", "app-debug-androidTest.apk"):
+                path = p/which; original = path.read_bytes(); path.write_bytes(b"other APK")
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+                path.unlink()
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+                path.write_bytes(original)
+            subject_file = p/"subject.json"; record = subject_file.read_bytes()
+            # A semantically equivalent but altered manifest is not the exact
+            # producer receipt, even if a substituted digest is supplied.
+            altered = record + b"\n"
+            subject_file.write_bytes(altered)
+            with self.assertRaises(ValueError):
+                verify_pair(p, dict(retry, PAIR_SUBJECT_SHA256=hashlib.sha256(altered).hexdigest()), event, "a"*40, raw)
+            subject_file.unlink()
+            with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+            subject_file.write_bytes(record)
+            extra = p/"stale-pair.apk"; extra.write_bytes(b"old")
+            with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+            extra.unlink(); verify_pair(p, retry, event, "a"*40, raw)
+
+    def test_legacy_pair_cli_build_and_retry_on_exact_synthetic_git_merge(self):
+        import hashlib
+        import json
+        import os
+        import subprocess
+        import sys
+        script = Path(__file__).with_name("evidence.py").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_AUTHOR_NAME="Host fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                       GIT_COMMITTER_NAME="Host fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+            def git(*args, content=None):
+                return subprocess.check_output(["git", *args], cwd=root, env=env, input=content).decode().strip()
+            git("init", "-q")
+            tree = git("mktree", content=b"")
+            base = git("commit-tree", tree, "-m", "fixture base")
+            head = git("commit-tree", tree, "-p", base, "-m", "fixture head")
+            merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "fixture merge")
+            git("update-ref", "refs/heads/fixture", merge)
+            git("symbolic-ref", "HEAD", "refs/heads/fixture")
+            pair = root/"pair"; pair.mkdir()
+            (pair/"app-debug.apk").write_bytes(b"synthetic app APK")
+            (pair/"app-debug-androidTest.apk").write_bytes(b"synthetic test APK")
+            event = root/"event.json"
+            event.write_text(json.dumps({"number": 211, "pull_request": {"head": {"sha": head}, "base": {"sha": base, "ref": "main"}}}))
+            outputs = root/"outputs.txt"
+            env.update(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/211/merge", GITHUB_SHA=merge,
+                       GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="8", GITHUB_RUN_ATTEMPT="1",
+                       GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(outputs))
+            def cli(args, current, expect_success=True):
+                run = subprocess.run([sys.executable, "-B", str(script), *args], cwd=root, env=current,
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode == 0, expect_success, run.stderr)
+            cli(["build", "pair"], env)
+            values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+            record = (pair/"subject.json").read_bytes()
+            self.assertEqual(values, {"producer_attempt": "1", "subject_sha256": hashlib.sha256(record).hexdigest()})
+            # Simulate only the official successful upload action's outputs; the
+            # actual workflow download-action uses this immutable current-run ID.
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2", PAIR_PRODUCER_ATTEMPT=values["producer_attempt"],
+                         PAIR_SUBJECT_SHA256=values["subject_sha256"], PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
+            cli(["producer"], retry)
+            cli(["verify", "pair", "handoff.json"], retry)
+            handoff = json.loads((root/"handoff.json").read_text())
+            self.assertEqual((handoff["producer_attempt"], handoff["device_attempt"], handoff["run"], handoff["merge"], handoff["tree"],
+                              handoff["base"], handoff["head"], handoff["artifact_id"]),
+                             ("1", "2", "8", merge, tree, base, head, "12345"))
+            self.assertEqual(record, (pair/"subject.json").read_bytes())
+            missing = dict(retry); del missing["PAIR_ARTIFACT_ID"]
+            cli(["producer"], missing, False)
+            cli(["verify", "pair", "bad.json"], dict(retry, GITHUB_RUN_ID="9"), False)
+            self.assertFalse((root/"bad.json").exists())
+            git("update-ref", "refs/heads/fixture", head)
+            cli(["verify", "pair", "bad-checkout.json"], retry, False)
+            self.assertFalse((root/"bad-checkout.json").exists())
+
+    def test_legacy_pair_workflow_selects_only_successful_producer_id(self):
+        # Inspect the actual checked-in workflow, not a second copy of the
+        # selection algorithm. No dependency on external YAML Python packages.
+        workflow = (Path(__file__).resolve().parents[2]/".github/workflows/legacy-resource-compat.yml").read_text()
+        pair, device = workflow.split("\n  device:\n", 1)
+        for expected in ("producer_attempt: ${{ steps.build_pair.outputs.producer_attempt }}",
+                         "subject_sha256: ${{ steps.build_pair.outputs.subject_sha256 }}",
+                         "artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}",
+                         "artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}",
+                         "name: legacy-resources-pair-${{ steps.build_pair.outputs.producer_attempt }}", "overwrite: false"):
+            self.assertIn(expected, pair)
+        for expected in ("PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}",
+                         "PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}",
+                         "PAIR_ARTIFACT_ID: ${{ needs.pair.outputs.artifact_id }}",
+                         "PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}",
+                         "artifact-ids: ${{ needs.pair.outputs.artifact_id }}", "merge-multiple: true"):
+            self.assertIn(expected, device)
+        self.assertLess(device.index("evidence.py producer"), device.index("actions/download-artifact@v4"))
+        self.assertEqual(device.count("actions/download-artifact@v4"), 1)
+        self.assertNotIn("name: legacy-resources-pair-${{ github.run_attempt }}", device)
+        self.assertNotIn("github-token:", device)
+        self.assertNotIn("pattern:", device)
+        self.assertNotIn("run-id:", device)
+        runner = Path(__file__).with_name("device.sh").read_text()
+        self.assertLess(runner.index("evidence.py verify pair legacy-evidence/handoff.json"), runner.index("sdkmanager --install"))
