@@ -94,10 +94,38 @@ final class ReplyPreferencesDeviceContract {
 
     static void settings() throws Exception {
         SharedPreferences p=guest();Object h=p.getAll().get(HINT), l=p.getAll().get(LEGACY),scale=p.getAll().get("dpi");
+        Instrumentation inst=instrumentation();
+        Context ctx=inst.getTargetContext();
+        final int originalConfig=ctx.getResources().getConfiguration().densityDpi;
+        final int originalMetrics=ctx.getResources().getDisplayMetrics().densityDpi;
+        final int physicalDpi=inst.getContext().getResources().getDisplayMetrics().densityDpi;
+        final int originalActivityDpi=(int)(physicalDpi*p.getFloat("dpi",1f));
         boolean originalForce=BiliTerminal.DPI_FORCE_CHANGE;
-        assertTrue(p.edit().remove(HINT).remove(LEGACY).putFloat("dpi",1.8f).commit());
-        BiliTerminal.DPI_FORCE_CHANGE=true;
-        try {
+        // AutoCloseable preserves the first test failure; a cleanup failure is suppressed,
+        // instead of overwriting its reachability evidence and screenshot.
+        try(AutoCloseable ignored=()->{
+            restore(p,HINT,h);restore(p,LEGACY,l);restore(p,"dpi",scale);
+            int[] fitted={-1};
+            inst.runOnMainSync(()->{
+                try {
+                    BiliTerminal.DPI_FORCE_CHANGE=true;
+                    fitted[0]=BiliTerminal.getFitDisplayContext(ctx).getResources().getDisplayMetrics().densityDpi;
+                } finally {BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
+            });
+            assertEquals("restored fitted density",originalActivityDpi,fitted[0]);
+            // A fresh Activity proves the actual density inherited by the following tests.
+            try(ActivityScenario<SettingRepliesActivity> restored=ActivityScenario.launch(
+                    new Intent(ctx,SettingRepliesActivity.class))){
+                restored.onActivity(a->fitted[0]=a.getResources().getDisplayMetrics().densityDpi);
+            }
+            inst.waitForIdleSync();
+            assertEquals("fresh activity after 1.8x",originalActivityDpi,fitted[0]);
+            assertEquals("target configuration after cleanup",originalConfig,ctx.getResources().getConfiguration().densityDpi);
+            assertEquals("target display metrics after cleanup",originalMetrics,ctx.getResources().getDisplayMetrics().densityDpi);
+            witness("REPLY_DENSITY_RESTORED activity="+originalActivityDpi+" config="+originalConfig+" metrics="+originalMetrics);
+        }){
+            assertTrue(p.edit().remove(HINT).remove(LEGACY).putFloat("dpi",1.8f).commit());
+            inst.runOnMainSync(()->BiliTerminal.DPI_FORCE_CHANGE=true);
             // Existing user preference persists, independent of the new experimental switch.
             toggleSetting(HINT,HINT_LABEL,false,true,true,"reply-count");
             assertTrue(p.getBoolean(HINT,false));assertFalse(p.getBoolean(LEGACY,false));
@@ -108,17 +136,27 @@ final class ReplyPreferencesDeviceContract {
             toggleSetting(HINT,HINT_LABEL,true,false,true,null);
             assertFalse(p.getBoolean(HINT,true));assertFalse(p.getBoolean(LEGACY,true));
             witness("REPLY_SETTINGS_WITNESS defaults=off/off actualTouch=true recreated=true independent=true scale=1.8");
-        } finally {
-            restore(p,HINT,h);restore(p,LEGACY,l);restore(p,"dpi",scale);
-            try {
-                BiliTerminal.DPI_FORCE_CHANGE=true;
-                BiliTerminal.getFitDisplayContext(instrumentation().getTargetContext());
-            } finally {BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
+            // On the 384px / 320dpi standard round watch, 1.5x is exactly 128dp.
+            // Do not claim this additional boundary on any nonmatching guest.
+            int width=UiDevice.getInstance(inst).getDisplayWidth(),dpi150=(int)(physicalDpi*1.5f);
+            if((long)width*160==128L*dpi150) {
+                assertTrue(p.edit().putFloat("dpi",1.5f).commit());
+                toggleSetting(LEGACY,LEGACY_LABEL,false,true,true,"reply-legacy-128dp",1.5f);
+                assertFalse(p.getBoolean(HINT,true));assertTrue(p.getBoolean(LEGACY,false));
+                toggleSetting(LEGACY,LEGACY_LABEL,true,false,false,null,1.5f);
+                assertFalse(p.getBoolean(HINT,true));assertFalse(p.getBoolean(LEGACY,true));
+                witness("REPLY_SETTINGS_BOUNDARY exactWidthDp=128 scale=1.5 touch=on/off recreated=true");
+            }
         }
     }
 
     private static void toggleSetting(String key,String title,boolean before,boolean after,
                                       boolean recreate,String shot) throws Exception {
+        toggleSetting(key,title,before,after,recreate,shot,1.8f);
+    }
+
+    private static void toggleSetting(String key,String title,boolean before,boolean after,
+                                      boolean recreate,String shot,float expectedScale) throws Exception {
         Context ctx=instrumentation().getTargetContext();
         UiDevice d=UiDevice.getInstance(instrumentation());
         List<SettingSection> sections=SettingRepliesActivity.buildSections(ctx);
@@ -132,15 +170,15 @@ final class ReplyPreferencesDeviceContract {
             scenario.onActivity(a->{
                 float real=instrumentation().getContext().getResources().getDisplayMetrics().density;
                 float actual=a.getResources().getDisplayMetrics().density;
-                assertEquals("actual 1.8x layout density",real*1.8f,actual,real*.04f);
+                assertEquals("actual layout density at "+expectedScale+"x",real*expectedScale,actual,real*.04f);
             });
-            Rect point=awaitToggle(scenario,d,index,title,before);
+            Rect point=awaitToggle(scenario,d,index,title,before,shot==null?null:shot+"-off-title");
             if(shot!=null)screenshot(d,shot+"-off");
             assertTrue("physical switch click",d.click(point.centerX(),point.centerY()));
-            awaitToggle(scenario,d,index,title,after);
+            awaitToggle(scenario,d,index,title,after,shot==null?null:shot+"-on-title");
             assertEquals(after,guest().getBoolean(key,!after));
             if(shot!=null)screenshot(d,shot+"-on");
-            if(recreate){scenario.recreate();awaitToggle(scenario,d,index,title,after);assertEquals(after,guest().getBoolean(key,!after));}
+            if(recreate){scenario.recreate();awaitToggle(scenario,d,index,title,after,null);assertEquals(after,guest().getBoolean(key,!after));}
         }
     }
 
@@ -153,48 +191,124 @@ final class ReplyPreferencesDeviceContract {
         double dx=x-d.getDisplayWidth()/2.0,dy=y-d.getDisplayHeight()/2.0,r=Math.min(d.getDisplayWidth(),d.getDisplayHeight())/2.0-3;
         return dx*dx+dy*dy<r*r;
     }
-    private static Rect awaitToggle(ActivityScenario<SettingRepliesActivity> scene,UiDevice d,int index,String title,boolean state) {
-        long end=SystemClock.uptimeMillis()+10000;int drags=0;
+    /** Child-local point to physical screen (all ancestor scroll/scale/translation included, API 19). */
+    private static float[] screenPoint(View v,float x,float y) {
+        float[] p={x,y};
+        View node=v;
+        while(node.getParent() instanceof View){
+            View parent=(View)node.getParent();
+            node.getMatrix().mapPoints(p);
+            p[0]+=node.getLeft()-parent.getScrollX();p[1]+=node.getTop()-parent.getScrollY();
+            node=parent;
+        }
+        int[] xy=new int[2];node.getLocationOnScreen(xy);
+        p[0]+=xy[0];p[1]+=xy[1];return p;
+    }
+
+    private static boolean visibleCorner(View v,float x,float y,Rect clip,UiDevice device) {
+        float[] p=screenPoint(v,x,y);
+        // The clip and the transformed point are both in physical screen pixels.
+        int px=(int)Math.floor(p[0]),py=(int)Math.floor(p[1]);
+        return clip.contains(px,py)&&safe(v.getContext(),device,px,py);
+    }
+
+    private static Rect awaitToggle(ActivityScenario<SettingRepliesActivity> scene,UiDevice d,int index,
+                                    String title,boolean state,String titleShot) {
+        awaitSettingPart(scene,d,index,title,state,true);
+        if (titleShot!=null) screenshot(d,titleShot);
+        return awaitSettingPart(scene,d,index,title,state,false);
+    }
+
+    // Never compare an unscaled Layout metric to a clipped/scaled View rectangle.
+    // All glyph corners are mapped to the same physical space as the clip and the safe circle.
+    private static Rect awaitSettingPart(ActivityScenario<SettingRepliesActivity> scene,UiDevice d,int index,
+                                         String title,boolean state,boolean readLabel) {
+        long end=SystemClock.uptimeMillis()+15000;
+        int drags=0;
+        AtomicReference<String> evidence=new AtomicReference<>("no layout");
         do {
-            AtomicReference<Rect> point=new AtomicReference<>();
-            AtomicReference<Rect> scroll=new AtomicReference<>();
-            AtomicBoolean forward=new AtomicBoolean(true);
+            AtomicReference<Rect> point=new AtomicReference<>(), scroll=new AtomicReference<>();
+            AtomicInteger distance=new AtomicInteger();
             scene.onActivity(a->{
                 RecyclerView list=a.recyclerView;
-                if(!a.hasWindowFocus()||list.isComputingLayout()||list.hasPendingAdapterUpdates())return;
+                if(!a.hasWindowFocus()||list.isComputingLayout()||list.hasPendingAdapterUpdates()
+                        ||list.getScrollState()!=RecyclerView.SCROLL_STATE_IDLE)return;
+                Rect viewport=visible(list);
+                if(viewport.isEmpty())return;
                 RecyclerView.ViewHolder h=list.findViewHolderForAdapterPosition(index);
                 if(h==null){
-                    if(list.getLayoutManager() instanceof androidx.recyclerview.widget.LinearLayoutManager)
-                        forward.set(index>=((androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager()).findFirstVisibleItemPosition());
-                    scroll.set(visible(list));return;
+                    int first=((androidx.recyclerview.widget.LinearLayoutManager)list.getLayoutManager()).findFirstVisibleItemPosition();
+                    evidence.set("index="+index+" first="+first+" viewport="+viewport);
+                    distance.set((index>=first?1:-1)*Math.max(16,viewport.height()/3));
+                    scroll.set(viewport);return;
                 }
-                View v=h.itemView.findViewById(R.id.setting_switch);
-                if(!(v instanceof CompoundButton)||!v.isEnabled()||!v.isShown())return;
-                CompoundButton toggle=(CompoundButton)v;
-                if(!title.contentEquals(toggle.getText())||toggle.isChecked()!=state)return;
-                Rect r=visible(v);
-                int[] xy=new int[2];v.getLocationOnScreen(xy);
-                forward.set(xy[1]+v.getHeight()/2>=visible(list).centerY());
-                if(!r.intersect(0,0,d.getDisplayWidth(),d.getDisplayHeight())||r.width()<12||r.height()<12
-                        ||!safe(a,d,r.centerX(),r.centerY())){scroll.set(visible(list));return;}
-                // Require actual attached text and complete vertical title, not a detached holder.
-                android.text.Layout layout=toggle.getLayout();
-                if(layout==null||layout.getLineCount()==0||r.height()<layout.getHeight()){
-                    scroll.set(visible(list));return;
+                CompoundButton toggle=h.itemView.findViewById(R.id.setting_switch);
+                TextView stacked=h.itemView.findViewById(R.id.compact_reply_switch_title);
+                // A real visible title plus exactly one named, checkable control. Normal
+                // width uses the control's own text; compact has a separate full-width title.
+                if(toggle==null||!toggle.isEnabled()||!toggle.isShown())return;
+                android.util.DisplayMetrics dm=a.getResources().getDisplayMetrics();
+                assertEquals("only ultra-narrow layout stacks the label",dm.widthPixels>0&&(long)dm.widthPixels*160<=128L*dm.densityDpi,stacked!=null);
+                TextView label=stacked!=null?stacked:toggle;
+                assertEquals(title,label.getText().toString());
+                if(stacked!=null)assertEquals(title,String.valueOf(toggle.getContentDescription()));
+                if(toggle.isChecked()!=state){evidence.set("actual checked="+toggle.isChecked());return;}
+                View target=readLabel?label:toggle;
+                Rect full=visible(target);
+                boolean withinViewport=full.intersect(viewport)&&full.intersect(0,0,d.getDisplayWidth(),d.getDisplayHeight());
+                android.text.Layout layout=label.getLayout();
+                if(layout==null||layout.getLineCount()==0)return;
+                int last=layout.getLineCount()-1;
+                assertEquals("whole setting title",label.getText().length(),layout.getLineEnd(last));
+                for(int i=0;i<=last;i++)assertEquals("title not ellipsized",0,layout.getEllipsisCount(i));
+                int top=label.getTotalPaddingTop()-label.getScrollY()+layout.getLineTop(0);
+                int bottom=label.getTotalPaddingTop()-label.getScrollY()+layout.getLineBottom(last);
+                boolean readable=withinViewport;
+                if(readLabel&&readable){
+                    for(int i=0;i<=last;i++){
+                        float left=label.getCompoundPaddingLeft()-label.getScrollX()+layout.getLineLeft(i);
+                        float right=label.getCompoundPaddingLeft()-label.getScrollX()+layout.getLineRight(i);
+                        int origin=label.getTotalPaddingTop()-label.getScrollY();
+                        int lineTop=origin+layout.getLineTop(i),lineBottom=origin+layout.getLineBottom(i)-1;
+                        if(!visibleCorner(label,left,lineTop,full,d)||!visibleCorner(label,right-1,lineTop,full,d)
+                                ||!visibleCorner(label,left,lineBottom,full,d)||!visibleCorner(label,right-1,lineBottom,full,d)){
+                            readable=false;break;
+                        }
+                    }
                 }
-                assertEquals("whole setting title",toggle.getText().length(),layout.getLineEnd(layout.getLineCount()-1));
-                for(int line=0;line<layout.getLineCount();line++)assertEquals("title not ellipsized",0,layout.getEllipsisCount(line));
-                point.set(r);
+                boolean inside=withinViewport&&full.width()>=12&&full.height()>=12
+                        &&safe(a,d,full.centerX(),full.centerY());
+                if(inside&&(!readLabel||readable)){point.set(full);return;}
+                float x=target.getWidth()/2f;
+                float y0=screenPoint(target,x,readLabel?top:0)[1];
+                float y1=screenPoint(target,x,readLabel?bottom:target.getHeight())[1];
+                int half=readLabel?Math.min(Math.round(Math.abs(y1-y0)/2),viewport.height()/2):1;
+                int dest=Math.max(viewport.top+half,Math.min(viewport.bottom-half,d.getDisplayHeight()/2));
+                int dy=Math.round((y0+y1)/2)-dest;
+                if(readLabel&&dy==0)dy=y0<viewport.top?-8:8;
+                distance.set(dy);scroll.set(viewport);
+                evidence.set("viewport="+viewport+" clipped="+full+" physicalY="+y0+".."+y1
+                        +" lines="+(last+1)+" textW="+layout.getWidth()+" targetH="+target.getHeight()+" delta="+dy);
             });
             if(point.get()!=null)return point.get();
-            Rect list=scroll.get();
-            if(list!=null&&!list.isEmpty()&&drags<5){
-                int lower=list.bottom-list.height()/5,upper=list.top+list.height()/5;
-                d.swipe(list.centerX(),forward.get()?lower:upper,list.centerX(),forward.get()?upper:lower,25);drags++;
+            Rect r=scroll.get();
+            if(r!=null&&drags<18&&distance.get()!=0){
+                int amount=Math.max(8,Math.min(Math.abs(distance.get()),Math.max(8,r.height()/3)));
+                int sign=Integer.signum(distance.get()),x=r.centerX(),y0=r.centerY()+sign*amount/2,y1=y0-sign*amount;
+                if(safe(instrumentation().getTargetContext(),d,x,y0)&&safe(instrumentation().getTargetContext(),d,x,y1)){
+                    android.graphics.Point start=new android.graphics.Point(x,y0),stop=new android.graphics.Point(x,y1);
+                    // Repeated stop point removes release velocity; do not fling past a tall row.
+                    assertTrue("real settings scroll",d.swipe(new android.graphics.Point[]{start,stop,stop},24));
+                    drags++;
+                }
             }
-            SystemClock.sleep(100);
+            SystemClock.sleep(80);
         }while(SystemClock.uptimeMillis()<end);
-        throw new AssertionError("setting switch not physically reachable: "+title+" checked="+state);
+        String kind=readLabel?"label":"control";
+        if(instrumentation().getTargetContext().getPackageName().equals(d.getCurrentPackageName()))
+            screenshot(d,"reply-settings-unreachable-"+index+"-"+kind);
+        throw new AssertionError("setting switch not physically reachable: "+title+" checked="+state+" part="+kind
+                +" drags="+drags+" "+evidence.get());
     }
 
     private static String row(int id,boolean longRow){
