@@ -127,7 +127,7 @@ public final class WatchLaterMenuContract {
         Map<String, ?> before = prefs.getAll();
         boolean force = BiliTerminal.DPI_FORCE_CHANGE;
         final int originalContextConfig = ctx.getResources().getConfiguration().densityDpi;
-        final int originalContextMetrics = ctx.getDisplayMetrics().densityDpi;
+        final int originalContextMetrics = ctx.getResources().getDisplayMetrics().densityDpi;
         Field clientField = NetWorkUtil.class.getDeclaredField("INSTANCE");
         clientField.setAccessible(true);
         AtomicReference<OkHttpClient> clients = (AtomicReference<OkHttpClient>) clientField.get(null);

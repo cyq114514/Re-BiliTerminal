@@ -266,7 +266,7 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
         if scale=="100":expected.append("stage:ordinary")
     else:
         expected=["stage:filter"] if scale=="100" else []
-        expected+=['stage:ordinary']+pair("confirm")
+        expected+=["stage:ordinary"]+pair("confirm")
         for name in ("cancelled","failed","success"):expected+=pair(name)+["stage:"+name]
         expected+=["stage:read-"+x for x in ("http","null-row","missing-aid","zero-aid","null-list")]
         expected+=pair("malformed")+pair("reread")+["stage:reread"]
