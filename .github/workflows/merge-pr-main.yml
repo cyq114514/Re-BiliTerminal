@@ -1,0 +1,59 @@
+name: Temporary merge main into PR branch
+
+# Temporary CI action: the PR branch already contains the reviewed resolution
+# files for the known conflicts. This action merges current main with a real
+# merge commit (two parents), keeping those resolved files from the PR head and
+# auto-merging everything else. It is removed immediately after it runs.
+on:
+  push:
+    paths:
+      - '.github/workflows/merge-pr-main.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: merge-pr-main-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Merge current main using pre-resolved conflict files
+        env:
+          BRANCH: ${{ github.ref_name }}
+          ALLOWED: >-
+            app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatWatchUiDeviceTest.java
+            scripts/legacy-resources/device.sh
+            scripts/legacy-resources/evidence.py
+            scripts/legacy-resources/test_evidence.py
+            scripts/ui/contracts/round-watch-api30.json
+            scripts/ui/contracts/small-phone-api26.json
+            scripts/ui/contracts/square-watch-api30.json
+            scripts/ui/contracts/standard-phone-api29.json
+            scripts/ui/test_standard_method_contracts.py
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git merge --no-commit --no-ff origin/main || true
+          for path in $(git diff --name-only --diff-filter=U); do
+            case " $ALLOWED " in
+              *" $path "*) git checkout HEAD -- "$path"; git add "$path" ;;
+              *) echo "Unexpected merge conflict: $path" >&2; exit 1 ;;
+            esac
+          done
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "Unresolved conflicts remain" >&2
+            exit 1
+          fi
+          git commit -m "Merge main into PR branch with reviewed conflict resolutions"
+          git push origin "HEAD:refs/heads/$BRANCH"
