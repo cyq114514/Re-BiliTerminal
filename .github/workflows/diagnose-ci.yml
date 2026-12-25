@@ -27,13 +27,27 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import io, json, os, re, time, urllib.error, urllib.request, zipfile
+          import io, json, os, re, time, urllib.error, urllib.parse, urllib.request, zipfile
 
           repo = os.environ["REPO"]
           token = os.environ["GH_TOKEN"]
+
+          class NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new is not None:
+                      old_host = urllib.parse.urlparse(req.full_url).hostname
+                      new_host = urllib.parse.urlparse(newurl).hostname
+                      if old_host != new_host:
+                          new.remove_header("Authorization")
+                  return new
+
+          opener = urllib.request.build_opener(NoAuthRedirect())
           jobs = {
               "265-ui-standard": 160076839219,
+              "265-ui-small": 160076839196,
               "265-ui-round": 160076839162,
+              "265-ui-square": 160076839149,
               "265-device19": 160076770423,
               "265-device21": 160076770385,
               "265-device28": 160076770420,
@@ -64,22 +78,22 @@ jobs:
                       "Accept": "application/vnd.github+json",
                       "User-Agent": "rebili-ci-probe",
                   })
-              with urllib.request.urlopen(req, timeout=180) as response:
+              with opener.open(req, timeout=180) as response:
                   data = response.read()
               return data if raw else json.loads(data)
 
           def emit(level, message):
               message = str(message).replace("\r", " ").replace("\n", " ")
-              message = message.replace("%", "%25")[:1200]
+              message = message.replace("%", "%25")[:5000]
               print(f"::{level}::{message}", flush=True)
 
-          def lines_for(text, limit=10):
+          def lines_for(text, limit=8):
               found = []
               for line in text.splitlines():
                   if interesting.search(line):
                       line = " ".join(line.split())
                       if line and line not in found:
-                          found.append(line[:900])
+                          found.append(line[:700])
                           if len(found) >= limit:
                               break
               return found
@@ -87,13 +101,9 @@ jobs:
           def scan_artifacts(run_id, label):
               try:
                   artifacts = call(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
-              except urllib.error.HTTPError as error:
-                  emit("warning", f"{label}: artifact list HTTP {error.code}")
-                  return False
               except Exception as error:
-                  emit("warning", f"{label}: artifact list {type(error).__name__}: {error}")
-                  return False
-              used = False
+                  return [], f"artifact list {type(error).__name__}: {error}"
+              found = []
               wanted = ("ui-report", "legacy-resources", "episode-results", "unit-test-results")
               for artifact in artifacts:
                   if not any(artifact.get("name", "").startswith(prefix) for prefix in wanted):
@@ -101,13 +111,9 @@ jobs:
                   try:
                       blob = call(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
                       archive = zipfile.ZipFile(io.BytesIO(blob))
-                  except urllib.error.HTTPError as error:
-                      emit("warning", f"{label}: artifact {artifact.get('name')} HTTP {error.code}")
-                      continue
                   except Exception as error:
-                      emit("warning", f"{label}: artifact {artifact.get('name')} {type(error).__name__}: {error}")
+                      found.append(f"artifact {artifact.get('name')} {type(error).__name__}: {error}")
                       continue
-                  used = True
                   for member in archive.infolist():
                       if member.is_dir() or member.file_size > 4_000_000:
                           continue
@@ -117,41 +123,48 @@ jobs:
                           text = archive.read(member).decode("utf-8", "replace")
                       except Exception:
                           continue
-                      found = lines_for(text, 12)
-                      if found:
-                          emit("error", f"{label} artifact {artifact['name']} {member.filename}: " + " | ".join(found[:8]))
-              if not used:
-                  emit("warning", f"{label}: no readable artifacts")
-              return used
+                      for line in lines_for(text, 10):
+                          found.append(f"artifact {artifact['name']} {member.filename}: {line}")
+                          if len(found) >= 12:
+                              break
+                      if len(found) >= 12:
+                          break
+                  if len(found) >= 12:
+                      break
+              return found, None
 
+          results = {}
+          inaccessible = []
           for label, job_id in jobs.items():
               try:
                   job = call(f"/repos/{repo}/actions/jobs/{job_id}")
-              except urllib.error.HTTPError as error:
-                  emit("warning", f"{label} job {job_id}: info HTTP {error.code}")
-                  continue
               except Exception as error:
-                  emit("warning", f"{label} job {job_id}: info {type(error).__name__}: {error}")
+                  results[label] = [f"job info {type(error).__name__}: {error}"]
                   continue
               name = job.get("name", label)
               conclusion = job.get("conclusion")
               try:
                   log = call(f"/repos/{repo}/actions/jobs/{job_id}/logs", raw=True).decode("utf-8", "replace")
-              except urllib.error.HTTPError as error:
-                  emit("warning", f"{label} {name} ({conclusion}) logs HTTP {error.code}; trying artifacts")
-                  scan_artifacts(job.get("run_id"), label)
-                  continue
               except Exception as error:
-                  emit("warning", f"{label} {name} ({conclusion}) logs {type(error).__name__}: {error}")
-                  scan_artifacts(job.get("run_id"), label)
+                  found, detail = scan_artifacts(job.get("run_id"), label)
+                  if found:
+                      results[label] = found
+                  else:
+                      inaccessible.append(f"{label} {name} logs {type(error).__name__}/{getattr(error, 'code', '')}; {detail or 'no artifacts'}")
                   continue
-              found = lines_for(log, 12)
-              emit("warning", f"{label} {name} ({conclusion}) logs OK bytes={len(log)} matched={len(found)}")
-              if found:
-                  emit("error", f"{label} {name}: " + " | ".join(found[:8]))
-              elif log:
-                  emit("error", f"{label} {name} tail: " + " | ".join(log.splitlines()[-4:]))
-              else:
-                  emit("warning", f"{label} {name} produced an empty log")
+              found = lines_for(log, 10)
+              if not found and log:
+                  found = ["tail: " + " | ".join(" ".join(line.split()) for line in log.splitlines()[-4:] if line.strip())]
+              results[label] = found or ["empty log"]
+
+          groups = {}
+          for label, lines in results.items():
+              group = label.split("-", 1)[0]
+              groups.setdefault(group, []).append(f"{label}: " + " | ".join(lines[:5]))
+          for group in sorted(groups):
+              emit("error", f"CI failure evidence {group}: " + " || ".join(groups[group]))
+          if inaccessible:
+              emit("warning", "unavailable job evidence: " + " || ".join(inaccessible)[:2000])
+          emit("notice", "probe complete; jobs=" + ",".join(f"{k}:{len(v)}" for k, v in results.items()))
           print("probe complete", flush=True)
           PY
