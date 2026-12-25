@@ -15,10 +15,10 @@ import java.util.Set;
 public final class PlayerMoreOrder {
     public enum Target {
         AUDIO(SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER,
-                new String[]{"lyric_page", "queue", "speed", "effect", "gain", "sleep_timer",
-                        "ab_loop", "lock_screen", "export_mp3", "stop_exit", "close"},
-                new String[]{"歌词页", "播放队列", "播放倍速", "听歌音效", "无极调音", "定时关闭",
-                        "A-B 复读", "锁屏模式", "导出 MP3", "停止并退出", "关闭页面"}),
+                new String[]{"lyric_page", "queue", "favorite", "quality", "speed", "effect", "gain",
+                        "sleep_timer", "lock_screen", "cache_audio", "stop_exit", "close"},
+                new String[]{"歌词页", "播放队列", "收藏", "音质", "播放倍速", "听歌音效", "无极调音",
+                        "定时关闭", "锁屏模式", "缓存音频", "停止并退出", "关闭页面"}),
         MUSIC(SharedPreferencesUtil.PLAYER_MUSIC_MORE_ORDER,
                 new String[]{"lyric_page", "play_mode", "volume", "gain", "close"},
                 new String[]{"歌词页", "播放模式", "音量", "无极调音", "关闭播放器"});

@@ -44,10 +44,17 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
+import com.RobinNotBad.BiliClient.service.DownloadService;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.api.AudioApi;
+import com.RobinNotBad.BiliClient.api.KuwoApi;
+import com.RobinNotBad.BiliClient.model.KuwoSong;
+import com.RobinNotBad.BiliClient.util.KuwoDownloadDialogs;
+import com.RobinNotBad.BiliClient.util.KuwoFavoriteDialogs;
+import com.RobinNotBad.BiliClient.util.KuwoFavoriteStore;
+import com.RobinNotBad.BiliClient.util.KaraokeLyric;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
 import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
@@ -207,6 +214,23 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     //歌词：B站 CC 字幕优先，取不到再走网易云兜底
     private TextView lyricLine, lyricLineOld;
     private LyricProvider.Lyrics lyrics;
+    // 逐字歌词（卡拉 OK）渲染状态：开关在「内置播放器设置 → 音量与音频 → 逐字歌词」，默认开
+    private static final long KARAOKE_TICK_MS = 100L;
+    private final KaraokeLyric.Clock karaokeClock = new KaraokeLyric.Clock();
+    private boolean karaokeSettingLast = SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD_DEFAULT;
+    private int[] lastKaraokeBuckets;
+    private int karaokeRangeStart;
+    private boolean karaokeActivityResumed;
+    private final Runnable karaokeTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!shouldRunKaraokeTicker()) return;
+            if (wordLyricSettingEnabled() && lyrics != null && !lyrics.isEmpty()) {
+                updateLyric(AudioPlayerService.getPositionMs());
+            }
+            handler.postDelayed(this, KARAOKE_TICK_MS);
+        }
+    };
     //单曲身份：在线条目是 cid，本地缓存条目是 media 路径（缓存条目通常没有 cid）
     private String lyricKey = "";
     private int lastLyricIndex = -1;
@@ -449,11 +473,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
         }
 
-        //长按标题：把当前这首（仅本地缓存条目）导出成带标签的 mp3
+        //长按标题：缓存当前这首音频（与「更多 → 缓存音频」同一入口）
         if (title != null) {
             title.setOnLongClickListener(v -> {
                 if (!playActionsAllowed()) return false;
-                exportCurrentMp3();
+                cacheCurrentAudio();
                 return true;
             });
         }
@@ -596,7 +620,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         upName.setText(item.upName != null ? item.upName : "");
         if (item.cover != null && !item.cover.equals(lastCover)) {
             lastCover = item.cover;
-            GlideUtil.requestCover(cover, item.cover, R.mipmap.placeholder);
+            if ("kuwo".equals(item.audioSource)) {
+                //酷我封面是外站原图，不能拼 B 站 CDN 缩放后缀
+                GlideUtil.requestCoverRaw(cover, item.cover, R.mipmap.placeholder);
+            } else {
+                GlideUtil.requestCover(cover, item.cover, R.mipmap.placeholder);
+            }
         }
 
         int duration = Math.max(AudioPlayerService.getDurationMs(), 0);
@@ -663,37 +692,45 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     /**
-     * 导出当前曲为 mp3（仅本地缓存条目有 audio.m4a）。
+     * 「更多 → 缓存音频」：把当前正在播的音频缓存到本地，供离线播放/后续导出。
      *
-     * <p>在线播放的条目没有本地文件，直接提示而不去先下载——导出是「把缓存转成通用格式」，
-     * 不是第二个下载入口。
+     * <ul>
+     *   <li>酷我流媒体：先弹窗选择缓存音质（加密格式自动解密），优先写公共
+     *       {@code Music/Re-BiliTerminal/}，不可写时回落应用私有目录；</li>
+     *   <li>B 站 au 等音频条目：走视频缓存的「仅音频」方案（DownloadService，
+     *       落 {@code audio.m4a} + 封面 + 歌词，可在缓存/下载页导出）；</li>
+     *   <li>本地已有文件：直接提示已缓存。</li>
+     * </ul>
      */
-    private void exportCurrentMp3() {
+    private void cacheCurrentAudio() {
         VideoCard item = AudioQueue.get().current();
         if (item == null) return;
-        if (!com.RobinNotBad.BiliClient.util.audio.AudioExportManager.isAvailable()) {
-            MsgUtil.showMsg("当前设备不支持 mp3 导出（缺少编码库）");
+        if ("audio".equals(item.type) && "kuwo".equals(item.audioSource)) {
+            if (item.localPath != null && !item.localPath.isEmpty()) {
+                MsgUtil.showMsg("当前歌曲已在本地");
+                return;
+            }
+            KuwoSong song = KuwoApi.toKuwoSong(item);
+            if (song == null || song.id <= 0) {
+                MsgUtil.showMsg("当前歌曲信息不完整，无法缓存");
+                return;
+            }
+            KuwoDownloadDialogs.chooseCacheQuality(this, song);
             return;
         }
-        if (item.localPath == null || item.localPath.isEmpty()) {
-            MsgUtil.showMsg("只有已缓存的歌曲可以导出 mp3");
+        if ("audio".equals(item.type)) {
+            if (item.localPath != null && !item.localPath.isEmpty()) {
+                MsgUtil.showMsg("当前歌曲已在本地缓存");
+                return;
+            }
+            if (item.aid <= 0) {
+                MsgUtil.showMsg("当前歌曲信息不完整，无法缓存");
+                return;
+            }
+            DownloadService.startDownloadAuAudio(item.title, item.aid, item.cover);
             return;
         }
-        java.io.File dir = new java.io.File(item.localPath).getParentFile();
-        if (dir == null) {
-            MsgUtil.showMsg("缓存目录不可用");
-            return;
-        }
-        final String upName = item.upName == null ? "" : item.upName;
-        MsgUtil.showMsg("正在导出 mp3…");
-        com.RobinNotBad.BiliClient.util.CenterThreadPool.run(() -> {
-            com.RobinNotBad.BiliClient.util.audio.AudioExportManager.Result result =
-                    com.RobinNotBad.BiliClient.util.audio.AudioExportManager.export(
-                            dir, item.title, upName, null);
-            MsgUtil.showMsg(result.ok
-                    ? "导出完成\n" + result.output.getAbsolutePath()
-                    : result.message);
-        });
+        MsgUtil.showMsg("当前歌曲不支持缓存音频");
     }
 
     /** 音效入口摘要：均衡器预设 · 响度 N%；全默认时显示「音效」。 */
@@ -826,9 +863,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
      */
     private void ensureLyrics(VideoCard item) {
         if (lyricLine == null || item == null) return;
-        //收藏夹里的 B 站音频（type="audio"，aid 是 auid）：没有 cid，按 aid 从音频接口取 LRC 歌词
+        //听歌模式音频（type="audio"）：B 站 au 按 aid 从音频接口取 LRC；酷我音源走酷我歌词接口
         if ("audio".equals(item.type)) {
-            final String key = "a" + item.aid;
+            final boolean kuwoLyric = "kuwo".equals(item.audioSource);
+            final String key = (kuwoLyric ? "k" : "a") + item.aid;
             if (key.equals(lyricKey)) return;
             lyricKey = key;
             final int requestGeneration = ++lyricRequestGeneration;
@@ -843,16 +881,30 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             new Thread(() -> {
                 LyricProvider.Lyrics loaded = new LyricProvider.Lyrics();
                 try {
-                    String lrc = AudioApi.getLyric(target.aid);
-                    if (lrc != null && !lrc.isEmpty()) {
-                        List<LrcParser.Line> parsed = LrcParser.parse(lrc);
-                        for (LrcParser.Line line : parsed) {
-                            LyricProvider.Line out = new LyricProvider.Line();
-                            out.timeMs = line.timeMs;
-                            out.text = line.text;
-                            loaded.lines.add(out);
+                    if (kuwoLyric) {
+                        String elrc = KuwoApi.fetchLyricElrc(target.aid);
+                        if (elrc != null && !elrc.isEmpty()) {
+                            for (LrcParser.WordLine wl : LrcParser.parseElrc(elrc)) {
+                                LyricProvider.Line out = new LyricProvider.Line();
+                                out.timeMs = wl.timeMs;
+                                out.text = wl.text;
+                                out.words = wl.hasWordTiming ? wl.words : null;
+                                loaded.lines.add(out);
+                            }
+                            if (!loaded.lines.isEmpty()) loaded.source = "酷我歌词";
                         }
-                        if (!loaded.lines.isEmpty()) loaded.source = "B站歌词";
+                    } else {
+                        String lrc = AudioApi.getLyric(target.aid);
+                        if (lrc != null && !lrc.isEmpty()) {
+                            List<LrcParser.Line> parsed = LrcParser.parse(lrc);
+                            for (LrcParser.Line line : parsed) {
+                                LyricProvider.Line out = new LyricProvider.Line();
+                                out.timeMs = line.timeMs;
+                                out.text = line.text;
+                                loaded.lines.add(out);
+                            }
+                            if (!loaded.lines.isEmpty()) loaded.source = "B站歌词";
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -924,6 +976,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 立即隐藏当前歌词（切歌时清掉上一首残留，不经过淡出） */
     private void hideLyricImmediately() {
         if (lyricLine == null) return;
+        resetKaraokeState();
+        handler.removeCallbacks(karaokeTicker);
         if (roundMode) {
             lyrics = null;
             lastLyricIndex = -1;
@@ -944,6 +998,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 加载中：淡入一行灰字，避免歌词区突然出现/一片空白 */
     private void showLyricLoading() {
         if (lyricLine == null) return;
+        resetKaraokeState();
+        handler.removeCallbacks(karaokeTicker);
         if (roundMode) {
             roundLyricsState = 0;
             lyricFocus.reset();
@@ -964,6 +1020,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private void applyLyrics(LyricProvider.Lyrics loaded) {
         if (lyricLine == null) return;
         lyrics = loaded;
+        resetKaraokeState();
         lastLyricIndex = -1;
         if (roundMode) {
             lyricFocus.reset();
@@ -972,6 +1029,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             roundLyricCenter = -1;
             hideRoundLyricOld();
             renderRoundLyrics(AudioPlayerService.getPositionMs());
+            syncKaraokeTicker();
             return;
         }
         lyricLine.animate().cancel();
@@ -985,9 +1043,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setVisibility(View.VISIBLE);
         updateLyric(AudioPlayerService.getPositionMs());
         lyricLine.animate().alpha(1f).setDuration(DesignTokens.duration(240)).start();
+        syncKaraokeTicker();
     }
 
-    /** 显示「上一行 / 当前行（高亮）/ 下一行」，当前行不变时不重复 setText */
+    /** 显示「上一行 / 当前行（高亮）/ 下一行」；开启逐字歌词且当前行有逐字时间时按字平滑点亮 */
     private void updateLyric(int positionMs) {
         if (lyricLine == null) return;
         if (roundMode) {
@@ -995,13 +1054,39 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             return;
         }
         if (lyrics == null || lyrics.isEmpty()) return;
+        checkKaraokeSettingChanged();
         List<LyricProvider.Line> lines = lyrics.lines;
-        int index = findLyricLine(lines, positionMs);
+        LyricProvider.Line candidate = lines.get(Math.max(0, findLyricLine(lines, positionMs)));
+        boolean probeKara = karaokeSettingLast && lineHasWordTiming(candidate);
+        long smoothPos = probeKara ? karaokePositionMs(positionMs) : positionMs;
+        int index = findLyricLine(lines, (int) Math.min(Integer.MAX_VALUE, smoothPos));
         //还没到第一行就显示第一行：整块消失会让歌词区忽隐忽现
         if (index < 0) index = 0;
-        if (index == lastLyricIndex) return;
+        LyricProvider.Line currentLine = lines.get(index);
+        boolean kara = karaokeSettingLast && lineHasWordTiming(currentLine);
+        int[] buckets = kara
+                ? KaraokeLyric.buckets(currentLine.text, currentLine.words, smoothPos)
+                : null;
+        if (index == lastLyricIndex) {
+            //同一行只有逐字进度桶变化才原地替换颜色 span 并 invalidate（不走 setText、不重排版面）
+            if (!kara || KaraokeLyric.sameBuckets(buckets, lastKaraokeBuckets)) return;
+            lastKaraokeBuckets = buckets;
+            refreshKaraokeSpansInPlace();
+            return;
+        }
         lastLyricIndex = index;
+        lastKaraokeBuckets = buckets == null ? null : buckets.clone();
+        lyricLine.setText(buildNonRoundLyricSpan(lines, index, kara, buckets),
+                TextView.BufferType.SPANNABLE);
+        lyricLine.setVisibility(View.VISIBLE);
+        //换行时从下方轻微滑入：每行都硬切会很生硬；动画必须短，
+        //否则歌词密集（一句两秒）时会糊成一片，反而看不清
+        lyricLine.setTranslationY(dpToPx(6));
+        lyricLine.animate().translationY(0f).setDuration(DesignTokens.duration(160)).start();
+    }
 
+    private SpannableString buildNonRoundLyricSpan(List<LyricProvider.Line> lines, int index,
+                                                  boolean kara, int[] buckets) {
         int start = Math.max(0, index - 1);
         int end = Math.min(lines.size() - 1, index + 1);
         StringBuilder sb = new StringBuilder();
@@ -1016,19 +1101,107 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 sb.append(lines.get(i).text);
             }
         }
+        karaokeRangeStart = Math.max(0, highlightStart);
         SpannableString span = new SpannableString(sb.toString());
-        if (highlightStart >= 0) {
+        if (highlightStart < 0) return span;
+        span.setSpan(new StyleSpan(android.graphics.Typeface.BOLD),
+                highlightStart, highlightEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (kara && buckets != null && buckets.length == highlightEnd - highlightStart) {
+            addKaraokeRuns(span, highlightStart, buckets,
+                    ThemeManager.getOnSurface(), ThemeManager.getPrimary());
+        } else {
             span.setSpan(new ForegroundColorSpan(ThemeManager.getPrimary()),
                     highlightStart, highlightEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            span.setSpan(new StyleSpan(android.graphics.Typeface.BOLD),
-                    highlightStart, highlightEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        lyricLine.setText(span);
-        lyricLine.setVisibility(View.VISIBLE);
-        //换行时从下方轻微滑入：每行都硬切会很生硬；动画必须短，
-        //否则歌词密集（一句两秒）时会糊成一片，反而看不清
-        lyricLine.setTranslationY(dpToPx(6));
-        lyricLine.animate().translationY(0f).setDuration(DesignTokens.duration(160)).start();
+        return span;
+    }
+
+    /** 把量化后的逐字桶按连续同值区间打成 ForegroundColorSpan（相邻字桶相同时合并，减少 span 数） */
+    private static void addKaraokeRuns(android.text.Spannable span, int baseOffset,
+                                       int[] buckets, int unsungColor, int sungColor) {
+        if (buckets == null || buckets.length == 0) return;
+        int runStart = 0;
+        for (int i = 1; i <= buckets.length; i++) {
+            if (i == buckets.length || buckets[i] != buckets[runStart]) {
+                int color = KaraokeLyric.blendColor(unsungColor, sungColor, buckets[runStart]);
+                span.setSpan(new ForegroundColorSpan(color), baseOffset + runStart, baseOffset + i,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                runStart = i;
+            }
+        }
+    }
+
+    /**
+     * 原地更新当前卡拉 OK 行的颜色 span：只移除/新增当前行范围内的 ForegroundColorSpan，
+     * 文字内容与布局宽度完全不变，所以只需 {@code invalidate()} 重绘，不会触发 {@code requestLayout} 抖动。
+     */
+    private void refreshKaraokeSpansInPlace() {
+        CharSequence text = lyricLine.getText();
+        if (!(text instanceof android.text.Spannable) || lastKaraokeBuckets == null) return;
+        android.text.Spannable span = (android.text.Spannable) text;
+        int from = karaokeRangeStart;
+        int to = Math.min(span.length(), from + lastKaraokeBuckets.length);
+        if (to <= from) return;
+        ForegroundColorSpan[] old = span.getSpans(from, to, ForegroundColorSpan.class);
+        for (ForegroundColorSpan existing : old) {
+            if (span.getSpanStart(existing) >= from && span.getSpanEnd(existing) <= to) {
+                span.removeSpan(existing);
+            }
+        }
+        addKaraokeRuns(span, from, lastKaraokeBuckets,
+                ThemeManager.getOnSurface(), ThemeManager.getPrimary());
+        lyricLine.invalidate();
+    }
+
+    // ==================== 逐字歌词辅助与节拍 ====================
+
+    private boolean wordLyricSettingEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD,
+                SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD_DEFAULT);
+    }
+
+    private boolean lineHasWordTiming(LyricProvider.Line line) {
+        return line != null && line.words != null && !line.words.isEmpty()
+                && line.text != null && !line.text.isEmpty();
+    }
+
+    private boolean hasAnyWordLyric() {
+        if (lyrics == null || lyrics.isEmpty()) return false;
+        for (LyricProvider.Line line : lyrics.lines) {
+            if (lineHasWordTiming(line)) return true;
+        }
+        return false;
+    }
+
+    private void checkKaraokeSettingChanged() {
+        boolean enabled = wordLyricSettingEnabled();
+        if (enabled == karaokeSettingLast) return;
+        karaokeSettingLast = enabled;
+        resetKaraokeState();
+        lastLyricIndex = -1;
+        roundLyricKey = "";
+        syncKaraokeTicker();
+    }
+
+    private void resetKaraokeState() {
+        karaokeClock.reset();
+        lastKaraokeBuckets = null;
+    }
+
+    private long karaokePositionMs(int reportedMs) {
+        return karaokeClock.position(reportedMs, AudioPlayerService.isPlaying(),
+                AudioPlayerService.getSpeed(), AudioPlayerService.getDurationMs(),
+                SystemClock.uptimeMillis());
+    }
+
+    private boolean shouldRunKaraokeTicker() {
+        return karaokeActivityResumed && !lockScreenActive && wordLyricSettingEnabled()
+                && hasAnyWordLyric();
+    }
+
+    private void syncKaraokeTicker() {
+        handler.removeCallbacks(karaokeTicker);
+        if (shouldRunKaraokeTicker()) handler.postDelayed(karaokeTicker, KARAOKE_TICK_MS);
     }
 
     private int dpToPx(int dp) {
@@ -1426,6 +1599,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     @Override
     protected void onResume() {
         super.onResume();
+        karaokeActivityResumed = true;
+        checkKaraokeSettingChanged();
+        syncKaraokeTicker();
+        if (lyrics != null && !lyrics.isEmpty()) updateLyric(AudioPlayerService.getPositionMs());
         roundResumed = true;
         observeCoverVisibility();
         syncCoverPlayingState();
@@ -1476,6 +1653,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             fastLoadTip = null;
         }
         handler.removeCallbacks(refreshRunnable);
+        handler.removeCallbacks(karaokeTicker);
         handler.removeCallbacks(lockDriftRunnable);
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();
         if (lockScreenActive) {
@@ -1594,6 +1772,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     @Override protected void onPause() {
+        karaokeActivityResumed = false;
+        handler.removeCallbacks(karaokeTicker);
         roundResumed = false;
         cancelRoundPlayInput();
         lyricFocus.endTouch(SystemClock.uptimeMillis());
@@ -1734,7 +1914,31 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 打开圆屏「更多」页：居中滚轮列表，表冠一格一项，点按居中项执行，右滑回播放页 */
     private void showRoundMoreMenu() {
         if (roundMorePage == null) return;
+        List<RoundMorePage.Item> items = PlayerMoreOrder.apply(PlayerMoreOrder.Target.AUDIO,
+                buildAudioMoreItems());
+        roundMorePage.setItems(items, 0);
+        setRoundPage(2);
+    }
+
+    /** 构建「更多」页全部动作：每次重建都读取最新播放状态（歌词页/音质/收藏/倍速等当前值） */
+    private List<RoundMorePage.Item> buildAudioMoreItems() {
         final boolean toLyric = roundPage == 0;
+        final VideoCard current = AudioQueue.get().current();
+        final boolean kuwo = current != null && "kuwo".equals(current.audioSource) && current.aid > 0;
+        final boolean localKuwo = kuwo && current.localPath != null && !current.localPath.isEmpty();
+
+        String favoriteValue = "";
+        if (kuwo) {
+            String folder = KuwoFavoriteStore.folderNameOfSong(this, current.aid);
+            favoriteValue = folder.isEmpty() ? "未收藏" : shortenValue(folder);
+        }
+        String qualityValue = "";
+        if (localKuwo) {
+            qualityValue = "本地";
+        } else if (kuwo) {
+            qualityValue = KuwoApi.effectiveQualityLabel(current.audioQualities);
+        }
+
         List<RoundMorePage.Item> items = new java.util.ArrayList<>();
         items.add(new RoundMorePage.Item("lyric_page", R.drawable.icon_round_more_lyric,
                 toLyric ? "歌词页" : "播放页",
@@ -1743,6 +1947,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundPage(0);
             startActivity(new Intent(this, AudioQueueActivity.class));
         }));
+        items.add(new RoundMorePage.Item("favorite", R.drawable.icon_round_more_favorite, "收藏",
+                favoriteValue, this::openFavoriteDialog));
+        items.add(new RoundMorePage.Item("quality", R.drawable.icon_round_more_quality, "音质",
+                qualityValue, this::showQualityDialog));
         items.add(new RoundMorePage.Item("speed", R.drawable.icon_round_more_speed, "播放倍速",
                 formatSpeed(AudioPlayerService.getSpeed()), () -> {
                     setRoundPage(0);
@@ -1761,17 +1969,13 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundPage(0);
             showSleepTimerDialog();
         }));
-        items.add(new RoundMorePage.Item("ab_loop", R.drawable.icon_round_more_ab, "A-B 复读", () -> {
-            setRoundPage(0);
-            AudioPlayerService.cycleAbLoop();
-        }));
         items.add(new RoundMorePage.Item("lock_screen", R.drawable.icon_round_more_lock, "锁屏模式", () -> {
             setRoundPage(0);
             enterLockScreen();
         }));
-        items.add(new RoundMorePage.Item("export_mp3", R.drawable.icon_round_more_export, "导出 MP3", () -> {
+        items.add(new RoundMorePage.Item("cache_audio", R.drawable.icon_round_more_export, "缓存音频", () -> {
             setRoundPage(0);
-            exportCurrentMp3();
+            cacheCurrentAudio();
         }));
         items.add(new RoundMorePage.Item("stop_exit", R.drawable.icon_round_more_stop, "停止并退出", () -> {
             AudioPlayerService.stopService(this);
@@ -1779,9 +1983,71 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }));
         items.add(new RoundMorePage.Item("close", R.drawable.icon_round_more_close, "关闭页面",
                 this::finish));
-        items = PlayerMoreOrder.apply(PlayerMoreOrder.Target.AUDIO, items);
-        roundMorePage.setItems(items, 0);
-        setRoundPage(2);
+        return items;
+    }
+
+    /** 重建「更多」页并保持当前居中项不变（选完音质/收藏后刷新当前值） */
+    private void refreshRoundMoreMenu() {
+        if (roundMorePage == null) return;
+        List<RoundMorePage.Item> oldItems = roundMorePage.getItems();
+        int selected = roundMorePage.getSelected();
+        String selectedId = oldItems != null && selected >= 0 && selected < oldItems.size()
+                ? oldItems.get(selected).id : "";
+        List<RoundMorePage.Item> items = PlayerMoreOrder.apply(PlayerMoreOrder.Target.AUDIO,
+                buildAudioMoreItems());
+        roundMorePage.setItems(items, PlayerMoreOrder.indexOfId(items, selectedId, selected));
+    }
+
+    private static String shortenValue(String text) {
+        if (text == null) return "";
+        return text.length() <= 8 ? text : text.substring(0, 7) + "…";
+    }
+
+    /** 「更多 → 收藏」：选收藏夹收藏当前酷我歌曲；选中其他收藏夹即迁移过去 */
+    private void openFavoriteDialog() {
+        VideoCard item = AudioQueue.get().current();
+        if (item == null || !"kuwo".equals(item.audioSource) || item.aid <= 0) {
+            MsgUtil.showMsg("当前歌曲不支持收藏到酷我收藏夹");
+            return;
+        }
+        KuwoSong song = KuwoApi.toKuwoSong(item);
+        if (song == null || song.id <= 0) {
+            MsgUtil.showMsg("当前歌曲信息不完整，无法收藏");
+            return;
+        }
+        KuwoFavoriteDialogs.pickFolderForSong(this, song, this::refreshRoundMoreMenu);
+    }
+
+    /** 「更多 → 音质」：列出当前歌曲可用明文品质，切换后保存偏好并从当前位置重新解析播放 */
+    private void showQualityDialog() {
+        final VideoCard item = AudioQueue.get().current();
+        if (item == null || !"kuwo".equals(item.audioSource) || item.aid <= 0) {
+            MsgUtil.showMsg("当前歌曲不支持切换音质");
+            return;
+        }
+        if (item.localPath != null && !item.localPath.isEmpty()) {
+            MsgUtil.showMsg("本地已下载歌曲不支持切换音质");
+            return;
+        }
+        final List<String> keys = KuwoApi.availableQualityKeys(item.audioQualities);
+        final String[] labels = new String[keys.size()];
+        for (int i = 0; i < keys.size(); i++) labels[i] = KuwoApi.qualityLabel(keys.get(i));
+        String currentKey = KuwoApi.preferredQualityKey(item.audioQualities);
+        int checked = keys.indexOf(currentKey);
+        if (checked < 0) checked = 0;
+        new AdaptiveDialog.Builder(this)
+                .setTitle("音质")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which < 0 || which >= keys.size()) return;
+                    String chosen = keys.get(which);
+                    KuwoApi.setPreferredQuality(chosen);
+                    MsgUtil.showMsg("音质已切换为「" + KuwoApi.qualityLabel(chosen) + "」");
+                    AudioPlayerService.reloadCurrent(this, AudioPlayerService.getPositionMs());
+                    refreshRoundMoreMenu();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     @Override
@@ -1989,9 +2255,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (roundMode) renderRoundLyrics(positionMs);
     }
 
-    /** 圆屏歌词：7 行窗口（中心行 ±3），中间 3 行正常字号，外侧逐级缩小变淡 */
+    /** 圆屏歌词：7 行窗口（中心行 ±3），中间 3 行正常字号，外侧逐级缩小变淡；中心行支持逐字点亮 */
     private void renderRoundLyrics(int positionMs) {
         if (!roundMode || lyricLine == null) return;
+        checkKaraokeSettingChanged();
         if (lyrics == null || lyrics.isEmpty()) {
             String msg = roundLyricsState == 0 ? "歌词加载中…" : "暂无歌词";
             roundLyricCenter = -1;
@@ -2016,43 +2283,30 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         int cur = Math.max(0, findLyricLine(lines, lyricFocus.position(positionMs, now)));
         int size = lines.size();
         int center = lyricFocus.center(cur, size, now);
-        String key = center + "/" + size + "/" + lines.get(center).text;
-        if (key.equals(roundLyricKey)) return;
-        roundLyricKey = key;
+        boolean kara = karaokeSettingLast && lineHasWordTiming(lines.get(center));
+        int[] buckets = kara
+                ? KaraokeLyric.buckets(lines.get(center).text, lines.get(center).words,
+                        karaokePositionMs(positionMs))
+                : null;
+        String key = center + "/" + size + "/" + lines.get(center).text + "/" + (kara ? "k" : "l");
+        if (key.equals(roundLyricKey)
+                && (!kara || KaraokeLyric.sameBuckets(buckets, lastKaraokeBuckets))) return;
+        boolean structureChanged = !key.equals(roundLyricKey);
+        if (!structureChanged) {
+            //仅逐字进度变化：原地替换颜色 span + invalidate，不换行、不 setText、不做交叉动画
+            lastKaraokeBuckets = buckets == null ? null : buckets.clone();
+            refreshKaraokeSpansInPlace();
+            return;
+        }
+        lastKaraokeBuckets = buckets == null ? null : buckets.clone();
+        SpannableStringBuilder sb = buildRoundLyricWindow(lines, center, kara, buckets);
+
         int previousCenter = roundLyricCenter;
         roundLyricCenter = center;
-
-        int primary = ThemeManager.getPrimary();
-        int onSurface = ThemeManager.getOnSurface();
+        roundLyricKey = key;
         int onSurfaceVariant = ThemeManager.getOnSurfaceVariant();
         float density = getResources().getDisplayMetrics().density > 0
                 ? getResources().getDisplayMetrics().density : 1f;
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        int from = Math.max(0, center - 3);
-        int to = Math.min(size - 1, center + 3);
-        int focusStart = 0, focusEnd = 0;
-        for (int i = from; i <= to; i++) {
-            if (i > from) sb.append('\n');
-            int d = Math.abs(i - center);
-            float sizeSp = d <= 1 ? 15f : (d == 2 ? 12.5f : 10.5f);
-            int color = d == 0 ? primary
-                    : (d == 1 ? onSurface : (d == 2 ? onSurfaceVariant
-                    : ((onSurfaceVariant & 0x00FFFFFF) | 0xB0000000)));
-            int start = sb.length();
-            sb.append(lines.get(i).text);
-            int end = sb.length();
-            if (i == center) {
-                focusStart = start;
-                focusEnd = end;
-            }
-            if (end > start) {
-                sb.setSpan(new AbsoluteSizeSpan(Math.round(sizeSp * density)), start, end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new ForegroundColorSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (d == 0) sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-        }
         int delta = previousCenter < 0 ? 0 : center - previousCenter;
         boolean animateOld = previousCenter >= 0 && delta != 0 && lyricLineOld != null;
         if (animateOld) {
@@ -2070,11 +2324,55 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setVisibility(View.VISIBLE);
         lyricLine.setTextColor(onSurfaceVariant);
         lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(15f * density));
-        lyricLine.setText(sb);
-        roundFocusStart = focusStart;
-        roundFocusEnd = focusEnd;
+        lyricLine.setText(sb, TextView.BufferType.SPANNABLE);
         roundLyricFrame.setFocusRange(lyricLine, roundFocusStart, roundFocusEnd);
         RoundPlayerUi.animateLyricSwap(lyricLine, animateOld ? lyricLineOld : null, delta);
+    }
+
+    private SpannableStringBuilder buildRoundLyricWindow(List<LyricProvider.Line> lines, int center,
+                                                        boolean kara, int[] buckets) {
+        int size = lines.size();
+        int primary = ThemeManager.getPrimary();
+        int onSurface = ThemeManager.getOnSurface();
+        int onSurfaceVariant = ThemeManager.getOnSurfaceVariant();
+        float density = getResources().getDisplayMetrics().density > 0
+                ? getResources().getDisplayMetrics().density : 1f;
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        int from = Math.max(0, center - 3);
+        int to = Math.min(size - 1, center + 3);
+        int focusStart = 0, focusEnd = 0;
+        for (int i = from; i <= to; i++) {
+            if (i > from) sb.append('\n');
+            int d = Math.abs(i - center);
+            float sizeSp = d <= 1 ? 15f : (d == 2 ? 12.5f : 10.5f);
+            int color = d == 0 ? (kara ? onSurface : primary)
+                    : (d == 1 ? onSurface : (d == 2 ? onSurfaceVariant
+                    : ((onSurfaceVariant & 0x00FFFFFF) | 0xB0000000)));
+            int start = sb.length();
+            sb.append(lines.get(i).text);
+            int end = sb.length();
+            if (i == center) {
+                focusStart = start;
+                focusEnd = end;
+            }
+            if (end > start) {
+                sb.setSpan(new AbsoluteSizeSpan(Math.round(sizeSp * density)), start, end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (d != 0 || !kara || buckets == null || buckets.length != end - start) {
+                    sb.setSpan(new ForegroundColorSpan(color), start, end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                if (d == 0) sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        if (kara && buckets != null && focusEnd - focusStart == buckets.length) {
+            addKaraokeRuns(sb, focusStart, buckets, onSurface, primary);
+        }
+        karaokeRangeStart = focusStart;
+        roundFocusStart = focusStart;
+        roundFocusEnd = focusEnd;
+        return sb;
     }
 
     /** 立即收起歌词过渡旧层（切歌、加载中、无歌词时调用） */

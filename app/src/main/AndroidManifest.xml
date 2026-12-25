@@ -752,6 +752,36 @@
             android:label="热搜"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.music.MusicSearchActivity"
+            android:exported="false"
+            android:label="音乐搜索"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.music.KuwoFavoriteActivity"
+            android:exported="false"
+            android:label="收藏"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.music.KuwoFavoriteFolderActivity"
+            android:exported="false"
+            android:label="收藏夹"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.music.KuwoDownloadActivity"
+            android:exported="false"
+            android:label="下载"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.music.MusicHomeActivity"
+            android:exported="false"
+            android:label="音乐"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.music.KuwoListActivity"
+            android:exported="false"
+            android:label="音乐"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.music.MusicPlayerActivity"
             android:exported="false"
             android:label="正在播放"

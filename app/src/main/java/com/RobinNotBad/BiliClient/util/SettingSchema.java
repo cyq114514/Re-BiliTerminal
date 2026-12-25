@@ -23,7 +23,8 @@ public final class SettingSchema {
 
     static {
         flags(true, SharedPreferencesUtil.ASYNC_INFLATE_ENABLE, SharedPreferencesUtil.AUDIO_FAST_LOAD,
-                SharedPreferencesUtil.AUDIO_LYRIC_NETEASE, SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
+                SharedPreferencesUtil.AUDIO_LYRIC_NETEASE, SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD,
+                SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
                 "battery_low_alert_enable", "cast_capsule", "copy_enable", "cover_play_enable",
                 "creative_enable", SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
                 SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, "fav_notice", "home_app_recommend",
