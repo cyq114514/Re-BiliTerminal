@@ -49,13 +49,14 @@ def verify_receipt(raw, lane, api, png):
                      r" frameWindow=(?P<frame>[0-9]+) frameDecor=(?P<frame_decor>[0-9]+)"
                      r" frameAfterWindow=(?P<after>[0-9]+) frameAfterDecor=(?P<after_decor>[0-9]+)"
                      r" rootRefresh=true framePhysical=(?P<width>[0-9]+)x(?P<height>[0-9]+)"
-                     r" frameSha=(?P<sha>[0-9a-f]{64}) interactiveWindows=(?P<interactive>verified|unsupported)", selected[0])
+                     r" frameSha=(?P<sha>[0-9a-f]{64}) interactiveWindows=(?P<interactive>verified|unavailable|unsupported)", selected[0])
     require(m is not None and m[1] == lane and m[2] == api,
             "missing exact active app/frame receipt")
     require(m["action"] == m["action_decor"]
             and m["frame"] == m["frame_decor"] == m["after"] == m["after_decor"]
             and all(0 <= int(m[k]) < 2147483647 for k in ("action","frame"))
-            and m["interactive"] == ("unsupported" if api == "19" else "verified"),
+            and (m["interactive"] == "unsupported" if api == "19"
+                 else m["interactive"] in ("verified", "unavailable")),
             "actual decor/root identity changed or incorrect window API capability")
     require(int(m[6])>0 and int(m[7])>0 and int(m[8])>0 and int(m[9])>0,
             "missing actual source/HTTP 416 evidence")

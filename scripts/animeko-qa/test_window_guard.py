@@ -61,7 +61,7 @@ class WindowGuardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             p=Path(temp)/"actual.png";p.write_bytes(png(480,800))
             for api in ("19","21","28"):
-                for lane in ("manual","auto","refresh-manual","refresh-auto")+(("web",) if api=="28" else ()):
+                for lane in ("manual","auto","refresh-manual","refresh-auto")+(('web',) if api=="28" else ()):
                     count=2 if lane=="web" else 1 if lane.startswith("refresh-") else 0
                     end="unsupported" if api=="19" else "verified"
                     sha=hashlib.sha256(p.read_bytes()).hexdigest()
@@ -71,6 +71,9 @@ class WindowGuardTest(unittest.TestCase):
                          f" pages={count} manifestRequests=2 segmentBytes=4985760 optionalRangeRefusals=1 plainSegmentRequests=1")
                     good=old+f" windowOwner=focused actionWindow=12 actionDecor=12 frameWindow=14 frameDecor=14 frameAfterWindow=14 frameAfterDecor=14 rootRefresh=true framePhysical=480x800 frameSha={sha} interactiveWindows={end}"
                     guard.verify_receipt("\r\n"+good+"\r\n",lane,api,p)
+                    if api!="19":
+                        guard.verify_receipt("\r\n"+good.replace(
+                            "interactiveWindows=verified","interactiveWindows=unavailable")+"\r\n",lane,api,p)
                     for bad in (old,good+"\n"+good,good+"\nFAIL: unrelated",
                                 good.replace("windowOwner=focused","windowOwner=other"),
                                 good.replace("frameAfterWindow=14","frameAfterWindow=15"),

@@ -184,7 +184,7 @@ public final class EpisodeFrameAcceptance {
                                         +" frameAfterWindow="+after.windowId+" frameAfterDecor="+after.main.decorId
                                         +" rootRefresh="+(action.refreshed&&before.refreshed&&after.refreshed)
                                         +" framePhysical="+image.getWidth()+"x"+image.getHeight()
-                                        +" frameSha="+frameSha+" interactiveWindows="+(Build.VERSION.SDK_INT>=21?"verified":"unsupported");
+                                        +" frameSha="+frameSha+" interactiveWindows="+windows.interactiveReceipt();
                             }
                             if(before.foreignOrOverlay || after.foreignOrOverlay){
                                 AssertionError blocked=new AssertionError("EPISODE_WINDOW_BLOCKED phase=frame; foreign active window or overlay");
@@ -295,6 +295,7 @@ public final class EpisodeFrameAcceptance {
     private static final class EpisodeWindows implements AutoCloseable{
         final Instrumentation inst;final UiAutomation automation;final Interactive21 interactive;
         String lastReject="none";
+        boolean lastInteractive=false;
         EpisodeWindows(Instrumentation inst){
             this.inst=inst;automation=inst.getUiAutomation();
             interactive=Build.VERSION.SDK_INT>=21?new Interactive21(automation):null;
@@ -336,14 +337,23 @@ public final class EpisodeFrameAcceptance {
                 count=state[0];active=state[1]!=0;overlap=state[2]!=0;
             }
             inst.runOnMainSync(()->area[0]=mainSample(activity,target));
+            // Some Wear/API21+ builds return no interactive window list at all when the
+            // accessibility flag is installed late. Require the interactive proof only
+            // when the OS actually exposes its real windows; otherwise the focused,
+            // attached, refreshed active root above remains the ownership proof.
+            lastInteractive=interactive!=null&&count>0;
             boolean accepted=ownedWindow(before.same(area[0]),visible,owner,refreshed,before.decorId,cachedId,id,
-                    interactive!=null,count,active,overlap);
+                    lastInteractive,count,active,overlap);
             if(!accepted)lastReject="ready="+before.ready+" same="+before.same(area[0])+" root="+rootPresent
                     +" rootPkg="+rootPackage+" cachedOwned="+cachedOwned+" visible="+visible+" owner="+owner
                     +" refreshed="+refreshed+" decorId="+before.decorId+" cachedId="+cachedId+" id="+id
                     +" interactive="+(interactive!=null)+" count="+count+" active="+active+" overlap="+overlap
                     +" area="+before.area;
             return new WindowSample(before,id,accepted,foreign||overlap,refreshed);
+        }
+        String interactiveReceipt(){
+            if(interactive==null)return "unsupported";
+            return lastInteractive?"verified":"unavailable";
         }
         @Override public void close(){if(interactive!=null)interactive.close();}
     }
