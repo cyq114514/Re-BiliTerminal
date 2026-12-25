@@ -583,7 +583,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     @Override
     public void onAudioStateChanged() {
-        handler.post(this::refreshUi);
+        handler.post(() -> {
+            refreshUi();
+            syncKaraokeTicker();
+        });
     }
 
     private void refreshUi() {
@@ -1211,8 +1214,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     private boolean shouldRunKaraokeTicker() {
-        return karaokeActivityResumed && !lockScreenActive && wordLyricSettingEnabled()
-                && hasAnyWordLyric();
+        //暂停时位置已冻结，不跑 100ms 节拍省电；恢复播放由 onAudioStateChanged 重新拉起
+        return karaokeActivityResumed && !lockScreenActive && AudioPlayerService.isPlaying()
+                && wordLyricSettingEnabled() && hasAnyWordLyric();
     }
 
     private void syncKaraokeTicker() {
