@@ -61,7 +61,7 @@ class WindowGuardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             p=Path(temp)/"actual.png";p.write_bytes(png(480,800))
             for api in ("19","21","28"):
-                for lane in ("manual","auto","refresh-manual","refresh-auto")+(('web',) if api=="28" else ()):
+                for lane in ("manual","auto","refresh-manual","refresh-auto")+(("web",) if api=="28" else ()):
                     count=2 if lane=="web" else 1 if lane.startswith("refresh-") else 0
                     end="unsupported" if api=="19" else "verified"
                     sha=hashlib.sha256(p.read_bytes()).hexdigest()
