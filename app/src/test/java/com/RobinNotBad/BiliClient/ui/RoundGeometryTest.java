@@ -90,8 +90,10 @@ public class RoundGeometryTest {
         int height = RoundGeometry.maxHeightForWidth(1080, 1920, width);
         int inset = RoundGeometry.verticalInsetForWidth(1080, 1920, width);
         assertEquals(885, height);
-        assertEquals((1920 - height) / 2, inset);
-        assertTrue(RoundGeometry.maxCornerDepth(1080, 1920, width, height) <= 0.5f);
+        // Rounding the half-difference up preserves the old square-watch
+        // values and keeps the integer band fully inside the circle.
+        assertEquals((1920 - height + 1) / 2, inset);
+        assertTrue(RoundGeometry.maxCornerDepth(1080, 1920, width, 1920 - 2 * inset) <= 0f);
     }
 
     @Test
