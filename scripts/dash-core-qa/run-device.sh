@@ -106,6 +106,12 @@ for shape in square round; do
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
     if [[ "$shape" == round ]]; then
+        # Stream-copy the existing offline audio fixture repeatedly (no new audio/source).
+        # A long track leaves the same native IJK instance active across cover lifecycle checks.
+        ffmpeg -nostdin -loglevel error -stream_loop 7 -i "$priv/au.m4a" -map 0:a:0 \
+            -c copy -movflags +faststart "$priv/au-cover-motion.m4a"
+        adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
+        adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
@@ -126,7 +132,9 @@ for shape in square round; do
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
-                for view in lyrics more; do
+                views=(lyrics more)
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b); fi
+                for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view-failure"
                     if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
                         adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'
@@ -137,7 +145,9 @@ for shape in square round; do
             # Read only these known synthetic app-owned frames. Base64 avoids old ADB shell
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
             for surface in music queue; do
-                for view in lyrics more; do
+                views=(lyrics more)
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b); fi
+                for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
 import base64, pathlib, sys

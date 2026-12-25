@@ -708,6 +708,369 @@ final class AudioGainDeviceChecks {
         android.util.Log.i("AU-QA","stale overlay tap rejected on "+owner.getSimpleName()+" label="+dangerousLabel);
     }
 
+    private static IjkMediaPlayer coverNative() throws Exception {
+        Field service=AudioPlayerService.class.getDeclaredField("sInstance");service.setAccessible(true);
+        Object instance=service.get(null);
+        if(instance==null)return null;
+        Field current=AudioPlayerService.class.getDeclaredField("currentPlayer");current.setAccessible(true);
+        return (IjkMediaPlayer)current.get(instance);
+    }
+
+    private static long coverNativeClock(Instrumentation inst,IjkMediaPlayer expected,boolean playing,String stage) throws Exception {
+        long[] clock={-1};
+        ui(inst,()->{
+            require(coverNative()==expected&&expected!=null&&expected.isPlaying()==playing,
+                    "actual native audio identity/playback changed: "+stage);
+            clock[0]=expected.getCurrentPosition();
+            require(clock[0]>=0,"native clock unavailable: "+stage);
+        });
+        return clock[0];
+    }
+
+    /** Two actual focused compositor frames of offline asymmetric art, not a View.draw mock. */
+    private static final class CoverFrame {
+        android.graphics.Bitmap bitmap;
+        float angle;
+        double red,green;
+    }
+
+    private static double markerAngle(double dx,double dy){
+        return (Math.toDegrees(Math.atan2(dy,dx))+360d)%360d;
+    }
+
+    private static CoverFrame coverFrame(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
+        View cover=a.findViewById(R.id.coverCard),play=a.findViewById(R.id.btnPlay);
+        awaitTargetFocus(inst,cover);reveal(inst,cover);
+        long until=SystemClock.elapsedRealtime()+6000;
+        do{
+            float[] geometry=new float[5];boolean[] usable={false};
+            ui(inst,()->{
+                Rect r=new Rect();int[] pos=new int[2];play.getLocationOnScreen(pos);
+                usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
+                        &&cover.getLocalVisibleRect(r)&&r.width()>0&&r.height()>0&&coverNative()==expected
+                        &&expected.isPlaying();
+                geometry[0]=cover.getRotation();geometry[1]=pos[0]+play.getWidth()/2f;
+                geometry[2]=pos[1]+play.getHeight()/2f;
+                geometry[3]=Math.min(cover.getWidth(),cover.getHeight())*.49f;
+                geometry[4]=Math.min(play.getWidth(),play.getHeight())*.46f;
+            });
+            if(!usable[0]){SystemClock.sleep(80);continue;}
+            android.graphics.Bitmap shot=actualWatchFrame(inst);
+            if(shot==null){SystemClock.sleep(80);continue;}
+            boolean retained=false;
+            try{
+                float[] after={0};
+                ui(inst,()->{
+                    int[] pos=new int[2];play.getLocationOnScreen(pos);
+                    usable[0]=a.hasWindowFocus()&&cover.isShown()&&coverNative()==expected
+                            &&Math.abs(pos[0]+play.getWidth()/2f-geometry[1])<2
+                            &&Math.abs(pos[1]+play.getHeight()/2f-geometry[2])<2;
+                    after[0]=cover.getRotation();
+                });
+                float lag=forwardAngle(geometry[0],after[0]);
+                if(!usable[0]||lag>12f||shot.getWidth()!=240||shot.getHeight()!=240)continue;
+                int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                int[] count={0,0};double[] xSum={0,0},ySum={0,0};
+                for(int y=0;y<240;y++)for(int x=0;x<240;x++){
+                    double dx=x-geometry[1],dy=y-geometry[2],r=Math.hypot(dx,dy);
+                    if(r<geometry[4]||r>geometry[3])continue; // exclude the stationary center play key
+                    int c=pixels[y*240+x],red=(c>>>16)&255,green=(c>>>8)&255,blue=c&255;
+                    int marker=red>=210&&green<40&&blue<40?0:green>=210&&red<40&&blue<40?1:-1;
+                    if(marker>=0){count[marker]++;xSum[marker]+=dx;ySum[marker]+=dy;}
+                }
+                if(count[0]<8||count[1]<8||Math.hypot(xSum[0],ySum[0])/count[0]<3
+                        ||Math.hypot(xSum[1],ySum[1])/count[1]<3)continue;
+                CoverFrame frame=new CoverFrame();frame.bitmap=shot;
+                frame.angle=(geometry[0]+lag/2f)%360f;
+                frame.red=markerAngle(xSum[0],ySum[0]);frame.green=markerAngle(xSum[1],ySum[1]);
+                retained=true;return frame;
+            }finally{if(!retained)shot.recycle();}
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("no focused asymmetric red/green cover ink from actual compositor");
+    }
+
+    private static double angularError(double a,double b){
+        double delta=Math.abs(a-b)%360d;return Math.min(delta,360d-delta);
+    }
+
+    private static void verifyCoverPixels(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
+        CoverFrame first=coverFrame(inst,a,expected),second=null;
+        try{
+            long before=coverNativeClock(inst,expected,true,"first pixel frame");
+            long until=SystemClock.elapsedRealtime()+7000;
+            while(forwardAngle(first.angle,coverAngle(inst,a))<32f&&SystemClock.elapsedRealtime()<until)
+                SystemClock.sleep(80);
+            second=coverFrame(inst,a,expected);
+            float turn=forwardAngle(first.angle,second.angle);
+            double red=(second.red-first.red+360d)%360d,green=(second.green-first.green+360d)%360d;
+            boolean actual=turn>=25f&&turn<120f&&angularError(red,turn)<=20f&&angularError(green,turn)<=20f
+                    &&coverNativeClock(inst,expected,true,"second pixel frame")>before+200;
+            writeAnimatedFrame(inst,first.bitmap,"queue-cover-a"+(actual?"":"-failure"));
+            writeAnimatedFrame(inst,second.bitmap,"queue-cover-b"+(actual?"":"-failure"));
+            require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: turn="
+                    +turn+" red="+red+" green="+green);
+            android.util.Log.i("AU-QA","ROUND_COVER_PIXELS turn="+turn+" red="+red+" green="+green+" sameNative=true");
+        }finally{first.bitmap.recycle();if(second!=null)second.bitmap.recycle();}
+    }
+
+    private static float coverAngle(Instrumentation inst, Activity player) throws Exception {
+        float[] angle={0};
+        ui(inst,()->angle[0]=player.findViewById(R.id.coverCard).getRotation());
+        return angle[0];
+    }
+
+    private static float forwardAngle(float from,float to) {
+        return ((to-from)%360f+360f)%360f;
+    }
+
+    /** Require actual visible View rotation on the real service-backed AU page. */
+    private static float awaitCoverRotation(Instrumentation inst,Activity player,IjkMediaPlayer expected,float from,String stage) throws Exception {
+        View cover=player.findViewById(R.id.coverCard);
+        awaitTargetFocus(inst,cover);
+        reveal(inst,cover);
+        final long until=SystemClock.elapsedRealtime()+4500;
+        do {
+            float angle=coverAngle(inst,player), advanced=forwardAngle(from,angle);
+            if(advanced>2f && advanced<100f){
+                ui(inst,()->require(player.findViewById(R.id.pagePlay).isShown()
+                        && cover.hasWindowFocus() && cover.getLocalVisibleRect(new Rect())
+                        && AudioPlayerService.isPlaying(), "rotation was not on the visible active player: "+stage));
+                coverNativeClock(inst,expected,true,stage);
+                return angle;
+            }
+            SystemClock.sleep(60);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("round cover did not continue its rotation from the held angle: "+stage);
+    }
+
+    private static float requireFrozenCover(Instrumentation inst,Activity player,IjkMediaPlayer expected,
+                                             boolean nativePlaying,String stage) throws Exception {
+        Field field=AudioPlayerActivity.class.getDeclaredField("coverSpin");field.setAccessible(true);
+        boolean[] stopped={false};
+        long until=SystemClock.elapsedRealtime()+3000;
+        do {
+            ui(inst,()->{
+                android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)field.get(player);
+                stopped[0]=animator!=null&&!animator.isStarted();
+            });
+            if(stopped[0])break;
+            SystemClock.sleep(50);
+        }while(SystemClock.elapsedRealtime()<until);
+        require(stopped[0],"hidden/paused cover still has animation callbacks: "+stage);
+        float held=coverAngle(inst,player);
+        long before=coverNativeClock(inst,expected,nativePlaying,stage);
+        // Cross the normal one-second player refresh; it must not restart a hidden cover.
+        SystemClock.sleep(1350);
+        ui(inst,()->require(!((android.animation.ObjectAnimator)field.get(player)).isStarted(),
+                "periodic refresh resurrected cover motion: "+stage));
+        long afterClock=coverNativeClock(inst,expected,nativePlaying,stage);
+        require(nativePlaying?afterClock>before+150:Math.abs(afterClock-before)<=150,
+                "actual native clock changed contrary to playback intent: "+stage);
+        float after=coverAngle(inst,player);
+        float distance=forwardAngle(held,after);
+        require(Math.min(distance,360f-distance)<0.5f,"cover angle drifted or snapped: "+stage);
+        return held;
+    }
+
+    private static void chooseCoverMoreAction(Instrumentation inst,Activity player,String title) throws Exception {
+        ViewGroup list=player.findViewById(R.id.moreList);
+        int duration=com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190);
+        View[] choice={null};
+        for(int i=0;i<18;i++){
+            SystemClock.sleep(duration+80L);
+            ui(inst,()->{
+                View row=list.getChildAt(list.getChildCount()/2);
+                TextView label=row.findViewById(R.id.moreRowLabel);
+                if(title.contentEquals(label.getText())) choice[0]=row;
+                else {
+                    MotionEvent event=crown(1);
+                    try { require(player.dispatchGenericMotionEvent(event),"menu crown not consumed"); }
+                    finally {event.recycle();}
+                }
+            });
+            if(choice[0]!=null)break;
+        }
+        require(choice[0]!=null,"missing More action "+title);
+        tap(inst,choice[0],false,.5f);
+    }
+
+    /** The original motion-on suite already starts this actual local queue/IJK.
+     * Test the new round artwork motion without replacing the old gesture/gain checks. */
+    private static void verifyRoundCoverMotion(Instrumentation inst,AudioPlayerActivity player,
+                                                SharedPreferences prefs,Context ctx) throws Exception {
+        Object owner=song(player);
+        IjkMediaPlayer expected=coverNative();
+        require(expected!=null&&expected.getDuration()>=60000,"cover fixture is too short for same-native lifecycle test");
+        float angle=awaitCoverRotation(inst,player,expected,coverAngle(inst,player),"playing");
+        verifyCoverPixels(inst,player,expected);
+        tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
+        long until=SystemClock.elapsedRealtime()+3500;
+        while(playing(player)&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(50);
+        require(!playing(player)&&song(player)==owner,"cover pause did not pause the same audio");
+        angle=requireFrozenCover(inst,player,expected,false,"pause");
+        tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
+        awaitCoverRotation(inst,player,expected,angle,"resume");
+
+        tap(inst,player.findViewById(R.id.tabLyric),false,.5f);
+        awaitPage(inst,player,R.id.pageLyric,R.id.pagePlay);
+        angle=requireFrozenCover(inst,player,expected,true,"lyrics");
+        tap(inst,player.findViewById(R.id.tabPlay),false,.5f);
+        awaitPage(inst,player,R.id.pagePlay,R.id.pageLyric);
+        awaitCoverRotation(inst,player,expected,angle,"return from lyrics");
+
+        tap(inst,player.findViewById(R.id.btnMore),false,.5f);
+        angle=requireFrozenCover(inst,player,expected,true,"More overlay");
+        chooseCoverMoreAction(inst,player,"锁屏模式");
+        ui(inst,()->require(player.findViewById(R.id.lockOverlay).isShown(),"lock action did not open lock"));
+        angle=requireFrozenCover(inst,player,expected,true,"lock");
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        awaitPage(inst,player,R.id.pagePlay,R.id.lockOverlay);
+        awaitCoverRotation(inst,player,expected,angle,"unlock");
+
+        Activity queue=inst.startActivitySync(new Intent(ctx,
+                com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            require(queue instanceof com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity,
+                    "actual queue activity did not open");
+            angle=requireFrozenCover(inst,player,expected,true,"background queue activity");
+            require(playing(player)&&song(player)==owner,"view lifecycle stopped/replaced the audio");
+        } finally {ui(inst,queue::finish);}
+        awaitCoverRotation(inst,player,expected,angle,"foreground return");
+
+        require(prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION,true).commit(),
+                "disable test motion");
+        try {angle=requireFrozenCover(inst,player,expected,true,"user motion setting");}
+        finally {
+            require(prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION,false).commit(),
+                    "restore test motion");
+        }
+        awaitCoverRotation(inst,player,expected,angle,"re-enable user motion");
+        require(song(player)==owner,"artwork motion changed the audio owner");
+        android.util.Log.i("AU-QA","ROUND_COVER rotation=true pause=true lyrics=true more=true lock=true foreground=true motionSetting=true cancelHidden=true");
+    }
+
+    private static void awaitCoverDisposed(Instrumentation inst,AudioPlayerActivity page) throws Exception {
+        Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+        Field observer=AudioPlayerActivity.class.getDeclaredField("coverVisibilityObserver");observer.setAccessible(true);
+        long until=SystemClock.elapsedRealtime()+4000;boolean[] disposed={false};
+        do{
+            ui(inst,()->disposed[0]=page.isDestroyed()&&spin.get(page)==null&&observer.get(page)==null);
+            if(disposed[0])return;
+            SystemClock.sleep(60);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("finished player retained artwork animator/visibility observer");
+    }
+
+    /** The same long native media remains playing as the real square Activity is
+     * opened with motion explicitly enabled. Old square breathing must be live,
+     * but no spin animator may be allocated or change the angle. */
+    private static void verifySquareCoverMotion(Instrumentation inst, SharedPreferences prefs,Context ctx,
+                                                 IjkMediaPlayer expected) throws Exception {
+        String roundKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED;
+        String modeKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE;
+        boolean hadRound=prefs.contains(roundKey),oldRound=prefs.getBoolean(roundKey,true);
+        boolean hadMode=prefs.contains(modeKey);String oldMode=prefs.getString(modeKey,"round");
+        AudioPlayerActivity page=null;
+        require(prefs.edit().putBoolean(roundKey,false).putString(modeKey,"square").commit(),"square motion fixture");
+        try{
+            page=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            AudioPlayerActivity square=page;requireWatchViewport(square);
+            View cover=square.findViewById(R.id.coverCard);
+            awaitTargetFocus(inst,cover);reveal(inst,cover);
+            Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+            Field breathe=AudioPlayerActivity.class.getDeclaredField("coverBreathe");breathe.setAccessible(true);
+            boolean[] breathing={false};long until=SystemClock.elapsedRealtime()+3500;
+            do{
+                ui(inst,()->{
+                    require(square.findViewById(R.id.roundRoot)==null&&square.hasWindowFocus()
+                            &&cover.isShown()&&cover.getLocalVisibleRect(new Rect()),"real focused visible square cover missing");
+                    require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(1800)>0,
+                            "square proof used disabled motion");
+                    require(spin.get(square)==null&&cover.getRotation()==0f,"square cover allocated rotation");
+                    android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)breathe.get(square);
+                    breathing[0]=animator!=null&&animator.isStarted();
+                });
+                if(breathing[0])break;
+                SystemClock.sleep(60);
+            }while(SystemClock.elapsedRealtime()<until);
+            require(breathing[0],"square proof never observed active original breathing");
+            long before=coverNativeClock(inst,expected,true,"square motion start");
+            SystemClock.sleep(1350); // cross the ordinary player refresh with motion enabled
+            ui(inst,()->{
+                android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)breathe.get(square);
+                require(square.hasWindowFocus()&&cover.getLocalVisibleRect(new Rect())
+                        &&spin.get(square)==null&&cover.getRotation()==0f&&animator!=null&&animator.isStarted(),
+                        "square motion refresh unexpectedly started rotation or lost its real visible window");
+            });
+            long after=coverNativeClock(inst,expected,true,"square motion after refresh");
+            require(after>before+150,"square view transition did not preserve native clock");
+            android.util.Log.i("AU-QA","SQUARE_COVER motionEnabled=true focused=true breathing=true sameNative=true noRotationAnimator=true deltaMs="+(after-before));
+        }finally{
+            try {
+                if(page!=null){AudioPlayerActivity square=page;ui(inst,square::finish);awaitCoverDisposed(inst,square);}
+            } finally {
+                SharedPreferences.Editor restore=prefs.edit();
+                if(hadRound)restore.putBoolean(roundKey,oldRound);else restore.remove(roundKey);
+                if(hadMode)restore.putString(modeKey,oldMode);else restore.remove(modeKey);
+                require(restore.commit(),"restore shape after square cover proof");
+            }
+        }
+    }
+
+    private static void runCoverFixture(Instrumentation inst,SharedPreferences prefs,Context ctx) throws Exception {
+        long until=SystemClock.elapsedRealtime()+6000;
+        while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+        require(!AudioPlayerService.isRunning(),"previous AU service still running before cover fixture");
+        File media=new File(ctx.getFilesDir(),"au-cover-motion.m4a");
+        require(media.isFile()&&media.length()>0,"missing long stream-copied test fixture");
+        File art=new File(ctx.getFilesDir(),"au-cover-motion-art.png");
+        File lyrics=new File(ctx.getFilesDir(),"lyrics.json");
+        require(!art.exists()&&!lyrics.exists(),"cover fixture would overwrite existing files");
+        AudioPlayerActivity player=null;
+        try{
+            android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);
+            try{
+                android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);
+                android.graphics.Paint paint=new android.graphics.Paint();
+                paint.setColor(android.graphics.Color.RED);canvas.drawRect(0,0,48,96,paint);
+                paint.setColor(android.graphics.Color.GREEN);canvas.drawRect(48,0,96,96,paint);
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(art)){
+                    require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"cover fixture art");
+                }
+            }finally{bitmap.recycle();}
+            try(java.io.FileOutputStream out=new java.io.FileOutputStream(lyrics)){
+                out.write("{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"cover fixture lyric\"}]}".getBytes("UTF-8"));
+            }
+            VideoCard item=new VideoCard();item.title="cover motion offline fixture";
+            item.localPath=media.getAbsolutePath();item.cover=android.net.Uri.fromFile(art).toString();
+            AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            until=SystemClock.elapsedRealtime()+18000;
+            while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
+                    &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+            require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,"long cover fixture not playing");
+            player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            requireWatchViewport(player);
+            verifyRoundCoverMotion(inst,player,prefs,ctx);
+            IjkMediaPlayer expected=coverNative();
+            AudioPlayerActivity roundPlayer=player;
+            ui(inst,roundPlayer::finish);
+            awaitCoverDisposed(inst,roundPlayer);
+            player=null;
+            coverNativeClock(inst,expected,true,"round page closed");
+            verifySquareCoverMotion(inst,prefs,ctx,expected);
+        }finally{
+            if(player!=null)ui(inst,player::finish);
+            AudioPlayerService.stopService(ctx);
+            until=SystemClock.elapsedRealtime()+6000;
+            while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+            require(!AudioPlayerService.isRunning(),"cover native service cleanup");
+            require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+        }
+    }
+
     /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
     static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
@@ -745,6 +1108,7 @@ final class AudioGainDeviceChecks {
             AudioPlayerService.stopService(ctx);
             require(lyrics.delete(),"temporary fixture lyric cleanup");
         }
+        runCoverFixture(inst,prefs,ctx);
     }
 
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
@@ -790,6 +1154,15 @@ final class AudioGainDeviceChecks {
             cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if (round) roundPage(inst, cached, am, level, prefs);
+            else {
+                AudioPlayerActivity square=cached;
+                ui(inst,()->{
+                    Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+                    IjkMediaPlayer nativePlayer=coverNative();
+                    require(nativePlayer!=null&&nativePlayer.isPlaying()&&spin.get(square)==null
+                            &&square.findViewById(R.id.coverCard).getRotation()==0f,"square native player rotated artwork");
+                });
+            }
             panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
             if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
             require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42

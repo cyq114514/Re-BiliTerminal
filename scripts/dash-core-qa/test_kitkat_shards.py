@@ -34,7 +34,7 @@ class Test(unittest.TestCase):
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
         for surface in ("music","queue"):
-            for view in ("lyrics","more"):
+            for view in (("lyrics","more","cover-a","cover-b") if surface=="queue" else ("lyrics","more")):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
         (self.root/"au"/"au-round-animation-logcat.txt").touch()
@@ -95,6 +95,12 @@ class Test(unittest.TestCase):
             p.write_text(bad)
             with self.assertRaises(ValueError):s.export(self.root)
         p.write_text(good)
+    def test_missing_cover_motion_frame_rejected(self):
+        for name in ("cover-a","cover-b"):
+            p=self.root/"au"/f"au-animation-queue-{name}.png"
+            old=p.read_bytes();p.unlink()
+            with self.subTest(frame=name),self.assertRaises(FileNotFoundError):s.export(self.root)
+            p.write_bytes(old)
     def test_missing_queue_control_frame_rejected(self):
         (self.root/"au"/"au-queue-round-repeat.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root)
