@@ -68,6 +68,9 @@ class StandardContracts(unittest.TestCase):
                 self.assertLessEqual(shared, required)
                 self.assertLessEqual({PKG + "HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
                                       PKG + "HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale"}, required)
+                self.assertLessEqual({PKG + "RotarySensitivityDeviceTest#" + method for method in (
+                    "selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
+                    "sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale")}, required)
                 self.assertEqual(PKG + "PlayerResumeDeviceTest#liveChatContinuesAcrossHeartbeatAndReconnect" in required,
                                  lane in ("round-watch", "small-phone"))
                 self.assertEqual(PKG + "PrivateNicknameDeviceTest#longNicknameMovesWithoutEllipsisAndRebindResets" in required,

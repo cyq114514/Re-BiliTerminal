@@ -1,7 +1,9 @@
 import tempfile
 import unittest
+import json
 from pathlib import Path
-from evidence import screenshot, subject, verify_result, verify_native_seek, verify_hiwear_files
+from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
+                      canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -36,11 +38,98 @@ class LegacyEvidence(unittest.TestCase):
         return lines
 
     @staticmethod
-    def transcript(suite="codename", api="19", scale="100"):
+    def wear_edit_receipt(raw, stored, focused=False):
+        # Independent literal callback fixture, not imported from the parser.
+        arm = "arm,50,50,1,1,1,1,1,1,1,1,1,unset,unset"
+        typed = f"text,{raw},{raw},1,1,1,1,1,1,1,1,1,unset,unset"
+        if focused:
+            final = f"after,{raw},{raw},1,1,1,1,1,1,1,1,1,unset,unset"
+            return "wearEditWitness=" + ";".join((arm, typed, final))
+        actual = [arm, typed]
+        if raw != stored:
+            actual.append(f"text,{stored},{stored},0,1,1,1,1,1,1,1,1,unset,unset")
+        actual.extend((
+            f"pref,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}",
+            f"loss,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}",
+            f"after,{stored},{stored},0,1,1,1,1,1,1,1,1,{stored},{stored}"))
+        return "wearEditWitness=" + ";".join(actual)
+
+    @staticmethod
+    def rotary_receipts(api, second="single"):
+        # Literal fixture cases independent of device or parser code. The original
+        # physical field receipt remains paired with the real lifecycle/Back proof.
+        w = 240 if api == "19" else 320
+        frame = f"0,0,{w},{w}"
+        threshold = w // 8
+        windows = "false" if api == "19" else "true"
+        lines = []
+
+        def emit(message):
+            lines.append("INSTRUMENTATION_STATUS: stream=\n" + message + "\n\nINSTRUMENTATION_STATUS_CODE: 0\n")
+
+        def glyph(part, count):
+            return (f"{part}Glyphs={count} {part}Frames=2 {part}Corr=681 {part}Ink=815 "
+                    f"{part}Blank=899 {part}TitleCorr=715 {part}Frame={w}x{w} {part}Sha=" + "a" * 64)
+
+        for tier, raw, stored in (("detail", "999", "150"), ("comment", "55", "55"), ("general", "3", "10")):
+            mode = second if tier == "detail" else "single"
+            frame_case, window_case = mode == "frame", mode == "window"
+            before = f"0,0,{w},{w // 2}" if frame_case else frame
+            two = frame_case or window_case
+            dismiss = frame if two else "none"
+            visible = "true" if window_case else "false"
+            bounds = f"[0,{w // 2}][{w},{w}];" if window_case else "none"
+            dismissal_available = windows if two else "false"
+            emit(f"ROTARY_LEAVE_WITNESS tier={tier} sameOwner=true ownerAtPause={stored} targetAtPause={stored} "
+                 f"app={stored} target={stored} resumed=true paused=true stopped=true destroyed=true parentReturned=true "
+                 f"actualBack=true disk=true backCount={2 if two else 1} pairsBeforeFinalBack=0 imeInitiallyVisible={str(two).lower()} "
+                 f"imeDismissed={str(two).lower()} frameOccluded={str(frame_case).lower()} "
+                 f"frameDismissed={str(frame_case).lower()} windowDismissed={str(window_case).lower()} "
+                 f"threshold={threshold} tolerance=8 baseline={frame} beforeBack={before} dismissalFrame={dismiss} "
+                 f"firstWindowAvailable={windows} firstWindowVisible={visible} firstWindowBounds={bounds} "
+                 f"dismissalWindowAvailable={dismissal_available} dismissalWindowVisible=false dismissalWindowBounds=none "
+                 "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 "
+                 "callbackMain=true order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
+            labels = {"detail": 12, "comment": 12, "general": 13}
+            wear = ""
+            if api == "28":
+                wear = (f" imeDigits={raw} imeDeleteTouches=2 imeDone=true imeWindowClosed=true imeCommitted={raw} "
+                        f"imeDoneFrame={w}x{w} imeDoneSha=" + "a"*64 + " imeDonePoint=160,160"
+                        " imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+                        " imeDoneWindowPackage=com.RobinNotBad.BiliClient.re.test.test"
+                        f" imeDoneBuffered={raw} imeDoneAppBefore=50 "
+                        + LegacyEvidence.wear_edit_receipt(raw, stored))
+                if tier == "detail":
+                    # Independent literal negative control receipt, actual IME
+                    # cancel followed by a real owned parent Back, unchanged key.
+                    wear += (f" imeCancelTyped=9 imeCancelDelete=true imeCancelFrame={w}x{w} imeCancelSha=" + "a"*64
+                             + " imeCancelComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+                             " imeCancelWindowPackage=com.RobinNotBad.BiliClient.re.test.test"
+                             " imeCancelBuffered=empty imeCancelAppBefore=50"
+                             + " imeCancelOld=50 imeCancelAfterDismissal=50 " + glyph("cancelEditor", 2)
+                             + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null "
+                             "app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true "
+                             "actualBack=true disk=true backCount=2 pairsBeforeFinalBack=0 imeInitiallyVisible=true imeDismissed=true "
+                             "frameOccluded=false frameDismissed=false windowDismissed=true "
+                             f"threshold={threshold} tolerance=8 baseline={frame} beforeBack={frame} dismissalFrame={frame} "
+                             f"firstWindowAvailable=true firstWindowVisible=true firstWindowBounds=[0,0][{w},{w}]; "
+                             "dismissalWindowAvailable=true dismissalWindowVisible=false dismissalWindowBounds=none "
+                             "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 callbackMain=true "
+                             "order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
+            emit(f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame={w}x{w} "
+                 + glyph("label", labels[tier]) + " " + glyph("editor", 2) + wear)
+        emit("ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true "
+             + " ".join(glyph(name, count) for name, count in (("detail", 3), ("comment", 2), ("general", 2))))
+        return "".join(lines)
+
+    @staticmethod
+    def transcript(suite="codename", api="19", scale="100", second="single"):
         frames = "".join("INSTRUMENTATION_STATUS: stream=\nCODENAME codename-" + scale + " captured " + page +
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
+        elif suite == "rotary-sensitivity":
+            frames = LegacyEvidence.rotary_receipts(api, second)
         elif suite == "player-more-sort":
             frames = "".join("INSTRUMENTATION_STATUS: stream=\n"
                              f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
@@ -52,7 +141,7 @@ class LegacyEvidence(unittest.TestCase):
 
     def test_receipts(self):
         for api in ("19", "21", "28"):
-            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
+            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
 
@@ -115,6 +204,250 @@ class LegacyEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):verify_hiwear_files(folder,receipt,"square","100")
             receipt.write_text(good)
 
+    def test_rotary_requires_real_touch_and_ordered_exact_values(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        for changed in (good.replace("touched=true", "touched=false", 1),
+                        good.replace("initial=50", "initial=25", 1),
+                        good.replace("stored=150", "stored=149", 1),
+                        good.replace("frame=240x240", "frame=320x320", 1),
+                        good.replace("ROTARY_LEGACY detail", "ROTARY_LEGACY comment", 1),
+                        good.replace("ROTARY_LEGACY general", "OMITTED")):
+            with self.assertRaises(ValueError):
+                verify_result(changed, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_actual_label_editor_and_reopen_frames_cannot_be_stale_or_missing(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        for bad in (good.replace("labelGlyphs=12", "labelGlyphs=11", 1),
+                    good.replace("labelFrames=2", "labelFrames=1", 1),
+                    good.replace("labelTitleCorr=715", "labelTitleCorr=449", 1),
+                    good.replace("labelCorr=681", "labelCorr=449", 1),
+                    good.replace("labelInk=815", "labelInk=599", 1),
+                    good.replace("labelBlank=899", "labelBlank=599", 1),
+                    good.replace("labelFrame=240x240", "labelFrame=240x320", 1),
+                    good.replace("labelSha=" + "a"*64, "labelSha=" + "b"*63, 1),
+                    good.replace("editorGlyphs=2", "editorGlyphs=1", 1),
+                    good.replace("editorTitleCorr=715", "editorTitleCorr=0", 1),
+                    good.replace("editorFrames=2", "editorFrames=1", 1),
+                    good.replace("detailGlyphs=3", "detailGlyphs=2", 1),
+                    good.replace("generalFrames=2", "generalFrames=1", 1),
+                    good.replace("generalFrame=240x240", "generalFrame=360x360", 1),
+                    good.replace("commentTitleCorr=715", "commentTitleCorr=0", 1),
+                    good.replace(" labelGlyphs=12", "", 1)):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_png_must_match_exact_checked_compositor_receipt(self):
+        import hashlib
+        import struct
+        import zlib
+
+        def chunk(tag, payload):
+            return (struct.pack(">I", len(payload)) + tag + payload
+                    + struct.pack(">I", zlib.crc32(tag + payload)))
+
+        def png(rgb):
+            # Tiny compressed synthetic host fixture, NOT device visual evidence.
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 240, 240, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + rgb * 240) * 240)) + chunk(b"IEND", b""))
+
+        actual = png(b"\x12\x34\x56")
+        stale = png(b"\x17\x39\x57")  # intact PNG, identical dimensions, wrong actual bytes
+        good = self.transcript("rotary-sensitivity", "19", "180").replace("a"*64, hashlib.sha256(actual).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for tier in ("detail", "comment", "general"):
+                for suffix in ("", "-label", "-reopened"):
+                    (folder / ("rotary-legacy-" + tier + suffix + ".png")).write_bytes(actual)
+            verify_rotary_screenshots(good, "19", folder)
+            (folder / "rotary-legacy-comment-reopened.png").write_bytes(stale)
+            with self.assertRaises(ValueError):
+                verify_rotary_screenshots(good, "19", folder)
+
+    def test_wear_done_and_cancel_pngs_are_bound_to_the_actual_ime_receipts(self):
+        import hashlib
+        import struct
+        import zlib
+        def chunk(tag, payload):
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+        def png(rgb):
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 320, 320, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + rgb * 320) * 320)) + chunk(b"IEND", b""))
+        actual, stale = png(b"\x22\x33\x44"), png(b"\x22\x33\x45")
+        good = self.transcript("rotary-sensitivity", "28", "180").replace("a"*64, hashlib.sha256(actual).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for tier in ("detail", "comment", "general"):
+                for suffix in ("", "-label", "-reopened", "-ime-done") + (("-ime-cancel", "-cancel-editor") if tier == "detail" else ()):
+                    (folder / ("rotary-legacy-" + tier + suffix + ".png")).write_bytes(actual)
+            # Synthetic route receipt generated by the independent mock guest
+            # command path; never represents a physical device result.
+            from test_wear_ime import Guest
+            from wear_ime import prepare, restore
+            route = folder / "wear-ime-route.json"
+            guest = Guest()
+            prepare(route, guest); restore(route, guest)
+            verify_rotary_screenshots(good, "28", folder)
+            valid_route = route.read_text()
+            route.unlink()
+            with self.assertRaises((OSError, ValueError)): verify_rotary_screenshots(good, "28", folder)
+            route.write_text(valid_route)
+            wrong = json.loads(valid_route); wrong["state"] = "prepared"
+            route.write_text(json.dumps(wrong))
+            with self.assertRaises(ValueError): verify_rotary_screenshots(good, "28", folder)
+            route.write_text(valid_route)
+            for name in ("rotary-legacy-general-ime-done.png", "rotary-legacy-detail-ime-cancel.png", "rotary-legacy-detail-cancel-editor.png"):
+                (folder/name).write_bytes(stale)
+                with self.assertRaises(ValueError): verify_rotary_screenshots(good, "28", folder)
+                (folder/name).write_bytes(actual)
+
+    def test_wear_rotary_requires_physical_ime_done_and_separate_empty_cancel(self):
+        good = self.transcript("rotary-sensitivity", "28", "180")
+        verify_result(good, "28", "rotary-sensitivity", "180")
+        for bad in (good.replace("imeDone=true", "imeDone=false", 1),
+                    good.replace("imeDoneBuffered=999", "imeDoneBuffered=99", 1),
+                    good.replace("imeDoneAppBefore=50", "imeDoneAppBefore=999", 1),
+                    good.replace("imeDeleteTouches=2", "imeDeleteTouches=1", 1),
+                    good.replace("imeCancelBuffered=empty", "imeCancelBuffered=9", 1),
+                    good.replace("imeCancelAppBefore=50", "imeCancelAppBefore=0", 1),
+                    good.replace("imeCancelAfterDismissal=50", "imeCancelAfterDismissal=0", 1),
+                    good.replace("imeCommitted=999", "imeCommitted=50", 1),
+                    good.replace("imeWindowClosed=true", "imeWindowClosed=false", 1),
+                    good.replace("imeDonePoint=160,160", "imeDonePoint=320,160", 1),
+                    good.replace("imeDoneWindowPackage=com.RobinNotBad.BiliClient.re.test.test", "imeDoneWindowPackage=com.google.android.apps.handwriting.ime", 1),
+                    good.replace("imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService", "imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.OtherIme", 1),
+                    good.replace("imeCancelWindowPackage=com.RobinNotBad.BiliClient.re.test.test", "imeCancelWindowPackage=com.android.inputmethod.latin", 1),
+                    good.replace("imeCancelDelete=true", "imeCancelDelete=false", 1),
+                    good.replace("wearCancelProof", "missingCancelProof", 1),
+                    good.replace("ownerAtPause=null", "ownerAtPause=150", 1),
+                    good.replace("imeCancelOld=50", "imeCancelOld=150", 1),
+                    good.replace("imeCancelSha=" + "a"*64, "imeCancelSha=" + "a"*63, 1),
+                    good.replace("cancelEditorGlyphs=2", "cancelEditorGlyphs=1", 1),
+                    good.replace("cancelEditorFrames=2", "cancelEditorFrames=1", 1),
+                    good.replace("cancelEditorCorr=681", "cancelEditorCorr=449", 1),
+                    good.replace("cancelEditorTitleCorr=715", "cancelEditorTitleCorr=449", 1),
+                    good.replace("cancelEditorFrame=320x320", "cancelEditorFrame=320x240", 1),
+                    good.replace("cancelEditorSha=" + "a"*64, "cancelEditorSha=" + "a"*63, 1),
+                    good.replace("firstWindowBounds=[0,0][320,320];", "firstWindowBounds=none", 1),
+                    good.replace("windowDismissed=true", "windowDismissed=false", 1)):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "28", "rotary-sensitivity", "180")
+
+    def test_wear_actual_owned_raw_callback_and_ordered_normalization_or_focused_raw(self):
+        good = self.transcript("rotary-sensitivity", "28", "180")
+        verify_result(good, "28", "rotary-sensitivity", "180")
+        # Each tier independently can remain focused until the old mandatory
+        # physical Back/pause/disk/reopen checks; mixing actual paths is legal.
+        for mask in range(1, 8):
+            actual = good
+            for bit, (raw, stored) in enumerate((("999", "150"), ("55", "55"), ("3", "10"))):
+                if mask & (1 << bit):
+                    actual = actual.replace(self.wear_edit_receipt(raw, stored),
+                                            self.wear_edit_receipt(raw, stored, focused=True), 1)
+            verify_result(actual, "28", "rotary-sensitivity", "180")
+
+        detail = self.wear_edit_receipt("999", "150")
+        events = detail.split("=", 1)[1].split(";")
+        def receipt(samples):
+            return "wearEditWitness=" + ";".join(samples)
+        def changed(index, field, value):
+            new = events[:]
+            parts = new[index].split(",")
+            parts[field] = value
+            new[index] = ",".join(parts)
+            return receipt(new)
+        bad = ["", "wearEditWitness=999", "wearEditWitness=999,150", "wearEditWitness=expected-only",
+               receipt(events[1:]), receipt(events[:1] + events[2:]),
+               receipt(events[:1] + [events[2], events[1]] + events[3:]),
+               receipt(events[:2] + [events[3], events[2]] + events[4:]),
+               receipt(events[:4] + [events[5], events[4]]), receipt(events + [events[-1]]),
+               receipt(events[:2] + [events[1]] + events[2:]),
+               changed(1, 1, "150"), changed(1, 2, "9999"), changed(1, 3, "0"),
+               changed(1, 12, "150"), changed(1, 13, "150"), changed(2, 1, "999"),
+               changed(2, 12, "150"), changed(3, 13, "149"), changed(4, 3, "1"),
+               changed(5, 0, "expected"), changed(5, 12, "unset")]
+        for field in range(4, 12):
+            for stage in (0, 1, 2, 3, 4, 5):
+                bad.append(changed(stage, field, "0"))
+        for invalid in bad:
+            with self.subTest(receipt=invalid), self.assertRaises(ValueError):
+                verify_result(good.replace(detail, invalid, 1), "28", "rotary-sensitivity", "180")
+
+        # A focus-retained snapshot still requires the independent armed raw
+        # callback and no selected-tier persistence before the real Back.
+        focused = self.wear_edit_receipt("999", "150", focused=True)
+        for invalid in (focused.replace("text,999,999", "text,150,150", 1),
+                        focused.replace("after,999,999", "after,150,150", 1),
+                        focused.replace("unset,unset", "150,150", 1),
+                        focused.replace(";text,999,999,1,1,1,1,1,1,1,1,1,unset,unset", "")):
+            with self.assertRaises(ValueError):
+                verify_result(good.replace(detail, invalid, 1), "28", "rotary-sensitivity", "180")
+
+    def test_rotary_lifecycle_and_reopen_must_be_paired_and_exact(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        start = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNESS")
+        mid = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEGACY detail")
+        end = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNESS tier=comment")
+        leave, field = good[start:mid], good[mid:end]
+        for bad in (good.replace(leave, "", 1), good.replace(leave, leave * 2, 1),
+                    field + leave + good[end:],
+                    good.replace("ROTARY_LEAVE_WITNESS tier=detail", "ROTARY_LEAVE_WITNESS tier=comment", 1),
+                    good.replace("sameOwner=true", "sameOwner=false", 1),
+                    good.replace("ownerAtPause=150", "ownerAtPause=50", 1),
+                    good.replace("targetAtPause=150", "targetAtPause=50", 1),
+                    good.replace("parentReturned=true", "parentReturned=false", 1),
+                    good.replace("actualBack=true", "actualBack=false", 1),
+                    good.replace("disk=true", "disk=false", 1),
+                    good.replace("stops=1", "stops=0", 1), good.replace("destroys=1", "destroys=0", 1),
+                    good.replace("callbackMain=true", "callbackMain=false", 1),
+                    good.replace("order=CSRPTD", "order=CSRTPD", 1),
+                    good.replace("otherChildren=0", "otherChildren=1", 1),
+                    good.replace("resumes=1", "resumes=2", 1),
+                    good.replace("dispatchBackDown=1", "dispatchBackDown=3", 1),
+                    good.replace("dispatchBackUp=1", "dispatchBackUp=0", 1),
+                    good.replace("dispatchBackPairs=1", "dispatchBackPairs=0", 1),
+                    good.replace("pairsBeforeFinalBack=0", "pairsBeforeFinalBack=1", 1),
+                    good.replace("dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1",
+                                 "dispatchBackDown=0 dispatchBackUp=0 dispatchBackHandled=0 dispatchBackPairs=0", 1),
+                    good.replace("disk=true backCount=", "disk=true disk=true backCount=", 1),
+                    good.replace("ROTARY_REOPEN_WITNESS", "OMITTED"),
+                    good.replace("general=10 actualResumed=true", "general=11 actualResumed=true"),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 0", "INSTRUMENTATION_STATUS_CODE: 2", 1),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "ROTARY_TITLE_DIAGNOSTIC actualTap=true\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNES bogus\n\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=\nROTARY_UNKNOWN x\n\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=orphan\nINSTRUMENTATION_RESULT: stream=PASS")):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_second_back_requires_real_ime_dismissal(self):
+        single = self.transcript("rotary-sensitivity", "19", "180")
+        frame = self.transcript("rotary-sensitivity", "19", "180", "frame")
+        window = self.transcript("rotary-sensitivity", "28", "180", "window")
+        verify_result(frame, "19", "rotary-sensitivity", "180")
+        verify_result(window, "28", "rotary-sensitivity", "180")
+        # A first Back pair can be delivered and dismiss the IME; the final Back
+        # must add another complete pair on the same actual window.
+        both = window.replace("pairsBeforeFinalBack=0", "pairsBeforeFinalBack=1", 1).replace(
+            "dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1",
+            "dispatchBackDown=2 dispatchBackUp=2 dispatchBackHandled=4 dispatchBackPairs=2", 1)
+        verify_result(both, "28", "rotary-sensitivity", "180")
+        for api, bad in (("19", single.replace("backCount=1", "backCount=2", 1)),
+                         ("19", frame.replace("dismissalFrame=0,0,240,240", "dismissalFrame=0,0,240,120", 1)),
+                         ("19", frame.replace("frameDismissed=true", "frameDismissed=false", 1)),
+                         ("19", frame.replace("imeDismissed=true", "imeDismissed=false", 1)),
+                         ("28", window.replace("firstWindowBounds=[0,160][320,320];", "firstWindowBounds=none", 1)),
+                         ("28", window.replace("firstWindowBounds=[0,160][320,320];", "firstWindowBounds=[0,320][320,320];", 1)),
+                         ("28", window.replace("dismissalWindowAvailable=true", "dismissalWindowAvailable=false", 1)),
+                         ("28", both.replace("dispatchBackPairs=2", "dispatchBackPairs=1", 1)),
+                         ("28", window.replace("dismissalWindowVisible=false dismissalWindowBounds=none",
+                                               "dismissalWindowVisible=true dismissalWindowBounds=[0,160][320,320];", 1)),
+                         ("28", window.replace("windowDismissed=true", "windowDismissed=false", 1))):
+            with self.subTest(api=api, output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, api, "rotary-sensitivity", "180")
     def test_real_sorting_requires_both_ordered_receipts_and_scale(self):
         for api in ("19","21","28"):
             for scale in ("100","180"):
@@ -297,7 +630,7 @@ class LegacyEvidence(unittest.TestCase):
                     good + "INSTRUMENTATION_CODE: -1\n", good + "Process crashed"):
             with self.subTest(output=bad[:100]), self.assertRaises(ValueError):
                 verify_result(bad, "19", "legacy-resources", "100")
-        for suite, scale in (("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
+        for suite, scale in (("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
             normal = self.transcript(suite, scale=scale)
             with self.subTest(suite=suite, scale=scale), self.assertRaises(ValueError):
                 verify_result(receipts[0] + normal, "19", suite, scale)
@@ -375,3 +708,175 @@ class LegacyEvidence(unittest.TestCase):
             (p/"app-debug-androidTest.apk").write_bytes(b"")
             with self.assertRaises(ValueError):
                 subject(p, env, event, "a"*40, raw)
+
+    @staticmethod
+    def pair_fixture(folder, attempt="1"):
+        env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/211/merge", GITHUB_SHA="a"*40,
+                   GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="8", GITHUB_RUN_ATTEMPT=attempt)
+        event = {"number": 211, "pull_request": {"head": {"sha": "b"*40}, "base": {"sha": "c"*40, "ref": "main"}}}
+        raw = "tree " + "d"*40 + "\nparent " + "c"*40 + "\nparent " + "b"*40 + "\n\ncommit message"
+        (folder/"app-debug.apk").write_bytes(b"synthetic application")
+        (folder/"app-debug-androidTest.apk").write_bytes(b"synthetic test")
+        data = subject(folder, env, event, "a"*40, raw)
+        (folder/"subject.json").write_bytes(canonical_subject(data))
+        outputs = producer_outputs(data)
+        # Actual successful uploader action supplies immutable ID/ZIP digest.
+        # These literal synthetic fixture values exercise host receipt binding,
+        # not a claim that a remote runner/archive has been exercised.
+        env.update(PAIR_PRODUCER_ATTEMPT=outputs["producer_attempt"], PAIR_SUBJECT_SHA256=outputs["subject_sha256"],
+                   PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
+        return env, event, raw, data
+
+    def test_legacy_pair_first_attempt_and_partial_retry_share_exact_successful_producer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env, event, raw, first = self.pair_fixture(folder)
+            data, receipt = verify_pair(folder, env, event, "a"*40, raw)
+            self.assertEqual(first, data)
+            self.assertEqual((receipt["producer_attempt"], receipt["device_attempt"], receipt["artifact_name"],
+                              receipt["artifact_id"], receipt["artifact_digest"]),
+                             ("1", "1", "legacy-resources-pair-1", "12345", "e"*64))
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2")
+            again, receipt2 = verify_pair(folder, retry, event, "a"*40, raw)
+            self.assertEqual(first, again)
+            self.assertEqual(receipt2, dict(receipt, device_attempt="2"))
+            # In a full retry the successful new pair publishes its own attempt
+            # and identity; old attempt1 outputs must not accept its manifest.
+            rebuilt_env, event, raw, rebuilt = self.pair_fixture(folder, "2")
+            rebuilt_env.update(PAIR_ARTIFACT_ID="67890", PAIR_ARTIFACT_DIGEST="f"*64)
+            actual, new_receipt = verify_pair(folder, rebuilt_env, event, "a"*40, raw)
+            self.assertEqual(rebuilt, actual)
+            self.assertEqual((new_receipt["producer_attempt"], new_receipt["device_attempt"], new_receipt["artifact_id"]),
+                             ("2", "2", "67890"))
+            with self.assertRaises(ValueError): verify_pair(folder, retry, event, "a"*40, raw)
+
+    def test_legacy_pair_producer_outputs_fail_closed_before_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env, _, _, _ = self.pair_fixture(Path(tmp))
+            for key in ("PAIR_PRODUCER_ATTEMPT", "PAIR_ARTIFACT_ID", "PAIR_ARTIFACT_DIGEST", "PAIR_SUBJECT_SHA256"):
+                missing = dict(env); del missing[key]
+                with self.subTest(key=key), self.assertRaises(ValueError): producer_binding(missing)
+            for key, values in (("PAIR_PRODUCER_ATTEMPT", ("", "0", "2", "01", "1,2")),
+                                ("PAIR_ARTIFACT_ID", ("", "0", "12,34", "012", " 12", "9007199254740992")),
+                                ("PAIR_ARTIFACT_DIGEST", ("", "f"*63, "x"*64)),
+                                ("PAIR_SUBJECT_SHA256", ("", "f"*63, "x"*64)),
+                                ("GITHUB_RUN_ATTEMPT", ("", "0", "01")),
+                                ("GITHUB_RUN_ID", ("", "08", "other-run"))):
+                for value in values:
+                    with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                        producer_binding(dict(env, **{key: value}))
+
+    def test_legacy_pair_rejects_wrong_commit_or_run_and_modified_or_missing_pair(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp); env, event, raw, data = self.pair_fixture(p)
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2")
+            for changed in (dict(retry, GITHUB_RUN_ID="9"), dict(retry, GITHUB_REPOSITORY="other/repo"),
+                            dict(retry, GITHUB_SHA="e"*40), dict(retry, GITHUB_REF="refs/pull/212/merge"),
+                            dict(retry, PAIR_PRODUCER_ATTEMPT="2"), dict(retry, PAIR_SUBJECT_SHA256="f"*64)):
+                with self.subTest(env=changed), self.assertRaises(ValueError): verify_pair(p, changed, event, "a"*40, raw)
+            for changed_raw in (raw.replace("tree " + "d"*40, "tree " + "e"*40),
+                                raw.replace("parent " + "c"*40, "parent " + "f"*40)):
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, changed_raw)
+            for which in ("app-debug.apk", "app-debug-androidTest.apk"):
+                path = p/which; original = path.read_bytes(); path.write_bytes(b"other APK")
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+                path.unlink()
+                with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+                path.write_bytes(original)
+            subject_file = p/"subject.json"; record = subject_file.read_bytes()
+            # A semantically equivalent but altered manifest is not the exact
+            # producer receipt, even if a substituted digest is supplied.
+            altered = record + b"\n"
+            subject_file.write_bytes(altered)
+            with self.assertRaises(ValueError):
+                verify_pair(p, dict(retry, PAIR_SUBJECT_SHA256=hashlib.sha256(altered).hexdigest()), event, "a"*40, raw)
+            subject_file.unlink()
+            with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+            subject_file.write_bytes(record)
+            extra = p/"stale-pair.apk"; extra.write_bytes(b"old")
+            with self.assertRaises(ValueError): verify_pair(p, retry, event, "a"*40, raw)
+            extra.unlink(); verify_pair(p, retry, event, "a"*40, raw)
+
+    def test_legacy_pair_cli_build_and_retry_on_exact_synthetic_git_merge(self):
+        import hashlib
+        import json
+        import os
+        import subprocess
+        import sys
+        script = Path(__file__).with_name("evidence.py").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_AUTHOR_NAME="Host fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                       GIT_COMMITTER_NAME="Host fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+            def git(*args, content=None):
+                return subprocess.check_output(["git", *args], cwd=root, env=env, input=content).decode().strip()
+            git("init", "-q")
+            tree = git("mktree", content=b"")
+            base = git("commit-tree", tree, "-m", "fixture base")
+            head = git("commit-tree", tree, "-p", base, "-m", "fixture head")
+            merge = git("commit-tree", tree, "-p", base, "-p", head, "-m", "fixture merge")
+            git("update-ref", "refs/heads/fixture", merge)
+            git("symbolic-ref", "HEAD", "refs/heads/fixture")
+            pair = root/"pair"; pair.mkdir()
+            (pair/"app-debug.apk").write_bytes(b"synthetic app APK")
+            (pair/"app-debug-androidTest.apk").write_bytes(b"synthetic test APK")
+            event = root/"event.json"
+            event.write_text(json.dumps({"number": 211, "pull_request": {"head": {"sha": head}, "base": {"sha": base, "ref": "main"}}}))
+            outputs = root/"outputs.txt"
+            env.update(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/211/merge", GITHUB_SHA=merge,
+                       GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="8", GITHUB_RUN_ATTEMPT="1",
+                       GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(outputs))
+            def cli(args, current, expect_success=True):
+                run = subprocess.run([sys.executable, "-B", str(script), *args], cwd=root, env=current,
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode == 0, expect_success, run.stderr)
+            cli(["build", "pair"], env)
+            values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
+            record = (pair/"subject.json").read_bytes()
+            self.assertEqual(values, {"producer_attempt": "1", "subject_sha256": hashlib.sha256(record).hexdigest()})
+            # Simulate only the official successful upload action's outputs; the
+            # actual workflow download-action uses this immutable current-run ID.
+            retry = dict(env, GITHUB_RUN_ATTEMPT="2", PAIR_PRODUCER_ATTEMPT=values["producer_attempt"],
+                         PAIR_SUBJECT_SHA256=values["subject_sha256"], PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
+            cli(["producer"], retry)
+            cli(["verify", "pair", "handoff.json"], retry)
+            handoff = json.loads((root/"handoff.json").read_text())
+            self.assertEqual((handoff["producer_attempt"], handoff["device_attempt"], handoff["run"], handoff["merge"], handoff["tree"],
+                              handoff["base"], handoff["head"], handoff["artifact_id"]),
+                             ("1", "2", "8", merge, tree, base, head, "12345"))
+            self.assertEqual(record, (pair/"subject.json").read_bytes())
+            missing = dict(retry); del missing["PAIR_ARTIFACT_ID"]
+            cli(["producer"], missing, False)
+            cli(["verify", "pair", "bad.json"], dict(retry, GITHUB_RUN_ID="9"), False)
+            self.assertFalse((root/"bad.json").exists())
+            git("update-ref", "refs/heads/fixture", head)
+            cli(["verify", "pair", "bad-checkout.json"], retry, False)
+            self.assertFalse((root/"bad-checkout.json").exists())
+
+    def test_legacy_pair_workflow_selects_only_successful_producer_id(self):
+        # Inspect the actual checked-in workflow, not a second copy of the
+        # selection algorithm. No dependency on external YAML Python packages.
+        workflow = (Path(__file__).resolve().parents[2]/".github/workflows/legacy-resource-compat.yml").read_text()
+        pair, device = workflow.split("\n  device:\n", 1)
+        for expected in ("producer_attempt: ${{ steps.build_pair.outputs.producer_attempt }}",
+                         "subject_sha256: ${{ steps.build_pair.outputs.subject_sha256 }}",
+                         "artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}",
+                         "artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}",
+                         "name: legacy-resources-pair-${{ steps.build_pair.outputs.producer_attempt }}", "overwrite: false"):
+            self.assertIn(expected, pair)
+        for expected in ("PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}",
+                         "PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}",
+                         "PAIR_ARTIFACT_ID: ${{ needs.pair.outputs.artifact_id }}",
+                         "PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}",
+                         "artifact-ids: ${{ needs.pair.outputs.artifact_id }}", "merge-multiple: true"):
+            self.assertIn(expected, device)
+        self.assertLess(device.index("evidence.py producer"), device.index("actions/download-artifact@v4"))
+        self.assertEqual(device.count("actions/download-artifact@v4"), 1)
+        self.assertNotIn("name: legacy-resources-pair-${{ github.run_attempt }}", device)
+        self.assertNotIn("github-token:", device)
+        self.assertNotIn("pattern:", device)
+        self.assertNotIn("run-id:", device)
+        runner = Path(__file__).with_name("device.sh").read_text()
+        self.assertLess(runner.index("evidence.py verify pair legacy-evidence/handoff.json"), runner.index("sdkmanager --install"))

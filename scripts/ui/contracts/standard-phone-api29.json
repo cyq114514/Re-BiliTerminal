@@ -3,6 +3,8 @@
   "required_methods": [
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale",
+    "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
+    "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale",
     "com.RobinNotBad.BiliClient.ui.DanmakuRetirementDeviceTest#slowReleaseDoesNotBlockUiAndSameViewStartsOnlyAfterOldEngineQuits",
     "com.RobinNotBad.BiliClient.ui.P2LifecycleDeviceTest#movieSearchTabFollowsBangumiAndOpensMovieResults",
     "com.RobinNotBad.BiliClient.ui.ToyCookieDeviceTest#firstPageLoadsAfterCookieSyncAndLogoutClearsIt",
