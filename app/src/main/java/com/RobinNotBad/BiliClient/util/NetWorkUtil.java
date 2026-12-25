@@ -208,6 +208,30 @@ public class NetWorkUtil {
     }
 
     /**
+     * 给某个独立 OkHttpClient 装「系统根 + 内置补根」的信任库（不按 SDK 版本限制）。
+     * 供访问非 B 站站点（如 HiWear 论坛）使用：对方用 Let's Encrypt 新根签发时，
+     * 老设备系统 CA 库缺根会直接握手失败，这里补上内置根；API≤22 仍套 TLS1.2 兼容工厂。
+     * 任何失败都退回 {@link #setOkHttpSsl}。
+     */
+    public static OkHttpClient.Builder applyExtraRoots(OkHttpClient.Builder builder) {
+        Context context = com.RobinNotBad.BiliClient.BiliTerminal.context;
+        if (context == null) return setOkHttpSsl(builder);
+        try {
+            X509TrustManager tm = mergedTrustManager(context);
+            if (Build.VERSION.SDK_INT <= 22) {
+                builder.sslSocketFactory(new SSLSocketFactoryCompat(tm), tm);
+            } else {
+                SSLContext sslContext = SSLContext.getInstance("TLS");
+                sslContext.init(null, new TrustManager[]{tm}, null);
+                builder.sslSocketFactory(sslContext.getSocketFactory(), tm);
+            }
+        } catch (Throwable ignored) {
+            return setOkHttpSsl(builder);
+        }
+        return builder;
+    }
+
+    /**
      * 崩溃上报通道专用的老设备 TLS 回移（API≤22）：内嵌 Conscrypt（BoringSSL），
      * 让拿不出 TLS1.2+AEAD 套件的裁剪 ROM 也能与反代/直连两端点完成握手。
      *
@@ -269,7 +293,10 @@ public class NetWorkUtil {
      * <p>内置两枚根（官方源下载、SHA-256 指纹核对后入库）：
      * <ul>
      * <li>DigiCert Global Root G2——\*.netlify.app 的根，Android 5.0 才进系统库，4.4 缺；</li>
-     * <li>ISRG Root X1——Let's Encrypt 站点通用保险，以后换反代平台时兜底。</li>
+     * <li>ISRG Root X1——Let's Encrypt 站点通用保险，以后换反代平台时兜底；</li>
+     * <li>ISRG Root YR——Let's Encrypt 2026 年新根（Root YR 交叉签名），
+     *     *.hiwear.net 当前证书链由它签发，老设备/裁剪 ROM 系统 CA 库没有会报
+     *     Trust anchor for certification path not found。</li>
      * </ul>
      */
     private static X509TrustManager mergedTrustManager(Context context) throws Exception {
@@ -286,7 +313,7 @@ public class NetWorkUtil {
         }
         //2) 内置补根
         CertificateFactory factory = CertificateFactory.getInstance("X.509");
-        int[] bundledRoots = {R.raw.digicert_global_root_g2, R.raw.isrg_root_x1};
+        int[] bundledRoots = {R.raw.digicert_global_root_g2, R.raw.isrg_root_x1, R.raw.isrg_root_yr};
         for (int rawId : bundledRoots) {
             InputStream in = context.getResources().openRawResource(rawId);
             try {

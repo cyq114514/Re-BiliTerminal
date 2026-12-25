@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -441,11 +442,28 @@ public final class HiwearAnnouncementApi {
         payload.put("method", "getThread");
         payload.put("params", params);
 
-        JSONObject json = post(payload);
-        if (!json.optBoolean("result", false)) {
-            throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
+        // 读接口可安全重试：弱网/连接被重置时再试一次，避免整页报加载失败
+        IOException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                JSONObject json = post(payload);
+                if (!json.optBoolean("result", false)) {
+                    throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
+                }
+                return json;
+            } catch (IOException e) {
+                last = e;
+                if (attempt == 0) {
+                    try {
+                        Thread.sleep(400L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
         }
-        return json;
+        throw last == null ? new IOException("公告接口请求失败") : last;
     }
 
     /** 向 ForumCopilot 入口发送一次 JSON POST，返回解析后的响应（不判断 result）。 */
@@ -472,13 +490,16 @@ public final class HiwearAnnouncementApi {
         if (client == null) {
             synchronized (HiwearAnnouncementApi.class) {
                 if (client == null) {
-                    client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                    // 站点证书由 Let's Encrypt 新根 ISRG Root YR 签发，老设备系统 CA 库缺根
+                    // 会报 Trust anchor for certification path not found，这里用「系统根 + 内置补根」
+                    client = NetWorkUtil.applyExtraRoots(new OkHttpClient.Builder())
                             .cookieJar(HiwearCookieJar.get())
                             .dns(new NetWorkUtil.Inet4Selector())
+                            .protocols(Collections.singletonList(Protocol.HTTP_1_1))
                             .retryOnConnectionFailure(false)
-                            .connectTimeout(8, TimeUnit.SECONDS)
-                            .readTimeout(12, TimeUnit.SECONDS)
-                            .callTimeout(20, TimeUnit.SECONDS)
+                            .connectTimeout(12, TimeUnit.SECONDS)
+                            .readTimeout(18, TimeUnit.SECONDS)
+                            .callTimeout(40, TimeUnit.SECONDS)
                             .build();
                 }
             }

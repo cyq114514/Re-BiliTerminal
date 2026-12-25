@@ -4,12 +4,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+
+import java.io.InputStream;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +35,28 @@ public class HiwearAnnouncementApiTest {
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("ZiseKongLing"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("一只毛子球"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("跃迁信绪"));
+    }
+
+    @Test
+    public void bundledRootsIncludeLetsEncryptNewRootYr() throws Exception {
+        //bbs.hiwear.net 现用 Let's Encrypt 新根（Root YR 交叉签名）签发，系统 CA 库缺根的老设备
+        //靠内置补根完成握手；缺了这份资源老设备会报 Trust anchor for certification path not found
+        InputStream yr = RuntimeEnvironment.getApplication().getResources().openRawResource(R.raw.isrg_root_yr);
+        try {
+            X509Certificate cert = (X509Certificate) CertificateFactory.getInstance("X.509")
+                    .generateCertificate(yr);
+            assertTrue(cert.getSubjectX500Principal().getName().contains("Root YR"));
+            //交叉签名证书由 ISRG Root X1 签发，本身就是可作信任锚的根公钥
+            assertTrue(cert.getIssuerX500Principal().getName().contains("ISRG Root X1"));
+        } finally {
+            yr.close();
+        }
+        InputStream x1 = RuntimeEnvironment.getApplication().getResources().openRawResource(R.raw.isrg_root_x1);
+        try {
+            assertTrue(CertificateFactory.getInstance("X.509").generateCertificate(x1) instanceof X509Certificate);
+        } finally {
+            x1.close();
+        }
     }
 
     @Test

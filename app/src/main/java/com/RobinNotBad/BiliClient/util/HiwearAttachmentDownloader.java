@@ -323,7 +323,7 @@ public final class HiwearAttachmentDownloader {
         if (client == null) {
             synchronized (HiwearAttachmentDownloader.class) {
                 if (client == null) {
-                    client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                    client = NetWorkUtil.applyExtraRoots(new OkHttpClient.Builder())
                             .cookieJar(HiwearCookieJar.get())
                             .dns(new NetWorkUtil.Inet4Selector())
                             .retryOnConnectionFailure(true)
