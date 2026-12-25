@@ -15,15 +15,9 @@ bash scripts/ci-isolate-emulator.sh
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
 mkdir -p third-qa-results
-install_out=$(adb install -r third-qa-apks/debug.apk 2>&1 | tr -d '\r') || install_out="adb install failed"
-if ! grep -Fxq Success <<<"$install_out"; then ci_error "Animeko $shape API$api debug APK install: $install_out"; exit 1; fi
-install_out=$(adb install -r -t third-qa-apks/tests.apk 2>&1 | tr -d '\r') || install_out="adb install failed"
-if ! grep -Fxq Success <<<"$install_out"; then ci_error "Animeko $shape API$api test APK install: $install_out"; exit 1; fi
-instrumentation_lines=$(adb shell pm list instrumentation | tr -d '\r') || instrumentation_lines="pm list failed"
-if ! grep -Fxq "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)" <<<"$instrumentation_lines"; then
-  ci_error "Animeko $shape API$api instrumentation declaration was not installed; expected $tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp); actual=$instrumentation_lines"
-  exit 1
-fi
+adb install -r third-qa-apks/debug.apk | tr -d '\r' | grep -Fx Success
+adb install -r -t third-qa-apks/tests.apk | tr -d '\r' | grep -Fx Success
+adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"
 # The real app window is authoritative now (the runner rejects a selected row
 # that is actually behind an OS/dialog overlay). Seed the same fresh-install
 # notice/consent flags used by the other isolated device fixtures so the
