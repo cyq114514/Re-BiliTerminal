@@ -37,9 +37,29 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                     profile.contentInsetH, scroll.getPaddingBottom());
         allowRoundEdgeScroll(scroll);
         // The padded ScrollView can be laid out before the header/content geometry is
-        // final on a forced-round phone; request one post-layout pass so the edge
-        // padding listener always sees the real frame size.
-        scroll.post(scroll::requestLayout);
+        // final on a forced-round phone; recompute explicitly after layout and request
+        // another pass so the first composition never loses the edge padding.
+        scroll.post(() -> {
+            if (profile == null || !profile.roundUi) return;
+            int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+            int inset = com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(
+                    profile.widthPx, profile.heightPx,
+                    Math.max(0, scroll.getWidth() - scroll.getPaddingLeft()
+                            - scroll.getPaddingRight() - 2 * side));
+            int[] location = new int[2];
+            scroll.getLocationOnScreen(location);
+            int height = scroll.getHeight();
+            int start = Math.max(0, inset - location[1]);
+            int end = Math.max(0, location[1] + height + inset - profile.heightPx);
+            if (start + end < height) {
+                if (scroll.getPaddingTop() != Math.max(scroll.getPaddingTop(), start)
+                        || scroll.getPaddingBottom() != Math.max(scroll.getPaddingBottom(), end)) {
+                    scroll.setPadding(scroll.getPaddingLeft(), Math.max(scroll.getPaddingTop(), start),
+                            scroll.getPaddingRight(), Math.max(scroll.getPaddingBottom(), end));
+                }
+            }
+            scroll.requestLayout();
+        });
         loadButton = findViewById(R.id.hiwear_announcement_load);
         body = findViewById(R.id.hiwear_announcement_body);
         loadButton.setOnClickListener(v -> beginLoad());
