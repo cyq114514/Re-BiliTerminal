@@ -72,6 +72,7 @@ final class HiwearManualAnnouncementContract {
     private Activity about;
     private Activity page;
     private Activity probeActivity;
+    private final java.util.List<Activity> densityProbes=new java.util.ArrayList<>();
     private Instrumentation.ActivityMonitor monitor;
 
     HiwearManualAnnouncementContract(Instrumentation runner) {
@@ -294,6 +295,14 @@ final class HiwearManualAnnouncementContract {
                 }finally{
                     onMain(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);
                     field.set(null,oldClient);net.set(oldNet);
+                    try {
+                        java.util.List<Activity> all=new java.util.ArrayList<>(densityProbes);
+                        densityProbes.clear();
+                        probeActivity=null;
+                        for(Activity probe:all)retire(probe);
+                    } catch(Exception|AssertionError cleanup){
+                        if(failure!=null)failure.addSuppressed(cleanup);else throw cleanup;
+                    }
                 }
             }
         }
@@ -342,6 +351,7 @@ final class HiwearManualAnnouncementContract {
         Activity probe = runner.startActivitySync(new Intent(context, HiwearAnnouncementActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         probeActivity = probe;
+        densityProbes.add(probe);
         awaitView(probe, R.id.hiwear_announcement_load);
         // Keep the probe alive until About is focused so the app task never falls
         // back to the launcher between the two fixture activities. API28's debug
