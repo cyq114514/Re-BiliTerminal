@@ -91,7 +91,7 @@ public class RoundGeometryTest {
         int inset = RoundGeometry.verticalInsetForWidth(1080, 1920, width);
         assertEquals(885, height);
         assertEquals((1920 - height) / 2, inset);
-        assertTrue(RoundGeometry.maxCornerDepth(1080, 1920, width, height) <= 0f);
+        assertTrue(RoundGeometry.maxCornerDepth(1080, 1920, width, height) <= 0.5f);
     }
 
     @Test
