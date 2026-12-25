@@ -1,0 +1,7 @@
+probe run 51856979654
+
+== 265-device-28-160321525202 ==
+log: 2026-12-25T22:21:37.8647652Z Traceback (most recent call last):
+log: 2026-12-25T22:21:37.8676712Z ValueError: missing or ambiguous runner result
+artifact legacy-resources-api28-1 failure.txt: Failed at line 206 (API 28)
+artifact legacy-resources-api28-1 hiwear-manual-100.txt: INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: About entry never stabilised
