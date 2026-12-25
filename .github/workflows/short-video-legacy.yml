@@ -148,6 +148,35 @@ jobs:
                 if [[ "$proof" != failure && "$proof" != entry-unmatched && "$proof" != entry-reentry-unmatched && "$proof" != entry-last-drag && "$proof" != entry-reentry-last-drag ]]; then failed=1; fi
               fi
             done
+            # Bounded KitKat round sampling evidence, separate from the mandatory verdict
+            # images above. A real PNG receipt must map to exactly one intact 240x240 PNG;
+            # missing evidence is a failure, never a substitute for the existing cover proof.
+            if [[ "$TEST_API" == 19 && "$shape" == round ]]; then
+              for cover in cover-valid cover-corrupt cover-deleted cover-restored; do
+                exported=0
+                for sample in $(seq 1 67); do
+                  receipt="OFFLINE_COVER_SAMPLE name=$cover sample=$sample png=true "
+                  count=$(grep -Fc "$receipt" "$out" || true)
+                  if [[ "$count" == 0 ]]; then continue; fi
+                  if [[ "$count" != 1 ]]; then failed=1; continue; fi
+                  proof="$cover-sample-$sample"
+                  file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
+                  capture=0
+                  adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
+                    | tr -d '\r\n' | base64 -d > "$file" || capture=$?
+                  if [[ "$capture" != 0 ]] \
+                     || ! python3 -B -c 'import sys,struct; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82") and struct.unpack(">II",b[16:24])==(240,240)' "$file"; then
+                    rm -f "$file"; failed=1
+                  else
+                    exported=$((exported+1))
+                  fi
+                done
+                claimed=$(grep -Ec "OFFLINE_COVER_SAMPLE name=$cover sample=[0-9]+ png=true " "$out" || true)
+                if [[ "$claimed" != "$exported" ]] || { verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API" && (( exported < 2 )); }; then
+                  failed=1
+                fi
+              done
+            fi
           done
           if [[ "$TEST_API" == 21 ]]; then
             native_shape_geometry end
