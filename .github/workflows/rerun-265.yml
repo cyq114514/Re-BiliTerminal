@@ -1,0 +1,22 @@
+name: Rerun failed #265 UI jobs (temporary)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/rerun-265.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun failed jobs in the UI matrix run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/51861447426/rerun-failed-jobs"
+          gh run view 51861447426 --repo "${GITHUB_REPOSITORY}" --json status,conclusion,headSha,url
