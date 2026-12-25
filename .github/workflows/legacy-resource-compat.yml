@@ -10,6 +10,10 @@ on:
       - 'app/build.gradle'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatWatchUiDeviceTest.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/user/WatchLaterActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/api/WatchLaterApi.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/AdaptiveDialog.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/PlayerMoreSortTouch.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/*PlayerMoreSortActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/PlayerMoreOrder.java'
@@ -77,7 +81,7 @@ jobs:
   device:
     needs: pair
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

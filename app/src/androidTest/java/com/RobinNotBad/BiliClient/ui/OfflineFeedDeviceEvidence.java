@@ -238,6 +238,19 @@ final class OfflineFeedDeviceEvidence {
         return glyph(a,text,shown,shown,shown,true);
     }
 
+    /** Same complete-glyph template/scorer for a separately focused, real dialog
+     * decor. The caller independently matches its actual accessibility window,
+     * so an inactive Activity behind a dialog is never the evidence owner.
+     * Existing Activity/Short entry and terminal behavior is unchanged. */
+    static EntryTarget completeOwnedTextGlyph(Activity activity,View ownedRoot,TextView text,Rect viewport) {
+        if (ownedRoot == null || !ownedRoot.hasWindowFocus() || !ownedRoot.isShown()
+                || !ownedRoot.isAttachedToWindow() || text == null || text.getRootView() != ownedRoot
+                || !text.isEnabled() || !text.isAttachedToWindow()) return null;
+        Rect shown = new Rect();
+        if (!screenBounds(text,shown) || viewport == null || !shown.intersect(viewport)) return null;
+        return glyph(activity,text,shown,shown,viewport,true);
+    }
+
     private static void drawGlyphTile(Bitmap tile,int left,int top,TextView title,android.text.Layout layout,
                                       float sx,float sy) {
         Canvas canvas=new Canvas(tile);

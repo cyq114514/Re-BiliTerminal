@@ -206,6 +206,16 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         FavoriteSubscriptionScrollContract.run();
     }
 
+    @Test(timeout = 160000)
+    public void watchLaterMenuOptionsAreReachable() throws Exception {
+        WatchLaterMenuContract.standard(InstrumentationRegistry.getInstrumentation(), false);
+    }
+
+    @Test(timeout = 240000)
+    public void watchLaterMenuRetiresOnlyRemovedItem() throws Exception {
+        WatchLaterMenuContract.standard(InstrumentationRegistry.getInstrumentation(), true);
+    }
+
     @Test(timeout = 60000)
     public void honestCommentCountOnNormalPaging() throws Exception {
         ReplyLoadedCountContract.run();
