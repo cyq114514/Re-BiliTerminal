@@ -708,8 +708,15 @@ final class HiwearManualAnnouncementContract {
             boolean[] ready = {false};
             onMain(() -> {
                 if (!activity.hasWindowFocus() || activity.isFinishing() || activity.isDestroyed()
-                        || !view.isShown() || !view.isAttachedToWindow()) return;
-                ready[0] = view.getGlobalVisibleRect(bounds[0]);
+                        || !view.isShown() || !view.isAttachedToWindow() || view.getWidth() <= 0
+                        || view.getHeight() <= 0) return;
+                // The HiWear entry sits below the initial viewport on About. Use its
+                // window-relative layout geometry, not global visibility: the real
+                // reveal/tap proof below physically scrolls it into the circle.
+                int[] xy = new int[2];
+                view.getLocationInWindow(xy);
+                bounds[0].set(xy[0], xy[1], xy[0] + view.getWidth(), xy[1] + view.getHeight());
+                ready[0] = !bounds[0].isEmpty();
             });
             if (ready[0] && !bounds[0].isEmpty()) {
                 if (bounds[0].equals(last)) {
