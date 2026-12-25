@@ -13,6 +13,11 @@ import android.os.Looper;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 
+import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
+import com.RobinNotBad.BiliClient.ui.widget.LensWallpaper;
+
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ImageSeeder;
 
@@ -57,7 +62,11 @@ public class BackgroundManager {
     /** Update only this existing presentation; never re-read source files or decode another bitmap. */
     public static void refreshFit(ViewGroup decor) {
         if (!isInstalledOn(decor)) return;
-        applyFit((ImageView) decor.getChildAt(0));
+        ImageView image = (ImageView) decor.getChildAt(0);
+        applyFit(image);
+        if (image instanceof LensWallpaper) {
+            ((LensWallpaper) image).setLensesEnabled(lensesEnabled());
+        }
     }
 
     private static void applyFit(ImageView image) {
@@ -368,7 +377,15 @@ public class BackgroundManager {
             return true;
         }
 
-        ImageView image = new ImageView(activity);
+        ImageView image;
+        if (activity instanceof SettingMainActivity || activity instanceof SettingUIActivity
+                || (activity instanceof MenuActivity && !MenuActivity.shouldUseQookieWheel(activity))) {
+            LensWallpaper wallpaper = new LensWallpaper(activity);
+            wallpaper.setLensesEnabled(lensesEnabled());
+            image = wallpaper;
+        } else {
+            image = new ImageView(activity);
+        }
         image.setTag(TAG);
         applyFit(image);
         applyDim(image);
@@ -409,6 +426,12 @@ public class BackgroundManager {
                 }
             });
         });
+    }
+
+    private static boolean lensesEnabled() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.UI_LIQUID_GLASS, false)
+                && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
+                && SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0) < 100;
     }
 
     /** 把暗度换算成黑色叠加强度。0 时清掉滤镜，让原图明亮显示 */

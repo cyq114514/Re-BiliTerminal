@@ -28,6 +28,12 @@ class OfflineFeedLogTest(unittest.TestCase):
         self.assertTrue(result["complete_window"])
         self.assertEqual(result["marker_counts"], {"ready": 1, "begin": 1, "end": 1, "drain": 1})
 
+    def test_complete_markers_without_native_source_are_not_masking_evidence(self):
+        r = audit([READY, BEGIN, END, DRAIN], "ok")
+        self.assertTrue(r["complete_window"])
+        self.assertEqual(r["native_source_log_records"], 0)
+        self.assertEqual(r["result"], "FAIL")
+
     def test_private_path_and_basename_fail_without_echo(self):
         for leak in ["native /data/local/offline-feed-private-path-fixture/episode/video.mp4",
                      'ijkmp_set_data_source(url="video.mp4")']:
@@ -95,7 +101,7 @@ class OfflineFeedLogTest(unittest.TestCase):
         begin = lines.index("        run: |", start) + 1
         end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
         gate = textwrap.dedent("\n".join(lines[begin:end]))
-        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker"):
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "zero-native"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 def put(name, value):
@@ -115,7 +121,8 @@ class OfflineFeedLogTest(unittest.TestCase):
                     put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
                               f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
                               "INSTRUMENTATION_CODE: -1\n")
-                    put(base + "-path-audit.json", json.dumps(audit([READY, BEGIN, END, DRAIN], "ok")))
+                    put(base + "-path-audit.json", json.dumps(audit(
+                        [READY, BEGIN, 'ijkmp_set_data_source(url="ijkmediadatasource:42")', END, DRAIN], "ok")))
                 env = dict(os.environ, RUNNER_TEMP=temp, SQUARE="success", ROUND="success")
                 put("short-result-api21-combined.json", "stale")
                 if fault == "outcome":
@@ -133,6 +140,10 @@ class OfflineFeedLogTest(unittest.TestCase):
                         out.write("INSTRUMENTATION_CODE: 0\n")
                 elif fault == "geometry":
                     put("short-result-offline-round", (d / "short-result-offline-round").read_text().replace("density=288", "density=160"))
+                elif fault == "zero-native":
+                    a = json.loads((d / "short-result-offline-round-path-audit.json").read_text())
+                    a["native_source_log_records"] = 0
+                    put("short-result-offline-round-path-audit.json", json.dumps(a))
                 elif fault == "marker":
                     put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
                 proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)
@@ -144,7 +155,7 @@ class OfflineFeedLogTest(unittest.TestCase):
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertFalse(combined.exists())
 
-    def run_capture_stub(self, clear_fail=False):
+    def run_capture_stub(self, clear_fail=False, transient_clear=False):
         # Host-only synthetic reader, no real adb/device/account or log records.
         # Delay readiness and END (longer than the discarded fixed 0.2s sleep).
         with tempfile.TemporaryDirectory() as temp:
@@ -156,6 +167,8 @@ f = Path(os.environ["STUB_LOG"])
 args = sys.argv[1:]
 if args == ["logcat", "-c"]:
     if os.environ.get("STUB_CLEAR_FAIL") == "yes": sys.exit(1)
+    if os.environ["STUB_TRANSIENT_CLEAR"] == "yes" and not f.with_suffix(".attempt").exists():
+        f.with_suffix(".attempt").touch(); sys.exit(1)
     f.write_text("")
 elif args == ["logcat", "-v", "brief"]:
     time.sleep(.4)
@@ -173,6 +186,7 @@ else:
 """)
             fake.chmod(0o700)
             env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], RUNNER_TEMP=temp,
+                       STUB_TRANSIENT_CLEAR="yes" if transient_clear else "no",
                        STUB_LOG=str(directory / "log"), STUB_CLEAR_FAIL="yes" if clear_fail else "no")
             script = """set -euo pipefail
 source scripts/ui/offline-feed-log-capture.sh
@@ -200,6 +214,12 @@ exit "$rc"
         code, evidence = self.run_capture_stub()
         self.assertEqual(code, 0)
         self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(evidence["native_source_log_records"], 1)
+
+    def test_transient_clear_still_requires_complete_live_receipt(self):
+        code, evidence = self.run_capture_stub(transient_clear=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(evidence["complete_window"])
         self.assertEqual(evidence["native_source_log_records"], 1)
 
     def test_failed_clear_never_claims_complete_capture(self):

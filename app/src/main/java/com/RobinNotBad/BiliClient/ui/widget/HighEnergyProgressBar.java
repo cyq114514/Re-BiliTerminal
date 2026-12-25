@@ -23,6 +23,8 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
     //而不是只剩 14dp 的圆形 thumb 在走。线跟随主题色。
     private Paint plainTrackPaint;
     private Paint plainFillPaint;
+    private Paint bufferedPaint;
+    private float gap;
     private int stepSec = 10;
     private boolean showHighEnergy = true;
 
@@ -91,6 +93,9 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         linePaint.setColor(ColorUtils.setAlphaComponent(primary, 0xA8));
         fillPaint.setColor(ColorUtils.setAlphaComponent(primary, 0x33));
         plainFillPaint.setColor(primary);
+        if (bufferedPaint != null) {
+            bufferedPaint.setColor(ColorUtils.setAlphaComponent(ThemeManager.getSecondary(), 0xad));
+        }
         invalidate();
     }
 
@@ -147,6 +152,47 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         invalidate();
     }
 
+    /** 新版播放器专用，保留 SeekBar 的原生坐标、触摸、无障碍及高能曲线。 */
+    public void useSegmentedTrack() {
+        float dp = getResources().getDisplayMetrics().density;
+        android.graphics.drawable.GradientDrawable handle = new android.graphics.drawable.GradientDrawable();
+        handle.setColor(ThemeManager.getOnSurface());
+        handle.setCornerRadius(2f * dp);
+        int width = Math.max(2, Math.round(4f * dp));
+        handle.setSize(width, Math.round(14f * dp));
+        setThumb(handle);
+        setThumbOffset(width / 2);
+        plainTrackPaint.setStrokeWidth(3f * dp);
+        plainTrackPaint.setColor(ColorUtils.setAlphaComponent(ThemeManager.getOnSurface(), 64));
+        plainFillPaint.setStrokeWidth(4f * dp);
+        bufferedPaint = new Paint(plainTrackPaint);
+        gap = width / 2f + 4f * dp;
+        onThemeChanged();
+    }
+
+    private void drawSegments(Canvas canvas) {
+        int width = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (width <= 0 || getMax() <= 0) return;
+        float y = (getHeight() + getPaddingTop() - getPaddingBottom()) * 0.5f;
+        float x = getThumb().getBounds().exactCenterX() - getThumbOffset();
+        int save = canvas.save();
+        canvas.translate(getPaddingLeft(), 0);
+        // 以系统实际放置的抓手为准，避免布局方向改变时画到另一侧。
+        if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) {
+            canvas.translate(width, 0);
+            canvas.scale(-1, 1);
+            x = width - x;
+        }
+        if (x > gap) canvas.drawLine(0, y, x - gap, y, plainFillPaint);
+        float start = x + gap;
+        if (start < width) {
+            canvas.drawLine(start, y, width, y, plainTrackPaint);
+            float buffered = width * (getSecondaryProgress() / (float) getMax());
+            if (buffered > start) canvas.drawLine(start, y, buffered, y, bufferedPaint);
+        }
+        canvas.restoreToCount(save);
+    }
+
     @Override
     protected synchronized void onDraw(Canvas canvas) {
         //原来的顺序是"波形先画、super 后画"，AppCompatSeekBar 的 track/progress/thumb
@@ -157,7 +203,7 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         //没有高能数据（未加载/加载失败/已关闭）时，必须仍有一条进度横线，
         //不能只剩 14dp 的白色圆形 thumb 在那走。底段画在 super 之下（不盖 thumb），
         //已播放段画在 super 之上（盖住系统 progress 的淡色），thumb 始终最清晰。
-        if (!hasWave) {
+        if (!hasWave && bufferedPaint == null) {
             drawPlainTrack(canvas, true);
         }
 
@@ -165,11 +211,12 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
             canvas.drawPath(fillPath, fillPaint);
         }
 
-        super.onDraw(canvas);
+        if (bufferedPaint == null) super.onDraw(canvas);
+        else drawSegments(canvas);
 
         if (hasWave) {
             canvas.drawPath(linePath, linePaint);
-        } else {
+        } else if (bufferedPaint == null) {
             drawPlainTrack(canvas, false);
         }
         android.graphics.drawable.Drawable thumb = getThumb();

@@ -231,6 +231,10 @@ public final class ThemeApplier {
             applyButtonTint(button, primary);
             return;
         }
+        if (button instanceof com.RobinNotBad.BiliClient.ui.widget.SettingSwitch) {
+            ((com.RobinNotBad.BiliClient.ui.widget.SettingSwitch) button).onThemeChanged();
+            return;
+        }
         SwitchCompat sw = (SwitchCompat) button;
         try {
             ColorStateList thumb = sw.getThumbTintList();

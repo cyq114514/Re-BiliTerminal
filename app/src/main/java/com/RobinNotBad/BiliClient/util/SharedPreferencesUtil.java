@@ -46,7 +46,7 @@ public class SharedPreferencesUtil {
     public static final String LIST_EDGE_MOTION = "list_edge_motion";
     public static final String LIST_EDGE_SCALE = "list_edge_scale";
     public static final String LIST_EDGE_FADE = "list_edge_fade";
-    /** 液态玻璃（降级版：更强的半透明 + 高光描边，不含实时模糊），默认关闭 */
+    /** 液态玻璃（透明底、高光及部分页面的壁纸透镜），默认关闭 */
     public static final String UI_LIQUID_GLASS = "ui_liquid_glass";
     /** 右边缘左滑快捷面板（最近观看/历史/稍后再看/搜索） */
     public static final String QUICK_SWIPE_ENABLE = "quick_swipe_enable";

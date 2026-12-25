@@ -480,10 +480,14 @@ public class OfflineFeedPlaybackDeviceTest {
         if(!r.intersect(0,0,screen.getWidth(),screen.getHeight()))return 0;
         int step=Math.max(1,Math.min(screen.getWidth(),screen.getHeight())/80);
         int green=0,count=0,rad=Math.min(screen.getWidth(),screen.getHeight())/2-3;
-        for(int y=r.top;y<r.bottom;y+=step)for(int x=r.left;x<r.right;x+=step){
+        int[] scan=new int[r.width()];
+        for(int y=r.top;y<r.bottom;y+=step){
+            screen.getPixels(scan,0,scan.length,r.left,y,scan.length,1);
+            for(int x=r.left;x<r.right;x+=step){
             int dx=x-screen.getWidth()/2,dy=y-screen.getHeight()/2;
             if(round && ((long)dx*dx+(long)dy*dy>(long)rad*rad))continue;
-            count++;if(greenPixel(screen.getPixel(x,y)))green++;
+            count++;if(greenPixel(scan[x-r.left]))green++;
+            }
         }
         return count==0?0:(double)green/count;
     }

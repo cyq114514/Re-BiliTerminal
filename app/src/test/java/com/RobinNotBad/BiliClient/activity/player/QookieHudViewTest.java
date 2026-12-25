@@ -1059,6 +1059,32 @@ public class QookieHudViewTest {
     }
 
     @Test
+    public void segmentedTrackSeparatesPlaybackBufferAndRemainder() {
+        HighEnergyProgressBar bar = new HighEnergyProgressBar(ApplicationProvider.getApplicationContext());
+        bar.useSegmentedTrack();
+        bar.setBackground(null);
+        bar.setPadding(10, 0, 10, 0);
+        bar.setMax(40000);
+        bar.setProgress(16000);
+        bar.setSecondaryProgress(30000);
+        bar.measure(View.MeasureSpec.makeMeasureSpec(220, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(40, View.MeasureSpec.EXACTLY));
+        bar.layout(0, 0, 220, 40);
+        Bitmap bitmap = Bitmap.createBitmap(220, 40, Bitmap.Config.ARGB_8888);
+        bar.draw(new Canvas(bitmap));
+        assertEquals(ThemeManager.getPrimary(), bitmap.getPixel(40, 20));
+        assertTrue(Color.alpha(bitmap.getPixel(130, 20)) > Color.alpha(bitmap.getPixel(190, 20)));
+        assertTrue(Color.alpha(bitmap.getPixel(190, 20)) > 0);
+        // 20 秒处的峰值应高于中线，不能被抓手或原生轨道覆盖。
+        assertEquals(0, Color.alpha(bitmap.getPixel(110, 10)));
+        bar.setHighEnergyData(new float[]{0, 1, 2, 1, 0}, 10);
+        bar.draw(new Canvas(bitmap));
+        assertTrue(Color.alpha(bitmap.getPixel(110, 10)) > 0);
+        assertEquals(16000, bar.getProgress());
+        assertEquals(30000, bar.getSecondaryProgress());
+    }
+
+    @Test
     public void playedTrackKeepsTheFullThumbVisible() {
         HighEnergyProgressBar bar = new HighEnergyProgressBar(ApplicationProvider.getApplicationContext());
         GradientDrawable thumb = new GradientDrawable();

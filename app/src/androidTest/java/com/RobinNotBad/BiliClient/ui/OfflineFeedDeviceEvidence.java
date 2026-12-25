@@ -123,7 +123,9 @@ final class OfflineFeedDeviceEvidence {
         AtomicBoolean expired=new AtomicBoolean();
         FutureTask<Bitmap> work=new FutureTask<>(()->{
             Bitmap screen;
-            if(Build.VERSION.SDK_INT>=21){
+            // API 19–22 expose the compositor directly. Do not launch a second guest
+            // process to deflate a PNG on the oldest single-core emulator.
+            if(Build.VERSION.SDK_INT>=23){
                 ParcelFileDescriptor fd=inst.getUiAutomation().executeShellCommand("screencap -p");
                 pipe.set(fd);
                 try(ParcelFileDescriptor.AutoCloseInputStream png=new ParcelFileDescriptor.AutoCloseInputStream(fd)){
@@ -169,7 +171,9 @@ final class OfflineFeedDeviceEvidence {
         public void onActivitySaveInstanceState(Activity a,Bundle b){}
     }
     static boolean inside(Activity a,int x,int y){
-        ScreenProfile.Profile p=ScreenProfile.current(a);
+        return inside(ScreenProfile.current(a),x,y);
+    }
+    private static boolean inside(ScreenProfile.Profile p,int x,int y){
         return !p.roundUi||RoundGeometry.isInsideCircle(x,y,p.widthPx/2,p.heightPx/2,Math.max(1,p.radius-2));
     }
     static final class EntryTarget {
@@ -178,12 +182,17 @@ final class OfflineFeedDeviceEvidence {
         boolean same(EntryTarget t){return t!=null&&card.equals(t.card)&&title.equals(t.title)&&ink.equals(t.ink)&&crop.equals(t.crop)&&Arrays.equals(mask,t.mask);}
         double[] score(Bitmap screen){
             double best=-1,contrast=-1;
+            // One small bulk read, same original compositor pixels and same nine alignments.
+            Rect patch=new Rect(crop);patch.inset(-1,-1);
+            if(!patch.intersect(0,0,screen.getWidth(),screen.getHeight()))return new double[]{best,contrast};
+            int stride=patch.width();int[] pixels=new int[stride*patch.height()];
+            screen.getPixels(pixels,0,stride,patch.left,patch.top,stride,patch.height());
             for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
                 Rect r=new Rect(crop);r.offset(dx,dy);
                 if(!new Rect(0,0,screen.getWidth(),screen.getHeight()).contains(r))continue;
                 double a=0,b=0,aa=0,bb=0,ab=0,in=0,out=0;int n=0,strong=0,clear=0;
                 for(int j=0;j<r.height();j++)for(int i=0;i<r.width();i++){
-                    int m=mask[j*r.width()+i],c=screen.getPixel(r.left+i,r.top+j);
+                    int m=mask[j*r.width()+i],c=pixels[(r.top-patch.top+j)*stride+r.left-patch.left+i];
                     int v=(((c>>16)&255)+2*((c>>8)&255)+(c&255))/4;
                     a+=m;b+=v;aa+=m*m;bb+=v*v;ab+=m*v;n++;
                     if(m>=160){in+=v;strong++;}else if(m<=8){out+=v;clear++;}
@@ -229,9 +238,55 @@ final class OfflineFeedDeviceEvidence {
         return glyph(a,text,shown,shown,shown,true);
     }
 
+    private static void drawGlyphTile(Bitmap tile,int left,int top,TextView title,android.text.Layout layout,
+                                      float sx,float sy) {
+        Canvas canvas=new Canvas(tile);
+        canvas.translate(-left,-top);canvas.scale(sx,sy);
+        canvas.translate(title.getCompoundPaddingLeft()-title.getScrollX(),title.getTotalPaddingTop()-title.getScrollY());
+        layout.draw(canvas);
+    }
+
+    /** A phone at 1.8x can fit both sort labels, yet its full-width MaterialButton is >200k
+     * pixels. Scan the complete original Layout in small strips; never approximate it by
+     * a text bounding box, crop an obscured glyph to fit, or allocate the whole large row. */
+    private static EntryTarget tiledCompleteGlyph(Activity a,TextView title,android.text.Layout layout,
+            Rect card,Rect shown,Rect list,int[] origin,int w,int h,float sx,float sy) {
+        if(w>65536||(long)w*h>4000000)return null;
+        int stripHeight=Math.min(h,Math.max(1,65536/w));
+        Bitmap strip=Bitmap.createBitmap(w,stripHeight,Bitmap.Config.ARGB_8888);
+        int[] rgba=new int[w*stripHeight];Rect ink=new Rect();
+        ScreenProfile.Profile profile=ScreenProfile.current(a);
+        try{
+            for(int top=0;top<h;top+=stripHeight){
+                int rows=Math.min(h-top,stripHeight);
+                strip.eraseColor(0);
+                drawGlyphTile(strip,0,top,title,layout,sx,sy);
+                strip.getPixels(rgba,0,w,0,0,w,rows);
+                for(int j=0;j<rows;j++)for(int x=0;x<w;x++)if((rgba[j*w+x]>>>24)>=96){
+                    int px=origin[0]+x,py=origin[1]+top+j;
+                    if(!shown.contains(px,py)||!card.contains(px,py)||!list.contains(px,py)||!inside(profile,px,py))return null;
+                    ink.union(px,py,px+1,py+1);
+                }
+            }
+        }finally{strip.recycle();}
+        if(ink.isEmpty()||!inside(profile,ink.centerX(),ink.centerY()))return null;
+        Rect crop=new Rect(ink);crop.inset(-3,-3);
+        if(!crop.intersect(origin[0],origin[1],origin[0]+w,origin[1]+h)||!crop.intersect(shown)
+                ||(long)crop.width()*crop.height()>200000)return null;
+        int[] mask=new int[crop.width()*crop.height()];
+        Bitmap tile=Bitmap.createBitmap(crop.width(),crop.height(),Bitmap.Config.ARGB_8888);
+        try{
+            drawGlyphTile(tile,crop.left-origin[0],crop.top-origin[1],title,layout,sx,sy);
+            tile.getPixels(mask,0,crop.width(),0,0,crop.width(),crop.height());
+            for(int i=0;i<mask.length;i++)mask[i]>>>=24;
+            return new EntryTarget(card,shown,ink,crop,mask);
+        }finally{tile.recycle();}
+    }
+
     private static EntryTarget glyph(Activity a,TextView title,Rect cardRect,Rect titleRect,Rect listRect,boolean requireAll){
         android.text.Layout layout=title.getLayout();
         if(layout==null||layout.getLineCount()<1)return null;
+        if(requireAll&&layout.getLineEnd(layout.getLineCount()-1)<layout.getText().length())return null;
         for(int line=0;line<layout.getLineCount();line++)if(layout.getEllipsisCount(line)!=0)return null;
         float sx=1,sy=1,alpha=1;
         for(View v=title;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null){
@@ -239,26 +294,27 @@ final class OfflineFeedDeviceEvidence {
             sx*=v.getScaleX();sy*=v.getScaleY();alpha*=v.getAlpha();
         }
         int w=Math.round(title.getWidth()*sx),h=Math.round(title.getHeight()*sy);
-        if(w<8||h<8||(long)w*h>200000||alpha<.55f)return null;
+        if(w<8||h<8||alpha<.55f)return null;
         int[] origin=new int[2];title.getLocationOnScreen(origin);
+        if((long)w*h>200000)return requireAll?tiledCompleteGlyph(a,title,layout,cardRect,titleRect,listRect,origin,w,h,sx,sy):null;
         Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             // TEST-ONLY transparent glyph template from actual scaled Layout; never exported as a screenshot.
-            Canvas c=new Canvas(template);c.scale(sx,sy);
-            c.translate(title.getCompoundPaddingLeft()-title.getScrollX(),title.getTotalPaddingTop()-title.getScrollY());
-            layout.draw(c);
+            drawGlyphTile(template,0,0,title,layout,sx,sy);
             int[] raw=new int[w*h];template.getPixels(raw,0,w,0,0,w,h);
             Rect ink=new Rect();boolean any=false;int allInk=0,visibleInk=0;
+            // Display/profile geometry is invariant within this one main-thread layout snapshot.
+            ScreenProfile.Profile profile=ScreenProfile.current(a);
             for(int y=0;y<h;y++)for(int x=0;x<w;x++)if((raw[y*w+x]>>>24)>=96){
                 int px=origin[0]+x,py=origin[1]+y;
                 allInk++;
-                if(!titleRect.contains(px,py)||!cardRect.contains(px,py)||!listRect.contains(px,py)||!inside(a,px,py)){
+                if(!titleRect.contains(px,py)||!cardRect.contains(px,py)||!listRect.contains(px,py)||!inside(profile,px,py)){
                     if(requireAll)return null;raw[y*w+x]=0;continue;
                 }
                 visibleInk++;
                 if(!any){ink.set(px,py,px+1,py+1);any=true;}else ink.union(px,py,px+1,py+1);
             }
-            if(!any||(!requireAll&&visibleInk<Math.max(16,allInk/3))||!inside(a,ink.centerX(),ink.centerY()))return null;
+            if(!any||(!requireAll&&visibleInk<Math.max(16,allInk/3))||!inside(profile,ink.centerX(),ink.centerY()))return null;
             Rect crop=new Rect(ink);crop.inset(-3,-3);
             if(!crop.intersect(origin[0],origin[1],origin[0]+w,origin[1]+h)||!crop.intersect(titleRect))return null;
             int[] mask=new int[crop.width()*crop.height()];

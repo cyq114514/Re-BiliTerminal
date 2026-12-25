@@ -80,11 +80,11 @@ public final class PlayerMoreSortTouch {
         public Activity await(Instrumentation inst, Class<?> type, Activity notThis) throws Exception {
             AtomicReference<Activity> found = new AtomicReference<>();
             boolean[] warning = {false};
-            int[] priorWindow={-1}; Activity[] prior={null};
+            int[] priorWindow={-1}; Activity[] prior={null};StringBuilder last=new StringBuilder();
             try {
                 PlayerMoreSortTouch.await(() -> {
                     Activity a = resumed.get();
-                    int window = a != null && a != notThis && type.isInstance(a) ? currentWindow(inst,a) : -1;
+                    int window = a != null && a != notThis && type.isInstance(a) ? observeWindow(inst,a,last) : -1;
                     if (window >= 0 && prior[0] == a && priorWindow[0] == window) {
                         found.set(a); return true;
                     }
@@ -95,7 +95,7 @@ public final class PlayerMoreSortTouch {
                     return false;
                 }, 7000, "did not reach a stable new focused " + type.getSimpleName());
             } catch (AssertionError absent) {
-                throw new AssertionError(absent.getMessage()+" lifecycle="+history,absent);
+                throw new AssertionError(absent.getMessage()+" "+last+" lifecycle="+history,absent);
             }
             return found.get();
         }
@@ -273,12 +273,16 @@ public final class PlayerMoreSortTouch {
         if(previous.getWidth()!=frame.getWidth()||previous.getHeight()!=frame.getHeight())return false;
         int w=frame.getWidth(),h=frame.getHeight(),step=Math.max(1,Math.min(w,h)/180);
         long altered=0,all=0,totalDelta=0;
-        for(int y=0;y<h;y+=step)for(int x=0;x<w;x+=step){
-            int a=previous.getPixel(x,y),b=frame.getPixel(x,y);
+        int[] first=new int[w],second=new int[w];
+        for(int y=0;y<h;y+=step){
+            previous.getPixels(first,0,w,0,y,w,1);frame.getPixels(second,0,w,0,y,w,1);
+            for(int x=0;x<w;x+=step){
+            int a=first[x],b=second[x];
             int delta=Math.max(Math.abs(((a>>16)&255)-((b>>16)&255)),
                     Math.max(Math.abs(((a>>8)&255)-((b>>8)&255)),Math.abs((a&255)-(b&255))));
             if(delta>18)altered++;
             totalDelta+=delta; all++;
+            }
         }
         return altered*100<all && totalDelta*2<all;
     }
@@ -373,9 +377,14 @@ public final class PlayerMoreSortTouch {
             while(top<bottom&&!OfflineFeedDeviceEvidence.inside(a,x,top))top++;
             while(bottom>top&&!OfflineFeedDeviceEvidence.inside(a,x,bottom))bottom--;
             require(bottom-top>ViewConfiguration.get(a).getScaledTouchSlop(),"no safe real settings scroll span");
-            boolean down=targetY[0]<viewport.centerY();
+            int center=top+(bottom-top)/2,slop=ViewConfiguration.get(a).getScaledTouchSlop();
+            // A full-height fling overshoots a partially visible row at 1.8x, then
+            // overshoots it in the opposite direction. Advance by the actual residual.
+            int dy=targetY[0]==Integer.MAX_VALUE?(bottom-top)/2:targetY[0]-center;
+            int span=Math.min(bottom-top,Math.max(2*slop+1,Math.abs(dy)+slop));
+            boolean down=dy<0;
             android.util.Log.i("AU-QA","PLAYER_MORE_SCROLL "+text+" viewport="+viewport+" targetY="+targetY[0]+" direction="+(down?"down":"up"));
-            drag(inst,x,down?top:bottom,x,down?bottom:top,0);
+            drag(inst,x,down?top:bottom,x,down?top+span:bottom-span,0);
         }
         saveOwnedFailure(inst,a,failure);
         throw new AssertionError("setting complete glyph not naturally touch-reachable: " + text);
@@ -411,10 +420,45 @@ public final class PlayerMoreSortTouch {
                 7000, "actual first two rows not visible in saved order: " + order);
     }
 
+    /** Center the actual two text rows by a short normal scroll if the next row is cut by
+     * the physical bottom edge at 1.8x. Do not drag/drop until both original glyphs fit. */
+    private static void revealPair(Instrumentation inst,Activity a,PlayerMoreOrder.Target target,
+                                   List<String> order) throws Exception {
+        for(int attempt=0;attempt<2;attempt++){
+            if(read(inst,()->rows(a,target,order))!=null)return;
+            final int[] centers={Integer.MIN_VALUE,Integer.MIN_VALUE};
+            inst.runOnMainSync(()->{
+                RecyclerView rv=a.findViewById(R.id.recyclerView);
+                for(int i=0;i<2;i++){
+                    RecyclerView.ViewHolder h=rv.findViewHolderForAdapterPosition(i);
+                    if(h==null)return;
+                    TextView v=h.itemView.findViewById(R.id.item);android.text.Layout l=v.getLayout();
+                    if(l==null||l.getLineCount()==0||!target.label(order.get(i)).contentEquals(v.getText()))return;
+                    int[] loc=new int[2];v.getLocationOnScreen(loc);
+                    centers[i]=loc[1]+v.getTotalPaddingTop()-v.getScrollY()+
+                            (l.getLineTop(0)+l.getLineBottom(l.getLineCount()-1))/2;
+                }
+            });
+            Rect bounds=visible(inst,a,a.findViewById(R.id.recyclerView));
+            if(bounds==null||centers[1]==Integer.MIN_VALUE)return;
+            int x=bounds.centerX(),top=bounds.top+8,bottom=bounds.bottom-9;
+            while(top<bottom&&!OfflineFeedDeviceEvidence.inside(a,x,top))top++;
+            while(bottom>top&&!OfflineFeedDeviceEvidence.inside(a,x,bottom))bottom--;
+            int slop=ViewConfiguration.get(a).getScaledTouchSlop();
+            int delta=(centers[0]+centers[1])/2-(top+bottom)/2;
+            if(Math.abs(delta)<2||bottom-top<2*slop+1)return;
+            int span=Math.min(bottom-top,Math.abs(delta)+slop);
+            ownedWindow(inst,a);
+            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR viewport="+bounds+" centers="+centers[0]+","+centers[1]+" dy="+delta);
+            drag(inst,x,delta>0?bottom:top,x,delta>0?bottom-span:top+span,0);
+        }
+    }
+
     private static void cancelDrag(Instrumentation inst, Activity a, PlayerMoreOrder.Target target,Capture capture) throws Exception {
         List<String> original=PlayerMoreOrder.ids(target,PlayerMoreOrder.stored(target));
         Object stored=SharedPreferencesUtil.getSharedPreferences().getAll().get(target.key);
         firstTwo(inst,a,target,original);
+        revealPair(inst,a,target,original);
         Rect one,two;
         try(Proof proof=settled(inst,a,()->rows(a,target,original),"cancel-before",capture)){
             recheck(inst,a,()->rows(a,target,original),proof,"cancel-before");
@@ -456,6 +500,7 @@ public final class PlayerMoreSortTouch {
                                              Capture capture) throws Exception {
         List<String> expected = PlayerMoreOrder.ids(target, PlayerMoreOrder.stored(target));
         firstTwo(inst, a, target, expected);
+        revealPair(inst,a,target,expected);
         Rect first,second;
         try(Proof proof=settled(inst,a,()->rows(a,target,expected),"sort-before",capture)){
             if(capture!=null)capture.save(a,"before",proof.frame);
@@ -551,9 +596,9 @@ public final class PlayerMoreSortTouch {
                     main=inst.startActivitySync(new Intent(ctx,SettingMainActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     pages.await(inst,SettingMainActivity.class,null);
-                    tapLabel(inst,main,"内置播放器设置",null,null);
+                    tapLabel(inst,main,"内置播放器设置",(a,stage,frame)->save(inst,prefix+"-main-"+stage,false,frame),null);
                     index=pages.await(inst,SettingTerminalPlayerActivity.class,null);
-                    tapLabel(inst,index,"音量与音频",null,null);
+                    tapLabel(inst,index,"音量与音频",(a,stage,frame)->save(inst,prefix+"-index-"+stage,false,frame),null);
                     settings=pages.await(inst,SettingTerminalPlayerActivity.class,index);
                 } else {
                     // The existing settings-search user route; actual row touch/drag still required.
@@ -647,30 +692,48 @@ public final class PlayerMoreSortTouch {
         }
     }
 
-    private static boolean hasFocus(Instrumentation inst,Activity a) {
-        boolean[] focused={false};
-        inst.runOnMainSync(()->focused[0]=a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()
-                &&a.getWindow().getDecorView().isAttachedToWindow()&&a.getWindow().getDecorView().isShown());
-        return focused[0];
+    // Accessibility's active window can briefly be an old same-package dialog.
+    // A visible root from another window, even in our process, is not ownership.
+    private static int decorWindow(Instrumentation inst,Activity a) {
+        int[] id={-1};
+        inst.runOnMainSync(()->{
+            View decor=a.getWindow().getDecorView();
+            if(!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()||!decor.isAttachedToWindow()||!decor.isShown())return;
+            AccessibilityNodeInfo n=decor.createAccessibilityNodeInfo();
+            if(n!=null)try{id[0]=n.getWindowId();}finally{n.recycle();}
+        });
+        return id[0];
     }
 
-    public static int currentWindow(Instrumentation inst,Activity a) {
-        if(!hasFocus(inst,a))return -1;
+    private static int observeWindow(Instrumentation inst,Activity a,StringBuilder detail) {
+        int decor=decorWindow(inst,a);
         AccessibilityNodeInfo node=inst.getUiAutomation().getRootInActiveWindow();
-        if(node==null)return -1;
         try {
-            return node.getPackageName()!=null&&a.getPackageName().contentEquals(node.getPackageName())
-                    &&node.isVisibleToUser()&&hasFocus(inst,a)?node.getWindowId():-1;
-        } finally {node.recycle();}
+            boolean fresh=node!=null&&node.refresh();
+            int active=node==null?-1:node.getWindowId();
+            boolean app=node!=null&&a.getPackageName().contentEquals(node.getPackageName()==null?"":node.getPackageName());
+            boolean visible=node!=null&&node.isVisibleToUser();
+            boolean stable=fresh&&decor>=0&&active==decor&&app&&visible&&decorWindow(inst,a)==decor;
+            if(detail!=null){
+                detail.setLength(0);
+                detail.append("expected=").append(a.getClass().getSimpleName()).append(" decor=").append(decor)
+                    .append(" active=").append(active).append(" fresh=").append(fresh).append(" samePackage=").append(app).append(" rootVisible=").append(visible);
+            }
+            return stable?decor:-1;
+        }finally{if(node!=null)node.recycle();}
     }
+
+    public static int currentWindow(Instrumentation inst,Activity a) { return observeWindow(inst,a,null); }
 
     public static int ownedWindow(Instrumentation inst,Activity a) throws Exception {
-        int[] previous={-1};
-        await(()->{
-            int window=currentWindow(inst,a);
-            if(window>=0&&window==previous[0])return true;
-            previous[0]=window;return false;
-        },7000,"no two same-window focused application observations");
+        int[] previous={-1};StringBuilder detail=new StringBuilder();
+        try {
+            await(()->{
+                int window=observeWindow(inst,a,detail);
+                if(window>=0&&window==previous[0])return true;
+                previous[0]=window;return false;
+            },7000,"no two same-window focused application observations");
+        }catch(AssertionError failure){throw new AssertionError(failure.getMessage()+" "+detail,failure);}
         return previous[0];
     }
 

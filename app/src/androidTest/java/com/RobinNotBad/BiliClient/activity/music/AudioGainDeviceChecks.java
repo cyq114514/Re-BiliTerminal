@@ -816,23 +816,70 @@ final class AudioGainDeviceChecks {
 
     private static int seekByTouch(Instrumentation inst, Activity a, float ratio) throws Exception {
         SeekBar bar=a.findViewById(R.id.seekBar);
-        Rect visible=reachPlay(inst,a,bar);
-        int[] target={0,0,0};
-        ui(inst,()->{
-            int[] xy=new int[2];bar.getLocationOnScreen(xy);
-            int usable=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
-            require(usable>=12 && bar.getMax()>=10000,"missing actual native seek track");
-            target[0]=xy[0]+bar.getPaddingLeft()+Math.round(usable*ratio);
-            target[1]=visible.centerY();
-            target[2]=Math.round(bar.getMax()*ratio);
-            require(visible.contains(target[0],target[1]),"seek target hidden");
-        });
+        reachPlay(inst,a,bar);
+        int[] target={0,0,0},last={Integer.MIN_VALUE,Integer.MIN_VALUE,-1};
+        int seekWindow=PlayerMoreSortTouch.ownedWindow(inst,a);
+        // The tiny layout physically scrolls the play button and bar in and out of view.
+        // Do not tap a transient coordinate from an earlier ScrollView layout.
+        PlayerMoreSortTouch.await(()->{
+            Rect visible=PlayerMoreSortTouch.visible(inst,a,bar);
+            if(visible==null){last[2]=-1;return false;}
+            boolean[] stable={false};
+            ui(inst,()->{
+                int[] xy=new int[2];bar.getLocationOnScreen(xy);
+                int usable=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
+                if(usable<12||bar.getMax()<10000){last[2]=-1;return;}
+                target[0]=xy[0]+bar.getPaddingLeft()+Math.round(usable*ratio);
+                target[1]=visible.centerY();target[2]=Math.round(bar.getMax()*ratio);
+                stable[0]=visible.contains(target[0],target[1])&&bar.isEnabled()
+                        &&java.util.Arrays.equals(last,target);
+                System.arraycopy(target,0,last,0,3);
+            });
+            return stable[0]&&PlayerMoreSortTouch.currentWindow(inst,a)==seekWindow;
+        },2500,"seek track did not stabilize at the actual touch coordinate");
         IjkMediaPlayer nativeOwner=actualNative(a);
-        long down=SystemClock.uptimeMillis();
+        long clockBefore=nativeOwner.getCurrentPosition();
+        boolean queue=a instanceof AudioPlayerActivity;
+        Field gesture=(queue?AudioPlayerActivity.class:MusicPlayerActivity.class).getDeclaredField("roundSeekOwner");
+        gesture.setAccessible(true);
+        int[] queueRevision={-1,-1};Object[] service={null};Field revision;
+        if(queue){
+            Field singleton=AudioPlayerService.class.getDeclaredField("sInstance");singleton.setAccessible(true);
+            revision=AudioPlayerService.class.getDeclaredField("seekRevision");revision.setAccessible(true);
+            ui(inst,()->{service[0]=singleton.get(null);queueRevision[0]=revision.getInt(service[0]);});
+        }else revision=null;
+        ui(inst,()->require(gesture.get(a)==null&&actualNative(a)==nativeOwner,"stale native seek before DOWN"));
+        long down=SystemClock.uptimeMillis();boolean[] bound={false},cleared={false};
         PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,target[0],target[1]);
-        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,target[0],target[1]);
-        PlayerMoreSortTouch.await(()->actualNative(a)==nativeOwner && Math.abs(nativeClock(a)-target[2])<=800,4500,
-                "actual native seek did not reach requested region "+target[2]);
+        try{ui(inst,()->{
+            Object token=gesture.get(a);
+            if(!queue){bound[0]=token==nativeOwner;return;}
+            if(token==null||actualNative(a)!=nativeOwner)return;
+            Field player=token.getClass().getDeclaredField("nativePlayer");
+            Field endpoint=token.getClass().getDeclaredField("service");
+            Field rev=token.getClass().getDeclaredField("revision");
+            player.setAccessible(true);endpoint.setAccessible(true);rev.setAccessible(true);
+            bound[0]=player.get(token)==nativeOwner&&endpoint.get(token)==service[0]
+                    &&rev.getInt(token)==queueRevision[0]&&revision.getInt(service[0])==queueRevision[0];
+        });}
+        finally{PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,target[0],target[1]);}
+        int[] progress={-1};ui(inst,()->{
+            progress[0]=bar.getProgress();cleared[0]=gesture.get(a)==null;
+            if(queue)queueRevision[1]=revision.getInt(service[0]);
+        });
+        String evidence="surface="+(queue?"queue":"music")+" window="+seekWindow+" xy="+target[0]+","+target[1]
+                +" boundDown="+bound[0]+" clearedUp="+cleared[0]+" seekRevision="+queueRevision[0]+"->"+queueRevision[1]
+                +" barAfter="+progress[0]+" target="+target[2]+" nativeBefore="+clockBefore;
+        android.util.Log.i("AU-QA","ROUND_SEEK_TOUCH "+evidence);
+        require(bound[0]&&cleared[0]&&(!queue||queueRevision[1]==queueRevision[0]+1),
+                "physical seek did not reach the same native owner: "+evidence);
+        try{
+            PlayerMoreSortTouch.await(()->actualNative(a)==nativeOwner && Math.abs(nativeClock(a)-target[2])<=800,4500,
+                    "actual native seek did not reach requested region "+target[2]);
+        }catch(AssertionError failure){
+            throw new AssertionError(failure.getMessage()+" "+evidence+" sameNative="+(actualNative(a)==nativeOwner)
+                    +" nativeAfter="+nativeClock(a),failure);
+        }
         android.util.Log.i("AU-QA","ROUND_LYRIC_SEEK target="+target[2]+" observed="+nativeClock(a)+" xy="+target[0]+","+target[1]);
         return target[2];
     }
