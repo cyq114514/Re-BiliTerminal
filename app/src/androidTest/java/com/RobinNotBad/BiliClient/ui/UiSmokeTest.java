@@ -184,6 +184,13 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         AudioQueue.get().clear();
     }
 
+    @Test(timeout = 240000)
+    public void playerMoreSortViaActualSettingsAndDrag() throws Exception {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        PlayerMoreSortTouch.runSettings(inst,1.0f,false);
+        PlayerMoreSortTouch.runSettings(inst,1.8f,false);
+    }
+
     @Test(timeout = 45000)
     public void notificationSettingsOptInViaActualTouch() throws Exception {
         NotificationSettingsDeviceContract.run();
@@ -1293,7 +1300,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                 assertTrue(search.getGlobalVisibleRect(new Rect()));
                 RecyclerView list = activity.findViewById(R.id.recyclerView);
                 TextView title = activity.findViewById(R.id.pageName);
-                assertTrue("收藏夹标题只剩箭头或文字不完整", "默认收藏夹".contentEquals(title.getText())
+                assertTrue("收藏夹标题只剩箭头或文字不完整"+titleGeometry(title), "默认收藏夹".contentEquals(title.getText())
                         && title.getLayout().getEllipsisCount(0) == 0
                         && title.getWidth() - title.getCompoundPaddingLeft() - title.getCompoundPaddingRight()
                         >= Math.floor(title.getPaint().measureText(title.getText().toString())));
@@ -1572,7 +1579,7 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
                             assertTrue(name + "：标题或操作区不可见", pageName.getGlobalVisibleRect(label)
                                     && actions.getGlobalVisibleRect(buttons));
                             assertTrue(name + "：标题与操作区重叠", !Rect.intersects(label, buttons));
-                            if (downloads) assertTrue("下载列表标题被截断",
+                            if (downloads) assertTrue("下载列表标题被截断"+titleGeometry(pageName),
                                     pageName.getLayout().getEllipsisCount(0) == 0);
                         }
                     }
@@ -1740,6 +1747,20 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         max = Math.max(max, (float) Math.hypot(rect.left - cx, rect.bottom - cy));
         max = Math.max(max, (float) Math.hypot(rect.right - cx, rect.bottom - cy));
         return max - radius;
+    }
+
+    /** Fully local values only. The existing title assertions remain unchanged, including
+     * complete actual text and no ellipsis; record actual dimensions/density on a failure. */
+    private static String titleGeometry(TextView title) {
+        android.graphics.Rect r=new android.graphics.Rect();title.getGlobalVisibleRect(r);
+        android.text.Layout l=title.getLayout();
+        return " density="+title.getResources().getDisplayMetrics().densityDpi
+                +" configDensity="+title.getResources().getConfiguration().densityDpi
+                +" appDensity="+title.getContext().getApplicationContext().getResources().getDisplayMetrics().densityDpi
+                +" width="+title.getWidth()+" padding="+title.getCompoundPaddingLeft()+"/"+title.getCompoundPaddingRight()
+                +" textPixels="+title.getPaint().measureText(title.getText().toString())
+                +" layoutWidth="+(l==null?-1:l.getWidth())+" ellipsis="+(l==null||l.getLineCount()==0?-1:l.getEllipsisCount(0))
+                +" visible="+r+" focus="+title.hasWindowFocus();
     }
 
     private void capture(String name) {

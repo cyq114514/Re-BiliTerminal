@@ -483,10 +483,14 @@ public class OfflineFeedPlaybackDeviceTest {
         if(!r.intersect(0,0,screen.getWidth(),screen.getHeight()))return 0;
         int step=Math.max(1,Math.min(screen.getWidth(),screen.getHeight())/80);
         int green=0,count=0,rad=Math.min(screen.getWidth(),screen.getHeight())/2-3;
-        for(int y=r.top;y<r.bottom;y+=step)for(int x=r.left;x<r.right;x+=step){
+        int[] scan=new int[r.width()];
+        for(int y=r.top;y<r.bottom;y+=step){
+            screen.getPixels(scan,0,scan.length,r.left,y,scan.length,1);
+            for(int x=r.left;x<r.right;x+=step){
             int dx=x-screen.getWidth()/2,dy=y-screen.getHeight()/2;
             if(round && ((long)dx*dx+(long)dy*dy>(long)rad*rad))continue;
-            count++;if(greenPixel(screen.getPixel(x,y)))green++;
+            count++;if(greenPixel(scan[x-r.left]))green++;
+            }
         }
         return count==0?0:(double)green/count;
     }
@@ -868,18 +872,77 @@ public class OfflineFeedPlaybackDeviceTest {
         }finally{hidden.recycle();}
     }
 
+    /** Observe the real media owner and control visibility together. A reveal may race
+     * the production auto-hide timer; issue at most two ordinary video taps within the
+     * original 3s window, only when that exact focused native owner is still hidden. */
     private static void showControls(Instrumentation inst,OfflineFeedActivity a) {
-        if (!activeVisible(inst,a,R.id.btnPlayPause)) {
-            Rect video=bounds(inst,a,R.id.videoTexture);
-            assertTrue("no usable video for controls gesture",!video.isEmpty());
-            int[] point=safePoint(a,video); assertNotNull(point);
-            touch(inst,point[0],point[1]);
-        }
-        assertTrue("real playback controls are not reachable",await(inst,3000,() -> {
-            View cell=activeCell(a);
-            View button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
-            return button!=null && button.isShown();
-        }));
+        final Object[] owner={null,null};
+        OfflineFeedDeviceEvidence.main(()->{owner[0]=item(a);owner[1]=field(fragment(a),"player");});
+        assertTrue("no real media owner for controls",owner[0]!=null&&owner[1]!=null);
+        long deadline=SystemClock.uptimeMillis()+3000L,nextReveal=0;
+        int reveals=0,lastWindow=-1;
+        String state="unobserved";
+        do{
+            int window=PlayerMoreSortTouch.currentWindow(inst,a);
+            final boolean[] seen={false,false};
+            final int[][] point={null};
+            final String[] detail={""};
+            OfflineFeedDeviceEvidence.main(()->{
+                View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                boolean exact=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                        &&a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()&&cell!=null;
+                boolean controls=Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+                Rect hit=new Rect();
+                seen[0]=exact&&controls&&button!=null&&button.isEnabled()
+                        &&OfflineFeedDeviceEvidence.screenBounds(button,hit)&&safePoint(a,hit)!=null;
+                // A clipped or disabled but shown control is a layout/product problem,
+                // not a reason to toggle the current controls arbitrarily.
+                seen[1]=exact&&!controls&&button!=null&&!button.isShown();
+                View texture=a.findViewById(R.id.videoTexture);Rect clip=new Rect();
+                if(seen[1]&&OfflineFeedDeviceEvidence.screenBounds(texture,clip)){
+                    int[] candidate=safePoint(a,clip);
+                    if(candidate!=null){
+                        // Do not click a visible loading/error hint or dismiss unknown UI.
+                        View hint=a.findViewById(R.id.textPlayHint);Rect obstruction=new Rect();
+                        if(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                ||!obstruction.contains(candidate[0],candidate[1]))point[0]=candidate;
+                    }
+                }
+                detail[0]="exactOwner="+exact+" controlsVisible="+controls+" buttonShown="+(button!=null&&button.isShown())
+                        +" buttonSafe="+seen[0]+" video="+clip+" tap="+java.util.Arrays.toString(point[0]);
+            });
+            state=detail[0];lastWindow=window;
+            if(window>=0&&PlayerMoreSortTouch.currentWindow(inst,a)==window){
+                if(seen[0]){
+                    receipt(inst,"OFFLINE_CONTROLS_READY window="+window+" realReveals="+reveals+" "+state);
+                    return;
+                }
+                if(reveals<2&&seen[1]&&point[0]!=null&&SystemClock.uptimeMillis()>=nextReveal
+                        &&SystemClock.uptimeMillis()<deadline){
+                    boolean[] stillHidden={false};
+                    OfflineFeedDeviceEvidence.main(()->{
+                        View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                        Rect now=new Rect(),obstruction=new Rect();
+                        View hint=a.findViewById(R.id.textPlayHint);
+                        stillHidden[0]=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                                &&a.hasWindowFocus()&&button!=null&&!button.isShown()
+                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                                &&OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),now)
+                                &&now.contains(point[0][0],point[0][1])&&insideRound(a,point[0][0],point[0][1])
+                                &&(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                      ||!obstruction.contains(point[0][0],point[0][1]));
+                    });
+                    if(!stillHidden[0]||PlayerMoreSortTouch.currentWindow(inst,a)!=window)continue;
+                    receipt(inst,"OFFLINE_CONTROLS_REVEAL window="+window+" gesture="+(reveals+1)+" "+state);
+                    // Preserve native tap semantics (including double-tap arbitration) rather than
+                    // setting production flags or calling an internal control method.
+                    touch(inst,point[0][0],point[0][1]);reveals++;
+                    nextReveal=SystemClock.uptimeMillis()+android.view.ViewConfiguration.getDoubleTapTimeout()+100L;
+                }
+            }
+            SystemClock.sleep(70);
+        }while(SystemClock.uptimeMillis()<deadline);
+        fail("real playback controls are not reachable: window="+lastWindow+" realReveals="+reveals+" "+state);
     }
 
     private static boolean activeVisible(Instrumentation inst,OfflineFeedActivity a,int id) {

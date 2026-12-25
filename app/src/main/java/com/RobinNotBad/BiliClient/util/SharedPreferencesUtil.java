@@ -236,6 +236,10 @@ public class SharedPreferencesUtil {
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
 
+    // Separate round More menu orders, stored by stable action ID.
+    public static final String PLAYER_AUDIO_MORE_ORDER = "player_audio_more_order";
+    public static final String PLAYER_MUSIC_MORE_ORDER = "player_music_more_order";
+
     //音乐播放器倍速（0.25~3.0，默认 1.0）：换歌重建 ijk 实例后按此值重套
     public static final String AUDIO_PLAYBACK_SPEED = "audio_playback_speed";
     //听歌音效（仅收藏夹音频播放器）：均衡器总开关 / 预设 / 自定义 5 段增益 / 响度增强百分比

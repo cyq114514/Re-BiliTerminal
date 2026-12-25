@@ -390,6 +390,16 @@
             android:label="更多按钮排序"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.settings.AudioPlayerMoreSortActivity"
+            android:exported="false"
+            android:label="圆屏音频更多排序"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.MusicPlayerMoreSortActivity"
+            android:exported="false"
+            android:label="圆屏音乐更多排序"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.QookieQuickActionsActivity"
             android:exported="false"
             android:label="快捷面板功能"

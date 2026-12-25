@@ -63,6 +63,12 @@ def validate_native_shard(d,shard):
         required(m and int(m[2])>int(m[1]),"wrong stock core viewport")
     return identity(d)
 
+MORE_FRAMES = ("lyrics","more","lyrics-seek","lyrics-manual","lyrics-follow","sort-before","sort-after","more-order")
+MORE_RECEIPTS = [
+    "PLAYER_MORE_QA "+owner+" holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true"
+    for owner in ("music","queue")
+] + ["PLAYER_MORE_STALE_SEEK queue nativeReplacement=true deferredDown=true lateUp=true rejected=true"]
+
 def raw_terminal(lines):
     clean=[s.strip() for s in lines if s.strip()]
     return (bool(clean) and clean[-1]=="INSTRUMENTATION_CODE: -1"
@@ -84,9 +90,20 @@ def export(root,api=19):
         d=root/shard;lines=(d/f).read_text().splitlines()
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
+        if f=="au-round-animation.txt":
+            compact=[s.strip() for s in lines if s.strip()]
+            terminal=compact.index("INSTRUMENTATION_CODE: -1")
+            receipts=[]
+            for index,line in enumerate(compact):
+                if line.startswith(("PLAYER_MORE_QA ","PLAYER_MORE_STALE_SEEK ")):
+                    required(0<index<terminal-1 and compact[index-1]=="INSTRUMENTATION_STATUS: stream="
+                             and compact[index+1]=="INSTRUMENTATION_STATUS_CODE: 2",
+                             "unpaired actual More / lyric receipt")
+                    receipts.append(line)
+            required(receipts==MORE_RECEIPTS, "missing, repeated or out-of-order actual More / lyric receipts")
         copies.append((d,f))
     for surface in ("music","queue"):
-        for view in ("lyrics","more"):
+        for view in MORE_FRAMES + (("stale-seek",) if surface=="queue" else ()):
             f=f"au-animation-{surface}-{view}.png"
             b=(au/f).read_bytes()
             required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")

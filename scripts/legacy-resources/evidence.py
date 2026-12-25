@@ -85,7 +85,41 @@ def verify_native_seek(width, values, pixels, inputs, api):
               "native seek callback does not match delivered integer pixel")
 
 
-def qookie_progress(lines, result_index, suite, api):
+SORT_DIAGNOSTIC_PREFIXES = (
+    "PLAYER_MORE_PAIR_MEASURE_UNAVAILABLE", "PLAYER_MORE_PAIR_GEOMETRY",
+    "PLAYER_MORE_PAIR", "PLAYER_MORE_RETIRE", "PLAYER_MORE_STALE_KNOWN_WINDOW",
+    "PLAYER_MORE_DENSITY_PROBE",
+)
+
+
+def sort_diagnostic_progress(lines, result_index, suite):
+    """Allow only the known multiline diagnostic envelopes, not acceptance witnesses."""
+    compact = [(index, line.strip()) for index, line in enumerate(lines) if line.strip()]
+    stream = "INSTRUMENTATION_STATUS: stream="
+    pattern = re.compile(r"(" + "|".join(map(re.escape, SORT_DIAGNOSTIC_PREFIXES)) +
+                         r") diagSeq=([1-9][0-9]*) (.+)")
+    paired_codes = set()
+    next_sequence = 1
+    for position, (index, value) in enumerate(compact):
+        if value.startswith(stream + "PLAYER_MORE_"):
+            raise ValueError("sorting progress must be an actual multiline stream envelope")
+        if not value.startswith("PLAYER_MORE_") or value.startswith("PLAYER_MORE_SORT "):
+            continue
+        m = pattern.fullmatch(value)
+        check(suite == "player-more-sort" and m is not None and
+              0 < position < len(compact) - 1 and lines[index] == value
+              and lines[compact[position - 1][0]] == stream
+              and lines[compact[position + 1][0]] == "INSTRUMENTATION_STATUS_CODE: 2"
+              and compact[position + 1][0] < result_index,
+              "unknown or unpaired sorting diagnostic")
+        check(int(m[2]) == next_sequence and "INSTRUMENTATION_" not in m[3]
+              and "PLAYER_MORE_SORT " not in m[3], "duplicate, reordered or malformed sorting diagnostic")
+        paired_codes.add(compact[position + 1][0])
+        next_sequence += 1
+    return paired_codes
+
+
+def qookie_progress(lines, result_index, suite, api, sort_codes):
     """Only the legacy resource runner emits the fixed Qookie evidence sequence."""
     status = "INSTRUMENTATION_STATUS: stream="
     marker = status + "QOOKIE_"
@@ -94,7 +128,7 @@ def qookie_progress(lines, result_index, suite, api):
     for index, line in enumerate(lines):
         if not line.startswith("INSTRUMENTATION_STATUS_CODE:"):
             continue
-        if line == "INSTRUMENTATION_STATUS_CODE: 0":
+        if line == "INSTRUMENTATION_STATUS_CODE: 0" or index in sort_codes:
             continue
         check(suite == "legacy-resources" and line == "INSTRUMENTATION_STATUS_CODE: 2" and
               0 < index < result_index and lines[index - 1].startswith(marker), "unexpected progress code")
@@ -150,7 +184,7 @@ def qookie_progress(lines, result_index, suite, api):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("comment-paging", "100")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -164,7 +198,23 @@ def verify_result(text, api, suite, scale):
     bad = ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "FAILURES!!!", "FAIL:",
            "Process crashed", "INSTRUMENTATION_STATUS: stack=", "INSTRUMENTATION_STATUS: Error=")
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
-    qookie_progress(lines, lines.index(results[0]), suite, api)
+    result_index = lines.index(results[0])
+    sort_codes = sort_diagnostic_progress(lines, result_index, suite)
+    qookie_progress(lines, result_index, suite, api, sort_codes)
+    if suite == "player-more-sort":
+        expected_sort = [f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true"
+                         for target in ("audio", "music")]
+        actual = []
+        compact = [line.strip() for line in lines if line.strip()]
+        result_index = compact.index(results[0])
+        for index,line in enumerate(compact):
+            if line.startswith("PLAYER_MORE_SORT "):
+                check(0 < index < result_index-1 and compact[index-1] == "INSTRUMENTATION_STATUS: stream="
+                      and compact[index+1] == "INSTRUMENTATION_STATUS_CODE: 0", "unpaired real sorting receipt")
+                actual.append(line)
+        check(actual == expected_sort, "missing, reordered or repeated real sorting receipts")
+    elif any("PLAYER_MORE_SORT " in line for line in lines):
+        raise ValueError("unexpected sorting receipt in another suite")
     if suite == "notifications":
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("notification_evidence", Path(__file__).with_name("notification-evidence.py"))
