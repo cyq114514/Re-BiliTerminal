@@ -646,11 +646,15 @@ public final class WatchLaterMenuContract {
                     // Android 9 (especially Wear) occasionally drops the active-root
                     // result or reports a stale window id. All views in this observer
                     // belong to our process; the sole focused attached window is the
-                    // actual owner, while tests that expect a dialog still compare the
-                    // returned decor identity before touching it.
+                    // actual owner. During a dialog transition two decor windows can
+                    // transiently report focus, so return null and let await() retry
+                    // instead of failing the observer step.
                     for (View view : windowViews()) {
                         if (view == null || !view.hasWindowFocus() || !view.isShown() || !view.isAttachedToWindow()) continue;
-                        if (found[0] != null && found[0] != view) throw new AssertionError("ambiguous focused window");
+                        if (found[0] != null && found[0] != view) {
+                            found[0] = null;
+                            break;
+                        }
                         found[0] = view;
                     }
                 }

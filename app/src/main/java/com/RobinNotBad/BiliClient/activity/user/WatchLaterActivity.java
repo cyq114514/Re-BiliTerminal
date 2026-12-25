@@ -4,7 +4,10 @@ import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -328,6 +331,42 @@ public class WatchLaterActivity extends RefreshListActivity {
         // deletion if the refresh fails. No competing pre-delete load is allowed.
         deferredRefresh = false;
         load();
+    }
+
+    @Override
+    public void showEmptyView(String message) {
+        super.showEmptyView(message);
+        fitEmptyTip();
+    }
+
+    private void fitEmptyTip() {
+        if (emptyView == null) return;
+        emptyView.post(() -> {
+            if (emptyView == null || !emptyView.isShown()) return;
+            View parent = emptyView.getParent() instanceof View ? (View) emptyView.getParent() : null;
+            if (parent == null || parent.getHeight() <= 0 || emptyView.getHeight() <= 0) return;
+            int available = parent.getHeight() - dp(8);
+            // At large UI scale on a tiny watch the decorative icon pushes the
+            // empty message below the content window. Keep the actual message
+            // readable instead: drop the icon and pin the text near the top of
+            // the content frame where the round safe chord is widest.
+            if (emptyView.getHeight() > available) {
+                emptyView.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0);
+                emptyView.setCompoundDrawablePadding(0);
+                ViewGroup.LayoutParams params = emptyView.getLayoutParams();
+                if (params instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) params;
+                    lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    lp.topMargin = dp(8);
+                    lp.bottomMargin = 0;
+                    emptyView.setLayoutParams(lp);
+                }
+            }
+        });
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     @Override
