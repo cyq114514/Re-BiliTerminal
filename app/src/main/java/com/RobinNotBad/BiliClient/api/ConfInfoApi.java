@@ -42,7 +42,10 @@ public class ConfInfoApi {
             36, 20, 34, 44, 52};
 
     public static String getWBIRawKey() throws IOException, JSONException {
-        JSONObject getJson = NetWorkUtil.getJson("https://api.bilibili.com/x/web-interface/nav");
+        return parseWBIRawKey(NetWorkUtil.getJson("https://api.bilibili.com/x/web-interface/nav"));
+    }
+
+    private static String parseWBIRawKey(JSONObject getJson) throws JSONException {
         JSONObject wbi_img = getJson.getJSONObject("data").getJSONObject("wbi_img");  //不要被名称骗了，这玩意是签名用的
         String img_key = FileUtil.getFileFirstName(FileUtil.getFileNameFromLink(wbi_img.getString("img_url")));  //得到文件名
         String sub_key = FileUtil.getFileFirstName(FileUtil.getFileNameFromLink(wbi_img.getString("sub_url")));
@@ -62,11 +65,24 @@ public class ConfInfoApi {
     public static String signWBI(String url_query) throws JSONException, IOException {
         //取密钥要联网且写两份缓存，并发时会出现互相覆盖/半写入状态，签名互斥到方法级
         synchronized (ConfInfoApi.class) {
-            return signWBIInternal(url_query);
+            return signWBIInternal(url_query, null);
         }
     }
 
-    private static String signWBIInternal(String url_query) throws JSONException, IOException {
+    /** Comment-only signing entry, including its cold nav GET and cache update. */
+    static String signWBIForComment(String urlQuery, long generation) throws JSONException, IOException {
+        synchronized (ConfInfoApi.class) {
+            return signWBIInternal(urlQuery, generation);
+        }
+    }
+
+    private static void requireCommentGeneration(Long generation) throws IOException {
+        if (generation != null && generation.longValue() != NetWorkUtil.getAccountGeneration())
+            throw new java.io.InterruptedIOException("评论会话已变更");
+    }
+
+    private static String signWBIInternal(String url_query, Long commentGeneration) throws JSONException, IOException {
+        requireCommentGeneration(commentGeneration);
         String mixin_key = SharedPreferencesUtil.getString("wbi_mixin_key", "");
         //B 站轮换 img_key/sub_key 比一天频繁得多，按“日”缓存会在服务端轮换后让当天所有 WBI
         //请求签名失败（表现为番剧进度等静默失败），改为固定 TTL
@@ -75,12 +91,21 @@ public class ConfInfoApi {
             Logu.d("检查WBI");
             //必须先取到密钥再落缓存时间：取密钥要联网，失败时若已经写了时间戳，
             //TTL 内后续所有 WBI 请求都会拿着空/过期密钥签名
-            String rawKey = ConfInfoApi.getWBIRawKey();
+            String rawKey = commentGeneration == null ? ConfInfoApi.getWBIRawKey()
+                    : parseWBIRawKey(NetWorkUtil.getCommentMetadataJson(
+                            "https://api.bilibili.com/x/web-interface/nav", commentGeneration));
             mixin_key = ConfInfoApi.getWBIMixinKey(rawKey);
-            SharedPreferencesUtil.putString("wbi_mixin_key", mixin_key);
-            SharedPreferencesUtil.putLong("last_wbi_time", now);
+            if (commentGeneration == null) {
+                SharedPreferencesUtil.putString("wbi_mixin_key", mixin_key);
+                SharedPreferencesUtil.putLong("last_wbi_time", now);
+            } else synchronized (NetWorkUtil.class) {
+                requireCommentGeneration(commentGeneration);
+                SharedPreferencesUtil.putString("wbi_mixin_key", mixin_key);
+                SharedPreferencesUtil.putLong("last_wbi_time", now);
+            }
         }
 
+        requireCommentGeneration(commentGeneration);
         String wts = String.valueOf(System.currentTimeMillis() / 1000);
         //官方 WBI 算法要求先剔除参数值里的 !'()* 再编码：不过滤时这些字符会参与签名，
         //算出与服务端不同的 w_rid（表现为含特殊字符的搜索词等静默 403/-352）

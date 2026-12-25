@@ -56,7 +56,7 @@ final class SettingsNavigation {
                     RecommendSearchSettingsActivity.class, RecommendSearchSettingsActivity::buildSections),
             new Page(R.id.infoSetting, "详情页设置", "视频与专栏详情",
                     SettingInfoActivity.class, SettingInfoActivity::buildSections),
-            new Page(R.id.repliesSetting, "评论区设置", "昵称、铭牌与长按操作",
+            new Page(R.id.repliesSetting, "评论区设置", "昵称、铭牌、长按、数量与分页",
                     SettingRepliesActivity.class, SettingRepliesActivity::buildSections),
             new Page(R.id.notificationBackgroundSetting, "通知与后台", "消息提醒与熄屏播放",
                     NotificationBackgroundSettingsActivity.class, NotificationBackgroundSettingsActivity::buildSections),

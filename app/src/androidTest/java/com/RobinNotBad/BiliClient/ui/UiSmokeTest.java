@@ -204,6 +204,16 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         ReplyLoadedCountContract.run();
     }
 
+    @Test(timeout = 100000)
+    public void commentPreferenceSwitchesAreRealAndIndependent() throws Exception {
+        ReplyPreferencesDeviceContract.settings();
+    }
+
+    @Test(timeout = 180000)
+    public void legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial() throws Exception {
+        ReplyPreferencesDeviceContract.paging();
+    }
+
     @Test(timeout = 60000)
     public void commentReadDenialStopsAlternateRequests() throws Exception {
         ReplyReadDenialContract.run();
