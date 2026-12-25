@@ -7,11 +7,23 @@ import tempfile
 import textwrap
 import unittest
 from check_offline_feed_log import audit as audit_capture, READY as READY_MARKER, BEGIN, END, DRAIN as DRAIN_MARKER
+from verify_short_hidden_receipts import verify as verify_hidden_receipts
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE_ID = "Ab12Cd"
 READY = READY_MARKER + ":" + CAPTURE_ID
 DRAIN = DRAIN_MARKER + ":" + CAPTURE_ID
+
+
+MP4_SEEK = "OFFLINE_SEEK format=MP4 before=2200 requested=14000 landed=13700 clock=advanced"
+TS_SEEK = "OFFLINE_SEEK format=TS before=2600 requested=14000 landed=13900 clock=advanced"
+HIDDEN_ARM = "OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs=3810 earlyShownMs=550"
+HIDDEN_TOUCH = "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced"
+
+
+def status2(line):
+    # Exact real sendStatus envelope observed in raw Android 4.4 instrumentation artifacts.
+    return "INSTRUMENTATION_STATUS: stream=\n" + line + "\n\nINSTRUMENTATION_STATUS_CODE: 2\n"
 
 
 def audit(lines, status):
@@ -27,6 +39,12 @@ class OfflineFeedLogTest(unittest.TestCase):
         self.assertEqual(result["captured_lines"], 3)
         self.assertTrue(result["complete_window"])
         self.assertEqual(result["marker_counts"], {"ready": 1, "begin": 1, "end": 1, "drain": 1})
+
+    def test_complete_markers_without_native_source_are_not_masking_evidence(self):
+        r = audit([READY, BEGIN, END, DRAIN], "ok")
+        self.assertTrue(r["complete_window"])
+        self.assertEqual(r["native_source_log_records"], 0)
+        self.assertEqual(r["result"], "FAIL")
 
     def test_private_path_and_basename_fail_without_echo(self):
         for leak in ["native /data/local/offline-feed-private-path-fixture/episode/video.mp4",
@@ -88,6 +106,38 @@ class OfflineFeedLogTest(unittest.TestCase):
                 if enabled == "true":
                     self.assertIn("audit: exit 1; see offline-feed-path-audit.json", report.read_text())
 
+    def test_hidden_control_receipts_require_actual_paired_order_and_bounds(self):
+        good = "".join(map(status2, (TS_SEEK, MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK)))
+        verify_hidden_receipts(good)
+        verify_hidden_receipts("".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK))))
+        bad = (
+            good.replace(status2(MP4_SEEK), ""),
+            good.replace(status2(HIDDEN_ARM), HIDDEN_ARM + "\n"),
+            good.replace(status2(HIDDEN_ARM), status2(HIDDEN_ARM).replace("STATUS_CODE: 2", "STATUS_CODE: -2")),
+            good.replace(status2(HIDDEN_TOUCH), status2(HIDDEN_TOUCH).replace("stream=\n", "stream=extra\n")),
+            good + "OFFLINE_HIDDEN_CONTROL_ARM malformed\n",
+            good + status2("OFFLINE_HIDDEN_CONTROL_TOUCH truncated"),
+            good + status2("OFFLINE_SEEK format=MP4 garbage"),
+            good + status2("OFFLINE_HIDDEN_CONTROL_AR"),
+            good + status2("OFFLINE_HIDDEN_CONTROL_UNKNOWN"),
+            good.replace(status2(HIDDEN_ARM), status2(HIDDEN_ARM).replace("\n\nINSTRUMENTATION_STATUS_CODE: 2","\nINSTRUMENTATION_STATUS_CODE: 2")),
+            good + status2("OFFLINE_SEE"),
+            good + status2(HIDDEN_ARM),
+            good + status2(HIDDEN_TOUCH),
+            good + status2(MP4_SEEK),
+            good + status2(TS_SEEK),
+            good.replace(HIDDEN_ARM, HIDDEN_ARM.replace("3810", "3499")),
+            good.replace(HIDDEN_ARM, HIDDEN_ARM.replace("550", "3500")),
+            good.replace(status2(MP4_SEEK) + status2(HIDDEN_ARM), status2(HIDDEN_ARM) + status2(MP4_SEEK)),
+            good.replace(MP4_SEEK, MP4_SEEK.replace("landed=13700", "landed=2201")),
+            good.replace(HIDDEN_TOUCH, HIDDEN_TOUCH+" unexpected"),
+            good.replace(status2(HIDDEN_TOUCH), "INSTRUMENTATION_STATUS: stream=\n"+HIDDEN_TOUCH+"\n"),
+        )
+        for transcript in bad:
+            with self.subTest(transcript=bad.index(transcript)):
+                with self.assertRaises(ValueError):
+                    verify_hidden_receipts(transcript)
+
     def test_api21_aggregate_rejects_missing_or_mismatched_fresh_shards(self):
         # Execute the actual workflow's final host gate on synthetic receipts, not a duplicate validator.
         lines = (ROOT / ".github/workflows/short-video-legacy.yml").read_text().splitlines()
@@ -95,7 +145,7 @@ class OfflineFeedLogTest(unittest.TestCase):
         begin = lines.index("        run: |", start) + 1
         end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
         gate = textwrap.dedent("\n".join(lines[begin:end]))
-        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker"):
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "zero-native", "hidden-control", "repeated-hidden-control", "seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm", "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 def put(name, value):
@@ -113,9 +163,11 @@ class OfflineFeedLogTest(unittest.TestCase):
                         put(prefix + f"-{phase}-screen.txt", screen)
                     base = "short-result-offline-" + shape
                     put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
-                              f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
+                              + status2(MP4_SEEK) + status2(HIDDEN_ARM) + status2(HIDDEN_TOUCH) + status2(TS_SEEK)
+                              + f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
                               "INSTRUMENTATION_CODE: -1\n")
-                    put(base + "-path-audit.json", json.dumps(audit([READY, BEGIN, END, DRAIN], "ok")))
+                    put(base + "-path-audit.json", json.dumps(audit(
+                        [READY, BEGIN, 'ijkmp_set_data_source(url="ijkmediadatasource:42")', END, DRAIN], "ok")))
                 env = dict(os.environ, RUNNER_TEMP=temp, SQUARE="success", ROUND="success")
                 put("short-result-api21-combined.json", "stale")
                 if fault == "outcome":
@@ -133,6 +185,30 @@ class OfflineFeedLogTest(unittest.TestCase):
                         out.write("INSTRUMENTATION_CODE: 0\n")
                 elif fault == "geometry":
                     put("short-result-offline-round", (d / "short-result-offline-round").read_text().replace("density=288", "density=160"))
+                elif fault == "zero-native":
+                    a = json.loads((d / "short-result-offline-round-path-audit.json").read_text())
+                    a["native_source_log_records"] = 0
+                    put("short-result-offline-round-path-audit.json", json.dumps(a))
+                elif fault in ("hidden-control", "repeated-hidden-control"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    marker = status2(HIDDEN_TOUCH)
+                    put(name, source.replace(marker, "" if fault == "hidden-control" else marker*2))
+                elif fault in ("seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm",
+                               "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    seek, arm = status2(MP4_SEEK), status2(HIDDEN_ARM)
+                    if fault == "seek": source = source.replace(seek, "")
+                    elif fault == "arm": source = source.replace(arm, "")
+                    elif fault == "early-arm": source = source.replace(arm, arm.replace("3810", "3499"))
+                    elif fault == "early-shown": source = source.replace(arm, arm.replace("550", "3500"))
+                    elif fault == "repeated-arm": source = source.replace(arm, arm*2)
+                    elif fault == "out-of-order-arm": source = source.replace(seek+arm, arm+seek)
+                    elif fault == "malformed-paired": source = source.replace(arm, arm+status2("OFFLINE_HIDDEN_CONTROL_ARM truncated"))
+                    elif fault == "orphan-arm": source = source.replace(arm, HIDDEN_ARM+"\n")
+                    else: source = source.replace(arm, arm.replace("STATUS_CODE: 2", "STATUS_CODE: -2"))
+                    put(name, source)
                 elif fault == "marker":
                     put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
                 proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)
@@ -144,7 +220,7 @@ class OfflineFeedLogTest(unittest.TestCase):
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertFalse(combined.exists())
 
-    def run_capture_stub(self, clear_fail=False):
+    def run_capture_stub(self, clear_fail=False, transient_clear=False):
         # Host-only synthetic reader, no real adb/device/account or log records.
         # Delay readiness and END (longer than the discarded fixed 0.2s sleep).
         with tempfile.TemporaryDirectory() as temp:
@@ -156,6 +232,8 @@ f = Path(os.environ["STUB_LOG"])
 args = sys.argv[1:]
 if args == ["logcat", "-c"]:
     if os.environ.get("STUB_CLEAR_FAIL") == "yes": sys.exit(1)
+    if os.environ["STUB_TRANSIENT_CLEAR"] == "yes" and not f.with_suffix(".attempt").exists():
+        f.with_suffix(".attempt").touch(); sys.exit(1)
     f.write_text("")
 elif args == ["logcat", "-v", "brief"]:
     time.sleep(.4)
@@ -173,6 +251,7 @@ else:
 """)
             fake.chmod(0o700)
             env = dict(os.environ, PATH=temp + os.pathsep + os.environ["PATH"], RUNNER_TEMP=temp,
+                       STUB_TRANSIENT_CLEAR="yes" if transient_clear else "no",
                        STUB_LOG=str(directory / "log"), STUB_CLEAR_FAIL="yes" if clear_fail else "no")
             script = """set -euo pipefail
 source scripts/ui/offline-feed-log-capture.sh
@@ -200,6 +279,12 @@ exit "$rc"
         code, evidence = self.run_capture_stub()
         self.assertEqual(code, 0)
         self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(evidence["native_source_log_records"], 1)
+
+    def test_transient_clear_still_requires_complete_live_receipt(self):
+        code, evidence = self.run_capture_stub(transient_clear=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(evidence["complete_window"])
         self.assertEqual(evidence["native_source_log_records"], 1)
 
     def test_failed_clear_never_claims_complete_capture(self):

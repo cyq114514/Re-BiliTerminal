@@ -98,6 +98,52 @@ public class RefreshListActivity extends BaseActivity {
         });
     }
 
+    /** A saturated primary list may still have a next page. Never infer ownership from
+     * dispatchGenericMotionEvent returning true: an editor, quick panel or another target can own it. */
+    @Nullable
+    @Override
+    protected View rotaryBoundaryTarget(@Nullable View root, int dy) {
+        if (dy <= 0 || root == null || !canLoadAtRotaryEdge()) return null;
+        // Respect the scope selected by BaseActivity (for example an active pager page).
+        boolean inScope = false;
+        for (View v = recyclerView; v != null; v = v.getParent() instanceof View
+                ? (View) v.getParent() : null) {
+            if (v == root) {
+                inScope = true;
+                break;
+            }
+        }
+        if (!inScope) return null;
+        // A focused, different vertical container at its own boundary remains the owner.
+        for (View v = root.findFocus(); v != null && v != root; v =
+                v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (v == recyclerView) break;
+            if (v instanceof RecyclerView || v instanceof android.widget.ScrollView
+                    || v instanceof androidx.core.widget.NestedScrollView
+                    || v instanceof android.widget.AbsListView || v instanceof android.webkit.WebView) {
+                return null;
+            }
+        }
+        return recyclerView;
+    }
+
+    @Override
+    protected void onRotaryTargetScrolled(View target, int dy) {
+        if (target == recyclerView && dy > 0 && canLoadAtRotaryEdge()) goOnLoad();
+    }
+
+    private boolean canLoadAtRotaryEdge() {
+        return listener != null && recyclerView != null && swipeRefreshLayout != null
+                && !isFinishing() && !isDestroyed() && recyclerView.isAttachedToWindow()
+                && recyclerView.isShown() && recyclerView.getWidth() > 0 && recyclerView.getHeight() > 0
+                && recyclerView.getAdapter() != null && !recyclerView.isLayoutRequested()
+                && !recyclerView.hasPendingAdapterUpdates()
+                // Initial loads in some subclasses set just the spinner; the state lock's
+                // fullRefreshing alone is insufficient to keep page 2 behind page 1.
+                && !swipeRefreshLayout.isRefreshing() && !fullRefreshing && !loadingMore
+                && !bottom && !loadFailed && !recyclerView.canScrollVertically(1);
+    }
+
     public void setAdapter(RecyclerView.Adapter<?> adapter) {
         runOnUiThread(() -> recyclerView.setAdapter(adapter));
     }

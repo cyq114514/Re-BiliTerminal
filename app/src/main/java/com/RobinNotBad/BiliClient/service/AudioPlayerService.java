@@ -203,6 +203,10 @@ public class AudioPlayerService extends Service {
     }
 
     private volatile IjkMediaPlayer player;
+    // Main-thread ownership of the actual claimed native player, not merely the mutable queue snapshot.
+    private VideoCard nativeOwnerItem;
+    private long nativeOwnerQueueGeneration;
+    private int nativeOwnerResolving;
     /** 音频 au 条目（cid=0）的本机回环代理：绕开 IJK wolfSSL 握手失败 */
     private volatile DashPlaybackProxy audioStreamProxy;
     /**
@@ -553,6 +557,60 @@ public class AudioPlayerService extends Service {
                 .setAction(ACTION_SEEK)
                 .putExtra(EXTRA_POSITION, positionMs);
         startCompat(context, intent);
+    }
+
+    /** Local round-page seek owner. Capture at actual tracking start, never across track/player changes. */
+    public static final class RoundPlaybackOwner {
+        private final AudioPlayerService service;
+        private final IjkMediaPlayer nativePlayer;
+        private final int resolving;
+        private final int revision;
+        private final long queueGeneration;
+        private final VideoCard item;
+
+        private RoundPlaybackOwner(AudioPlayerService service) {
+            this.service = service;
+            nativePlayer = service.player;
+            resolving = service.resolvingGeneration;
+            revision = service.seekRevision;
+            AudioQueue queue = AudioQueue.get();
+            synchronized (queue) {
+                queueGeneration = queue.generation();
+                item = queue.current();
+            }
+        }
+
+        public boolean sameTrack(RoundPlaybackOwner other) {
+            return other != null && service == other.service && resolving == other.resolving
+                    && queueGeneration == other.queueGeneration && item == other.item;
+        }
+    }
+
+    public static RoundPlaybackOwner currentRoundPlaybackOwner() {
+        AudioPlayerService service = sInstance;
+        return service == null || service.destroyed ? null : new RoundPlaybackOwner(service);
+    }
+
+    private static boolean ownsRoundSeek(RoundPlaybackOwner owner) {
+        AudioPlayerService service = sInstance;
+        return android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+                && owner != null && service != null && service == owner.service && !service.destroyed
+                && service.prepared && service.player != null && service.player == owner.nativePlayer
+                && service.resolvingGeneration == owner.resolving && service.seekRevision == owner.revision
+                && service.nativeOwnerItem == owner.item && service.nativeOwnerQueueGeneration == owner.queueGeneration
+                && service.nativeOwnerResolving == owner.resolving
+                && ownsTrack(owner.queueGeneration, owner.item);
+    }
+
+    /** Capture at real DOWN, before a ScrollView can defer the SeekBar's tracking callback. */
+    public static RoundPlaybackOwner beginRoundSeek() {
+        RoundPlaybackOwner owner=currentRoundPlaybackOwner();
+        return ownsRoundSeek(owner) ? owner : null;
+    }
+
+    /** Returns true only after the same current native seek accepted. Square/other routes retain their Intent. */
+    public static boolean seekFromRoundPage(RoundPlaybackOwner owner, int positionMs) {
+        return ownsRoundSeek(owner) && owner.service.seekInternal(positionMs);
     }
 
     public static int getAbStartMs() {
@@ -1210,6 +1268,9 @@ public class AudioPlayerService extends Service {
             IjkMediaPlayer mp = IjkBackend.createPlayer();
             // Claim ownership before options, data source or prepare can throw.
             player = mp;
+            nativeOwnerItem = item;
+            nativeOwnerQueueGeneration = owner;
+            nativeOwnerResolving = generation;
             currentPlayer = mp;
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 1);
             mp.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", 48);
@@ -1811,9 +1872,9 @@ public class AudioPlayerService extends Service {
         playCurrent(0);
     }
 
-    private void seekInternal(int ms) {
+    private boolean seekInternal(int ms) {
         if (abLoop.isActive() && (ms < abLoop.start || ms >= abLoop.end)) clearAbLoop();
-        seekPlayer(ms);
+        return seekPlayer(ms);
     }
 
     private boolean seekPlayer(int ms) {
@@ -2047,6 +2108,7 @@ public class AudioPlayerService extends Service {
         releaseAudioEffects();
         IjkMediaPlayer mp = player;
         player = null;
+        nativeOwnerItem = null;
         prepared = false;
         playing = false;
         if (mp == null) return;

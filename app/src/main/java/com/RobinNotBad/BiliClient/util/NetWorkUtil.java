@@ -112,12 +112,16 @@ public class NetWorkUtil {
                         HttpTrace.Attempt traceAttempt = request.tag(HttpTrace.Attempt.class);
                         if (traceAttempt != null) traceAttempt.redirectCoverage = true;
                         boolean accountRead = request.tag(AccountReadRequest.class) != null;
+                        CommentReadAttempt comment = request.tag(CommentReadAttempt.class);
+                        if (comment != null && comment.generation != accountGeneration)
+                            throw new java.io.InterruptedIOException("评论会话已变更");
                         if (accountRead) requireAccountReadHop(request, request.url());
                         int hops = 0;
                         Response response = chain.proceed(request);
                         // 带资源校验符的续传请求只允许直达原始地址，不把 If-Range 转给另一资源。
                         while (response.isRedirect() && request.header("If-Range") == null
-                                && request.tag(ExplicitWebSession.class) == null) {
+                                && request.tag(ExplicitWebSession.class) == null
+                                && (comment == null || !comment.legacy)) {
                             String location = response.header("Location");
                             if (location == null) {
                                 if (traceAttempt != null) traceAttempt.addRedirect(response.code(), null, false, null);
@@ -163,6 +167,8 @@ public class NetWorkUtil {
                                     }
                                 }
                                 if (traceAttempt != null) traceAttempt.addRedirect(response.code(), location, true, target.toString());
+                                if (comment != null && comment.generation != accountGeneration)
+                                    throw new java.io.InterruptedIOException("评论会话已变更");
                                 follow = request.newBuilder().url(target).build();
                                 next = chain.proceed(follow);
                             } catch (IOException e) {
@@ -174,12 +180,25 @@ public class NetWorkUtil {
                             response = next;
                         }
                         if (traceAttempt != null && response.isRedirect() && (request.header("If-Range") != null
-                                || request.tag(ExplicitWebSession.class) != null)) {
+                                || request.tag(ExplicitWebSession.class) != null || (comment != null && comment.legacy))) {
                             traceAttempt.addRedirect(response.code(), response.header("Location"), false, null);
                         }
                         return response;
                     })
                     .addInterceptor(new CookieSaveInterceptor())
+                    .addNetworkInterceptor(chain -> {
+                        Request request = chain.request();
+                        CommentReadAttempt comment = request.tag(CommentReadAttempt.class);
+                        if (comment != null && (comment.generation != accountGeneration
+                                || (comment.legacy && !comment.sent.compareAndSet(false, true))))
+                            throw new java.io.InterruptedIOException("评论请求已取消");
+                        Response response = chain.proceed(request);
+                        // OkHttp 3.x may automatically repeat a 503 with Retry-After: 0.
+                        // A legacy comment page is one explicit attempt; return its status instead.
+                        if (comment != null && comment.legacy && response.code() == 503)
+                            return response.newBuilder().header("Retry-After", "1").build();
+                        return response;
+                    })
                     .dns(new Inet4Selector())
                     .pingInterval(8, TimeUnit.SECONDS)
                     .connectTimeout(8, TimeUnit.SECONDS)
@@ -489,7 +508,49 @@ public class NetWorkUtil {
     public static Response getApiOnce(String url, ArrayList<String> headers) throws IOException {
         if (NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted())
             throw new java.io.InterruptedIOException("请求已取消");
-        Request request = buildGetRequest(url, headers, null);
+        return executeApiOnce(buildGetRequest(url, headers, null));
+    }
+
+    // Only comment page reads share this generation guard. Generic media/API callers are unchanged.
+    static final class CommentReadAttempt {
+        final long generation;
+        final boolean legacy;
+        final java.util.concurrent.atomic.AtomicBoolean sent = new java.util.concurrent.atomic.AtomicBoolean();
+        CommentReadAttempt(long generation, boolean legacy) {
+            this.generation = generation;
+            this.legacy = legacy;
+        }
+    }
+
+    static synchronized Request buildCommentReadRequest(String url, long expectedGeneration, boolean legacy)
+            throws IOException {
+        HttpUrl target = HttpUrl.parse(url);
+        String path = target == null ? "" : target.encodedPath();
+        boolean validPath = legacy ? "/x/v2/reply".equals(path)
+                : ("/x/v2/reply/wbi/main".equals(path) || "/x/v2/reply/main".equals(path)
+                    || "/x/v2/reply/count".equals(path) || "/x/web-interface/nav".equals(path));
+        if (expectedGeneration != accountGeneration || !isReadAccountOrigin(target) || !validPath)
+            throw new java.io.InterruptedIOException("评论请求或会话已变更");
+        // updateWebHeaders and account switches share this lock. Copy/tag the same session.
+        return buildGetRequest(url, webHeaders, null).newBuilder()
+                .tag(Long.class, expectedGeneration)
+                .tag(CommentReadAttempt.class, new CommentReadAttempt(expectedGeneration, legacy)).build();
+    }
+
+    public static Response getCommentApiOnce(String url, long expectedGeneration, boolean legacy) throws IOException {
+        if (NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted())
+            throw new java.io.InterruptedIOException("请求已取消");
+        return executeApiOnce(buildCommentReadRequest(url, expectedGeneration, legacy));
+    }
+
+    public static JSONObject getCommentMetadataJson(String url, long generation) throws IOException, JSONException {
+        Request request = buildCommentReadRequest(url, generation, false);
+        String body = getBodyStringWithDoctypeRetry(request, 0, true);
+        if (body == null || generation != accountGeneration) throw new IOException("评论会话已变更或返回为空");
+        return new JSONObject(body);
+    }
+
+    private static Response executeApiOnce(Request request) throws IOException {
         try {
             return NetworkCallScope.scopedCall(getOkHttpInstance(), HttpTrace.wrapAttempt(request, 1)).execute();
         } catch (IOException e) {
@@ -650,6 +711,14 @@ public class NetWorkUtil {
             }
 
             if (response != null) {
+                // Scope stricter status/HTML handling only to comment metadata, not
+                // existing account-bound reads (e.g. notifications). Never trust a
+                // JSON-looking body from a rejected HTTP request or retry an HTML rejection.
+                if (request.tag(CommentReadAttempt.class) != null && !response.isSuccessful()) {
+                    int status = response.code();
+                    response.close();
+                    throw new IOException("评论元数据 HTTP " + status);
+                }
                 // 保留读取响应体时发生的 IOException 行为，不把它误当作 HTML 软失败。
                 try (ResponseBody body = response.body()) {
                     if (body == null) {
@@ -658,6 +727,8 @@ public class NetWorkUtil {
                     }
                     latestBodyString = body.string();
                 }
+                if (request.tag(CommentReadAttempt.class) != null && isDoctypeResponse(latestBodyString))
+                    throw new IOException("评论元数据返回 HTML");
                 if (!isDoctypeResponse(latestBodyString)) return latestBodyString;
             }
 

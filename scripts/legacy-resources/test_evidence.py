@@ -41,6 +41,10 @@ class LegacyEvidence(unittest.TestCase):
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
+        elif suite == "player-more-sort":
+            frames = "".join("INSTRUMENTATION_STATUS: stream=\n"
+                             f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
+                             "INSTRUMENTATION_STATUS_CODE: 0\n" for target in ("audio","music"))
         elif suite != "codename":
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
@@ -51,6 +55,103 @@ class LegacyEvidence(unittest.TestCase):
             for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
+
+    def test_real_sorting_requires_both_ordered_receipts_and_scale(self):
+        for api in ("19","21","28"):
+            for scale in ("100","180"):
+                good = self.transcript("player-more-sort",api,scale)
+                verify_result(good,api,"player-more-sort",scale)
+                for bad in (good.replace("player-more-music","player-more-audio"),
+                            good.replace("drag=true","drag=false"),
+                            good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+                            good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 2",1),
+                            good.replace("recreated=true","recreated=false"),
+                            good.replace("player-more-audio-"+scale,"player-more-audio-999"),
+                            good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0")):
+                    with self.assertRaises(ValueError):
+                        verify_result(bad,api,"player-more-sort",scale)
+
+    @staticmethod
+    def sorting_diagnostics():
+        # Independent literal raw Android Instrumentation status2 envelopes,
+        # intentionally NOT derived from the validator's own allowlist.
+        payloads = (
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=1 before activity=101 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+            "PLAYER_MORE_PAIR_MEASURE_UNAVAILABLE diagSeq=2 attempt=0 first=true second=false viewport=Rect(0, 129 - 384, 384)",
+            "PLAYER_MORE_PAIR_GEOMETRY diagSeq=3 attempt=0 viewport=Rect(0, 129 - 384, 384) possible=true shifts=2..19",
+            "PLAYER_MORE_PAIR diagSeq=4 direction=up dy=10 actualStroke=25",
+            "PLAYER_MORE_STALE_KNOWN_WINDOW diagSeq=5 old=119 destroyed=true detached=true",
+            "PLAYER_MORE_RETIRE diagSeq=6 old=119 destroyed=true detached=true reused=false rebound=true",
+            # Equal actual measurements may be truthful at separate routes; only a
+            # repeated sequence number, not equal measurement content, is invalid.
+            "PLAYER_MORE_PAIR diagSeq=7 direction=up dy=10 actualStroke=25",
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=8 forced-rebuild activity=202 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+            "PLAYER_MORE_DENSITY_PROBE diagSeq=9 ordinary-after-restore activity=303 config=320 metrics=320 scaled=2.0 titlePx=28.0",
+        )
+        return ["INSTRUMENTATION_STATUS: stream=\n" + item + "\n\nINSTRUMENTATION_STATUS_CODE: 2\n"
+                for item in payloads]
+
+    def test_sort_diagnostics_accept_real_multiline_status_only(self):
+        receipts = self.sorting_diagnostics()
+        for api in ("19", "21", "28"):
+            for scale in ("100", "180"):
+                base = self.transcript("player-more-sort", api, scale)
+                # Interleave diagnostics with the two original independently paired
+                # status0 sorting witnesses; no count of status2 can replace either.
+                terminal = "INSTRUMENTATION_RESULT: stream=PASS player more sort SDK " + api
+                good = "".join(receipts[:4]) + base.replace(terminal, "".join(receipts[4:]) + terminal)
+                verify_result(good,api,"player-more-sort",scale)
+                missing = good.replace("INSTRUMENTATION_STATUS: stream=\nPLAYER_MORE_SORT player-more-music-"+scale+
+                        " actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true\n"
+                        "INSTRUMENTATION_STATUS_CODE: 0\n","")
+                self.assertNotEqual(missing,good)
+                with self.assertRaises(ValueError):
+                    verify_result(missing,api,"player-more-sort",scale)
+
+    def test_sort_diagnostics_reject_unpaired_duplicate_unknown_and_other_suite(self):
+        receipts = self.sorting_diagnostics()
+        base = self.transcript("player-more-sort","19","100")
+        good = "".join(receipts) + base
+        cases = (
+            good.replace("diagSeq=2","diagSeq=1",1),
+            good.replace("diagSeq=2","diagSeq=4",1),
+            good.replace("diagSeq=2","diagSeq=0",1),
+            good.replace("diagSeq=2","diagSeq=02",1),
+            receipts[0]+good,
+            good.replace(receipts[1]+receipts[2],receipts[2]+receipts[1],1),
+            good.replace("PLAYER_MORE_PAIR_GEOMETRY", "PLAYER_MORE_UNKNOWN",1),
+            good.replace("PLAYER_MORE_PAIR_GEOMETRY", "PLAYER_MORE_PAIR_GEOMETRY_FAKE",1),
+            good.replace("diagSeq=3 ","",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: -2",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 3",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2","",1),
+            good.replace("INSTRUMENTATION_STATUS_CODE: 2"," INSTRUMENTATION_STATUS_CODE: 2",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\n"," INSTRUMENTATION_STATUS: stream=\n",1),
+            good.replace("PLAYER_MORE_DENSITY_PROBE diagSeq=1"," PLAYER_MORE_DENSITY_PROBE diagSeq=1",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\n","",1),
+            good.replace("INSTRUMENTATION_STATUS: stream=\nPLAYER_MORE_","INSTRUMENTATION_STATUS: stream=PLAYER_MORE_",1),
+            good.replace(" titlePx=28.0"," INSTRUMENTATION_CODE: -1",1),
+            good.replace(" titlePx=28.0"," PLAYER_MORE_SORT bogus",1),
+            "".join(receipts[:-1])+base+receipts[-1],
+            # A progress record does not count as the required runner terminal.
+            good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0",1),
+            "".join(receipts)+"INSTRUMENTATION_RESULT: stream=PASS player more sort SDK 19\nINSTRUMENTATION_CODE: -1\n",
+        )
+        for bad in cases:
+            with self.subTest(output=bad[:190]),self.assertRaises(ValueError):
+                verify_result(bad,"19","player-more-sort","100")
+        for suite,scale in (("legacy-resources","100"),("codename","100"),("codename","180"),("menu-glyphs","180")):
+            foreign=self.transcript(suite,"19",scale)
+            for envelope in (receipts[0],receipts[0].replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0")):
+                with self.subTest(suite=suite),self.assertRaises(ValueError):
+                    verify_result(envelope+foreign,"19",suite,scale)
+        from test_notification_evidence import module
+        notify = "".join("INSTRUMENTATION_STATUS: stream=NOTIFY_STAGE "+x+
+                         "\nINSTRUMENTATION_STATUS_CODE: 0\n" for x in module.STAGES)
+        notify += "INSTRUMENTATION_RESULT: stream=PASS notifications SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        with self.assertRaises(ValueError):
+            verify_result(receipts[0]+notify,"19","notifications","100")
 
     def test_notification_receipt_requires_every_stage(self):
         from test_notification_evidence import module
@@ -63,6 +164,16 @@ class LegacyEvidence(unittest.TestCase):
                     good.replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0")):
             with self.assertRaises(ValueError):
                 verify_result(bad, "19", "notifications", "100")
+
+    def test_comment_paging_requires_all_real_read_stage_receipts(self):
+        names = ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"]
+        good = "".join("INSTRUMENTATION_STATUS: stream=COMMENT_PAGING_STAGE " + name + "\nINSTRUMENTATION_STATUS_CODE: 0\n" for name in names)
+        good += self.transcript("comment-paging")
+        verify_result(good, "19", "comment-paging", "100")
+        for bad in (self.transcript("comment-paging"), good.replace("legacy-next", "legacy-short"),
+                    good.replace("denial-no-fallback", "fallback"), good.replace("CODE: -1", "CODE: 0")):
+            with self.assertRaises(ValueError):
+                verify_result(bad, "19", "comment-paging", "100")
 
     def test_reject_incomplete_or_conflicting_results(self):
         good = self.transcript()

@@ -221,7 +221,10 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue("retry did not reopen same repaired local source", await(inst, 12000, () ->
                     item(playing) != null && "bad".equals(item(playing).title)));
             pixelsAndClock(inst, playing, false);
-            seekActual(inst,playing,false);
+            // Resume intentionally leaves auto-hide unarmed until user interaction.
+            // Reuse the EXISTING real seek, then observe its natural visibility change.
+            SeekWitness hiddenPrerequisite=seekActual(inst,playing,false,highZoom);
+            if(highZoom)verifyHiddenControlHit(inst,ctx,playing,hiddenPrerequisite);
             exercisePausedResume(inst,ctx,playing);
             awaitControlsHidden(inst, playing);
             swipe(inst, playing, R.id.recyclerView, initiallyBad.get());
@@ -480,49 +483,140 @@ public class OfflineFeedPlaybackDeviceTest {
         if(!r.intersect(0,0,screen.getWidth(),screen.getHeight()))return 0;
         int step=Math.max(1,Math.min(screen.getWidth(),screen.getHeight())/80);
         int green=0,count=0,rad=Math.min(screen.getWidth(),screen.getHeight())/2-3;
-        for(int y=r.top;y<r.bottom;y+=step)for(int x=r.left;x<r.right;x+=step){
+        int[] scan=new int[r.width()];
+        for(int y=r.top;y<r.bottom;y+=step){
+            screen.getPixels(scan,0,scan.length,r.left,y,scan.length,1);
+            for(int x=r.left;x<r.right;x+=step){
             int dx=x-screen.getWidth()/2,dy=y-screen.getHeight()/2;
             if(round && ((long)dx*dx+(long)dy*dy>(long)rad*rad))continue;
-            count++;if(greenPixel(screen.getPixel(x,y)))green++;
+            count++;if(greenPixel(scan[x-r.left]))green++;
+            }
         }
         return count==0?0:(double)green/count;
     }
     private static final class CoverFrameTarget {
+        final OfflineFeedActivity activity;
+        final ShortVideoPagerAdapter.Holder owner;
+        final Object drawable;
+        final long generation;
+        final int index;
         final Rect bounds;
         final OfflineFeedDeviceEvidence.EntryTarget hint;
         final boolean round;
-        CoverFrameTarget(Rect bounds,OfflineFeedDeviceEvidence.EntryTarget hint,boolean round){this.bounds=bounds;this.hint=hint;this.round=round;}
-        boolean same(CoverFrameTarget t){return t!=null&&bounds.equals(t.bounds)&&hint.same(t.hint)&&round==t.round;}
+        CoverFrameTarget(OfflineFeedActivity activity,ShortVideoPagerAdapter.Holder owner,
+                         long generation,int index,Rect bounds,OfflineFeedDeviceEvidence.EntryTarget hint,boolean round){
+            this.activity=activity;this.owner=owner;this.drawable=owner.coverImage.getDrawable();
+            this.generation=generation;this.index=index;this.bounds=bounds;this.hint=hint;this.round=round;
+        }
+        boolean same(CoverFrameTarget t){
+            return t!=null&&activity==t.activity&&owner==t.owner&&drawable==t.drawable&&generation==t.generation
+                    &&index==t.index&&bounds.equals(t.bounds)&&hint.same(t.hint)&&round==t.round;
+        }
+        String geometry(){
+            return "activity="+System.identityHashCode(activity)+" holder="+System.identityHashCode(owner)
+                    +" gen="+generation+" index="+index+" cover="+bounds+" hint="+hint.ink;
+        }
     }
     private static CoverFrameTarget coverTarget(OfflineFeedActivity a,boolean valid) {
         ShortVideoPagerAdapter.Holder h=currentCoverHolder(a);
-        if(!a.hasWindowFocus()||item(a)==null||!"bad".equals(item(a).title)||!terminal(a)||!coverCompleted(h,valid)
+        if(!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()
+                ||item(a)==null||!"bad".equals(item(a).title)||!terminal(a)||!coverCompleted(h,valid)
                 ||!h.coverImage.isShown())return null;
         Rect shown=new Rect();
         if(!OfflineFeedDeviceEvidence.screenBounds(h.coverImage,shown))return null;
         OfflineFeedDeviceEvidence.EntryTarget hint=OfflineFeedDeviceEvidence.terminalGlyph(a);
-        return hint==null?null:new CoverFrameTarget(shown,hint,ScreenProfile.isRoundUi(a));
+        return hint==null?null:new CoverFrameTarget(a,h,(Long)field(h,"coverGeneration"),
+                (Integer)field(fragment(a),"currentIndex"),shown,hint,ScreenProfile.isRoundUi(a));
     }
+
+    // Evidence only: a playback failure publishes both the persistent error hint and a
+    // transient Snackbar. On a high-zoom circular panel these can overlap. Do not hide,
+    // dismiss, mask, or exclude the actual Snackbar from the physical pixel assertion.
+    private static void collectSnackbarGeometry(View root,Rect glyph,StringBuilder out) {
+        String kind=root.getClass().getName();
+        if(kind.endsWith("SnackbarLayout")||kind.endsWith("SnackbarBaseLayout")){
+            Rect bounds=new Rect(),overlap=new Rect();
+            if(OfflineFeedDeviceEvidence.screenBounds(root,bounds)){
+                float alpha=1f;
+                for(View v=root;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+                    alpha*=v.getAlpha();
+                if(glyph!=null){overlap.set(bounds);if(!overlap.intersect(glyph))overlap.setEmpty();}
+                if(out.length()>0)out.append('|');
+                out.append("visible=").append(root.isShown()).append(",rect=").append(bounds)
+                        .append(",alpha=").append(alpha).append(",glyphOverlap=").append(overlap);
+            }
+        }
+        if(root instanceof android.view.ViewGroup){
+            android.view.ViewGroup children=(android.view.ViewGroup)root;
+            for(int i=0;i<children.getChildCount();i++)collectSnackbarGeometry(children.getChildAt(i),glyph,out);
+        }
+    }
+    private static String snackbarGeometry(OfflineFeedActivity a,CoverFrameTarget target) {
+        StringBuilder out=new StringBuilder();
+        collectSnackbarGeometry(a.getWindow().getDecorView(),target==null?null:target.hint.ink,out);
+        return out.length()==0?"none":out.toString();
+    }
+
+    // Keep both real independent captures inside the original 6.5s window.
+    // The measured KitKat transition is compositor state plus transient Snackbar,
+    // not capture latency; no confirmation grace is justified.
     private static void coverProof(Instrumentation inst,Context ctx,OfflineFeedActivity a,String name,boolean valid) {
         assertTrue("actual current error page cover and visible terminal glyph",await(inst,5000,()->coverTarget(a,valid)!=null));
-        long deadline=SystemClock.uptimeMillis()+6500;int successive=0;
-        do{
+        final long started=SystemClock.uptimeMillis(),deadline=started+6500;
+        final boolean diagnostic=Build.VERSION.SDK_INT==19&&ScreenProfile.isRoundUi(a);
+        long totalCaptureMs=0,lastValidEnd=-1;
+        int sample=0;
+        CoverFrameTarget anchor=null;
+        while(SystemClock.uptimeMillis()<deadline){
             AtomicReference<CoverFrameTarget> before=new AtomicReference<>(),after=new AtomicReference<>();
-            OfflineFeedDeviceEvidence.main(()->before.set(coverTarget(a,valid)));
+            AtomicReference<String> snackBefore=new AtomicReference<>("not-sampled"),snackAfter=new AtomicReference<>("not-sampled");
+            OfflineFeedDeviceEvidence.main(()->{
+                before.set(coverTarget(a,valid));
+                if(diagnostic)snackBefore.set(snackbarGeometry(a,before.get()));
+            });
+            CoverFrameTarget target=before.get();
+            long request=SystemClock.uptimeMillis();
+            if(request>=deadline)break;
             Bitmap screen=captureScreen(inst,a);
-            if(screen!=null)try{
-                OfflineFeedDeviceEvidence.main(()->after.set(coverTarget(a,valid)));
-                CoverFrameTarget target=before.get();
-                double[] glyph=target==null?new double[]{-1,-1}:target.hint.score(screen);
-                double green=target==null?0:greenShare(screen,target.bounds,target.round);
-                boolean match=target!=null&&target.same(after.get())&&glyph[0]>=.45&&glyph[1]>=20
-                        &&(valid?green>=.10:green<=.01);
-                successive=match?successive+1:0;
-                receipt(inst,"OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]+" stable="+successive);
-                if(successive>=2){saveProof(ctx,screen,name);return;}
-            }finally{screen.recycle();}else successive=0;
-            SystemClock.sleep(100);
-        }while(SystemClock.uptimeMillis()<deadline);
+            long returned=SystemClock.uptimeMillis(),captureMs=returned-request;
+            totalCaptureMs+=captureMs;
+            sample++;
+            assertTrue("bounded independent compositor samples",sample<=67);
+            boolean match=false,confirm=false;
+            try {
+                OfflineFeedDeviceEvidence.main(()->{
+                    after.set(coverTarget(a,valid));
+                    if(diagnostic)snackAfter.set(snackbarGeometry(a,after.get()));
+                });
+                if(screen!=null){
+                    double[] glyph=target==null?new double[]{-1,-1}:target.hint.score(screen);
+                    double green=target==null?0:greenShare(screen,target.bounds,target.round);
+                    match=target!=null&&target.same(after.get())&&glyph[0]>=.45&&glyph[1]>=20
+                            &&(valid?green>=.10:green<=.01);
+                    // A preceding independently captured frame must be timely and from the
+                    // exact owner/generation/drawable/geometry of this new capture.
+                    confirm=match&&returned<=deadline&&anchor!=null&&anchor.same(target)&&lastValidEnd<=deadline;
+                    if(diagnostic)saveProof(ctx,screen,name+"-sample-"+sample);
+                    receipt(inst,"OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]
+                            +" stable="+(confirm?2:match&&returned<=deadline?1:0));
+                    if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=true "
+                            +" request_ms="+(request-started)+" returned_ms="+(returned-started)+" capture_ms="+captureMs
+                            +" totalCapture_ms="+totalCaptureMs+" observed_ms="+(SystemClock.uptimeMillis()-started)
+                            +" deadline_ms=6500 extra=false match="+match
+                            +" before="+(target==null?"none":target.geometry())
+                            +" after="+(after.get()==null?"none":after.get().geometry())
+                            +" snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
+                    if(confirm){saveProof(ctx,screen,name);return;}
+                }else if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=false "
+                            +" request_ms="+(request-started)+" returned_ms="+(returned-started)
+                            +" capture_ms="+captureMs+" totalCapture_ms="+totalCaptureMs
+                            +" extra=false snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
+            }finally{if(screen!=null)screen.recycle();}
+            anchor=match&&returned<=deadline?target:null;
+            lastValidEnd=anchor!=null?returned:-1;
+            if(SystemClock.uptimeMillis()+100>=deadline)break;
+            SystemClock.sleep(100); // Keep original independent-sample interval.
+        }
         throw new AssertionError("no two real composited terminal cover frames for "+name);
     }
     private static void rebindCurrentCover(Instrumentation inst,OfflineFeedActivity a,boolean valid) {
@@ -660,18 +754,195 @@ public class OfflineFeedPlaybackDeviceTest {
         receipt(inst,"OFFLINE_FRAME format="+(blue?"TS":"MP4")+" compositor=expected-color holder=transparent native_clock=advanced");
     }
 
+    /** Regression for a real INVISIBLE bottomInfo retaining the old geometric hit rect
+     * on API 19/21. No test-added layout, direct visibility call, or manufactured gesture
+     * result: natural auto-hide, one genuine video touch, two genuine native controls. */
+    private static boolean sameMedia(OfflineFeedActivity a,ShortVideoItem item,IjkMediaPlayer player) {
+        return a.hasWindowFocus()&&!a.isDestroyed()&&!a.isFinishing()
+                &&item(a)==item&&nativePlayer(a)==player;
+    }
+
+    private static void verifyHiddenControlHit(Instrumentation inst,Context ctx,OfflineFeedActivity a,SeekWitness seek) {
+        assertNotNull("preceding real MP4 seek",seek);
+        assertFalse("hidden fixture follows the real MP4 seek",seek.blue);
+        assertTrue("real controls were shown at the preceding seek",seek.controlsShown);
+        final ShortVideoItem[] owner={seek.item};final IjkMediaPlayer[] player={seek.player};
+        OfflineFeedDeviceEvidence.main(()->assertTrue("same actual MP4 owner from before physical seek",
+                owner[0]!=null&&player[0]!=null&&sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)));
+        boolean hiddenNaturally=await(inst,6000,()->{
+            seek.observe(a);
+            View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            return sameMedia(a,owner[0],player[0])&&nativePlaying(a)&&info!=null
+                    &&info.getVisibility()==View.INVISIBLE&&!info.isShown()
+                    &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+        });
+        assertEquals("all real visibility observations must keep a focused owner and consistent view","",seek.invalidObservation);
+        assertTrue("same native controls did not naturally auto-hide after real seek",hiddenNaturally);
+        long earlyShownElapsed=seek.earlyShownAt-seek.touchStarted;
+        long naturalHideElapsed=seek.firstHiddenAt-seek.touchStarted;
+        assertFalse("the original native item/player must not change during observation",seek.ownerLost);
+        assertTrue("need real same-owner shown observation after seek before 3500ms",
+                seek.earlyShownAt>=seek.touchStarted&&earlyShownElapsed<3500);
+        assertTrue("first observed hide must follow full existing actual seek timer",
+                seek.firstHiddenAt>=seek.touchStarted&&naturalHideElapsed>=3500&&earlyShownElapsed<naturalHideElapsed);
+        OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+        Rect hiddenGeometry=new Rect(),video=new Rect();
+        final int[][] point={null};
+        OfflineFeedDeviceEvidence.main(()->{
+            View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            assertTrue("same native media remains naturally auto-hidden",sameMedia(a,owner[0],player[0])&&nativePlaying(a)
+                    &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible")));
+            assertNotNull(bottom);
+            assertEquals(View.INVISIBLE,bottom.getVisibility());assertFalse(bottom.isShown());
+            // Reconstruct precisely the old production geometric check even while hidden,
+            // retaining the RAW rectangle as well as screen-space clipping.
+            assertTrue("hidden control must retain the old non-empty hit rectangle",bottom.getGlobalVisibleRect(hiddenGeometry));
+            assertTrue(OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),video));
+            Rect overlap=new Rect(hiddenGeometry);int[] offset=new int[2];
+            bottom.getRootView().getLocationOnScreen(offset);overlap.offset(offset[0],offset[1]);
+            assertTrue("hidden control's real geometry must overlap the actual video",overlap.intersect(hiddenGeometry)&&overlap.intersect(video));
+            point[0]=safePoint(a,overlap);
+            assertNotNull("actual old hidden hit region has no round-safe point",point[0]);
+            assertTrue(hiddenGeometry.contains(point[0][0],point[0][1])&&video.contains(point[0][0],point[0][1]));
+            View hint=a.findViewById(R.id.textPlayHint);assertTrue(hint==null||!hint.isShown());
+        });
+        receipt(inst,"OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs="+naturalHideElapsed
+                +" earlyShownMs="+earlyShownElapsed);
+        receipt(inst,"OFFLINE_HIDDEN_HIT_GEOMETRY rawHidden="+hiddenGeometry+" actualVideo="+video+" point="+point[0][0]+","+point[0][1]);
+        Bitmap hidden=captureScreen(inst,a);
+        assertNotNull("actual hidden controls compositor frame",hidden);
+        try {
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            OfflineFeedDeviceEvidence.main(()->{
+                View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
+                Rect check=new Rect();
+                assertTrue("hidden overlap changed before physical reveal",
+                        sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)
+                                &&bottom!=null&&!bottom.isShown()&&bottom.getGlobalVisibleRect(check)&&check.equals(hiddenGeometry)
+                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible")));
+            });
+            assertTrue("actual hidden frame must show the red MP4",colorVotes(hidden,new Rect(video),false)>=16);
+            saveProof(ctx,hidden,"controls-hidden-overlap");
+            // EXACTLY ONE real touch at the old incorrectly blocked point. Do not retry.
+            touch(inst,point[0][0],point[0][1]);
+            assertTrue("a real tap on hidden old control geometry must reveal controls, without changing playback",
+                    await(inst,2500,()->{
+                        View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+                        return sameMedia(a,owner[0],player[0])&&nativePlaying(a)
+                                &&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))&&info!=null&&info.isShown();
+                    }));
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            Rect button=activeBounds(inst,a,R.id.btnPlayPause);
+            assertNotNull("visible playback control must have an actual safe touch point",safePoint(a,button));
+            // A visible real control must still consume its own tap: actual paused native
+            // player, same owner and controls retained after single-tap arbitration.
+            tapActive(inst,a,R.id.btnPlayPause);
+            assertTrue("visible pause control did not own its real tap",await(inst,3500,()->sameMedia(a,owner[0],player[0])&&pausedReady(a)));
+            long[] position={-1};OfflineFeedDeviceEvidence.main(()->position[0]=nativePosition(a));
+            assertTrue("visible pause did not retain a real native clock",position[0]>0);
+            SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout()+90L);
+            OfflineFeedDeviceEvidence.main(()->assertTrue("visible pause tap toggled or replaced controls",
+                    sameMedia(a,owner[0],player[0])&&pausedReady(a)&&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                            &&Math.abs(nativePosition(a)-position[0])<=250));
+            Bitmap visible=captureScreen(inst,a);
+            assertNotNull("actual visible pause compositor frame",visible);
+            try {
+                OfflineFeedDeviceEvidence.main(()->assertTrue("same paused control changed before visual evidence",
+                        sameMedia(a,owner[0],player[0])&&pausedReady(a)));
+                Rect area=activeBounds(inst,a,R.id.btnPlayPause);
+                assertNotNull("actual paused control must retain safe touch area",safePoint(a,area));
+                assertTrue("actual visible/hidden frame dimensions changed",visible.getWidth()==hidden.getWidth()&&visible.getHeight()==hidden.getHeight());
+                assertTrue("actual paused control outside current frame",area.intersect(0,0,visible.getWidth(),visible.getHeight()));
+                int changed=0;
+                for(int y=area.top;y<area.bottom;y+=2)for(int x=area.left;x<area.right;x+=2){
+                    int old=hidden.getPixel(x,y),now=visible.getPixel(x,y);
+                    if(Math.max(Math.abs(((old>>16)&255)-((now>>16)&255)),
+                            Math.max(Math.abs(((old>>8)&255)-((now>>8)&255)),Math.abs((old&255)-(now&255))))>=40)changed++;
+                }
+                assertTrue("actual visible control pixels did not differ from the hidden video frame",changed>=8);
+                saveProof(ctx,visible,"controls-visible-paused");
+            }finally{visible.recycle();}
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            tapActive(inst,a,R.id.btnPlayPause);
+            SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout()+90L);
+            assertTrue("visible continue tap did not preserve controls and advance same real native clock",
+                    await(inst,2500,()->sameMedia(a,owner[0],player[0])&&nativePlaying(a)&&nativePosition(a)>=position[0]+330
+                            &&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))));
+            receipt(inst,"OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced");
+        }finally{hidden.recycle();}
+    }
+
+    /** Observe the real media owner and control visibility together. A reveal may race
+     * the production auto-hide timer; issue at most two ordinary video taps within the
+     * original 3s window, only when that exact focused native owner is still hidden. */
     private static void showControls(Instrumentation inst,OfflineFeedActivity a) {
-        if (!activeVisible(inst,a,R.id.btnPlayPause)) {
-            Rect video=bounds(inst,a,R.id.videoTexture);
-            assertTrue("no usable video for controls gesture",!video.isEmpty());
-            int[] point=safePoint(a,video); assertNotNull(point);
-            touch(inst,point[0],point[1]);
-        }
-        assertTrue("real playback controls are not reachable",await(inst,3000,() -> {
-            View cell=activeCell(a);
-            View button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
-            return button!=null && button.isShown();
-        }));
+        final Object[] owner={null,null};
+        OfflineFeedDeviceEvidence.main(()->{owner[0]=item(a);owner[1]=field(fragment(a),"player");});
+        assertTrue("no real media owner for controls",owner[0]!=null&&owner[1]!=null);
+        long deadline=SystemClock.uptimeMillis()+3000L,nextReveal=0;
+        int reveals=0,lastWindow=-1;
+        String state="unobserved";
+        do{
+            int window=PlayerMoreSortTouch.currentWindow(inst,a);
+            final boolean[] seen={false,false};
+            final int[][] point={null};
+            final String[] detail={""};
+            OfflineFeedDeviceEvidence.main(()->{
+                View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                boolean exact=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                        &&a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()&&cell!=null;
+                boolean controls=Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+                Rect hit=new Rect();
+                seen[0]=exact&&controls&&button!=null&&button.isEnabled()
+                        &&OfflineFeedDeviceEvidence.screenBounds(button,hit)&&safePoint(a,hit)!=null;
+                // A clipped or disabled but shown control is a layout/product problem,
+                // not a reason to toggle the current controls arbitrarily.
+                seen[1]=exact&&!controls&&button!=null&&!button.isShown();
+                View texture=a.findViewById(R.id.videoTexture);Rect clip=new Rect();
+                if(seen[1]&&OfflineFeedDeviceEvidence.screenBounds(texture,clip)){
+                    int[] candidate=safePoint(a,clip);
+                    if(candidate!=null){
+                        // Do not click a visible loading/error hint or dismiss unknown UI.
+                        View hint=a.findViewById(R.id.textPlayHint);Rect obstruction=new Rect();
+                        if(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                ||!obstruction.contains(candidate[0],candidate[1]))point[0]=candidate;
+                    }
+                }
+                detail[0]="exactOwner="+exact+" controlsVisible="+controls+" buttonShown="+(button!=null&&button.isShown())
+                        +" buttonSafe="+seen[0]+" video="+clip+" tap="+java.util.Arrays.toString(point[0]);
+            });
+            state=detail[0];lastWindow=window;
+            if(window>=0&&PlayerMoreSortTouch.currentWindow(inst,a)==window){
+                if(seen[0]){
+                    receipt(inst,"OFFLINE_CONTROLS_READY window="+window+" realReveals="+reveals+" "+state);
+                    return;
+                }
+                if(reveals<2&&seen[1]&&point[0]!=null&&SystemClock.uptimeMillis()>=nextReveal
+                        &&SystemClock.uptimeMillis()<deadline){
+                    boolean[] stillHidden={false};
+                    OfflineFeedDeviceEvidence.main(()->{
+                        View cell=activeCell(a),button=cell==null?null:cell.findViewById(R.id.btnPlayPause);
+                        Rect now=new Rect(),obstruction=new Rect();
+                        View hint=a.findViewById(R.id.textPlayHint);
+                        stillHidden[0]=item(a)==owner[0]&&field(fragment(a),"player")==owner[1]
+                                &&a.hasWindowFocus()&&button!=null&&!button.isShown()
+                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                                &&OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),now)
+                                &&now.contains(point[0][0],point[0][1])&&insideRound(a,point[0][0],point[0][1])
+                                &&(hint==null||!OfflineFeedDeviceEvidence.screenBounds(hint,obstruction)
+                                      ||!obstruction.contains(point[0][0],point[0][1]));
+                    });
+                    if(!stillHidden[0]||PlayerMoreSortTouch.currentWindow(inst,a)!=window)continue;
+                    receipt(inst,"OFFLINE_CONTROLS_REVEAL window="+window+" gesture="+(reveals+1)+" "+state);
+                    // Preserve native tap semantics (including double-tap arbitration) rather than
+                    // setting production flags or calling an internal control method.
+                    touch(inst,point[0][0],point[0][1]);reveals++;
+                    nextReveal=SystemClock.uptimeMillis()+android.view.ViewConfiguration.getDoubleTapTimeout()+100L;
+                }
+            }
+            SystemClock.sleep(70);
+        }while(SystemClock.uptimeMillis()<deadline);
+        fail("real playback controls are not reachable: window="+lastWindow+" realReveals="+reveals+" "+state);
     }
 
     private static boolean activeVisible(Instrumentation inst,OfflineFeedActivity a,int id) {
@@ -694,17 +965,61 @@ public class OfflineFeedPlaybackDeviceTest {
         touch(inst,point[0],point[1]);
     }
 
-    private static void seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue) {
+    private static final class SeekWitness {
+        final ShortVideoItem item;
+        final IjkMediaPlayer player;
+        final long touchStarted;
+        final boolean blue,controlsShown,watchHide;
+        volatile long earlyShownAt=-1,firstHiddenAt=-1;
+        volatile boolean ownerLost;
+        volatile String invalidObservation="";
+        void invalid(String reason){if(invalidObservation.isEmpty())invalidObservation=reason;}
+        SeekWitness(ShortVideoItem item,IjkMediaPlayer player,long touchStarted,boolean blue,
+                    boolean controlsShown,boolean watchHide){
+            this.item=item;this.player=player;this.touchStarted=touchStarted;this.blue=blue;
+            this.controlsShown=controlsShown;this.watchHide=watchHide;
+        }
+        // Only sample while the existing real seek/visibility waits already inspect the UI;
+        // no additional delay, gesture, timer manipulation or manufactured hidden state.
+        void observe(OfflineFeedActivity a){
+            if(!watchHide)return;
+            if(OfflineFeedPlaybackDeviceTest.item(a)!=item||nativePlayer(a)!=player){
+                ownerLost=true;invalid("native item/player changed");return;
+            }
+            // Decode may transiently stall, but we cannot silently lose visibility
+            // evidence at a sampled point due to focus, a missing holder or split state.
+            if(!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()){
+                invalid("activity lost focus or retired");return;
+            }
+            View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            if(info==null||!info.isAttachedToWindow()){invalid("bottomInfo owner detached");return;}
+            boolean visible=Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+            boolean shown=visible&&info.isShown()&&info.getVisibility()==View.VISIBLE;
+            boolean hidden=!visible&&info.getVisibility()==View.INVISIBLE&&!info.isShown();
+            if(!shown&&!hidden){invalid("visibility flag and actual control diverged");return;}
+            long now=SystemClock.uptimeMillis();
+            if(shown&&now-touchStarted<3500&&earlyShownAt<0)earlyShownAt=now;
+            if(hidden&&firstHiddenAt<0)firstHiddenAt=now;
+        }
+    }
+    private static SeekWitness seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue) {
+        return seekActual(inst,a,blue,false);
+    }
+    private static SeekWitness seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue,boolean watchHide) {
         showControls(inst,a);
         final int[] point={0,0,0};
         final long[] before={-1};
         final ShortVideoItem[] same={null};
+        final IjkMediaPlayer[] samePlayer={null};
+        final boolean[] controlsShown={false};
         OfflineFeedDeviceEvidence.main(() -> {
             same[0]=item(a);
+            samePlayer[0]=nativePlayer(a);
             before[0]=nativePosition(a);
             View cell=activeCell(a);
             SeekBar bar=cell==null?null:cell.findViewById(R.id.seekBar);
             assertNotNull(bar);
+            controlsShown[0]=bar.isShown()&&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
             assertTrue("seek needs a genuine sufficiently long fixture",bar.getMax()>=20);
             int desired=before[0]<7000 ? Math.min(bar.getMax()-5,14):3;
             int[] xy=new int[2];bar.getLocationOnScreen(xy);
@@ -718,10 +1033,12 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue("seek gesture point outside actual round safe area",insideRound(a,point[0],point[1]));
             assertTrue("seek target too close to the old native clock",Math.abs(point[2]-before[0])>=3500);
         });
+        SeekWitness witness=new SeekWitness(same[0],samePlayer[0],SystemClock.uptimeMillis(),blue,controlsShown[0],watchHide);
         touch(inst,point[0],point[1]);
         // The old clock could not naturally move this far in the wrong direction or short window.
         java.util.concurrent.atomic.AtomicLong landed=new java.util.concurrent.atomic.AtomicLong(-1);
         assertTrue("actual IJK seek did not reach requested region",await(inst,4200,() -> {
+            witness.observe(a);
             long value=nativePosition(a);
             if (item(a)!=same[0] || Math.abs(value-point[2])>1400) return false;
             if (point[2]>before[0] && value-before[0]<3500) return false;
@@ -729,10 +1046,13 @@ public class OfflineFeedPlaybackDeviceTest {
             landed.set(value);
             return true;
         }));
-        assertTrue("native seek clock stuck or switched clip",await(inst,3500,() -> item(a)==same[0]
-                && nativePlaying(a) && nativePosition(a)-landed.get()>=330 && nativePosition(a)<point[2]+5000));
+        assertTrue("native seek clock stuck or switched clip",await(inst,3500,() -> {
+            witness.observe(a);
+            return item(a)==same[0]&&nativePlaying(a)&&nativePosition(a)-landed.get()>=330&&nativePosition(a)<point[2]+5000;
+        }));
         receipt(inst,"OFFLINE_SEEK format="+(blue?"TS":"MP4")+" before="+before[0]
                 +" requested="+point[2]+" landed="+landed.get()+" clock=advanced");
+        return witness;
     }
 
     private static void exercisePausedResume(Instrumentation inst,Context ctx,OfflineFeedActivity a) throws Exception {

@@ -202,6 +202,43 @@ public final class RotaryScrollHelper {
         return SENSITIVITY_DEFAULT;
     }
 
+    /** Activity-level pixel carry belongs to one actual target, scope, direction and setting.
+     *  A different page, target, reversal or sensitivity never inherits a prior pulse. */
+    public static final class ScrollAccumulator {
+        private Object scope, target;
+        private float remainder;
+        private int direction, percent;
+
+        public void reset() {
+            scope = target = null;
+            remainder = 0f;
+            direction = percent = 0;
+        }
+
+        public int take(Object nextScope, Object nextTarget, int nextPercent, float deltaPx) {
+            if (nextScope == null || nextTarget == null || deltaPx == 0f
+                    || Float.isNaN(deltaPx) || Float.isInfinite(deltaPx)) {
+                reset();
+                return 0;
+            }
+            int nextDirection = deltaPx > 0f ? 1 : -1;
+            if (scope != nextScope || target != nextTarget || direction != nextDirection
+                    || percent != nextPercent) {
+                remainder = 0f;
+                scope = nextScope;
+                target = nextTarget;
+                direction = nextDirection;
+                percent = nextPercent;
+            }
+            float total = deltaPx + remainder;
+            // Round symmetrically, but never apply a pixel against this pulse's direction.
+            int rounded = total >= 0f ? Math.round(total) : -Math.round(-total);
+            if (Integer.signum(rounded) != nextDirection) rounded = 0;
+            remainder = total - rounded;
+            return rounded;
+        }
+    }
+
     /**
      * 纯函数：表冠事件源判定（便于 JVM 单测）。
      *

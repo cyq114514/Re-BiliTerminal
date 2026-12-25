@@ -41,7 +41,9 @@ def audit(lines, capture_status, capture_id):
     basename_count = sum(bool(re.search(r"video\.mp4", line, re.I)) for line in window)
     result.update({"captured_lines": len(window), "private_path_matches": path_count,
                    "native_source_log_records": source_records, "source_basename_matches": basename_count,
-                   "result": "PASS" if path_count == basename_count == 0 else "FAIL"})
+                   "result": "PASS" if source_records > 0 and path_count == basename_count == 0 else "FAIL"})
+    if not source_records:
+        result["reason"] = "no native source record in completed privacy window"
     return result
 
 

@@ -14,7 +14,9 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#defaultGridRefreshesAccountOwnedBadges",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentReadDenialStopsAlternateRequests",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#favoriteSubscriptionCardScrollsAndOpens",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#crownPagingRespectsTheOwnedListAndInitialLoad",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#notificationSettingsOptInViaActualTouch",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#playerMoreSortViaActualSettingsAndDrag",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#honestCommentCountOnNormalPaging",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyMenuRefreshesAccountOwnedBadges",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#qookieHudTextAndPlayCoordinate",
@@ -22,7 +24,9 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsCrownAdjustsOnlyFocusedSoftwareGain",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#switchingEpisodeNeverWritesToPreviousCommentTarget",
     "com.RobinNotBad.BiliClient.ui.UserInfoRotaryDeviceTest#rotaryScrollStaysOnVisibleProfileTabAndRespectsSearchFocus",
-    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll"
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentPreferenceSwitchesAreRealAndIndependent",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial"
   ],
   "allowed_skips": {
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke": "Wear OS reports FEATURE_WATCH; system portrait/landscape rotation is intentionally not exercised here."

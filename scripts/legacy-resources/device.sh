@@ -77,6 +77,18 @@ cleanup() {
             fi
         done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for scale in 100 180; do
+            for target in audio music; do
+                for stage in entry before after recreated readiness-failure; do
+                    local shot="player-more-${target}-${scale}-${stage}.png"
+                    if has_menu_shot "$shot" player-more-sort && [[ ! -s "legacy-evidence/$shot" ]]; then
+                        copy_menu_shot "$shot" player-more-sort || printf 'Sort diagnostic image could not be copied: %s\n' "$shot" >&2
+                    fi
+                done
+            done
+        done
+    fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
@@ -187,6 +199,19 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
+# The new sorting UI runs at both real settings scales on the same isolated device.
+# Export each set of actual app frames before clearing app data and before notifications.
+for scale in 100 180; do
+    adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+    run_suite player-more-sort "$scale"
+    for target in audio music; do
+        for stage in entry before after recreated; do
+            file="player-more-${target}-${scale}-${stage}.png"
+            copy_menu_shot "$file" player-more-sort
+            test -s "legacy-evidence/$file"
+        done
+    done
+done
 # API 19/21 lack getActiveNotifications(). Observe NotificationManagerService while
 # the process is alive, and acknowledge each expected system state. No synthetic PASS.
 # A clean, account-free test app follows the already recorded icon/codename
@@ -224,4 +249,8 @@ for stage in default-off baseline decrease growth invalid-preserves invalid-reco
 done
 wait "$probe"
 python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notifications 100
+# New independent guest read/parse suite; prior notification/visual receipts remain intact.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite comment-paging 100
+printf 'API %s: optional legacy comment pagination actual request/parse/refusal contract (offline synthetic).\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

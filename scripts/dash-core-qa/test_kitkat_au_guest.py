@@ -92,6 +92,20 @@ class Test(unittest.TestCase):
         self.adb.window = "mCurrentFocus=null"
         with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("au-end")
         self.assertTrue(json.loads((self.out / "kitkat-os-pre-square.json").read_text())["os_dialog"])
+    def test_core_failure_observes_actual_acore_without_end_or_dialog_interaction(self):
+        self.adb.shard = "core"; self.adb.size = "320x640"
+        self.stage("core-boot")
+        self.adb.window = "mCurrentFocus=Window{a91b7d28 u0 Application Error: android.process.acore}"
+        self.stage("core-failure")
+        evidence=json.loads((self.out/"kitkat-os-core-failure.json").read_text())
+        self.assertTrue(evidence["os_dialog"])
+        self.assertTrue((self.out/"kitkat-os-failed.txt").is_file())
+        self.assertFalse((self.out/"kitkat-os-core-end.json").exists())
+        self.assertFalse((self.out/"kitkat-geometry-core-end.json").exists())
+        self.assertFalse(any("input" in call for call in self.adb.calls))
+        with self.assertRaisesRegex(ValueError,"infrastructure crash"):
+            self.stage("core-end")
+
     def test_pid_bound_frames_only_no_message_data(self):
         lines = [
             "E/AndroidRuntime( 901): FATAL EXCEPTION: main",
