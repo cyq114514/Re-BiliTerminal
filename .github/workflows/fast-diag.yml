@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - '.github/workflows/fast-diag.yml'
+      - 'diag/fast-trigger.txt'
 
 permissions:
   actions: read
@@ -72,14 +73,25 @@ jobs:
               message = message.replace("%", "%25")[:5000]
               print(f"::{level}::{message}", flush=True)
 
-          jobs = {
-              "265-merge-workflow": 160238875502,
-              "266-ui-square": 160227447168,
-              "266-ui-round": 160227447150,
-              "266-device19": 160227579960,
-              "266-device28": 160227580078,
-          }
-          print("hardcoded jobs: " + ", ".join(f"{k}:{v}" for k, v in jobs.items()), flush=True)
+          def check_runs_for(pr):
+              head = call(f"/repos/{repo}/pulls/{pr}")["head"]["sha"]
+              data = call(f"/repos/{repo}/commits/{head}/check-runs?per_page=100&filter=all")
+              return head, data.get("check_runs", [])
+
+          jobs = {}
+          for pr in (265, 266, 261):
+              try:
+                  head, checks = check_runs_for(pr)
+              except Exception as error:
+                  print(f"check-runs PR {pr}: {error}", flush=True)
+                  continue
+              for check in checks:
+                  if check.get("status") == "completed" and check.get("conclusion") in ("failure", "timed_out", "cancelled"):
+                      match = re.search(r"/actions/runs/(\d+)/job/(\d+)", check.get("details_url") or "")
+                      if match:
+                          label = f"{pr}-{re.sub(r'[^a-z0-9]+', '-', check.get('name', '').lower()).strip('-')[:24]}-{match.group(2)}"
+                          jobs[label] = int(match.group(2))
+          print("discovered failed jobs: " + ", ".join(f"{k}:{v}" for k, v in jobs.items()), flush=True)
 
           def lines_for(text, limit=8):
               found = []
