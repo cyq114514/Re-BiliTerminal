@@ -24,6 +24,27 @@ if ! grep -Fxq "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjk
   ci_error "Animeko $shape API$api instrumentation declaration was not installed; expected $tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp); actual=$instrumentation_lines"
   exit 1
 fi
+# The real app window is authoritative now (the runner rejects a selected row
+# that is actually behind an OS/dialog overlay). Seed the same fresh-install
+# notice/consent flags used by the other isolated device fixtures so the
+# crash-report consent dialog cannot cover SourceDetailActivity on first run.
+cat > third-qa-results/seed-prefs.xml <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="setup" value="true" />
+    <boolean name="disclaimer_shown" value="true" />
+    <boolean name="night_reminder_enable" value="false" />
+    <boolean name="crash_report_enabled_v2" value="false" />
+    <boolean name="crash_report_notice_v2" value="true" />
+    <boolean name="crash_report_notice_121" value="true" />
+    <boolean name="usage_stats_enabled_v2" value="false" />
+    <boolean name="update_check_on_start" value="false" />
+    <int name="update_log_seen_code" value="2147483647" />
+</map>
+XML
+adb push third-qa-results/seed-prefs.xml /data/local/tmp/rebili-animeko-prefs.xml >/dev/null
+adb shell "run-as $dp sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/rebili-animeko-prefs.xml shared_prefs/default.xml && chmod 600 shared_prefs/default.xml'"
+adb shell rm -f /data/local/tmp/rebili-animeko-prefs.xml
 adb shell input keyevent 82 || true
 # Read only fixed, private fixture evidence; the original strict PNG CRC gate
 # also validates diagnostic images. Never let a diagnostic replace the first red.
