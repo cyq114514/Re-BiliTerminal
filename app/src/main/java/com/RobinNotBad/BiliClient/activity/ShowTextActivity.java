@@ -74,7 +74,7 @@ public class ShowTextActivity extends BaseActivity {
         // 与列表页一致的上下内缩：首尾内容可滚进圆屏安全区，末行按钮不被边缘裁掉
         View detailScroll = findViewById(R.id.detail_scroll);
         if (detailScroll instanceof android.view.ViewGroup) {
-            ScreenCenterScroll.applyReadingScrollView((android.view.ViewGroup) detailScroll);
+            ScreenCenterScroll.applyDetailScrollView((android.view.ViewGroup) detailScroll);
         }
 
         bindAnnouncementActions();

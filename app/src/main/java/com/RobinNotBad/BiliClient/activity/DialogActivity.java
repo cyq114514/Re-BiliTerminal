@@ -67,7 +67,7 @@ public class DialogActivity extends BaseActivity {
         // 与列表/文本详情页一致的上下内缩：首尾内容可滚进圆屏安全区
         View dialogScroll = findViewById(R.id.dialog_scroll);
         if (dialogScroll instanceof android.view.ViewGroup) {
-            ScreenCenterScroll.applyReadingScrollView((android.view.ViewGroup) dialogScroll);
+            ScreenCenterScroll.applyDetailScrollView((android.view.ViewGroup) dialogScroll);
         }
 
         if (intent.getIntExtra("wait_time", -1) > 0) {
