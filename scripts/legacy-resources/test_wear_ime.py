@@ -253,9 +253,9 @@ wait() { return 1; }
         self.assertIn("runner.getUiAutomation().injectInputEvent(event, true)", tap)
         self.assertIn("event.recycle()", tap)
         self.assertIn("Build.VERSION.SDK_INT == 28", tap)
-        self.assertEqual(tap.count("revalidate(window, key, role);"), 2)
-        self.assertLess(tap.index("revalidate(window, key, role);"), tap.index("MotionEvent.ACTION_DOWN, key.bounds"))
-        self.assertLess(tap.rindex("revalidate(window, key, role);"), tap.index("MotionEvent.ACTION_UP, key.bounds"))
+        self.assertEqual(tap.count("revalidate(window, key, role,"), 2)
+        self.assertLess(tap.index('revalidate(window, key, role, "down");'), tap.index("MotionEvent.ACTION_DOWN, key.bounds"))
+        self.assertLess(tap.index('revalidate(window, key, role, "up");'), tap.index("MotionEvent.ACTION_UP, key.bounds"))
         self.assertIn("check(downAccepted,", tap)
         self.assertIn("check(injectFixtureTouch(down, MotionEvent.ACTION_UP, key.bounds)", tap)
         self.assertIn("if (downAccepted) try", tap)
@@ -263,3 +263,131 @@ wait() { return 1; }
         self.assertIn("failure.addSuppressed(cancelFailure)", tap)
         self.assertIn("now.clearAt(oldKey.bounds.centerX(), oldKey.bounds.centerY())", source)
         self.assertIn("window.getLayer() <= result.layer", source)
+
+
+    def test_actual_fixture_node_refreshes_before_using_key_or_pending_buffer(self):
+        # Extract the actual implementation. Host node stubs simulate stale/fresh A11y
+        # snapshots only; this is NOT Android device or input acceptance.
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java").read_text()
+        self.assertIn("node.refresh()", source)
+        self.assertIn("ownedNode(node, result)", source)
+        self.assertIn("selected.equals(currentIme()) && ownedNode(node, result)", source)
+        self.assertIn("previous.numericEditors.size() == 1 && now.numericEditors.equals(previous.numericEditors)", source)
+        collect = source[source.index("    private static boolean ownedNode("):source.index("    private void tap(")]
+        self.assertLess(collect.index("node.refresh()"), collect.index("node.isVisibleToUser()"))
+        self.assertLess(collect.index("node.refresh()"), collect.index("node.getBoundsInScreen("))
+        key = source[source.index("    private static final class Key {"):source.index("    CommitProof enterAndCommit(")]
+        harness = r"""
+import java.util.*;
+class RefreshProof {
+  static final class Rect {
+    int left,top,right,bottom;
+    Rect(){ }
+    Rect(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}
+    boolean isEmpty(){return left>=right||top>=bottom;}
+    boolean contains(Rect p){return left<=p.left&&top<=p.top&&right>=p.right&&bottom>=p.bottom;}
+    boolean contains(int x,int y){return x>=left&&x<right&&y>=top&&y<bottom;}
+    int width(){return right-left;} int height(){return bottom-top;}
+    public boolean equals(Object o){return o instanceof Rect && ((Rect)o).left==left&&((Rect)o).right==right&&((Rect)o).top==top&&((Rect)o).bottom==bottom;}
+  }
+  static final class AccessibilityNodeInfo {
+    static final int ACTION_CLICK=16;
+    String pkg="fixture", text="", freshText="", desc="", clazz="android.widget.Button";
+    int id=14, freshId=14, refreshes=0; String freshPkg="fixture";
+    boolean enabled=true,freshEnabled=true,refreshOK=true,visible=true,editable=false,clickable=true;
+    Rect bounds=new Rect(10,10,50,50);
+    List<AccessibilityNodeInfo> children=new ArrayList<>();
+    boolean refresh(){refreshes++; if(!refreshOK)return false;enabled=freshEnabled;text=freshText;id=freshId;pkg=freshPkg;return true;}
+    CharSequence getPackageName(){return pkg;} int getWindowId(){return id;}
+    boolean isEnabled(){return enabled;}
+    boolean isVisibleToUser(){if(refreshes==0)throw new AssertionError("visibility before refresh");return visible;}
+    CharSequence getClassName(){return clazz;} CharSequence getContentDescription(){return desc;}
+    CharSequence getText(){if(refreshes==0)throw new AssertionError("text before refresh");return text;}
+    void getBoundsInScreen(Rect r){if(refreshes==0)throw new AssertionError("bounds before refresh");r.left=bounds.left;r.top=bounds.top;r.right=bounds.right;r.bottom=bounds.bottom;}
+    boolean isEditable(){return editable;} CharSequence getViewIdResourceName(){return "";}
+    boolean isClickable(){return clickable;} int getActions(){return clickable?ACTION_CLICK:0;}
+    int getChildCount(){return children.size();} AccessibilityNodeInfo getChild(int i){return children.get(i);} void recycle(){}
+  }
+"""
+        checks = r"""
+  static void req(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+  static Keyboard snapshot(AccessibilityNodeInfo root) {
+    Keyboard k=new Keyboard();k.windowId=14;k.windowPackage="fixture";k.selectedOwner=true;k.bounds=new Rect(0,0,360,360);k.count=1;
+    collect(root,k,new int[]{0});return k;
+  }
+  static AccessibilityNodeInfo root(){AccessibilityNodeInfo n=new AccessibilityNodeInfo();n.clickable=false;return n;}
+  static AccessibilityNodeInfo delete(boolean cached,boolean fresh){
+    AccessibilityNodeInfo n=new AccessibilityNodeInfo();n.text=n.freshText="Delete";n.desc="Delete";n.enabled=cached;n.freshEnabled=fresh;return n;
+  }
+  static AccessibilityNodeInfo buffer(){
+    AccessibilityNodeInfo n=new AccessibilityNodeInfo();n.clazz="android.widget.EditText";n.editable=true;
+    n.desc="Pending digits";n.text="";n.freshText="9";return n;
+  }
+  public static void main(String[] args){
+    AccessibilityNodeInfo r=root(),d=delete(false,true),b=buffer();r.children.add(d);r.children.add(b);
+    Keyboard k=snapshot(r);Key accepted=k.unique("delete");
+    req(k.present()&&accepted!=null&&!accepted.cachedEnabled&&accepted.enabled&&k.numericEditors.equals(Arrays.asList("9"))&&r.refreshes==1&&d.refreshes==1&&b.refreshes==1,"refresh actual stale disabled Delete and actual buffer");
+    r=root();d=delete(true,false);r.children.add(d);k=snapshot(r);req(k.present()&&k.unique("delete")==null,"fresh disabled cannot pass despite cached enabled");
+    r=root();d=delete(true,true);d.refreshOK=false;r.children.add(d);k=snapshot(r);req(!k.present()&&k.unique("delete")==null,"failed refresh cannot pass");
+    r=root();r.refreshOK=false;r.children.add(delete(true,true));k=snapshot(r);req(!k.present(),"root refresh failure");
+    r=root();d=delete(true,true);d.freshId=15;r.children.add(d);k=snapshot(r);req(!k.present()&&k.unique("delete")==null,"fresh window changed");
+    r=root();d=delete(true,true);d.freshPkg="other";r.children.add(d);k=snapshot(r);req(!k.present()&&k.unique("delete")==null,"fresh package changed");
+    r=root();d=delete(true,true);d.id=15;r.children.add(d);k=snapshot(r);req(k.unique("delete")==null&&d.refreshes==0,"foreign window not refreshed");
+    r=root();d=delete(true,true);d.pkg="other";r.children.add(d);k=snapshot(r);req(k.unique("delete")==null&&d.refreshes==0,"foreign package not refreshed");
+    r=root();d=delete(true,true);r.children.add(d);AccessibilityNodeInfo other=delete(true,true);other.bounds=new Rect(80,80,120,120);r.children.add(other);k=snapshot(r);req(k.unique("delete")==null,"different real points remain ambiguous");
+    r=root();r.children.add(delete(true,true));r.children.add(null);k=snapshot(r);req(!k.present(),"incomplete traversal cannot prove unique key");
+  }
+}
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"RefreshProof.java";path.write_text(harness+key+collect+checks)
+            result=subprocess.run(["java",str(path)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_fixture_refresh_trace_binds_actual_two_owned_phases_and_fresh_enabled(self):
+        from wear_ime import verify_refresh_trace,FIXTURE_PACKAGE
+        # Independent traces for all 4 completed routes, including cached false
+        # (which must never be accepted unless refreshed enabled is explicitly true).
+        cases = {
+            ("detail","cancel"): [("delete","50"),("delete","5"),("9","empty"),("delete","9")],
+            ("detail","done"): [("delete","50"),("delete","5"),("9","empty"),("9","9"),("9","99"),("done","999")],
+            ("comment","done"): [("delete","50"),("delete","5"),("5","empty"),("5","5"),("done","55")],
+            ("general","done"): [("delete","50"),("delete","5"),("3","empty"),("done","3")],
+        }
+        import struct, zlib
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        # Synthetic host-only images/point lines stand in for the independently
+        # verified existing compositor/receipt data; real CI runs old verifier first.
+        image = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB",360,360,8,2,0,0,0))
+                 + chunk(b"IDAT", zlib.compress((b"\0" + b"\0" * (360*3)) * 360)) + chunk(b"IEND",b""))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"rotary-sensitivity-180.txt").write_text("".join(
+                f"ROTARY_LEGACY {tier} imeDonePoint=64,339 example=synthetic\n"
+                for tier in ("detail","comment","general")))
+            for (tier,mode),steps in cases.items():
+                (Path(tmp)/f"rotary-legacy-{tier}-ime-{mode}.png").write_bytes(image)
+                p=Path(tmp)/f"rotary-legacy-{tier}-ime-refresh-{mode}.txt"
+                good=[f"ROTARY_IME_REFRESH schema=1 fixture={FIXTURE_PACKAGE} tier={tier} mode={mode}"]
+                for role,buf in steps:
+                    for phase in ("down","up"):
+                        good.append(f"phase={phase} role={role} window=14 bounds=8,325,120,354 cachedEnabled=false refreshedEnabled=true actionable=true buffer={buf} refreshedNodes=21")
+                p.write_text("\n".join(good)+"\n");self.assertTrue(verify_refresh_trace(p))
+                bad_cases=[good[:-1],good+[good[-1]],good[:1]+[good[1].replace("refreshedEnabled=true","refreshedEnabled=false")]+good[2:],
+                           good[:2]+[good[2].replace("window=14","window=15")]+good[3:],
+                           good[:2]+[good[2].replace("8,325,120,354","9,325,120,354")]+good[3:],
+                           good[:1]+[good[1].replace("buffer=50","buffer=9")]+good[2:],
+                           good[:1]+[good[1].replace("role=delete","role=9")]+good[2:],
+                           good[:1]+[good[1].replace("refreshedNodes=21","refreshedNodes=0")]+good[2:],
+                           # Same impossible geometry/count in *both* phases avoids relying
+                           # on the separate existing DOWN/UP identity mismatch check.
+                           good[:1]+[line.replace("8,325,120,354","8,325,9,326") for line in good[1:3]]+good[3:],
+                           good[:1]+[line.replace("refreshedNodes=21","refreshedNodes=1") for line in good[1:3]]+good[3:],
+                           good[:1]+[line.replace("8,325,120,354","3900,3900,4000,4000") for line in good[1:3]]+good[3:],
+                           good[:1]+[good[1].replace("phase=down","phase=up")]+good[2:]]
+                if mode == "done":
+                    bad_cases.append(good[:-2]+[line.replace("8,325,120,354","20,325,132,354") for line in good[-2:]])
+                for bad in bad_cases:
+                    p.write_text("\n".join(bad)+"\n")
+                    with self.assertRaises(ValueError):verify_refresh_trace(p)

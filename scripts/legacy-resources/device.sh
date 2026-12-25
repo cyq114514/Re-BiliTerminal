@@ -49,6 +49,25 @@ has_menu_shot() {
     listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
         [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
 }
+# Actual API28 test-only key refresh diagnostics use the same private test-app directory.
+# Keep raw bytes as text; absence, remote stderr/false zero or unexpected content
+# cannot be a successful diagnostic. Failure cleanup may copy a partial trace.
+copy_ime_refresh_trace() {
+    local tier=$1 mode=$2 file tmp
+    [[ $API == 28 && $tier =~ ^(detail|comment|general)$ && $mode =~ ^(done|cancel)$ ]] || return 2
+    [[ $mode == done || $tier == detail ]] || return 2
+    file="rotary-legacy-$tier-ime-refresh-$mode.txt"
+    tmp="legacy-evidence/$file.tmp"
+    if ! timeout 12 adb shell run-as "$app" cat "files/rotary-sensitivity/$file" </dev/null 2>/dev/null | tr -d '\r' >"$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
+    if ! grep -Fxq "ROTARY_IME_REFRESH schema=1 fixture=$app.test tier=$tier mode=$mode" "$tmp" \
+            || [[ $(wc -c < "$tmp") -gt 16384 ]]; then
+        rm -f "$tmp"; return 1
+    fi
+    mv "$tmp" "legacy-evidence/$file"
+}
+
 # Names are fixed test-owned output paths. Keep the original status on failure.
 qookie_shots() {
     for width in 240 320; do
@@ -118,6 +137,17 @@ cleanup() {
             done
         done
     fi
+    if (( rc != 0 )) && [[ $API == 28 && -n ${app:-} ]]; then
+        local trace_spec
+        for trace_spec in detail:cancel detail:done comment:done general:done; do
+            local trace_tier=${trace_spec%:*} trace_mode=${trace_spec#*:}
+            local trace_file="rotary-legacy-$trace_tier-ime-refresh-$trace_mode.txt"
+            if [[ ! -s "legacy-evidence/$trace_file" ]]; then
+                copy_ime_refresh_trace "$trace_tier" "$trace_mode" || :
+            fi
+        done
+    fi
+
     if (( wear_ime_pending )); then
         # Keep the first suite failure even if restoring the disposable IME fails.
         if ! python3 -B scripts/legacy-resources/wear_ime.py restore legacy-evidence/wear-ime-route.json; then
@@ -236,6 +266,15 @@ for tier in detail comment general; do
     fi
 done
 python3 -B scripts/legacy-resources/evidence.py rotary-screenshots legacy-evidence/rotary-sensitivity-180.txt "$API" legacy-evidence
+if [[ $API == 28 ]]; then
+    for trace_spec in detail:cancel detail:done comment:done general:done; do
+        trace_tier=${trace_spec%:*}; trace_mode=${trace_spec#*:}
+        copy_ime_refresh_trace "$trace_tier" "$trace_mode"
+        python3 -B scripts/legacy-resources/wear_ime.py verify-refresh \
+            "legacy-evidence/rotary-legacy-$trace_tier-ime-refresh-$trace_mode.txt"
+    done
+fi
+
 printf 'API %s: three-tier rotary settings actual label/editor and reopened compositor glyph pairs; physical Back, lifecycle, preference and disk proof.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 if [[ $API == 28 ]]; then
     printf 'API 28 rotary numeric proof used the real androidTest-only InputMethodService in the actual Wear emulator; stock handwriting route NOT_RUN and original handwriting inventory restored.\n' >>"$GITHUB_STEP_SUMMARY"

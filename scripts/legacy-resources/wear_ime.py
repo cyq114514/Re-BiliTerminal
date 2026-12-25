@@ -4,6 +4,7 @@ No stock handwriting claim, external keyboard, production or real-device changes
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -180,7 +181,73 @@ def verify_route(data, component, window_package):
             and set(prepared["enabled"]) == set(original["enabled"]) | {component}
             and restored == original, "actual IME owner, allowed route or restored state mismatch")
 
+def verify_refresh_trace(path):
+    """Separate bounded synthetic-fixture diagnostics; never replace the seven real behavior receipts."""
+    name = re.fullmatch(r"rotary-legacy-(detail|comment|general)-ime-refresh-(done|cancel)\.txt", path.name)
+    require(name is not None, "unexpected fixture refresh diagnostic name")
+    tier, mode = name.groups()
+    require(mode == "done" or tier == "detail", "unexpected fixture cancel diagnostic")
+    require(0 < path.stat().st_size <= 16384, "missing/oversize fixture refresh diagnostic")
+    # The existing rotary-screenshots verifier runs first: its original
+    # SHA-bound actual IME compositor PNG and raw seven receipts remain the
+    # primary acceptance. The supplemental trace cannot claim off-screen keys.
+    png = path.with_name(f"rotary-legacy-{tier}-ime-{mode}.png")
+    with png.open("rb") as image:
+        header_bytes = image.read(24)
+    require(len(header_bytes) == 24 and header_bytes[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+            "missing existing verified IME frame header")
+    width, height = struct.unpack(">II", header_bytes[16:24])
+    require(0 < width <= 4096 and 0 < height <= 4096, "bad existing verified IME frame dimensions")
+    verified_done = None
+    if mode == "done":
+        primary = path.with_name("rotary-sensitivity-180.txt").read_text().splitlines()
+        fields = [line for line in primary if line.startswith(f"ROTARY_LEGACY {tier} ")]
+        require(len(fields) == 1, "missing existing exact Done receipt")
+        points = re.findall(r" imeDonePoint=(\d+),(\d+)(?= |$)", fields[0])
+        require(len(points) == 1, "missing existing exact Done point")
+        verified_done = tuple(map(int, points[0]))
+    lines = path.read_text().splitlines()
+    header = f"ROTARY_IME_REFRESH schema=1 fixture={FIXTURE_PACKAGE} tier={tier} mode={mode}"
+    expected = [("delete", "50"), ("delete", "5")]
+    if mode == "cancel":
+        expected += [("9", "empty"), ("delete", "9")]
+    else:
+        pending = ""
+        for digit in {"detail": "999", "comment": "55", "general": "3"}[tier]:
+            expected.append((digit, pending or "empty"))
+            pending += digit
+        expected.append(("done", pending))
+    require(len(lines) == 1 + 2 * len(expected) and lines[0] == header,
+            "missing/extra fixture refresh phases")
+    pattern = re.compile(r"phase=(down|up) role=([0-9]|delete|done) window=([0-9]+)"
+                         r" bounds=([0-9]+),([0-9]+),([0-9]+),([0-9]+)"
+                         r" cachedEnabled=(true|false) refreshedEnabled=true actionable=true"
+                         r" buffer=(empty|[0-9]{1,3}) refreshedNodes=([0-9]+)")
+    for i, (role, buffered) in enumerate(expected):
+        previous = None
+        for phase, line in zip(("down", "up"), lines[1+2*i:3+2*i]):
+            match = pattern.fullmatch(line)
+            require(match is not None and match[1] == phase and match[2] == role and match[9] == buffered,
+                    "unexpected fixture refresh phase/role/buffer or fresh disabled key")
+            window, left, top, right, bottom = map(int, match.groups()[2:7])
+            # Actual collect admits keys only at least 8x8 and a usable snapshot
+            # contains independently refreshed owned root, buffer and key.
+            require(0 <= left < right <= width and 0 <= top < bottom <= height
+                    and right - left >= 8 and bottom - top >= 8
+                    and 3 <= int(match[10]) <= 256, "invalid fixture refresh bounds or node count")
+            identity = (window, left, top, right, bottom)
+            require(previous is None or previous == identity, "fixture refresh changed owner/key within held touch")
+            previous = identity
+        if role == "done":
+            require(((left + right) // 2, (top + bottom) // 2) == verified_done,
+                    "fixture refresh Done center differs from existing actual physical point")
+    return True
+
 if __name__ == "__main__":
-    require(len(sys.argv) == 3 and sys.argv[1] in ("prepare", "restore"), "expected prepare|restore EVIDENCE")
-    guest()
-    (prepare if sys.argv[1] == "prepare" else restore)(Path(sys.argv[2]))
+    require(len(sys.argv) == 3 and sys.argv[1] in ("prepare", "restore", "verify-refresh"),
+            "expected prepare|restore|verify-refresh EVIDENCE")
+    if sys.argv[1] == "verify-refresh":
+        verify_refresh_trace(Path(sys.argv[2]))
+    else:
+        guest()
+        (prepare if sys.argv[1] == "prepare" else restore)(Path(sys.argv[2]))
