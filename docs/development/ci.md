@@ -109,13 +109,29 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 ### 3.2 KitKat 启动基础设施的一次自动重试
 
-`indexed-dash-compat.yml` 的 API19 AU/CORE 分片由 `scripts/dash-core-qa/kitkat-os-retry.py` 执行。
-只有当前分片产物里存在逐字节匹配的 `OS_INFRA_FAILURE: android.process.acore` 标记时
-（AOSP KitKat ContactsProvider 的 PhotoStore 目录创建竞态，发生在 APK 安装之前），
-才把失败分片归档到 `dash-core-qa-device/kitkat-os-retry/<shard>-attempt1`，并在同一步内
-对同一端口换一个全新 guest（`-wipe-data`）重试恰好一次。第二次仍失败、没有该标记或
-标记内容不符时按原失败结束；最终门禁仍要求 AU/CORE 都 success。该例外只覆盖这个
-环境崩溃，不适用于业务断言失败，也不允许 `continue-on-error` 或扩大重试次数。
+所有启动 API19（KitKat）模拟器的工作流都只对一种逐字节精确的环境故障重试一次：
+`OS_INFRA_FAILURE: android.process.acore`（AOSP KitKat ContactsProvider 的 PhotoStore
+目录创建竞态，发生在 APK 安装之前）。
+
+- `indexed-dash-compat.yml` 的 API19 AU/CORE 分片沿用
+  `scripts/dash-core-qa/kitkat-os-retry.py`：失败分片归档到
+  `dash-core-qa-device/kitkat-os-retry/<shard>-attempt1`，同一步内同端口换全新 guest
+  （`-wipe-data`）重试恰好一次。
+- 其他 `android-emulator-runner` 的 API19 步骤由
+  `scripts/dash-core-qa/kitkat-acore-retry.py` 包住原脚本；
+  `scripts/dash-core-qa/kitkat_acore.py` 在脚本前和失败后检查窗口焦点与 AndroidRuntime
+  crash buffer，只有 API19 且观察到 acore 的 OS 错误窗/进程堆栈才写入 exact marker。
+  失败证据归档在 `kitkat-acore-retry/<label>-attempt1`（随工作流 artifact 的
+  `kitkat-acore-evidence/` 上传），随后用同 AVD/端口/参数加 `-wipe-data` 重启并只重跑一次。
+  动画默认沿用 action 的禁用行为，显式 `disable-animations: false` 的步骤保持启用。
+- 自行启动 AVD 的 `legacy-resource-compat.yml` 与 `watch-acceptance.yml` 在 guest 启动后
+  调用 `scripts/dash-core-qa/kitkat-acore-guard.py`，并用
+  `scripts/dash-core-qa/kitkat-acore-retry-selfboot.py` 包住整个原脚本；只有出现 exact
+  marker 时才归档证据、清理旧 AVD 目录并重新执行脚本一次。
+- 第二次仍失败、没有该标记或标记内容不符时按原失败结束；最终门禁不放宽，不使用
+  `continue-on-error`。该例外只覆盖这个环境崩溃，不适用于业务断言失败，也不允许扩大
+  重试次数。新增 API19 工作流却没有重试路径会被
+  `scripts/dash-core-qa/test_kitkat_acore_retry.py` 的覆盖契约检查拦住。
 
 ## 4. 多屏幕 UI 冒烟（已接入）
 

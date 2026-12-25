@@ -107,7 +107,7 @@ jobs:
           python3 -m pip install --quiet pillow || true
       - name: Actual emulator acceptance (bounded owned AVD)
         timeout-minutes: 40
-        run: bash scripts/ui/watch-acceptance-host.sh
+        run: python3 scripts/dash-core-qa/kitkat-acore-retry-selfboot.py --evidence-dir ui-report --label watch-${{ matrix.id }} -- bash scripts/ui/watch-acceptance-host.sh
       - name: Expose status and evidence
         if: always()
         run: |
@@ -123,6 +123,8 @@ jobs:
         if: always()
         with:
           name: watch-acceptance-${{ matrix.id }}-api${{ matrix.api }}
-          path: ui-report/
+          path: |
+            ui-report/
+            kitkat-acore-evidence/
           if-no-files-found: error
           retention-days: 14

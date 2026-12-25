@@ -38,6 +38,12 @@ cleanup() {
     original_status=$status
     trap - EXIT
     set +e
+    # A guard miss at boot can still leave the OS crash visible after a failed
+    # suite. Mark it before stopping the owned guest so the outer wrapper can
+    # archive this report and rerun the host script once on a fresh AVD.
+    if (( status != 0 )) && [[ "$UI_API" == 19 ]] && [[ ! -e "$UI_REPORT_DIR/kitkat-os-failed.txt" ]]; then
+        python3 -B scripts/dash-core-qa/kitkat-acore-guard.py "$UI_REPORT_DIR" || :
+    fi
     if running; then
         observed=$(adb_call emu avd name | tr -d '\r' | head -1)
         if [[ "$observed" == "$avd" ]]; then
@@ -114,6 +120,19 @@ while (( SECONDS < boot_deadline )); do
         if [[ "$(adb_call emu avd name | tr -d '\r' | head -1)" != "$avd" ]]; then
             say emulator_boot BLOCKED "Console did not identify our AVD; no test ran."
             exit 2
+        fi
+        # API19 can hit the AOSP ContactsProvider photo-dir boot race before the
+        # acceptance script installs anything. Write the exact marker so the outer
+        # wrapper can rerun this whole host script once on a fresh owned AVD.
+        if [[ "$UI_API" == 19 ]]; then
+            guard_rc=0
+            python3 -B scripts/dash-core-qa/kitkat-acore-guard.py "$UI_REPORT_DIR" || guard_rc=$?
+            if [[ $guard_rc == 1 ]]; then
+                printf 'OS_INFRA_FAILURE: android.process.acore (KitKat boot guard)\n' >&2
+                exit 1
+            elif [[ $guard_rc != 0 ]]; then
+                printf 'KitKat acore guard unavailable (rc=%s); continuing without retry eligibility.\n' "$guard_rc" >&2
+            fi
         fi
         status=0
         timeout --kill-after=10s 22m bash scripts/ui/watch-acceptance-on-device.sh || status=$?

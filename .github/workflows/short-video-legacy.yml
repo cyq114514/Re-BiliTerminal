@@ -193,6 +193,8 @@ jobs:
       - name: KitKat original native guest (both shapes)
         if: matrix.api == 19
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
         with:
           api-level: ${{ matrix.api }}
           target: default
@@ -203,7 +205,9 @@ jobs:
           ram-size: 768M
           emulator-boot-timeout: 720
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-fence.txt" && cat "$RUNNER_TEMP/short-result-fence.txt" && bash "$RUNNER_TEMP/media-check.sh"
+          script: >-
+            python3 scripts/dash-core-qa/kitkat-acore-retry.py --
+            bash -c 'export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-fence.txt" && cat "$RUNNER_TEMP/short-result-fence.txt" && bash "$RUNNER_TEMP/media-check.sh"'
       # Android 5's second reader replayed both complete windows even after
       # clear returned success. Keep strict all-marker audit; isolate at the guest boundary.
       # Same job, same built APK pair and media. No extra matrix or account.
@@ -291,6 +295,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: short-video-api${{ matrix.api }}-evidence
-          path: ${{ runner.temp }}/short-result-*
+          path: |
+            ${{ runner.temp }}/short-result-*
+            kitkat-acore-evidence/
           if-no-files-found: warn
           retention-days: 3

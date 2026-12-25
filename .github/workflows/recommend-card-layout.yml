@@ -42,6 +42,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -51,11 +53,13 @@ jobs:
           avd-name: recommend-cards
           pre-emulator-launch-script: bash scripts/ui/recommend-cards.sh prepare
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash -c "bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: recommend-cards-api${{ matrix.api }}-${{ matrix.shape }}
-          path: recommend-evidence/
+          path: |
+            recommend-evidence/
+            kitkat-acore-evidence/
           retention-days: 7
           if-no-files-found: warn

@@ -94,6 +94,8 @@ jobs:
           timeout -k 15 700 bash scripts/ui/watch-video-picker.sh 28 round
       - uses: reactivecircus/android-emulator-runner@v2
         if: matrix.api != 28
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -102,11 +104,13 @@ jobs:
           sdcard-path-or-size: 256M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/ui/watch-video-picker.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash scripts/ui/watch-video-picker.sh ${{ matrix.api }} ${{ matrix.shape }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: video-picker-api${{ matrix.api }}-${{ matrix.shape }}
-          path: picker-evidence/
+          path: |
+            picker-evidence/
+            kitkat-acore-evidence/
           if-no-files-found: warn
           retention-days: 7

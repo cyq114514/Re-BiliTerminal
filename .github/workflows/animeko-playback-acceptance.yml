@@ -94,6 +94,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -101,11 +103,13 @@ jobs:
           profile: ${{ matrix.profile }}
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: bash scripts/animeko-qa/run-device.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash scripts/animeko-qa/run-device.sh ${{ matrix.api }} ${{ matrix.shape }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: episode-results-${{ matrix.shape }}
-          path: third-qa-results/
+          path: |
+            third-qa-results/
+            kitkat-acore-evidence/
           if-no-files-found: warn
           retention-days: 7

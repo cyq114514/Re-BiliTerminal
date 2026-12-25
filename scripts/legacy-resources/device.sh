@@ -70,6 +70,12 @@ qookie_shots() {
 cleanup() {
     rc=$?
     trap - EXIT
+    # If the first boot guard could not observe the guest, a failed run may
+    # still carry the OS crash. Observe once more before this owned guest exits
+    # so the outer self-boot wrapper can archive and retry on a fresh AVD.
+    if (( rc != 0 )) && [[ ${API:-} == 19 ]] && [[ ! -e legacy-evidence/kitkat-os-failed.txt ]]; then
+        python3 -B scripts/dash-core-qa/kitkat-acore-guard.py legacy-evidence || :
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         while IFS= read -r -u 3 shot; do
             if has_menu_shot "$shot" qookie-geometry; then
@@ -120,6 +126,19 @@ until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | 
     kill -0 "$pid"; (( SECONDS - start < 540 )); sleep 3
 done
 [[ $(adb get-serialno) == "$ANDROID_SERIAL" && $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
+# The KitKat ContactsProvider boot race is OS-owned and happens before any APK
+# install. A visible acore crash or its exact runtime process record is written
+# as a marker here; the outer wrapper reruns this whole script once on a fresh
+# AVD. Other guard failures keep the original behavior and never become retryable.
+if [[ $API == 19 ]]; then
+    guard_rc=0
+    python3 -B scripts/dash-core-qa/kitkat-acore-guard.py legacy-evidence || guard_rc=$?
+    if [[ $guard_rc == 1 ]]; then
+        exit 1
+    elif [[ $guard_rc != 0 ]]; then
+        printf 'KitKat acore guard unavailable (rc=%s); continuing without retry eligibility.\n' "$guard_rc" >&2
+    fi
+fi
 # Fails closed before either APK is installed; checks QEMU, empty target and both IP families.
 bash scripts/ci-isolate-emulator.sh | tee legacy-evidence/isolation.txt
 grep -Fx "Verified clean offline emulator ($ANDROID_SERIAL); loopback fixture port: 0" legacy-evidence/isolation.txt

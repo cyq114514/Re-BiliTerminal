@@ -33,6 +33,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
         with:
           api-level: 19
           arch: x86
@@ -46,10 +48,12 @@ jobs:
           ram-size: 512M
           disable-animations: true
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash -c "bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: myspace-api19-square-240
-          path: myspace-evidence/
+          path: |
+            myspace-evidence/
+            kitkat-acore-evidence/
           retention-days: 7

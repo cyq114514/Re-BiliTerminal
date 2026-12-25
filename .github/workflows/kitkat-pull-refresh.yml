@@ -72,6 +72,9 @@ jobs:
           done
           SCRIPT
       - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          KITKAT_RETRY_DISABLE_ANIMATIONS: 'false'
         with:
           api-level: 19
           target: default
@@ -81,10 +84,12 @@ jobs:
           emulator-boot-timeout: 720
           disable-animations: false
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash "$RUNNER_TEMP/check-pull.sh"
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash "$RUNNER_TEMP/check-pull.sh"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: api19-square-pull-refresh
-          path: evidence/
+          path: |
+            evidence/
+            kitkat-acore-evidence/
           retention-days: 7

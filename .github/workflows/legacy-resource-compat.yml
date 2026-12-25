@@ -92,11 +92,13 @@ jobs:
       - name: Check pair, start fresh isolated AVD, exercise actual screens
         env:
           API: ${{ matrix.api }}
-        run: bash scripts/legacy-resources/device.sh
+        run: python3 scripts/dash-core-qa/kitkat-acore-retry-selfboot.py --evidence-dir legacy-evidence --label legacy-api${{ matrix.api }} --clean "$RUNNER_TEMP/legacy-resource-avd" -- bash scripts/legacy-resources/device.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: legacy-resources-api${{ matrix.api }}-${{ github.run_attempt }}
-          path: legacy-evidence/
+          path: |
+            legacy-evidence/
+            kitkat-acore-evidence/
           if-no-files-found: error
           retention-days: 7

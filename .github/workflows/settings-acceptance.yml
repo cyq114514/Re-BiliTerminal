@@ -90,6 +90,8 @@ jobs:
           timeout -k 15 700 bash scripts/ui/settings-acceptance.sh 28 round
       - uses: reactivecircus/android-emulator-runner@v2
         if: matrix.api != 28
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -99,7 +101,7 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
-          script: bash scripts/ui/settings-acceptance.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash scripts/ui/settings-acceptance.sh ${{ matrix.api }} ${{ matrix.shape }}
       - name: Compare matching screenshots (review the original PNGs for clipping)
         run: |
           set -euo pipefail
@@ -130,5 +132,6 @@ jobs:
             settings-evidence/*.png
             settings-evidence/results.txt
             settings-evidence/diff/
+            kitkat-acore-evidence/
           if-no-files-found: warn
           retention-days: 7

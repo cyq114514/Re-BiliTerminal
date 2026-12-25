@@ -136,6 +136,9 @@ jobs:
           timeout -k 10 660 bash -x review.sh 28
       - uses: reactivecircus/android-emulator-runner@v2
         if: matrix.api != 28
+        env:
+          KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim
+          KITKAT_RETRY_DISABLE_ANIMATIONS: 'false'
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.target }}
@@ -144,4 +147,12 @@ jobs:
           disable-animations: false
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim
-          script: bash review.sh ${{ matrix.api }}
+          script: python3 scripts/dash-core-qa/kitkat-acore-retry.py -- bash review.sh ${{ matrix.api }}
+      - name: Upload KitKat acore retry evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qookie-kitkat-acore-retry-api${{ matrix.api }}
+          path: kitkat-acore-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
