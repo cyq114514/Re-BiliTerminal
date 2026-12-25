@@ -97,17 +97,29 @@ public class RotarySensitivityDeviceTest {
         // a cleanup failure is attached to the first failure instead of masking it.
         try (AutoCloseable cleanup = () -> {
             final int[] fitted = {-1, -1};
-            inst.runOnMainSync(() -> {
-                try {
-                    restore(prefs, before, keys);
+            restore(prefs, before, keys);
+            // Rebuild a REAL fresh Activity while the app's normal density override is active.
+            // The old test restored the flag too early: its next real Activity inherited 1.8x.
+            // The first activity must prove both fitted metrics and configuration before
+            // restoring the flag; a second ordinary launch independently verifies cleanup.
+            try {
+                inst.runOnMainSync(() -> {
                     BiliTerminal.DPI_FORCE_CHANGE = true;
-                    Context fit = BiliTerminal.getFitDisplayContext(ctx);
-                    fitted[0] = fit.getResources().getDisplayMetrics().densityDpi;
-                    fitted[1] = fit.getResources().getConfiguration().densityDpi;
-                } finally { BiliTerminal.DPI_FORCE_CHANGE = originalForce; }
-            });
-            assertEquals("actual fitted display metrics", originalActivityDpi, fitted[0]);
-            assertEquals("actual fitted configuration", originalActivityDpi, fitted[1]);
+                    fitted[0] = BiliTerminal.getFitDisplayContext(ctx).getResources().getDisplayMetrics().densityDpi;
+                });
+                assertEquals("actual fitted display metrics", originalActivityDpi, fitted[0]);
+                try (ActivityScenario<SettingRepliesActivity> rebuilt = ActivityScenario.launch(
+                        new Intent(ctx, SettingRepliesActivity.class))) {
+                    rebuilt.onActivity(a -> {
+                        fitted[0] = a.getResources().getDisplayMetrics().densityDpi;
+                        fitted[1] = a.getResources().getConfiguration().densityDpi;
+                    });
+                }
+                assertEquals("real activity rebuilding fitted metrics", originalActivityDpi, fitted[0]);
+                assertEquals("real activity rebuilding fitted configuration", originalActivityDpi, fitted[1]);
+            } finally {
+                inst.runOnMainSync(() -> BiliTerminal.DPI_FORCE_CHANGE = originalForce);
+            }
             try (ActivityScenario<SettingRepliesActivity> restored = ActivityScenario.launch(
                     new Intent(ctx, SettingRepliesActivity.class))) {
                 restored.onActivity(a -> {
@@ -261,8 +273,9 @@ public class RotarySensitivityDeviceTest {
         AtomicReference<String> evidence = new AtomicReference<>("no layout");
         do {
             AtomicReference<Rect> point = new AtomicReference<>(), viewport = new AtomicReference<>();
-            AtomicInteger distance = new AtomicInteger();
+            AtomicInteger distance = new AtomicInteger(), slop = new AtomicInteger();
             scenario.onActivity(a -> {
+                slop.set(ViewConfiguration.get(a).getScaledTouchSlop());
                 EditText input = a.findViewById(id);
                 View port = a.findViewById(R.id.scrollView);
                 if (input == null || port == null || !a.hasWindowFocus() || input.getHeight() == 0
@@ -320,11 +333,24 @@ public class RotarySensitivityDeviceTest {
             if (point.get() != null) return point.get();
             Rect frame = viewport.get();
             if (frame != null && drags < 24 && distance.get() != 0 && frame.height() > 55) {
-                int amount = Math.max(8, Math.min(Math.abs(distance.get()), Math.max(8, frame.height() / 3)));
-                int sign = Integer.signum(distance.get());
-                int x = frame.centerX(), y0 = frame.centerY() + sign * amount / 2, y1 = y0 - sign * amount;
-                if (safePoint(device, round, x, y0) && safePoint(device, round, x, y1)) {
+                int x = frame.centerX(), sign = Integer.signum(distance.get());
+                int max = Math.max(0, Math.min(frame.height() / 2,
+                        2 * Math.min(frame.centerY() - frame.top, frame.bottom - 1 - frame.centerY())));
+                // At 1.8x the old 30px drag was consumed by scaled touch slop. Compensate
+                // the measured slop without lowering the required label/editor geometry.
+                int amount = Math.min(max, Math.max(slop.get() + 8, Math.abs(distance.get()) + slop.get() + 4));
+                int y0, y1;
+                do {
+                    y0 = frame.centerY() + sign * amount / 2;
+                    y1 = y0 - sign * amount;
+                    if (safePoint(device, round, x, y0) && safePoint(device, round, x, y1)) break;
+                    amount--;
+                } while (amount > slop.get() + 2);
+                if (amount > slop.get() + 2) {
                     Point start = new Point(x, y0), stop = new Point(x, y1);
+                    witness(InstrumentationRegistry.getInstrumentation(), "ROTARY_DRAG id=" + id
+                            + " label=" + readLabel + " slop=" + slop.get() + " amount=" + amount
+                            + " before=" + evidence.get());
                     // Hold at the endpoint of this real drag to avoid fling past a tall row.
                     assertTrue("real scroll towards rotary setting", device.swipe(new Point[]{start, stop, stop}, 24));
                     drags++;

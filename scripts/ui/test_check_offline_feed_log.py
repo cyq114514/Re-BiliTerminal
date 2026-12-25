@@ -7,11 +7,23 @@ import tempfile
 import textwrap
 import unittest
 from check_offline_feed_log import audit as audit_capture, READY as READY_MARKER, BEGIN, END, DRAIN as DRAIN_MARKER
+from verify_short_hidden_receipts import verify as verify_hidden_receipts
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE_ID = "Ab12Cd"
 READY = READY_MARKER + ":" + CAPTURE_ID
 DRAIN = DRAIN_MARKER + ":" + CAPTURE_ID
+
+
+MP4_SEEK = "OFFLINE_SEEK format=MP4 before=2200 requested=14000 landed=13700 clock=advanced"
+TS_SEEK = "OFFLINE_SEEK format=TS before=2600 requested=14000 landed=13900 clock=advanced"
+HIDDEN_ARM = "OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs=3810 earlyShownMs=550"
+HIDDEN_TOUCH = "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced"
+
+
+def status2(line):
+    # Exact real sendStatus envelope observed in raw Android 4.4 instrumentation artifacts.
+    return "INSTRUMENTATION_STATUS: stream=\n" + line + "\n\nINSTRUMENTATION_STATUS_CODE: 2\n"
 
 
 def audit(lines, status):
@@ -88,6 +100,38 @@ class OfflineFeedLogTest(unittest.TestCase):
                 if enabled == "true":
                     self.assertIn("audit: exit 1; see offline-feed-path-audit.json", report.read_text())
 
+    def test_hidden_control_receipts_require_actual_paired_order_and_bounds(self):
+        good = "".join(map(status2, (TS_SEEK, MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK)))
+        verify_hidden_receipts(good)
+        verify_hidden_receipts("".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK))))
+        bad = (
+            good.replace(status2(MP4_SEEK), ""),
+            good.replace(status2(HIDDEN_ARM), HIDDEN_ARM + "\n"),
+            good.replace(status2(HIDDEN_ARM), status2(HIDDEN_ARM).replace("STATUS_CODE: 2", "STATUS_CODE: -2")),
+            good.replace(status2(HIDDEN_TOUCH), status2(HIDDEN_TOUCH).replace("stream=\n", "stream=extra\n")),
+            good + "OFFLINE_HIDDEN_CONTROL_ARM malformed\n",
+            good + status2("OFFLINE_HIDDEN_CONTROL_TOUCH truncated"),
+            good + status2("OFFLINE_SEEK format=MP4 garbage"),
+            good + status2("OFFLINE_HIDDEN_CONTROL_AR"),
+            good + status2("OFFLINE_HIDDEN_CONTROL_UNKNOWN"),
+            good.replace(status2(HIDDEN_ARM), status2(HIDDEN_ARM).replace("\n\nINSTRUMENTATION_STATUS_CODE: 2","\nINSTRUMENTATION_STATUS_CODE: 2")),
+            good + status2("OFFLINE_SEE"),
+            good + status2(HIDDEN_ARM),
+            good + status2(HIDDEN_TOUCH),
+            good + status2(MP4_SEEK),
+            good + status2(TS_SEEK),
+            good.replace(HIDDEN_ARM, HIDDEN_ARM.replace("3810", "3499")),
+            good.replace(HIDDEN_ARM, HIDDEN_ARM.replace("550", "3500")),
+            good.replace(status2(MP4_SEEK) + status2(HIDDEN_ARM), status2(HIDDEN_ARM) + status2(MP4_SEEK)),
+            good.replace(MP4_SEEK, MP4_SEEK.replace("landed=13700", "landed=2201")),
+            good.replace(HIDDEN_TOUCH, HIDDEN_TOUCH+" unexpected"),
+            good.replace(status2(HIDDEN_TOUCH), "INSTRUMENTATION_STATUS: stream=\n"+HIDDEN_TOUCH+"\n"),
+        )
+        for transcript in bad:
+            with self.subTest(transcript=bad.index(transcript)):
+                with self.assertRaises(ValueError):
+                    verify_hidden_receipts(transcript)
+
     def test_api21_aggregate_rejects_missing_or_mismatched_fresh_shards(self):
         # Execute the actual workflow's final host gate on synthetic receipts, not a duplicate validator.
         lines = (ROOT / ".github/workflows/short-video-legacy.yml").read_text().splitlines()
@@ -95,7 +139,7 @@ class OfflineFeedLogTest(unittest.TestCase):
         begin = lines.index("        run: |", start) + 1
         end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
         gate = textwrap.dedent("\n".join(lines[begin:end]))
-        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker"):
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "hidden-control", "repeated-hidden-control", "seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm", "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 def put(name, value):
@@ -113,7 +157,8 @@ class OfflineFeedLogTest(unittest.TestCase):
                         put(prefix + f"-{phase}-screen.txt", screen)
                     base = "short-result-offline-" + shape
                     put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
-                              f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
+                              + status2(MP4_SEEK) + status2(HIDDEN_ARM) + status2(HIDDEN_TOUCH) + status2(TS_SEEK)
+                              + f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
                               "INSTRUMENTATION_CODE: -1\n")
                     put(base + "-path-audit.json", json.dumps(audit([READY, BEGIN, END, DRAIN], "ok")))
                 env = dict(os.environ, RUNNER_TEMP=temp, SQUARE="success", ROUND="success")
@@ -133,6 +178,26 @@ class OfflineFeedLogTest(unittest.TestCase):
                         out.write("INSTRUMENTATION_CODE: 0\n")
                 elif fault == "geometry":
                     put("short-result-offline-round", (d / "short-result-offline-round").read_text().replace("density=288", "density=160"))
+                elif fault in ("hidden-control", "repeated-hidden-control"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    marker = status2(HIDDEN_TOUCH)
+                    put(name, source.replace(marker, "" if fault == "hidden-control" else marker*2))
+                elif fault in ("seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm",
+                               "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    seek, arm = status2(MP4_SEEK), status2(HIDDEN_ARM)
+                    if fault == "seek": source = source.replace(seek, "")
+                    elif fault == "arm": source = source.replace(arm, "")
+                    elif fault == "early-arm": source = source.replace(arm, arm.replace("3810", "3499"))
+                    elif fault == "early-shown": source = source.replace(arm, arm.replace("550", "3500"))
+                    elif fault == "repeated-arm": source = source.replace(arm, arm*2)
+                    elif fault == "out-of-order-arm": source = source.replace(seek+arm, arm+seek)
+                    elif fault == "malformed-paired": source = source.replace(arm, arm+status2("OFFLINE_HIDDEN_CONTROL_ARM truncated"))
+                    elif fault == "orphan-arm": source = source.replace(arm, HIDDEN_ARM+"\n")
+                    else: source = source.replace(arm, arm.replace("STATUS_CODE: 2", "STATUS_CODE: -2"))
+                    put(name, source)
                 elif fault == "marker":
                     put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
                 proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)
