@@ -3,6 +3,10 @@ package com.RobinNotBad.BiliClient.ui;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ComponentName;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.SystemClock;
@@ -26,19 +30,41 @@ final class LegacyWearRotaryIme {
     private final Activity owner;
     private final int inputId;
     private final LegacyRotaryGlyphEvidence glyphs;
-    private final String stem;
+    private final String stem, selected, selectedPackage;
 
     LegacyWearRotaryIme(Instrumentation runner, Activity owner, int inputId,
                         LegacyRotaryGlyphEvidence glyphs, String stem) {
         this.runner = runner; this.owner = owner; this.inputId = inputId;
         this.glyphs = glyphs; this.stem = stem;
+        selected = currentIme();
+        ComponentName service = selected == null ? null : ComponentName.unflattenFromString(selected);
+        check(service != null, "missing actual selected stock IME");
+        selectedPackage = service.getPackageName();
+        check(oneOf(selectedPackage, "com.android.inputmethod.latin", "com.google.android.inputmethod.latin",
+                "com.google.android.wearable.input.latin"), "selected IME is not an allowed stock keyboard");
+        try {
+            ApplicationInfo info = owner.getPackageManager().getApplicationInfo(selectedPackage, 0);
+            check((info.flags & ApplicationInfo.FLAG_SYSTEM) != 0, "selected keyboard is not an installed system package");
+        } catch (PackageManager.NameNotFoundException failure) {
+            throw new AssertionError("selected system keyboard package is not installed", failure);
+        }
+    }
+
+    private String currentIme() {
+        return Settings.Secure.getString(owner.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
     }
 
     static final class Frame {
         final int width, height;
-        final String sha;
-        Frame(int width, int height, String sha) { this.width = width; this.height = height; this.sha = sha; }
+        final String sha, component, windowPackage;
+        Frame(int width, int height, String sha, String component, String windowPackage) {
+            this.width = width; this.height = height; this.sha = sha;
+            this.component = component; this.windowPackage = windowPackage;
+        }
         String receipt(String part) { return part + "Frame=" + width + "x" + height + " " + part + "Sha=" + sha; }
+        String ownerReceipt(String part) {
+            return part + "Component=" + component + " " + part + "WindowPackage=" + windowPackage;
+        }
     }
     static final class CommitProof {
         final String digits;
@@ -49,7 +75,7 @@ final class LegacyWearRotaryIme {
         }
         String receipt() {
             return "imeDigits=" + digits + " imeDeleteTouches=" + deletes + " imeDone=true imeWindowClosed=true"
-                    + " imeCommitted=" + digits + " " + done.receipt("imeDone") + " imeDonePoint=" + x + "," + y;
+                    + " imeCommitted=" + digits + " " + done.receipt("imeDone") + " imeDonePoint=" + x + "," + y + " " + done.ownerReceipt("imeDone");
         }
     }
     private static final class Key {
@@ -74,11 +100,14 @@ final class LegacyWearRotaryIme {
     private static final class Keyboard {
         int windowId = -1, count;
         Rect bounds;
+        String windowPackage = "";
+        boolean selectedOwner;
         final List<Key> keys = new ArrayList<>();
         final List<String> numericEditors = new ArrayList<>();
-        boolean present() { return count == 1 && bounds != null && !bounds.isEmpty(); }
+        boolean present() { return count == 1 && bounds != null && !bounds.isEmpty() && selectedOwner; }
         String describe() {
-            StringBuilder out = new StringBuilder("IME windows=" + count + " owner=" + windowId + " bounds=" + bounds);
+            StringBuilder out = new StringBuilder("IME windows=" + count + " owner=" + windowId + " bounds=" + bounds
+                    + " package=" + windowPackage + " selectedOwner=" + selectedOwner);
             for (Key key : keys) out.append("; ").append(key.diagnostic());
             return out.toString();
         }
@@ -208,7 +237,8 @@ final class LegacyWearRotaryIme {
     }
 
     private static boolean sameWindow(Keyboard a, Keyboard b) {
-        return a.present() && b.present() && a.windowId == b.windowId && a.bounds.equals(b.bounds);
+        return a.present() && b.present() && a.windowId == b.windowId && a.bounds.equals(b.bounds)
+                && a.windowPackage.equals(b.windowPackage);
     }
     private boolean sameEditorFocused() {
         final boolean[] state = new boolean[1];
@@ -237,7 +267,7 @@ final class LegacyWearRotaryIme {
                 active[0] = owner.hasWindowFocus() && !owner.isFinishing() && !owner.isDestroyed()
                         && owner.findViewById(inputId) instanceof EditText;
             }});
-            if (available && !present && active[0]) return;
+            if (available && !present && active[0] && selected.equals(currentIme())) return;
             runner.waitForIdleSync(); SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("actual Done did not dismiss its IME and return to same settings owner");
@@ -250,7 +280,7 @@ final class LegacyWearRotaryIme {
             check(sameEditorFocused() && sameWindow(keyboard, readKeyboard())
                             && Rect.intersects(keyboard.bounds, new Rect(0, 0, actual.getWidth(), actual.getHeight())),
                     "actual IME owner/window changed while capturing");
-            return new Frame(actual.getWidth(), actual.getHeight(), glyphs.save(actual, file));
+            return new Frame(actual.getWidth(), actual.getHeight(), glyphs.save(actual, file), selected, keyboard.windowPackage);
         } finally { actual.recycle(); }
     }
     private void diagnostic(Throwable primary) {
@@ -276,13 +306,18 @@ final class LegacyWearRotaryIme {
                 if (!r.intersect(0, 0, display.widthPixels, display.heightPixels)) continue;
                 result.count++; result.windowId = window.getId(); result.bounds = r;
                 AccessibilityNodeInfo node = window.getRoot();
-                if (node != null) try { collect(node, result, new int[]{0}); } finally { node.recycle(); }
+                if (node != null) try {
+                    CharSequence observed = node.getPackageName();
+                    result.windowPackage = observed == null ? "" : observed.toString();
+                    result.selectedOwner = selectedPackage.equals(result.windowPackage) && selected.equals(currentIme());
+                    if (result.selectedOwner) collect(node, result, new int[]{0});
+                } finally { node.recycle(); }
             }
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
         return result;
     }
     private static void collect(AccessibilityNodeInfo node, Keyboard keyboard, int[] visited) {
-        if (++visited[0] > 256) return;
+        if (++visited[0] > 256 || !keyboard.windowPackage.contentEquals(node.getPackageName() == null ? "" : node.getPackageName())) return;
         if (node.isVisibleToUser() && node.isEditable()) {
             Rect editor = new Rect(); node.getBoundsInScreen(editor);
             CharSequence raw = node.getText();

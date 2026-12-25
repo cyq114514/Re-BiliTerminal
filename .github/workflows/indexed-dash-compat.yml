@@ -11,6 +11,7 @@ on:
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/music/MusicPlayerActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/AudioPlayerActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/VolumeGainPanel.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/RotaryScrollHelper.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/service/dash/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/model/Dash*'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java'

@@ -292,6 +292,7 @@ final class LegacyRotarySensitivityAcceptance {
                             "actual deliberate empty/cancel must preserve original unset tier: " + life.describe());
                     awaitDiskValue(key, null);
                     return "imeCancelTyped=9 imeCancelDelete=true " + cancelFrame.receipt("imeCancel")
+                            + " " + cancelFrame.ownerReceipt("imeCancel")
                             + " imeCancelOld=50 " + frame.receipt("cancelEditor")
                             + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null"
                             + " app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true actualBack=true disk=true "

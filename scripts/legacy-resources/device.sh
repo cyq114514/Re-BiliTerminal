@@ -118,12 +118,20 @@ cleanup() {
             done
         done
     fi
+    if (( wear_ime_pending )); then
+        # Keep the first suite failure even if restoring the disposable IME fails.
+        if ! python3 -B scripts/legacy-resources/wear_ime.py restore legacy-evidence/wear-ime-route.json; then
+            printf "Disposable IME restore failed\n" >&2
+            (( rc != 0 )) || rc=1
+        fi
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
     wait "$pid" 2>/dev/null || :
     exit "$rc"
 }
+wear_ime_pending=0
 trap cleanup EXIT
 start=$SECONDS
 until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1; do
@@ -204,7 +212,17 @@ for scale in 100 180; do
 done
 # Separate disposable 1.8x rotary settings fixture on the existing AVD.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+if [[ $API == 28 ]]; then
+    wear_ime_pending=1
+    python3 -B scripts/legacy-resources/wear_ime.py prepare legacy-evidence/wear-ime-route.json
+fi
 run_suite rotary-sensitivity 180
+if [[ $API == 28 ]]; then
+    # Keep EXIT's one guarded restoration armed until the normal restoration
+    # verifies the actual original IME inventory. A failed normal attempt stays red.
+    python3 -B scripts/legacy-resources/wear_ime.py restore legacy-evidence/wear-ime-route.json
+    wear_ime_pending=0
+fi
 for tier in detail comment general; do
     for suffix in '' -label -reopened; do
         copy_menu_shot "rotary-legacy-$tier$suffix.png" rotary-sensitivity
@@ -219,6 +237,9 @@ for tier in detail comment general; do
 done
 python3 -B scripts/legacy-resources/evidence.py rotary-screenshots legacy-evidence/rotary-sensitivity-180.txt "$API" legacy-evidence
 printf 'API %s: three-tier rotary settings actual label/editor and reopened compositor glyph pairs; physical Back, lifecycle, preference and disk proof.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+if [[ $API == 28 ]]; then
+    printf 'API 28 rotary numeric proof used an already-installed stock system keyboard, restored afterward; stock handwriting route NOT_RUN.\n' >>"$GITHUB_STEP_SUMMARY"
+fi
 # Preserve the original clean-data boundary for the menu/notification suites.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite menu-glyphs 180
