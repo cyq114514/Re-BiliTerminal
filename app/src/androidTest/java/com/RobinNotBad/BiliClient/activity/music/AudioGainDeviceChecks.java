@@ -892,6 +892,227 @@ final class AudioGainDeviceChecks {
         return clock[0];
     }
 
+    /** Numeric-only witness of the actual native/service/queue owner. Never
+     * log titles, source paths, URLs or credentials from the offline fixture. */
+    private static final class CoverOwnerState {
+        AudioPlayerService service;
+        IjkMediaPlayer current;
+        Object item;
+        int resolving=-1,index=-1;
+        long queueGeneration=-1,position=-1,duration=-1;
+        boolean servicePlaying,nativePlaying,readable;
+        boolean same(IjkMediaPlayer expected,Object owner) {
+            return expected!=null&&current==expected&&owner!=null&&item==owner;
+        }
+        long remaining(){return position>=0&&duration>=position?duration-position:-1;}
+        String receipt(String stage,IjkMediaPlayer expected,Object owner) {
+            return "COVER_NATIVE_STATE stage="+stage+" mono="+SystemClock.elapsedRealtime()
+                    +" service="+System.identityHashCode(service)+" expected="+System.identityHashCode(expected)
+                    +" native="+System.identityHashCode(current)+" song="+System.identityHashCode(item)
+                    +" expectedSong="+System.identityHashCode(owner)+" queue="+queueGeneration
+                    +" index="+index+" generation="+resolving+" position="+position+" duration="+duration
+                    +" remaining="+remaining()+" servicePlaying="+servicePlaying
+                    +" nativePlaying="+nativePlaying+" readable="+readable;
+        }
+    }
+
+    private static CoverOwnerState coverOwnerState(Activity player) throws Exception {
+        CoverOwnerState snapshot=new CoverOwnerState();
+        Field service=AudioPlayerService.class.getDeclaredField("sInstance");service.setAccessible(true);
+        snapshot.service=(AudioPlayerService)service.get(null);
+        snapshot.current=coverNative();snapshot.item=song(player);
+        com.RobinNotBad.BiliClient.model.AudioQueue queue=com.RobinNotBad.BiliClient.model.AudioQueue.get();
+        snapshot.queueGeneration=queue.generation();snapshot.index=queue.getIndex();
+        if(snapshot.service!=null){
+            Field resolving=AudioPlayerService.class.getDeclaredField("resolvingGeneration");
+            resolving.setAccessible(true);snapshot.resolving=resolving.getInt(snapshot.service);
+        }
+        snapshot.servicePlaying=AudioPlayerService.isPlaying();
+        if(snapshot.current!=null)try{
+            snapshot.position=snapshot.current.getCurrentPosition();
+            snapshot.duration=snapshot.current.getDuration();
+            snapshot.nativePlaying=snapshot.current.isPlaying();
+            snapshot.readable=snapshot.position>=0&&snapshot.duration>0;
+        }catch(RuntimeException ignored){
+            // A replacement can be unprepared/released during diagnosis. Keep
+            // its real identity and explicit unreadable clocks; do not pass it.
+        }
+        return snapshot;
+    }
+
+    private static void requireCoverOwnerForTouch(CoverOwnerState state,IjkMediaPlayer expected,
+                                                   Object owner,boolean playing,String stage) {
+        String receipt=state.receipt(stage,expected,owner);
+        android.util.Log.i("AU-QA",receipt);
+        require(state.same(expected,owner)&&state.readable&&state.servicePlaying==playing
+                        &&state.nativePlaying==playing,
+                "cover touch lost the actual native owner/playback before input: "+receipt);
+        require(state.duration>=60000L&&state.remaining()>=5000L,
+                "cover fixture too near native completion before input: "+receipt);
+    }
+
+    /** Return actual complete screen hit boxes. Used for both pre-input
+     * assertion and read-only receipt at the real Window callback. */
+    private static Rect[] coverTransportRects(Activity player) {
+        View[] controls={player.findViewById(R.id.btnPrev),player.findViewById(R.id.btnPlay),
+                player.findViewById(R.id.btnNext)};
+        Rect[] rects=new Rect[3];
+        for(int i=0;i<controls.length;i++){
+            View v=controls[i];Rect visible=new Rect();int[] xy=new int[2];
+            if(v==null||!v.isShown()||!v.isEnabled()||!v.hasWindowFocus()
+                    ||!v.getGlobalVisibleRect(visible)||visible.width()!=v.getWidth()
+                    ||visible.height()!=v.getHeight())return null;
+            v.getLocationOnScreen(xy);
+            rects[i]=new Rect(xy[0],xy[1],xy[0]+v.getWidth(),xy[1]+v.getHeight());
+        }
+        return rects;
+    }
+
+    private static boolean disjointTransport(Rect[] boxes) {
+        return boxes!=null&&!Rect.intersects(boxes[0],boxes[1])
+                &&!Rect.intersects(boxes[0],boxes[2])&&!Rect.intersects(boxes[1],boxes[2]);
+    }
+
+    private static String simpleBounds(Rect box) {
+        return box.left+","+box.top+","+box.right+","+box.bottom;
+    }
+
+    /** One actual center touch only. The previous compositor pair already
+     * revealed this stationary control; do not scroll it again or wait for the
+     * whole window to become idle while the infinite cover animator is running.
+     * Instead bound the target observation and prove real full sibling hit
+     * geometry plus a genuine settled themed play disc before injecting input.
+     * The temporary Window callback forwards each original event unchanged,
+     * without altering any View's onTouch/onClick/gesture listeners. */
+    private static void tapCoverTransport(Instrumentation inst,AudioPlayerActivity player,
+                                          Object owner,IjkMediaPlayer expected,boolean playing,
+                                          CoverPhaseFit.PlayDisk prior,String stage) throws Exception {
+        View play=player.findViewById(R.id.btnPlay),cover=player.findViewById(R.id.coverCard);
+        awaitTargetFocus(inst,play);
+        long until=SystemClock.elapsedRealtime()+2500L;
+        Rect[][] confirmed={null};CoverPhaseFit.PlayDisk observed=null;
+        android.graphics.Bitmap last=null;
+        try{
+            do{
+                float[] geom=new float[7];int[] colors=new int[2];Rect[][] before={null};
+                ui(inst,()->{
+                    requireCoverOwnerForTouch(coverOwnerState(player),expected,owner,playing,stage+"-before");
+                    before[0]=coverTransportRects(player);
+                    require(player.hasWindowFocus()&&disjointTransport(before[0]),
+                            "cover transport sibling hit boxes clipped or overlap: "+Arrays.toString(before[0]));
+                    require(coverGeometry(cover,play,geom)
+                                    &&Math.abs(geom[1]-prior.centerX)<=2d&&Math.abs(geom[2]-prior.centerY)<=2d
+                                    &&geom[5]==prior.expectedWidth&&geom[6]==prior.expectedHeight,
+                            "cover center changed before actual transport touch");
+                    colors[0]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+                    colors[1]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText();
+                });
+                android.graphics.Bitmap shot=actualWatchFrame(inst);
+                if(shot==null){SystemClock.sleep(60);continue;}
+                if(last!=null)last.recycle();last=shot;
+                boolean[] stable={false};
+                ui(inst,()->{
+                    CoverOwnerState state=coverOwnerState(player);
+                    String receipt=state.receipt(stage+"-observation",expected,owner);
+                    android.util.Log.i("AU-QA",receipt);
+                    require(state.same(expected,owner),"native owner changed while observing transport: "+receipt);
+                    stable[0]=state.readable&&state.servicePlaying==playing&&state.nativePlaying==playing
+                            &&player.hasWindowFocus()&&Arrays.equals(before[0],coverTransportRects(player));
+                });
+                if(!stable[0]||shot.getWidth()!=240||shot.getHeight()!=240){
+                    SystemClock.sleep(60);continue;
+                }
+                int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                observed=CoverPhaseFit.playDisk(pixels,240,240,geom[1],geom[2],
+                        (int)geom[5],(int)geom[6],colors[0],colors[1]);
+                if(observed.accepted()){
+                    confirmed[0]=before[0];break;
+                }
+                SystemClock.sleep(60);
+            }while(SystemClock.elapsedRealtime()<until);
+            require(confirmed[0]!=null&&observed!=null&&observed.accepted(),
+                    "no settled actual transport disc before "+stage+": "+observed);
+            writeAnimatedFrame(inst,last,"queue-cover-"+stage+"-target");
+        }finally{if(last!=null)last.recycle();}
+
+        Rect target=confirmed[0][1];int x=target.centerX(),y=target.centerY();
+        final android.view.Window window=player.getWindow();
+        android.view.Window.Callback[] original={null},probe={null};
+        int[] events={0,0,0,0,0};boolean[] callbackChanged={false};
+        Throwable firstFailure=null;
+        try{
+            ui(inst,()->{
+                requireCoverOwnerForTouch(coverOwnerState(player),expected,owner,playing,stage+"-inject");
+                require(player.hasWindowFocus()&&Arrays.equals(confirmed[0],coverTransportRects(player)),
+                        "actual transport hit geometry changed before one tap");
+                original[0]=window.getCallback();require(original[0]!=null,"no active real window callback");
+                probe[0]=new androidx.appcompat.view.WindowCallbackWrapper(original[0]){
+                    @Override public boolean dispatchTouchEvent(MotionEvent event){
+                        int action=event.getActionMasked();
+                        Rect[] boxes=coverTransportRects(player);
+                        int rawX=Math.round(event.getRawX()),rawY=Math.round(event.getRawY());
+                        String hit="none";
+                        if(boxes!=null){
+                            if(!disjointTransport(boxes))hit="overlap";
+                            else for(int i=0;i<boxes.length;i++)if(boxes[i].contains(rawX,rawY))
+                                hit=new String[]{"prev","play","next"}[i];
+                        }
+                        boolean relevant=action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL;
+                        if(relevant){
+                            if(action==MotionEvent.ACTION_DOWN)events[0]++;
+                            if(action==MotionEvent.ACTION_UP)events[1]++;
+                            if(action==MotionEvent.ACTION_CANCEL)events[2]++;
+                            if(!"play".equals(hit)||rawX!=x||rawY!=y||!Arrays.equals(confirmed[0],boxes))events[3]++;
+                        }
+                        boolean handled=super.dispatchTouchEvent(event);
+                        if(relevant){
+                            if(handled)events[4]++;
+                            String kind=action==MotionEvent.ACTION_DOWN?"down":action==MotionEvent.ACTION_UP?"up":"cancel";
+                            android.util.Log.i("AU-QA","COVER_TOUCH_EVENT stage="+stage+" action="+kind
+                                    +" hit="+hit+" x="+rawX+" y="+rawY+" eventMono="+event.getEventTime()
+                                    +" receiveMono="+SystemClock.elapsedRealtime()+" handled="+handled);
+                        }
+                        return handled;
+                    }
+                };
+                window.setCallback(probe[0]);
+                android.util.Log.i("AU-QA","COVER_TOUCH_TARGET stage="+stage+" mono="+SystemClock.elapsedRealtime()
+                        +" x="+x+" y="+y+" prev="+simpleBounds(confirmed[0][0])+" play="+simpleBounds(target)
+                        +" next="+simpleBounds(confirmed[0][2]));
+            });
+            long start=SystemClock.elapsedRealtime(),down=SystemClock.uptimeMillis();
+            for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+                MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                try{inst.sendPointerSync(event);}finally{event.recycle();}
+            }
+            // runOnMainSync observes processing without waiting for global idle.
+            ui(inst,()->{
+                CoverOwnerState state=coverOwnerState(player);
+                android.util.Log.i("AU-QA",state.receipt(stage+"-after",expected,owner));
+                android.util.Log.i("AU-QA","COVER_TOUCH_DONE stage="+stage
+                        +" elapsed="+(SystemClock.elapsedRealtime()-start)+" down="+events[0]
+                        +" up="+events[1]+" cancel="+events[2]+" wrong="+events[3]+" handled="+events[4]);
+                require(events[0]==1&&events[1]==1&&events[2]==0&&events[3]==0&&events[4]==2,
+                        "one actual window transport touch was not handled at the exclusive play hit box");
+                require(state.same(expected,owner),"actual native/song owner replaced after transport touch: "
+                        +state.receipt(stage+"-after",expected,owner));
+            });
+        }catch(Exception|Error failure){
+            firstFailure=failure;throw failure;
+        }finally{
+            if(probe[0]!=null&&original[0]!=null)try{
+                ui(inst,()->{
+                    if(window.getCallback()==probe[0])window.setCallback(original[0]);
+                    else if(window.getCallback()!=original[0])callbackChanged[0]=true;
+                });
+            }catch(Exception|Error cleanup){
+                if(firstFailure!=null)firstFailure.addSuppressed(cleanup);else throw cleanup;
+            }
+        }
+        require(!callbackChanged[0],"transport Window callback changed during receipt");
+    }
+
     /** A real pause tap can return before IJK's asynchronous native state changes.
      * Every sample must still be the same owner; require two consecutive real
      * paused samples within the existing 3.5s budget, then independently verify
@@ -903,22 +1124,18 @@ final class AudioGainDeviceChecks {
         String[] diagnostic={""};boolean[] paused={false};
         do {
             ui(inst,()->{
-                IjkMediaPlayer current=coverNative();
-                require(current==expected&&expected!=null&&song(player)==owner,
-                        "cover pause replaced native/song owner: expected="+System.identityHashCode(expected)
-                                +" actual="+System.identityHashCode(current));
-                boolean servicePlaying=AudioPlayerService.isPlaying(),nativePlaying=current.isPlaying();
-                long clock=current.getCurrentPosition();
-                diagnostic[0]=" owner="+System.identityHashCode(current)+" service="+servicePlaying
-                        +" native="+nativePlaying+" clock="+clock;
-                require(clock>=0,"native pause clock unavailable"+diagnostic[0]);
-                paused[0]=!nativePlaying&&!servicePlaying;
+                CoverOwnerState state=coverOwnerState(player);
+                diagnostic[0]=state.receipt("pause-sample",expected,owner);
+                android.util.Log.i("AU-QA",diagnostic[0]);
+                require(state.same(expected,owner),"cover pause replaced native/song owner: "+diagnostic[0]);
+                require(state.readable,"native pause clock unavailable: "+diagnostic[0]);
+                paused[0]=!state.nativePlaying&&!state.servicePlaying;
             });
             samples++;
             consecutive=paused[0]?consecutive+1:0;
             if(consecutive>=2){
                 android.util.Log.i("AU-QA","ROUND_COVER_PAUSE sameNative=true stableSamples="+consecutive
-                        +" samples="+samples+diagnostic[0]);
+                        +" samples="+samples+" "+diagnostic[0]);
                 return;
             }
             SystemClock.sleep(50);
@@ -1018,7 +1235,7 @@ final class AudioGainDeviceChecks {
         }finally{if(last!=null)last.recycle();}
     }
 
-    private static void verifyCoverPixels(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
+    private static CoverPhaseFit.PlayDisk verifyCoverPixels(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
         CoverPhaseFit.assertControls();
         CoverFrame first=coverFrame(inst,a,expected,"queue-cover-a"),second=null;
         try{
@@ -1029,7 +1246,10 @@ final class AudioGainDeviceChecks {
             second=coverFrame(inst,a,expected,"queue-cover-b");
             float turn=forwardAngle(first.angle,second.angle);
             double inkTurn=CoverPhaseFit.forward(first.fit.angle,second.fit.angle);
-            long elapsed=coverNativeClock(inst,expected,true,"second pixel frame")-before;
+            long after=coverNativeClock(inst,expected,true,"second pixel frame");
+            long elapsed=after-before;
+            Object owner=song(a);
+            ui(inst,()->android.util.Log.i("AU-QA",coverOwnerState(a).receipt("pixel-pair",expected,owner)));
             boolean samePivot=Math.abs(first.cx-second.cx)<2f&&Math.abs(first.cy-second.cy)<2f
                     &&Math.abs(first.inner-second.inner)<1f&&Math.abs(first.outer-second.outer)<1f
                     &&Math.abs(first.disk.centerX-second.disk.centerX)<2d
@@ -1043,6 +1263,7 @@ final class AudioGainDeviceChecks {
                     +" clockMs="+elapsed+" first="+first.disk+" "+first.fit+" second="+second.disk+" "+second.fit;
             require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: "+diagnostic);
             android.util.Log.i("AU-QA","ROUND_COVER_PIXELS "+diagnostic+" sameNative=true");
+            return second.disk;
         }finally{first.bitmap.recycle();if(second!=null)second.bitmap.recycle();}
     }
 
@@ -1134,12 +1355,13 @@ final class AudioGainDeviceChecks {
         Object owner=song(player);
         IjkMediaPlayer expected=coverNative();
         require(expected!=null&&expected.getDuration()>=60000,"cover fixture is too short for same-native lifecycle test");
+        ui(inst,()->android.util.Log.i("AU-QA",coverOwnerState(player).receipt("fixture-start",expected,owner)));
         float angle=awaitCoverRotation(inst,player,expected,coverAngle(inst,player),"playing");
-        verifyCoverPixels(inst,player,expected);
-        tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
+        CoverPhaseFit.PlayDisk stationary=verifyCoverPixels(inst,player,expected);
+        tapCoverTransport(inst,player,owner,expected,true,stationary,"pause");
         awaitCoverPause(inst,player,owner,expected);
         angle=requireFrozenCover(inst,player,expected,false,"pause");
-        tap(inst,player.findViewById(R.id.btnPlay),false,.5f);
+        tapCoverTransport(inst,player,owner,expected,false,stationary,"resume");
         awaitCoverRotation(inst,player,expected,angle,"resume");
 
         tap(inst,player.findViewById(R.id.tabLyric),false,.5f);
@@ -1260,6 +1482,7 @@ final class AudioGainDeviceChecks {
         File lyrics=new File(ctx.getFilesDir(),"lyrics.json");
         require(!art.exists()&&!lyrics.exists(),"cover fixture would overwrite existing files");
         AudioPlayerActivity player=null;
+        android.util.Log.i("AU-QA","COVER_FIXTURE_BEGIN mono="+SystemClock.elapsedRealtime());
         try{
             android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);
             try{
@@ -1293,12 +1516,14 @@ final class AudioGainDeviceChecks {
             coverNativeClock(inst,expected,true,"round page closed");
             verifySquareCoverMotion(inst,prefs,ctx,expected);
         }finally{
-            if(player!=null)ui(inst,player::finish);
-            AudioPlayerService.stopService(ctx);
-            until=SystemClock.elapsedRealtime()+6000;
-            while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
-            require(!AudioPlayerService.isRunning(),"cover native service cleanup");
-            require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+            try{
+                if(player!=null)ui(inst,player::finish);
+                AudioPlayerService.stopService(ctx);
+                until=SystemClock.elapsedRealtime()+6000;
+                while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+                require(!AudioPlayerService.isRunning(),"cover native service cleanup");
+                require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+            }finally{android.util.Log.i("AU-QA","COVER_FIXTURE_END mono="+SystemClock.elapsedRealtime());}
         }
     }
 

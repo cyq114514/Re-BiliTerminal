@@ -122,8 +122,19 @@ for shape in square round; do
         fi
         adb shell settings put global animator_duration_scale 0.0
         adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
+        # Supplement the same original raw artifact with only allowlisted numeric
+        # lifecycle categories from the isolated cover fixture. Never publish raw
+        # audio-diag (it can include paths, URLs or titles).
+        cover_receipt_failed=0
+        if ! adb logcat -d -v threadtime -s 'AU-QA:D' 'audio-diag:E' \
+            | python3 "$script/cover-lifecycle-evidence.py" >> "$out/au-round-animation-logcat.txt"; then
+            echo "cover lifecycle receipt incomplete"
+            au_failed=1
+            cover_receipt_failed=1
+        fi
         marker="PASS AU-ANIMATION api=$api shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
-        if [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
+        if [[ "$cover_receipt_failed" != 0 ]] \
+            || [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
             || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
             || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
@@ -133,12 +144,18 @@ for shape in square round; do
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
                 views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
-                    shot="au-animation-$surface-$view-failure"
-                    if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
-                        adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'
-                    fi
+                    # A late failure must not discard earlier actual focused
+                    # screenshots. Mark them partial; never count as PASS.
+                    for suffix in -failure ''; do
+                        shot="au-animation-$surface-$view$suffix"
+                        destination="$shot"
+                        if [[ -z "$suffix" ]]; then destination="$shot-partial"; fi
+                        if adb shell "run-as $dp sh -c 'test -s files/$shot.b64 && echo READY'" | tr -d '\r' | grep -Fxq READY; then
+                            adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$destination.png" || echo 'failure screenshot transport unavailable'
+                        fi
+                    done
                 done
             done
         else
@@ -146,7 +163,7 @@ for shape in square round; do
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
             for surface in music queue; do
                 views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '

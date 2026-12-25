@@ -34,10 +34,34 @@ class Test(unittest.TestCase):
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
         for surface in ("music","queue"):
-            for view in (("lyrics","more","cover-a","cover-b","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary") if surface=="queue" else ("lyrics","more")):
+            for view in (("lyrics","more","cover-a","cover-b","cover-pause-target","cover-resume-target","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary") if surface=="queue" else ("lyrics","more")):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
-        (self.root/"au"/"au-round-animation-logcat.txt").touch()
+        # Synthetic receipt structure exercises exporter rejection paths only.
+        def native(stage,playing,mono):
+            return ("COVER_NATIVE_STATE stage="+stage+" mono="+str(mono)
+                    +" service=1 expected=2 native=2 song=3 expectedSong=3 queue=4 index=0 generation=5"
+                    " position=1000 duration=96000 remaining=95000"
+                    " servicePlaying="+playing+" nativePlaying="+playing+" readable=true")
+        rows=["COVER_FIXTURE_BEGIN mono=100",native("fixture-start","true",101),
+              native("pixel-pair","true",104)]
+        for stage,playing,base in (("pause","true",110),("resume","false",140)):
+            rows.extend([native(stage+"-before",playing,base),
+                         native(stage+"-observation",playing,base+1),
+                         native(stage+"-inject",playing,base+2)])
+            rows.append("COVER_TOUCH_TARGET stage="+stage+" mono="+str(base+3)+" x=120 y=103"
+                        " prev=24,64,88,143 play=88,67,152,139 next=152,64,216,143")
+            for index,action in enumerate(("down","up")):
+                rows.append("COVER_TOUCH_EVENT stage="+stage+" action="+action+" hit=play x=120 y=103"
+                            +" eventMono="+str(base-40+index)+" receiveMono="+str(base+4+index)+" handled=true")
+            rows.append(native(stage+"-after",playing,base+7))
+            rows.append("COVER_TOUCH_DONE stage="+stage+" elapsed=4 down=1 up=1 cancel=0 wrong=0 handled=2")
+            if stage=="pause":rows.extend([native("pause-sample","false",base+9),
+                                           native("pause-sample","false",base+10)])
+        rows.append("COVER_FIXTURE_END mono=200")
+        (self.root/"au"/"au-round-animation-logcat.txt").write_text(
+            "\n".join("COVER_DIAG 12-25 05:00:01.000 "+row for row in rows)
+            +"\nCOVER_DIAG summary begin=1 end=1 malformed=0 complete=true\n")
         for shape in ("square","round"):
             (self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
             for stage in ("pause","resume","repeat","once"):
@@ -96,7 +120,7 @@ class Test(unittest.TestCase):
             with self.assertRaises(ValueError):s.export(self.root)
         p.write_text(good)
     def test_missing_cover_motion_frame_rejected(self):
-        for name in ("cover-a","cover-b"):
+        for name in ("cover-a","cover-b","cover-pause-target","cover-resume-target"):
             p=self.root/"au"/f"au-animation-queue-{name}.png"
             old=p.read_bytes();p.unlink()
             with self.subTest(frame=name),self.assertRaises(FileNotFoundError):s.export(self.root)
@@ -134,6 +158,32 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):s.export(self.root,21)
         p.write_text(good);(self.root/"au"/"au-animation-music-lyrics.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root,21)
+    def test_cover_transport_receipt_missing_duplicate_wrong_hit_or_owner_rejected(self):
+        p=self.root/"au"/"au-round-animation-logcat.txt";good=p.read_text()
+        line=next(row for row in good.splitlines() if "stage=pause action=down" in row)
+        startup=next(row for row in good.splitlines() if "stage=fixture-start" in row)
+        summary="COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"
+        noncenter="\n".join(row.replace("x=120 y=103","x=89 y=68") if "stage=pause " in row else row
+                             for row in good.splitlines())+"\n"
+        cases=(good.replace(line+"\n",""),good.replace(line,line+"\n"+line),
+               good.replace("stage=pause action=down hit=play","stage=pause action=down hit=next"),
+               good.replace("expected=2 native=2","expected=2 native=9",1),
+               good.replace("complete=true","complete=false"),noncenter,
+               good.replace("eventMono=70 receiveMono=114","eventMono=50000 receiveMono=0",1),
+               good.replace("service=1 expected=2","service=0 expected=2"),
+               good.replace("index=0 generation=5","index=1 generation=5",1),
+               good.replace(summary,"COVER_DIAG 12-25 05:00:01.000 rejected=malformed-qa\n"+summary),
+               good.replace(summary,"COVER_DIAG\n"+summary),
+               good.replace(summary,"COVER_DIAG\ttruncated\n"+summary),
+               good.replace(summary,startup+"\n"+summary),
+               good.replace("stage=fixture-start mono=101","stage=fixture-start mono=199"),
+               good.replace("stage=pause-sample mono=120","stage=pause-sample mono=141"))
+        for bad in cases:
+            self.assertNotEqual(bad,good)
+            p.write_text(bad)
+            with self.subTest(bad=bad[:60]),self.assertRaises(ValueError):s.export(self.root)
+        p.write_text(good)
+
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
         for shard,serial in (("au","5554"),("core","5556")):
@@ -146,5 +196,69 @@ class Test(unittest.TestCase):
             self.assertIn("avd-name: dash_"+shard+"${{ matrix.api }}\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
             self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
         self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}",wf)
+
+class CoverLifecycleEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        spec=importlib.util.spec_from_file_location("cover_evidence",DIR/"cover-lifecycle-evidence.py")
+        self.evidence=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.evidence)
+
+    @staticmethod
+    def record(tag, message, n=0):
+        return f"12-25 05:00:01.{n:03d}   123   456 I {tag}: {message}\n"
+
+    def test_scope_and_private_fields_never_emitted(self):
+        r=self.record
+        records,complete=self.evidence.extract([
+            r("audio-diag","onCompletion"),
+            r("AU-QA","COVER_FIXTURE_BEGIN mono=100",1),
+            r("audio-diag","playCurrent: local-personal-title aid=123 cid=456 index=0/1",2),
+            r("audio-diag","本地直读 /private/local-file",3),
+            r("audio-diag","prepareAndPlay local=true index=0/1 host=example.invalid src=/private/local-file",4),
+            r("audio-diag","onPrepared duration=96000 local=true host=example.invalid",5),
+            r("AU-QA","COVER_TOUCH_EVENT stage=pause action=down hit=play x=120 y=103 eventMono=102 receiveMono=103 handled=true",6),
+            r("audio-diag","onCompletion",7),
+            r("audio-diag","onError what=-10000 extra=0 local=true index=0",8),
+            r("audio-diag","unrecognized https://example.invalid/private",10),
+            r("AU-QA","COVER_FIXTURE_END mono=200",11),
+            r("audio-diag","onError what=123 extra=0 local=true index=0",12),
+        ])
+        self.assertTrue(complete)
+        result="\n".join(records)
+        self.assertIn("event=track item=other index=0 size=1",result)
+        self.assertIn("event=localOpen",result)
+        self.assertIn("event=prepare local=true index=0 candidates=1",result)
+        self.assertIn("event=prepared duration=96000 local=true",result)
+        self.assertIn("event=completion",result)
+        self.assertIn("event=error what=-10000 extra=0 local=true index=0",result)
+        self.assertIn("action=down hit=play",result)
+        for secret in ("local-personal-title","/private","example.invalid","aid=123","cid=456",
+                       "action=up hit=play","what=123"):
+            self.assertNotIn(secret,result)
+        self.assertEqual(result.count("event=completion"),1)
+
+    def test_malformed_known_receipt_rejected_without_exposure(self):
+        r=self.record
+        records,complete=self.evidence.extract([
+            r("AU-QA","COVER_FIXTURE_BEGIN mono=100"),
+            r("AU-QA","COVER_TOUCH_EVENT stage=pause action=up hit=play x=120 y=103 eventMono=105 receiveMono=106 handled=true extra=/private"),
+            r("AU-QA","COVER_FIXTURE_END mono=200"),
+        ])
+        self.assertFalse(complete)
+        self.assertIn("rejected=malformed-qa","\n".join(records))
+        self.assertNotIn("/private","\n".join(records))
+
+    def test_incomplete_duplicate_or_unscoped_receipt_not_complete(self):
+        r=self.record;begin=r("AU-QA","COVER_FIXTURE_BEGIN mono=100")
+        end=r("AU-QA","COVER_FIXTURE_END mono=200")
+        malformed_end=r("AU-QA","COVER_FIXTURE_END mono=x")
+        stray=r("AU-QA","COVER_TOUCH_EVENT stage=pause action=down hit=play x=120 y=103 eventMono=102 receiveMono=103 handled=true")
+        malformed_audio=r("audio-diag","onError what=broken /private")
+        for lines in ([],[begin],[end],[end,begin],[begin,begin,end],[begin,end,end],
+                      [begin,end,malformed_end],[malformed_end,begin,end],[stray,begin,end],
+                      [begin,end,stray],[begin,malformed_audio,end]):
+            with self.subTest(lines=lines):
+                records,complete=self.evidence.extract(lines)
+                self.assertFalse(complete)
+                self.assertIn("complete=false",records[-1])
 
 if __name__=="__main__":unittest.main()
