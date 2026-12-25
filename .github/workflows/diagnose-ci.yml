@@ -59,7 +59,8 @@ jobs:
           def call(path, raw=False):
               req = urllib.request.Request(
                   "https://api.github.com" + path,
-                  headers={\n                      "Authorization": "Bearer " + token,
+                  headers={
+                      "Authorization": "Bearer " + token,
                       "Accept": "application/vnd.github+json",
                       "User-Agent": "rebili-ci-probe",
                   })
