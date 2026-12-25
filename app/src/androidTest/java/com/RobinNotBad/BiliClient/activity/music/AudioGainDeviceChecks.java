@@ -1060,7 +1060,7 @@ final class AudioGainDeviceChecks {
             require(routes.createdCount(sort)==1 && !prefs.contains(target.key),"hold fired twice or wrote default");
             List<String> order=PlayerMoreSortTouch.swapFirstTwo(inst,sorting,target,
                     (page,stage,frame)->actualSortFrame(inst,frame,surface+"-sort-"+stage));
-            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            PlayerMoreSortTouch.backFromSort(inst,sorting,a,routes);
             require(routes.await(inst,owner,null)==a,"sort did not return to same player");
             PlayerMoreSortTouch.tap(inst,reachPlay(inst,a,more));
             awaitPage(inst,a,R.id.pageMore,R.id.pagePlay);

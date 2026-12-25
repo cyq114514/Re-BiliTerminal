@@ -246,6 +246,56 @@ final class OfflineFeedDeviceEvidence {
         layout.draw(canvas);
     }
 
+    /** Measure actual layout ink even when clipped, ONLY for choosing a physical scroll.
+     * Never use this result for visual/touch acceptance; all pixels of a fresh real frame
+     * still go through completeTextGlyph and score. */
+    static final class InkShift {
+        final Rect ink;
+        final int minimum,maximum;
+        InkShift(Rect ink,int minimum,int maximum){this.ink=ink;this.minimum=minimum;this.maximum=maximum;}
+    }
+    static InkShift scrollTargetInk(TextView title,Rect viewport,ScreenProfile.Profile profile) {
+        android.text.Layout layout=title.getLayout();
+        if(layout==null||layout.getLineCount()<1||layout.getLineEnd(layout.getLineCount()-1)<layout.getText().length())return null;
+        for(int line=0;line<layout.getLineCount();line++)if(layout.getEllipsisCount(line)!=0)return null;
+        float sx=1,sy=1;
+        for(View v=title;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null){
+            if(v.getRotation()!=0||v.getRotationX()!=0||v.getRotationY()!=0)return null;
+            sx*=v.getScaleX();sy*=v.getScaleY();
+        }
+        int w=Math.round(title.getWidth()*sx),h=Math.round(title.getHeight()*sy);
+        if(w<8||h<8||(long)w*h>200000)return null;
+        int[] origin=new int[2];title.getLocationOnScreen(origin);
+        Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        try {
+            drawGlyphTile(template,0,0,title,layout,sx,sy);
+            int[] pixels=new int[w*h];template.getPixels(pixels,0,w,0,0,w,h);
+            Rect ink=new Rect();
+            int minimum=Integer.MIN_VALUE,maximum=Integer.MAX_VALUE;
+            int cx=profile.widthPx/2,cy=profile.heightPx/2,radius=Math.max(1,profile.radius-2);
+            boolean possible=true;
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)if((pixels[y*w+x]>>>24)>=96){
+                int px=origin[0]+x,py=origin[1]+y;
+                ink.union(px,py,px+1,py+1);
+                if(px<viewport.left||px>=viewport.right){possible=false;continue;}
+                int top=viewport.top,bottom=viewport.bottom-1;
+                if(profile.roundUi){
+                    int dx=px-cx;
+                    if(Math.abs(dx)>radius){possible=false;continue;}
+                    int chord=(int)Math.floor(Math.sqrt((long)radius*radius-(long)dx*dx));
+                    top=Math.max(top,cy-chord);bottom=Math.min(bottom,cy+chord);
+                }
+                if(top>bottom){possible=false;continue;}
+                // Exact permissible integer upward shifts for this ink pixel.
+                // No box approximation with unrelated maximum x and y extrema.
+                minimum=Math.max(minimum,py-bottom);
+                maximum=Math.min(maximum,py-top);
+            }
+            if(ink.isEmpty())return null;
+            return possible?new InkShift(ink,minimum,maximum):new InkShift(ink,1,0);
+        }finally{template.recycle();}
+    }
+
     /** A phone at 1.8x can fit both sort labels, yet its full-width MaterialButton is >200k
      * pixels. Scan the complete original Layout in small strips; never approximate it by
      * a text bounding box, crop an obscured glyph to fit, or allocate the whole large row. */

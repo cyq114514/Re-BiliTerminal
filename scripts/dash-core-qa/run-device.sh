@@ -192,6 +192,17 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
                 queue_failed=1
             fi
         fi
+        # Optional diagnostic is the first actual all-black frame from the same fixture
+        # owner, whether or not the ordinary strict two-frame gate later recovers.
+        shot="au-queue-$shape-$stage-first-black"
+        if adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
+            if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64,pathlib,sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then queue_failed=1; fi
+        fi
         shot="au-queue-$shape-$stage-failure"
         if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
             adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$shot.png" || echo 'failure screenshot transport unavailable'

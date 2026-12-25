@@ -330,13 +330,24 @@ public final class StandaloneQueueDeviceAcceptance {
         }
         return bright;
     }
+    /** Diagnostic only: count genuinely blank/null frames while keeping the original touch gate.
+     * Do not invalidate, wake, relaunch, or otherwise repair the tested product window. */
+    private static int rgbMaximum(android.graphics.Bitmap bitmap) {
+        if(bitmap==null)return -1;
+        if(bitmap.getWidth()!=240||bitmap.getHeight()!=240)return -2;
+        int[] rgba=new int[240*240];bitmap.getPixels(rgba,0,240,0,0,240,240);
+        int max=0;
+        for(int p:rgba)max=Math.max(max,Math.max((p>>>16)&255,Math.max((p>>>8)&255,p&255)));
+        return max;
+    }
+
     private static void tap(Instrumentation inst,Activity activity,int id,String stage) throws Exception {
         View target=activity.findViewById(id);check(target!=null,"missing control "+stage);
         String shape=activity.findViewById(R.id.roundRoot)!=null?"round":"square";
         String name="au-queue-"+shape+"-"+stage;
         long until=SystemClock.elapsedRealtime()+6500L;
         TouchTarget previous=null,last=new TouchTarget();android.graphics.Bitmap frame=null;
-        int consecutive=0,drags=0;boolean warned=false;
+        int consecutive=0,drags=0,black=0,missing=0;boolean warned=false,firstBlackSaved=false;
         try{
             do{
                 TouchTarget[] observation={null};
@@ -344,6 +355,22 @@ public final class StandaloneQueueDeviceAcceptance {
                 last=observation[0];
                 if(last.focus&&last.x>=0){
                     if(frame!=null)frame.recycle();frame=actualFrame(inst);
+                    int peak=rgbMaximum(frame);
+                    if(peak<0)missing++;
+                    if(peak==0){
+                        black++;
+                        if(black==1){
+                        android.os.PowerManager pm=(android.os.PowerManager)activity.getSystemService(Context.POWER_SERVICE);
+                        int observedWindow=com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch.currentWindow(inst,activity);
+                        android.util.Log.w("AU-QA","QUEUE_COMPOSITOR_BLACK stage="+stage+" count="+black
+                                +" screenOn="+(pm!=null&&pm.isScreenOn())+" exactWindow="+observedWindow
+                                +" size="+frame.getWidth()+"x"+frame.getHeight()+" peakRGB="+peak);
+                        if(observedWindow>=0&&!firstBlackSaved){
+                            writeControlFrame(inst,frame,name+"-first-black");
+                            firstBlackSaved=true;
+                        }
+                        }
+                    }
                     // Require two actual stable target glyph frames, not merely a
                     // nonblack region. Recheck focused geometry after each compositor read.
                     int light=brightTarget(frame,last.visible);double[] score=controlScore(frame,last.mask);
@@ -392,6 +419,7 @@ public final class StandaloneQueueDeviceAcceptance {
             if(root!=null){try{focusOwner=root.getPackageName()+"/"+root.getClassName();}finally{root.recycle();}}
             throw new AssertionError("touch control not reachable stage="+stage+" id="+id+
                     " drags="+drags+" active="+focusOwner+" "+last.detail+" bright="+brightTarget(frame,last.visible)
+                    +" blackFrames="+black+" missingFrames="+missing+" actualFramePeak="+rgbMaximum(frame)
                     +" finalScore="+java.util.Arrays.toString(controlScore(frame,last.mask)));
         }finally{if(frame!=null)frame.recycle();}
     }

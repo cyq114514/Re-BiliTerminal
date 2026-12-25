@@ -118,7 +118,7 @@ public final class PlayerMoreSortTouch {
                 inst.runOnMainSync(()->{for(Activity page:owned)if(!page.isDestroyed()&&!page.isFinishing())page.finish();});
                 PlayerMoreSortTouch.await(()->{
                     boolean[] complete={true};
-                    inst.runOnMainSync(()->{for(Activity page:owned)complete[0]&=page.isDestroyed();});
+                    inst.runOnMainSync(()->{for(Activity page:owned)complete[0]&=page.isDestroyed()&&!page.getWindow().getDecorView().isAttachedToWindow();});
                     return complete[0];
                 },7000,"fixture-owned setting pages did not retire");
             }finally{app.unregisterActivityLifecycleCallbacks(this);}
@@ -426,30 +426,39 @@ public final class PlayerMoreSortTouch {
                                    List<String> order) throws Exception {
         for(int attempt=0;attempt<2;attempt++){
             if(read(inst,()->rows(a,target,order))!=null)return;
-            final int[] centers={Integer.MIN_VALUE,Integer.MIN_VALUE};
+            final OfflineFeedDeviceEvidence.InkShift[] ink={null,null};
+            final Rect bounds=visible(inst,a,a.findViewById(R.id.recyclerView));
+            if(bounds==null)return;
             inst.runOnMainSync(()->{
                 RecyclerView rv=a.findViewById(R.id.recyclerView);
+                Rect now=visible(a,rv);
+                if(!bounds.equals(now))return;
+                com.RobinNotBad.BiliClient.util.ScreenProfile.Profile profile=com.RobinNotBad.BiliClient.util.ScreenProfile.current(a);
                 for(int i=0;i<2;i++){
                     RecyclerView.ViewHolder h=rv.findViewHolderForAdapterPosition(i);
-                    if(h==null)return;
-                    TextView v=h.itemView.findViewById(R.id.item);android.text.Layout l=v.getLayout();
-                    if(l==null||l.getLineCount()==0||!target.label(order.get(i)).contentEquals(v.getText()))return;
-                    int[] loc=new int[2];v.getLocationOnScreen(loc);
-                    centers[i]=loc[1]+v.getTotalPaddingTop()-v.getScrollY()+
-                            (l.getLineTop(0)+l.getLineBottom(l.getLineCount()-1))/2;
+                    if(h==null||h.itemView.getScaleX()!=1f||h.itemView.getScaleY()!=1f)return;
+                    TextView v=h.itemView.findViewById(R.id.item);
+                    if(!target.label(order.get(i)).contentEquals(v.getText()))return;
+                    ink[i]=OfflineFeedDeviceEvidence.scrollTargetInk(v,bounds,profile);
                 }
             });
-            Rect bounds=visible(inst,a,a.findViewById(R.id.recyclerView));
-            if(bounds==null||centers[1]==Integer.MIN_VALUE)return;
+            if(ink[0]==null||ink[1]==null)return;
             int x=bounds.centerX(),top=bounds.top+8,bottom=bounds.bottom-9;
             while(top<bottom&&!OfflineFeedDeviceEvidence.inside(a,x,top))top++;
             while(bottom>top&&!OfflineFeedDeviceEvidence.inside(a,x,bottom))bottom--;
             int slop=ViewConfiguration.get(a).getScaledTouchSlop();
-            int delta=(centers[0]+centers[1])/2-(top+bottom)/2;
-            if(Math.abs(delta)<2||bottom-top<2*slop+1)return;
-            int span=Math.min(bottom-top,Math.abs(delta)+slop);
+            // Intersection of the legal upward shifts of every original ink pixel on both
+            // fully drawn rows. The helper does NOT crop the template to the current viewport.
+            int minShift=Math.max(ink[0].minimum,ink[1].minimum);
+            int maxShift=Math.min(ink[0].maximum,ink[1].maximum);
+            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR_GEOMETRY viewport="+bounds+" ink="+ink[0].ink+","+ink[1].ink
+                    +" possible="+(minShift<=maxShift)+" shifts="+minShift+".."+maxShift);
+            if(minShift>maxShift)return; // actual geometry cannot fit both; let unchanged visual gate fail
+            int delta=minShift+(maxShift-minShift)/2;
+            if(delta==0||bottom-top<2*slop+1)return;
+            int span=Math.min(bottom-top,Math.max(slop+1,Math.abs(delta)+slop));
             ownedWindow(inst,a);
-            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR viewport="+bounds+" centers="+centers[0]+","+centers[1]+" dy="+delta);
+            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR direction="+(delta>0?"up":"down")+" dy="+delta);
             drag(inst,x,delta>0?bottom:top,x,delta>0?bottom-span:top+span,0);
         }
     }
@@ -518,6 +527,7 @@ public final class PlayerMoreSortTouch {
                 "actual released drag did not persist " + target + " expected=" + serialized
                         + " actual=" + PlayerMoreOrder.stored(target));
         firstTwo(inst, a, target, expected);
+        revealPair(inst,a,target,expected);
         try(Proof proof=settled(inst,a,()->rows(a,target,expected),"sort-after",capture)){
             if(capture!=null)capture.save(a,"after",proof.frame);
         }
@@ -528,7 +538,34 @@ public final class PlayerMoreSortTouch {
         return target == PlayerMoreOrder.Target.AUDIO ? "圆屏音频「更多」排序" : "圆屏音乐「更多」排序";
     }
 
-    private static void back(Instrumentation inst) { inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); inst.waitForIdleSync(); }
+    public static void backFromSort(Instrumentation inst,Activity old,Activity returning,Pages pages) throws Exception {
+        int prior=ownedWindow(inst,old);
+        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);inst.waitForIdleSync();
+        awaitSortRetired(inst,old,returning,pages,prior);
+    }
+
+    /** On the real Back/recreate route, wait for the known fixture sort window to retire,
+     * including the OS observer: destroyed alone does not establish that it stopped occluding
+     * the settings/player Accessibility window. Never dismiss an unidentified window. */
+    private static void awaitSortRetired(Instrumentation inst,Activity old,Activity returning,Pages pages,int oldId) throws Exception {
+        require(oldId>=0&&(old instanceof MusicPlayerMoreSortActivity||old instanceof AudioPlayerMoreSortActivity),
+                "unexpected retired sort window");
+        StringBuilder detail=new StringBuilder();
+        try {
+            await(()->{
+                boolean[] retired={false};
+                inst.runOnMainSync(()->retired[0]=old.isDestroyed()&&!old.getWindow().getDecorView().isAttachedToWindow());
+                if(!retired[0])return false;
+                if(Build.VERSION.SDK_INT<21)return true;
+                Activity next=returning==null?pages.resumed.get():returning;
+                if(next==null||next==old||pages.resumed.get()!=next||(returning==null&&!old.getClass().equals(next.getClass())))return false;
+                int expected=decorWindow(inst,next);
+                if(expected<0||expected==oldId)return false;
+                int visible=InteractiveWindows21.observe(inst,next,expected,oldId,detail);
+                return visible==expected;
+            },7000,"known previous sort Activity/window did not fully retire");
+        }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" old="+oldId+" "+detail,missing);}
+    }
 
     private static Activity open(Instrumentation inst, Pages pages, Activity settings, PlayerMoreOrder.Target t,
                                  Activity previous,Capture capture,String stage) throws Exception {
@@ -562,6 +599,62 @@ public final class PlayerMoreSortTouch {
         else throw new AssertionError("unexpected fixture preference type");
     }
 
+    private static final class DensityWitness {
+        final Activity activity;
+        final int config,metrics,appConfig,appMetrics,globalConfig,globalMetrics;
+        final float scaled,appScaled,globalScaled,titlePixels;
+        DensityWitness(Activity a) {
+            activity=a;
+            android.content.res.Resources local=a.getResources(),app=a.getApplicationContext().getResources();
+            require(BiliTerminal.context!=null,"missing live application context");
+            android.content.res.Resources global=BiliTerminal.context.getResources();
+            config=local.getConfiguration().densityDpi;metrics=local.getDisplayMetrics().densityDpi;
+            appConfig=app.getConfiguration().densityDpi;appMetrics=app.getDisplayMetrics().densityDpi;
+            globalConfig=global.getConfiguration().densityDpi;globalMetrics=global.getDisplayMetrics().densityDpi;
+            scaled=local.getDisplayMetrics().scaledDensity;appScaled=app.getDisplayMetrics().scaledDensity;
+            globalScaled=global.getDisplayMetrics().scaledDensity;
+            titlePixels=((TextView)a.findViewById(R.id.pageName)).getTextSize();
+        }
+        String receipt(){
+            return "activity="+System.identityHashCode(activity)+" config="+config+" metrics="+metrics
+                    +" scaled="+scaled+" titlePx="+titlePixels+" appConfig="+appConfig+" appMetrics="+appMetrics
+                    +" appScaled="+appScaled+" globalConfig="+globalConfig+" globalMetrics="+globalMetrics+" globalScaled="+globalScaled;
+        }
+        boolean matches(DensityWitness before){
+            return activity!=before.activity&&config==before.config&&metrics==before.metrics
+                    &&appConfig==before.appConfig&&appMetrics==before.appMetrics&&globalConfig==before.globalConfig
+                    &&globalMetrics==before.globalMetrics&&Math.abs(scaled-before.scaled)<.001f
+                    &&Math.abs(appScaled-before.appScaled)<.001f&&Math.abs(globalScaled-before.globalScaled)<.001f
+                    &&Math.abs(titlePixels-before.titlePixels)<.001f;
+        }
+    }
+
+    /** A real fresh page must rebuild its resources, not just report the restored target
+     * Context. The two separate post-test page identities are also destroyed/detached by
+     * Pages.close. No changes to the user settings behavior or old heading assertions. */
+    private static DensityWitness probeDensity(Instrumentation inst,Context ctx,String stage) throws Exception {
+        try(Pages probe=new Pages(inst)){
+            Activity page=inst.startActivitySync(new Intent(ctx,SettingTerminalPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            AtomicReference<DensityWitness> found=new AtomicReference<>();
+            await(()->{
+                if(probe.resumed.get()!=page)return false;
+                inst.runOnMainSync(()->{
+                    View title=page.findViewById(R.id.pageName);
+                    if(page.hasWindowFocus()&&!page.isDestroyed()&&!page.isFinishing()
+                            &&page.getWindow().getDecorView().isAttachedToWindow()
+                            &&title instanceof TextView&&title.isShown()&&title.getWidth()>0)
+                        found.set(new DensityWitness(page));
+                });
+                return found.get()!=null;
+            },7000,"fresh density probe did not actually resume/layout "+stage);
+            require(probe.createdCount(SettingTerminalPlayerActivity.class)==1,"density probe did not create exactly one actual Activity");
+            DensityWitness result=found.get();
+            android.util.Log.i("AU-QA","PLAYER_MORE_DENSITY_PROBE "+stage+" "+result.receipt());
+            return result;
+        }
+    }
+
     public static void runSettings(Instrumentation inst, float scale, boolean legacy) throws Exception {
         Context ctx = inst.getTargetContext();
         require(BuildConfig.DEBUG && "com.RobinNotBad.BiliClient.re.test".equals(ctx.getPackageName())
@@ -577,6 +670,9 @@ public final class PlayerMoreSortTouch {
         int physicalDpi=inst.getContext().getResources().getDisplayMetrics().densityDpi;
         float originalScale=prefs.getFloat("dpi",1f);
         boolean originalForce=BiliTerminal.DPI_FORCE_CHANGE;
+        DensityWitness original=probeDensity(inst,ctx,"before");
+        require(original.metrics==Math.round(physicalDpi*originalScale)&&original.config==original.metrics,
+                "original fixture has unexpected real density "+original.receipt());
         Throwable primary=null;
         try (Pages pages = new Pages(inst)) {
             inst.runOnMainSync(()->{
@@ -619,16 +715,19 @@ public final class PlayerMoreSortTouch {
                     firstTwo(inst, untouched, target, target.defaultIds());
                     require(!prefs.contains(target.key), "opening sort persisted defaults");
                     cancelDrag(inst,untouched,target,capture);
-                    back(inst);
+                    backFromSort(inst,untouched,settings,pages);
                     require(pages.await(inst, SettingTerminalPlayerActivity.class, null)==settings,"untouched Back lost settings owner");
                     require(!prefs.contains(target.key), "leaving untouched sort persisted defaults");
                     Activity sorting = open(inst,pages,settings,target,untouched,capture,null);
                     List<String> order = swapFirstTwo(inst, sorting, target,capture);
                     int beforeRecreate=pages.createdCount(type(target));
+                    int beforeWindow=ownedWindow(inst,sorting);
                     inst.runOnMainSync(sorting::recreate);
+                    awaitSortRetired(inst,sorting,null,pages,beforeWindow);
                     Activity recreated = pages.await(inst,type(target),sorting);
                     require(pages.createdCount(type(target))==beforeRecreate+1,"recreate did not create exactly one new sort page");
                     firstTwo(inst,recreated,target,order);
+                    revealPair(inst,recreated,target,order);
                     require(PlayerMoreOrder.serialize(order).equals(PlayerMoreOrder.stored(target)),
                             "recreated sort lost persistence");
                     require(java.util.Objects.equals(previousOther,prefs.getAll().get(other.key)),
@@ -636,14 +735,15 @@ public final class PlayerMoreSortTouch {
                     try(Proof proof=settled(inst,recreated,()->rows(recreated,target,order),"sort-recreated",capture)){
                         capture.save(recreated,"recreated",proof.frame);
                     }
-                    back(inst);
+                    backFromSort(inst,recreated,settings,pages);
                     require(pages.await(inst,SettingTerminalPlayerActivity.class,null)==settings,"recreated Back lost settings owner");
                     Activity reopened = open(inst,pages,settings,target,recreated,capture,null);
                     firstTwo(inst,reopened,target,order);
+                    revealPair(inst,reopened,target,order);
                     try(Proof proof=settled(inst,reopened,()->rows(reopened,target,order),"sort-reopen",capture)){
                         // Verify the reopened original frame before returning, not just the adapter.
                     }
-                    back(inst);
+                    backFromSort(inst,reopened,settings,pages);
                     require(pages.await(inst,SettingTerminalPlayerActivity.class,null)==settings,"reopened Back lost settings owner");
                 } finally {
                     // Close only fixture-owned sorting/settings pages on failure as well.
@@ -667,25 +767,31 @@ public final class PlayerMoreSortTouch {
         } finally {
             try {
                 int[] after=new int[3];
-                inst.runOnMainSync(()->{
-                    try {
+                DensityWitness rebuilt;
+                try{
+                    inst.runOnMainSync(()->{
                         SharedPreferences.Editor e=prefs.edit();
                         restore(e,"dpi",before.get("dpi"));
                         restore(e,audio.key,before.get(audio.key));
                         restore(e,music.key,before.get(music.key));
                         require(e.commit(),"restore sort fixture");
-                        // Match the real Settings density-reset path and existing MenuMediaGlyphContract.
-                        // Restoring the preference alone leaves the shared Configuration scaled.
                         BiliTerminal.DPI_FORCE_CHANGE=true;
                         Context restored=BiliTerminal.getFitDisplayContext(ctx);
                         after[0]=restored.getResources().getDisplayMetrics().densityDpi;
                         after[1]=ctx.getResources().getConfiguration().densityDpi;
                         after[2]=ctx.getResources().getDisplayMetrics().densityDpi;
-                    }finally{BiliTerminal.DPI_FORCE_CHANGE=originalForce;}
-                });
+                    });
+                    // Leave the real settings rebuild request active until an actual NEW
+                    // page exposed its metric/config/scaled density and that page retired.
+                    rebuilt=probeDensity(inst,ctx,"forced-rebuild");
+                }finally{inst.runOnMainSync(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);}
+                DensityWitness ordinary=probeDensity(inst,ctx,"ordinary-after-restore");
                 require(after[0]==(int)(physicalDpi*originalScale)&&after[1]==originalConfig&&after[2]==originalMetrics,
                         "density after sort restore="+java.util.Arrays.toString(after)+" original="+originalConfig+"/"+originalMetrics);
-                android.util.Log.i("AU-QA","PLAYER_MORE_DPI_RESTORED scale="+scale+" actual="+java.util.Arrays.toString(after));
+                require(rebuilt.matches(original)&&ordinary.matches(original)&&ordinary.activity!=rebuilt.activity,
+                        "actual density restoration drift original="+original.receipt()+" rebuilt="+rebuilt.receipt()+" ordinary="+ordinary.receipt());
+                android.util.Log.i("AU-QA","PLAYER_MORE_DPI_RESTORED scale="+scale+" actual="+java.util.Arrays.toString(after)
+                        +" freshActivities=2 appAndGlobalVerified=true");
             }catch(Exception|AssertionError cleanup){
                 if(primary!=null)primary.addSuppressed(cleanup);else throw cleanup;
             }
@@ -708,6 +814,19 @@ public final class PlayerMoreSortTouch {
     private static int observeWindow(Instrumentation inst,Activity a,StringBuilder detail) {
         int decor=decorWindow(inst,a);
         AccessibilityNodeInfo node=inst.getUiAutomation().getRootInActiveWindow();
+        if(node==null&&decor>=0&&Build.VERSION.SDK_INT==28){
+            // Android 9 occasionally drops the active root query despite the actual app
+            // decor retaining input focus. Read the real interactive window list; never
+            // accept decor focus alone or override a non-null, conflicting active root.
+            int observed=InteractiveWindows21.observe(inst,a,decor,-1,detail);
+            if(observed!=decor)return -1;
+            AccessibilityNodeInfo direct=inst.getUiAutomation().getRootInActiveWindow();
+            if(direct!=null)try{
+                if(!direct.refresh()||direct.getWindowId()!=decor||direct.getPackageName()==null
+                        ||!a.getPackageName().contentEquals(direct.getPackageName())||!direct.isVisibleToUser())return -1;
+            }finally{direct.recycle();}
+            return decorWindow(inst,a)==decor?decor:-1;
+        }
         try {
             boolean fresh=node!=null&&node.refresh();
             int active=node==null?-1:node.getWindowId();
@@ -721,6 +840,64 @@ public final class PlayerMoreSortTouch {
             }
             return stable?decor:-1;
         }finally{if(node!=null)node.recycle();}
+    }
+
+    @androidx.annotation.RequiresApi(21)
+    private static final class InteractiveWindows21 {
+        static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail) {
+            android.app.UiAutomation automation=inst.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
+            if(info==null)return -1;
+            final int prior=info.flags;
+            final int flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=null;
+            String proof="expected="+a.getClass().getSimpleName()+" decor="+expected+" retired="+retiredId;
+            int witnessed=-1;
+            try {
+                if((prior&flag)==0){info.flags=prior|flag;automation.setServiceInfo(info);}
+                android.accessibilityservice.AccessibilityServiceInfo observed=automation.getServiceInfo();
+                require(observed!=null&&(observed.flags&flag)!=0,"interactive window observer not enabled");
+                windows=automation.getWindows();
+                if(windows==null)return -1;
+                int active=0,focused=0,match=0;
+                boolean oldPresent=false;
+                StringBuilder layers=new StringBuilder();
+                android.view.accessibility.AccessibilityWindowInfo candidate=null;
+                for(android.view.accessibility.AccessibilityWindowInfo window:windows){
+                    if(window.getId()==retiredId)oldPresent=true;
+                    Rect bounds=new Rect();window.getBoundsInScreen(bounds);
+                    layers.append(" [").append(window.getId()).append('/').append(window.getType())
+                            .append(" layer=").append(window.getLayer()).append(" active=").append(window.isActive())
+                            .append(" focus=").append(window.isFocused()).append(" bounds=").append(bounds).append(']');
+                    if(window.isActive())active++;
+                    if(window.isFocused())focused++;
+                    if(window.getId()==expected&&window.isFocused()&&window.isActive()
+                            &&window.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION){
+                        candidate=window;match++;
+                    }
+                }
+                proof+=" count="+windows.size()+" active="+active+" focused="+focused+" exact="+match+" oldPresent="+oldPresent+layers;
+                if(!oldPresent&&active==1&&focused==1&&match==1){
+                    AccessibilityNodeInfo actual=candidate.getRoot();
+                    if(actual!=null)try{
+                        boolean fresh=actual.refresh(),app=actual.getPackageName()!=null&&a.getPackageName().contentEquals(actual.getPackageName());
+                        boolean visible=actual.isVisibleToUser();
+                        proof+=" windowRoot="+actual.getWindowId()+" fresh="+fresh+" samePackage="+app+" rootVisible="+visible;
+                        if(fresh&&app&&visible&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected){
+                            witnessed=expected;
+                        }
+                    }finally{actual.recycle();}
+                }
+            }finally{
+                if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo window:windows)window.recycle();
+                if((prior&flag)==0){info.flags=prior;automation.setServiceInfo(info);}
+                android.accessibilityservice.AccessibilityServiceInfo restored=automation.getServiceInfo();
+                require(restored!=null&&restored.flags==prior,"interactive window observer flags not restored");
+            }
+            if(detail!=null){detail.setLength(0);detail.append(proof);}
+            android.util.Log.i("AU-QA","PLAYER_MORE_INTERACTIVE_WINDOW "+proof+" matched="+(witnessed>=0));
+            return witnessed==expected&&decorWindow(inst,a)==expected?expected:-1;
+        }
     }
 
     public static int currentWindow(Instrumentation inst,Activity a) { return observeWindow(inst,a,null); }
