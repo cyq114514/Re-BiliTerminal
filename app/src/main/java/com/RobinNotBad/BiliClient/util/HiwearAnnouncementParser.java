@@ -96,7 +96,11 @@ public final class HiwearAnnouncementParser {
                     titleMarkerSeen = true;
                     continue;
                 }
-                titleSeen = true;
+                //标题行前面的字段行不阻断标题识别（模板允许字段任意排列）；
+                //一旦出现真正的正文行，后面的【公告】就不再当标题，避免正文被误吞
+                if (!BRACKET_FIELD.matcher(line).matches() && !COLON_FIELD.matcher(line).matches()) {
+                    titleSeen = true;
+                }
             }
             Matcher bracket = BRACKET_FIELD.matcher(line);
             if (bracket.matches()) {
@@ -175,7 +179,57 @@ public final class HiwearAnnouncementParser {
         if (raw == null) return "";
         String text = raw.replace("\r\n", "\n").replace('\r', '\n');
         if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
-        return text;
+        return decodeHtmlEntities(text);
+    }
+
+    /**
+     * 解码论坛原始 BBCode 里常见的 HTML 实体（&amp; 等）。
+     * 不处理的话正文会把实体原样显示，链接查询串里的 &amp; 还会导致下载地址错误。
+     */
+    static String decodeHtmlEntities(String text) {
+        if (text == null || text.indexOf('&') < 0) return text;
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c != '&') {
+                out.append(c);
+                continue;
+            }
+            int semi = text.indexOf(';', i + 1);
+            if (semi < 0 || semi - i > 10) {
+                out.append(c);
+                continue;
+            }
+            String name = text.substring(i + 1, semi);
+            String replacement = null;
+            String lower = name.toLowerCase(Locale.ROOT);
+            if ("amp".equals(lower)) replacement = "&";
+            else if ("lt".equals(lower)) replacement = "<";
+            else if ("gt".equals(lower)) replacement = ">";
+            else if ("quot".equals(lower)) replacement = "\"";
+            else if ("apos".equals(lower)) replacement = "'";
+            else if ("nbsp".equals(lower)) replacement = " ";
+            else if (lower.startsWith("#x")) {
+                try {
+                    int cp = Integer.parseInt(lower.substring(2), 16);
+                    if (cp > 0 && cp <= 0xFFFF) replacement = String.valueOf((char) cp);
+                } catch (NumberFormatException ignored) {
+                }
+            } else if (lower.startsWith("#")) {
+                try {
+                    int cp = Integer.parseInt(lower.substring(1));
+                    if (cp > 0 && cp <= 0xFFFF) replacement = String.valueOf((char) cp);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (replacement != null) {
+                out.append(replacement);
+                i = semi;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     private static String joinBody(List<String> lines) {
@@ -229,46 +283,88 @@ public final class HiwearAnnouncementParser {
     static List<String> extractUrls(String rawContent) {
         List<String> result = new ArrayList<>();
         if (rawContent == null) return result;
-        Matcher matcher = ANY_URL.matcher(rawContent);
+        Matcher matcher = ANY_URL.matcher(decodeHtmlEntities(rawContent));
         while (matcher.find()) {
             String url = matcher.group();
             if (matcher.group(1) != null || matcher.group(2) != null) {
                 String attr = matcher.group(1);
-                url = (attr != null && !attr.trim().isEmpty()) ? attr : matcher.group(2);
+                if (attr != null && !attr.trim().isEmpty()) {
+                    url = unbracketAttr(attr);
+                } else {
+                    url = matcher.group(2);
+                }
             }
             addCleanUrl(result, url);
         }
         return result;
     }
 
+    /** [URL="https://..."] 的距离值可能带一层引号，去掉后再校验协议。 */
+    private static String unbracketAttr(String attr) {
+        String value = attr == null ? "" : attr.trim();
+        if (value.length() >= 2) {
+            char first = value.charAt(0);
+            char last = value.charAt(value.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                value = value.substring(1, value.length() - 1).trim();
+            }
+        }
+        return value;
+    }
+
     private static void addCleanUrl(List<String> result, String candidate) {
         if (candidate == null) return;
         String url = candidate.trim();
-        while (url.endsWith(".") || url.endsWith(",") || url.endsWith(";") || url.endsWith(")")
+        while (url.endsWith(".") || url.endsWith(",") || url.endsWith(";") || url.endsWith("!")
+                || url.endsWith("?") || url.endsWith(":")
                 || url.endsWith("。") || url.endsWith("，") || url.endsWith("）") || url.endsWith("】")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        //成对括号是 URL 的一部分（如 wiki 链接），只有多出来的右括号才当句子标点裁掉
+        while (url.endsWith(")") && countChar(url, ')') > countChar(url, '(')) {
             url = url.substring(0, url.length() - 1);
         }
         if (!url.startsWith("http://") && !url.startsWith("https://")) return;
         if (!result.contains(url)) result.add(url);
     }
 
+    private static int countChar(String text, char target) {
+        int count = 0;
+        for (int i = 0; i < text.length(); i++) if (text.charAt(i) == target) count++;
+        return count;
+    }
+
     /** 是否像可下载链接：常见文件后缀，或命中附件/网盘/代码托管站点。 */
     static boolean looksDownloadable(String url) {
         if (url == null || url.isEmpty()) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
         String path = stripQuery(lower);
         if (FILE_EXT.matcher(path).matches()) return true;
         String host = hostOf(lower);
+        if (host.isEmpty()) return false;
         for (String allowed : DOWNLOAD_HOSTS) {
-            if (host.equals(allowed) || host.endsWith("." + allowed) || host.contains(allowed)) {
-                if (allowed.equals("bbs.hiwear.net")) return lower.contains("/attachments/");
-                if (allowed.equals("github.com") || allowed.equals("gitee.com")) {
-                    return lower.contains("/releases/") || FILE_EXT.matcher(path).matches();
-                }
-                return true;
+            if (!hostMatches(host, allowed)) continue;
+            if (allowed.equals("bbs.hiwear.net")) return lower.contains("/attachments/");
+            if (allowed.equals("github.com") || allowed.equals("gitee.com")) {
+                return lower.contains("/releases/") || FILE_EXT.matcher(path).matches();
             }
+            return true;
         }
         return false;
+    }
+
+    /**
+     * 域名匹配只认精确域名或子域，绝不用 contains 做子串匹配：
+     * 否则 github.com.evil.com 之类会被误判成可下载源。
+     */
+    private static boolean hostMatches(String host, String allowed) {
+        if (allowed.equals("lanzou")) {
+            //蓝奏云各镜像域：lanzoux.com / lanzoui.com / lanzouw.com ... 只有一级域名
+            return host.startsWith("lanzou") && host.endsWith(".com")
+                    && host.indexOf('.') == host.length() - 4;
+        }
+        return host.equals(allowed) || host.endsWith("." + allowed);
     }
 
     private static boolean hasImageExtension(String url) {
@@ -299,11 +395,29 @@ public final class HiwearAnnouncementParser {
         return url.substring(0, cut);
     }
 
-    private static String hostOf(String url) {
+    /** 取 URL 的纯主机名（小写、去端口）；带 userinfo 或非法字符的链接视为不可信，返回空串。 */
+    static String hostOf(String url) {
+        if (url == null) return "";
         int scheme = url.indexOf("://");
         String rest = scheme >= 0 ? url.substring(scheme + 3) : url;
         int slash = rest.indexOf('/');
-        return slash >= 0 ? rest.substring(0, slash) : rest;
+        if (slash >= 0) rest = rest.substring(0, slash);
+        int question = rest.indexOf('?');
+        if (question >= 0) rest = rest.substring(0, question);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) rest = rest.substring(0, hash);
+        if (rest.indexOf('@') >= 0) return "";
+        if (rest.startsWith("[")) {
+            int close = rest.indexOf(']');
+            if (close <= 1) return "";
+            rest = rest.substring(1, close);
+        } else {
+            int colon = rest.lastIndexOf(':');
+            if (colon >= 0) rest = rest.substring(0, colon);
+        }
+        String host = rest.toLowerCase(Locale.ROOT);
+        if (host.isEmpty() || !host.matches("[a-z0-9.-]+")) return "";
+        return host;
     }
 
     /** 剥掉 BBCode 标签，换成可读文本。 */

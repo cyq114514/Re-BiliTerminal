@@ -56,10 +56,10 @@ public final class HiwearAnnouncementApi {
             "跃迁信绪"
     };
 
-    /** 每次 getThread 请求的楼层范围大小。 */
+    /** 每页楼层数（getThread 的 startNum..lastNum 范围）。 */
     private static final int PAGE_SIZE = 50;
-    /** 最多翻多少页，防止接口异常返回导致死循环（公告帖远小于此规模）。 */
-    private static final int MAX_PAGES = 10;
+    /** 安全上限，防止接口 totalPostNum 异常导致死循环；正常公告帖远小于 2000 楼。 */
+    private static final int MAX_PAGES = 40;
 
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 12) BiliTerminal";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
@@ -442,15 +442,19 @@ public final class HiwearAnnouncementApi {
         payload.put("method", "getThread");
         payload.put("params", params);
 
-        // 读接口可安全重试：弱网/连接被重置时再试一次，避免整页报加载失败
+        // 读接口可安全重试：弱网/连接被重置时再试一次，避免整页报加载失败。
+        // 但接口明确返回 result=false 属于业务错误，重试没有意义，直接抛出。
         IOException last = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 JSONObject json = post(payload);
                 if (!json.optBoolean("result", false)) {
-                    throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
+                    throw new NonRetryableIOException(
+                            "公告接口失败：" + json.optString("resultText", "unknown"));
                 }
                 return json;
+            } catch (NonRetryableIOException e) {
+                throw e;
             } catch (IOException e) {
                 last = e;
                 if (attempt == 0) {
@@ -464,6 +468,13 @@ public final class HiwearAnnouncementApi {
             }
         }
         throw last == null ? new IOException("公告接口请求失败") : last;
+    }
+
+    /** 接口已给出明确失败结果时使用，跳过网络层重试。 */
+    private static final class NonRetryableIOException extends IOException {
+        NonRetryableIOException(String message) {
+            super(message);
+        }
     }
 
     /** 向 ForumCopilot 入口发送一次 JSON POST，返回解析后的响应（不判断 result）。 */

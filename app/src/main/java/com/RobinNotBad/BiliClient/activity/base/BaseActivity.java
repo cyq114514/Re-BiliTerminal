@@ -893,7 +893,7 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
-    private boolean isQuickPanelShowing() {
+    protected boolean isQuickPanelShowing() {
         return quickPanel != null && quickPanel.isShowing();
     }
 

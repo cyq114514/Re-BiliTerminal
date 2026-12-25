@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
+import android.view.View;
+import android.view.Window;
 
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
@@ -32,9 +34,15 @@ public final class HiwearAnnouncementManager {
     public static final int MAX_FAILURES = 5;
 
     private static final String KEY_SEPARATOR = "\n";
+    /** 上次成功检查 6 小时内不重复联网（与 UpdateManager 节奏一致）。 */
+    static final long AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
+    /** 失败后的重试冷却：30 分钟后再试，避免每次回前台都立刻联网。 */
+    static final long AUTO_CHECK_RETRY_MS = 30 * 60 * 1000L;
 
-    /** 每次启动只自动检查一次（进程内去重）。 */
-    private static volatile boolean checkedThisLaunch = false;
+    /** 同一时间只允许一个自动检查在跑。 */
+    private static volatile boolean autoCheckInFlight = false;
+    /** 查到但宿主页当时不在前台（被盖住/进入其它页）：留住等下次前台补弹，且不算已读。 */
+    private static volatile HiwearAnnouncement pendingPrompt;
 
     private HiwearAnnouncementManager() {
     }
@@ -162,13 +170,21 @@ public final class HiwearAnnouncementManager {
         if (consecutiveFailures() >= MAX_FAILURES) {
             // 失败到上限时开关已被自动关闭；此处仍为开启说明用户又在设置里手动打开了，重新计数并允许本次检查
             SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, 0);
-            checkedThisLaunch = false;
+            SharedPreferencesUtil.putLong(KEY_LAST_CHECK_MS, 0L);
+            SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, 0L);
         }
+        // 上次已查到但宿主不在前台：先补弹（不重新联网），弹完本次不检查
+        if (tryShowPending(activity)) return;
+
+        long now = System.currentTimeMillis();
+        long lastSuccess = SharedPreferencesUtil.getLong(KEY_LAST_CHECK_MS, 0L);
+        long lastAttempt = SharedPreferencesUtil.getLong(KEY_LAST_ATTEMPT_MS, 0L);
+        if (!shouldCheck(true, autoCheckInFlight, now, lastSuccess, lastAttempt)) return;
         synchronized (HiwearAnnouncementManager.class) {
-            if (checkedThisLaunch) return;
-            checkedThisLaunch = true;
+            if (autoCheckInFlight) return;
+            autoCheckInFlight = true;
         }
-        SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, System.currentTimeMillis());
+        SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, now);
         CenterThreadPool.run(() -> {
             try {
                 List<HiwearAnnouncement> list = HiwearAnnouncementApi.fetchAnnouncements();
@@ -177,17 +193,71 @@ public final class HiwearAnnouncementManager {
                 if (target == null) return;
                 final HiwearAnnouncement toShow = target;
                 activity.runOnUiThread(() -> {
-                    // 宿主已经结束就不弹，也不写已读：下次启动回来还能补上
-                    if (activity.isFinishing() || activity.isDestroyed()) return;
-                    markRead(toShow);
-                    MsgUtil.showDialog(toShow);
+                    // 宿主已经结束或已不在前台：不弹、不写已读，留住下次前台补弹
+                    if (!isHostForeground(activity)) {
+                        pendingPrompt = toShow;
+                        return;
+                    }
+                    if (!launchDialog(toShow)) pendingPrompt = toShow;
                 });
             } catch (Exception e) {
                 recordFetchFailure();
                 // 公告检查不打扰用户，但要留日志便于排查网络/接口变化
                 Logu.e("announcement", "公告检查失败：" + e + "，连续失败 "
                         + consecutiveFailures() + " 次");
+            } finally {
+                autoCheckInFlight = false;
             }
         });
+    }
+
+    /**
+     * 自动检查节流判定（与 UpdateManager 同一口径，抽成纯函数便于单测）。
+     * 成功 6 小时内不重复；失败（或无成功记录）后 30 分钟内不重试。
+     */
+    static boolean shouldCheck(boolean enabled, boolean inFlight, long now,
+                               long lastSuccessMs, long lastAttemptMs) {
+        if (!enabled || inFlight) return false;
+        if (lastSuccessMs > now) return true;   //系统时间回拨：当作需要检查
+        if (lastAttemptMs > 0 && lastAttemptMs <= now && now - lastAttemptMs < AUTO_CHECK_RETRY_MS) {
+            return false;
+        }
+        return lastSuccessMs <= 0 || now - lastSuccessMs >= AUTO_CHECK_INTERVAL_MS;
+    }
+
+    /** 有待补弹公告时：宿主在前台才真正弹，否则保留到下一次前台，不误写已读。 */
+    private static boolean tryShowPending(final Activity activity) {
+        HiwearAnnouncement pending = pendingPrompt;
+        if (pending == null) return false;
+        if (!pending.formatValid || !shouldPrompt(pending, readKeys())) {
+            pendingPrompt = null;
+            return false;
+        }
+        if (activity.isFinishing() || activity.isDestroyed()) return true;
+        if (launchDialog(pending)) {
+            pendingPrompt = null;
+            return true;
+        }
+        return false;
+    }
+
+    /** 宿主页是否仍在前台可见：已结束/已销毁或窗口进入不可见（已切走/被盖住）都不算。 */
+    private static boolean isHostForeground(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) return false;
+        Window window = activity.getWindow();
+        if (window == null) return false;
+        View decor = window.getDecorView();
+        return decor != null && decor.getWindowVisibility() == View.VISIBLE;
+    }
+
+    /** 启动公告弹窗；只在弹窗真正可见后（DialogActivity.onStart）才写已读。 */
+    private static boolean launchDialog(HiwearAnnouncement announcement) {
+        try {
+            MsgUtil.showDialog(announcement);
+            return true;
+        } catch (Exception e) {
+            Logu.e("announcement", "公告弹窗启动失败：" + e);
+            return false;
+        }
     }
 }

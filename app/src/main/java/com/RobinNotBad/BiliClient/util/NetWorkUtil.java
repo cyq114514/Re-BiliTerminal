@@ -308,6 +308,8 @@ public class NetWorkUtil {
         Enumeration<String> aliases = system.aliases();
         while (aliases.hasMoreElements()) {
             String alias = aliases.nextElement();
+            //targetSdk 26 起默认不信任用户自装 CA；AndroidCAStore 会同时列出 user: 条目，必须跳过
+            if (alias != null && alias.startsWith("user:")) continue;
             Certificate cert = system.getCertificate(alias);
             if (cert != null) merged.setCertificateEntry("sys_" + alias, cert);
         }

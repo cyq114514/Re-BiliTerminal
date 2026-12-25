@@ -54,24 +54,40 @@ public final class HiwearAttachmentViews {
         container.addView(header);
 
         final List<AttachmentSlot> slots = new ArrayList<>();
-        //容器销毁（弹窗关闭 / 页面退出）时取消还在跑的下载，别让后台空跑占带宽
-        container.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override
-            public void onViewAttachedToWindow(View v) {
-            }
-
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                for (AttachmentSlot slot : slots) slot.cancelIfRunning();
-                slots.clear();
-            }
-        });
+        //容器销毁（弹窗关闭 / 页面退出）时取消还在跑的下载，别让后台空跑占带宽。
+        //重新 bind 时先摘掉上一次挂的监听，避免同一容器上叠加多个监听持有旧 slot 列表。
+        Object previous = container.getTag();
+        if (previous instanceof AttachmentCleaner) {
+            container.removeOnAttachStateChangeListener((AttachmentCleaner) previous);
+        }
+        AttachmentCleaner cleaner = new AttachmentCleaner(slots);
+        container.setTag(cleaner);
+        container.addOnAttachStateChangeListener(cleaner);
 
         for (final HiwearAnnouncement.Attachment attachment : attachments) {
             if (attachment == null) continue;
             AttachmentSlot slot = new AttachmentSlot(activity, attachment, dp(activity, 4));
             container.addView(slot.row);
             slots.add(slot);
+        }
+    }
+
+    /** 容器从窗口摘下时统一取消下载；由 {@link #append} 绑定并在重新绑定时替换。 */
+    private static final class AttachmentCleaner implements View.OnAttachStateChangeListener {
+        private final List<AttachmentSlot> slots;
+
+        AttachmentCleaner(List<AttachmentSlot> slots) {
+            this.slots = slots;
+        }
+
+        @Override
+        public void onViewAttachedToWindow(View v) {
+        }
+
+        @Override
+        public void onViewDetachedFromWindow(View v) {
+            for (AttachmentSlot slot : slots) slot.cancelIfRunning();
+            slots.clear();
         }
     }
 

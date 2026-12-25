@@ -44,15 +44,21 @@ public final class HiwearCookieJar implements CookieJar {
 
     @Override
     public synchronized void saveFromResponse(@NonNull HttpUrl url, @NonNull List<Cookie> cookies) {
-        if (cookies == null || cookies.isEmpty()) return;
+        if (url == null || cookies == null || cookies.isEmpty()) return;
+        // 下载器会访问站外直链/网盘：绝不能让第三方响应覆盖或注入 HiWear 会话 Cookie
+        if (!isHiwearHost(url.host())) return;
         List<Cookie> stored = load();
         long now = System.currentTimeMillis();
         boolean changed = false;
         for (Cookie incoming : cookies) {
             if (incoming == null || !isAuthCookieName(incoming.name())) continue;
-            // 同名 Cookie 直接替换（同一站点只有一份会话）
+            if (!isHiwearHost(stripLeadingDot(incoming.domain()))) continue;
+            // 同 name + domain + path 的 Cookie 由新值替换（同一站点同一路径只有一份会话）
             for (int i = stored.size() - 1; i >= 0; i--) {
-                if (stored.get(i).name().equalsIgnoreCase(incoming.name())) {
+                Cookie old = stored.get(i);
+                if (old.name().equalsIgnoreCase(incoming.name())
+                        && old.domain().equalsIgnoreCase(incoming.domain())
+                        && old.path().equals(incoming.path())) {
                     stored.remove(i);
                     changed = true;
                 }
@@ -84,13 +90,35 @@ public final class HiwearCookieJar implements CookieJar {
         return matched;
     }
 
-    /** 是否持有有效的 HiWear 登录会话 Cookie。 */
+    /**
+     * 是否持有有效的 HiWear 登录会话 Cookie。
+     *
+     * <p>游客响应也可能下发 {@code xf_session}/{@code xf_csrf}，只有 {@code xf_user}
+     * 才代表已登录账号，不能用「有任意 xf_ Cookie」来判断。
+     */
     public synchronized boolean hasCookies() {
         long now = System.currentTimeMillis();
         for (Cookie cookie : load()) {
-            if (cookie.expiresAt() > now) return true;
+            if (cookie.expiresAt() > now && isLoginCookieName(cookie.name())) return true;
         }
         return false;
+    }
+
+    /** 真正代表账号已登录的 Cookie 名（仅 xf_user）。 */
+    static boolean isLoginCookieName(String name) {
+        return name != null && "xf_user".equalsIgnoreCase(name.trim());
+    }
+
+    /** Cookie 域必须是 hiwear.net 本身或其子域。 */
+    static boolean isHiwearHost(String host) {
+        if (host == null) return false;
+        String lower = host.toLowerCase(Locale.ROOT);
+        return lower.equals("hiwear.net") || lower.endsWith(".hiwear.net");
+    }
+
+    private static String stripLeadingDot(String domain) {
+        if (domain == null) return "";
+        return domain.startsWith(".") ? domain.substring(1) : domain;
     }
 
     /** 清空本地会话 Cookie（退出登录）。 */

@@ -46,6 +46,8 @@ import java.util.List;
 public class AboutActivity extends BaseActivity {
     private static final String STATE_UPDATE_LOG_EXPANDED = "about_update_log_expanded";
     private boolean updateLogExpanded;
+    /** 公告入口防重入：请求期间重复点击不再并发拉取/叠加打开多个页面。 */
+    private boolean announcementLoading;
     int eggClick_authorWords = 0, eggClick_toUncle = 0, eggClick_Dev = 0;
 
     @Override
@@ -261,17 +263,22 @@ public class AboutActivity extends BaseActivity {
 
     /** 手动查看公告：现拉 HiWear 公告帖，成功用文本页展示，失败给提示。 */
     private void openAnnouncement() {
+        if (announcementLoading) return;
+        announcementLoading = true;
         CenterThreadPool.run(() -> {
             try {
                 HiwearAnnouncement announcement = HiwearAnnouncementApi.fetchLatest();
                 runOnUiThread(() -> {
+                    announcementLoading = false;
                     if (isFinishing() || isDestroyed()) return;
+                    HiwearAnnouncementManager.recordFetchSuccess();
                     HiwearAnnouncementManager.markRead(announcement);
                     MsgUtil.showText(announcement);
                 });
             } catch (Exception e) {
                 Log.e("announcement", "公告加载失败", e);
                 runOnUiThread(() -> {
+                    announcementLoading = false;
                     if (isFinishing() || isDestroyed()) return;
                     MsgUtil.showMsg("公告加载失败，请检查网络");
                 });

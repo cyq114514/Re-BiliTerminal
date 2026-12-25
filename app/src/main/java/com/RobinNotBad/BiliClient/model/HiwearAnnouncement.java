@@ -109,7 +109,11 @@ public class HiwearAnnouncement implements Serializable {
     public boolean isEnded() {
         if (status == null) return false;
         String s = status.replace(" ", "");
-        return s.contains("已结束") || s.contains("失效") || s.contains("过期") || s.contains("作废");
+        // 精确匹配常见状态词，避免「尚未失效」「未过期」被 contains 误判为已结束
+        return s.contains("已结束") || s.equals("结束")
+                || s.contains("已失效") || s.equals("失效")
+                || s.contains("已过期") || s.equals("过期")
+                || s.contains("已作废") || s.equals("作废");
     }
 
     /** 是否有可展示的内容（全是空字段的空帖不弹）。 */

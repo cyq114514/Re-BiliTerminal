@@ -55,6 +55,8 @@ public class HiwearAnnouncementInteractionTest {
 
         a.isLiked = true;
         assertEquals("已赞（3）", HiwearAnnouncementViews.likeLabel(a));
+        // 未登录时不显示账号态的「已赞」
+        assertEquals("点赞（3）", HiwearAnnouncementViews.likeLabel(a, false));
     }
 
     @Test

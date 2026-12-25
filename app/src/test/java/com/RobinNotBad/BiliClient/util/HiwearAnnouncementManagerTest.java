@@ -64,4 +64,21 @@ public class HiwearAnnouncementManagerTest {
                 java.util.Arrays.asList(invalid, older), none) == null);
         assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(null, none) == null);
     }
+
+    @Test
+    public void throttlesAutoCheckAndCooldownAfterFailure() {
+        long sixHours = 6 * 60 * 60 * 1000L;
+        long thirtyMin = 30 * 60 * 1000L;
+        // 首次运行：从未成功/尝试，允许检查
+        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW, 0L, 0L));
+        // 成功检查后 6 小时内不重复
+        assertFalse(HiwearAnnouncementManager.shouldCheck(true, false, NOW + sixHours - 1, NOW, NOW));
+        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW + sixHours, NOW, NOW));
+        // 失败后（无成功记录）30 分钟冷却内不重试，冷却结束再试
+        assertFalse(HiwearAnnouncementManager.shouldCheck(true, false, NOW + thirtyMin - 1, 0L, NOW));
+        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW + thirtyMin, 0L, NOW));
+        // 已有检查在途 / 开关关闭：直接跳过
+        assertFalse(HiwearAnnouncementManager.shouldCheck(true, true, NOW + sixHours + 1, NOW, NOW));
+        assertFalse(HiwearAnnouncementManager.shouldCheck(false, false, NOW + sixHours + 1, NOW, NOW));
+    }
 }

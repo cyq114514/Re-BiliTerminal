@@ -210,4 +210,66 @@ public class HiwearAnnouncementParserTest {
         assertFalse(a.hasContent());
         assertTrue(a.readKey().startsWith("h:6055:"));
     }
+
+    @Test
+    public void fieldsBeforeTitleStillParseTitleAndFormat() {
+        String raw = "【公告类型】版本更新\n"
+                + "【发布时间】2026-12-25\n"
+                + "【公告】字段乱序的公告\n"
+                + "公告编号：20261225-01\n"
+                + "\n"
+                + "正文";
+        HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "Re：公告", raw, 0L);
+        assertTrue(a.formatValid);
+        assertEquals("字段乱序的公告", a.title);
+        assertEquals("版本更新", a.type);
+        assertEquals("2026-12-25", a.publishTime);
+        assertEquals("正文", a.body);
+    }
+
+    @Test
+    public void downloadHostWhitelistRejectsLookalikeDomains() {
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("https://github.com.evil.com/releases/a"));
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("https://github.com@evil.com/releases/a"));
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("https://bbs.hiwear.net.evil.com/attachments/1/"));
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("https://lanzou.evil.com/file"));
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("ftp://example.com/app.apk"));
+        assertFalse(HiwearAnnouncementParser.looksDownloadable("https://evil.com/?next=github.com/releases/x"));
+
+        assertTrue(HiwearAnnouncementParser.looksDownloadable("https://github.com/user/repo/releases/download/v1/app.apk"));
+        assertTrue(HiwearAnnouncementParser.looksDownloadable("https://lanzoux.com/abc"));
+        assertTrue(HiwearAnnouncementParser.looksDownloadable("https://bbs.hiwear.net/attachments/1/"));
+        assertTrue(HiwearAnnouncementParser.looksDownloadable("https://example.com/app.apk"));
+    }
+
+    @Test
+    public void decodesHtmlEntitiesAndQuotedUrlAttributes() {
+        String raw = "【公告】更新\n"
+                + "公告编号：20261225-02\n"
+                + "\n"
+                + "下载：https://example.com/a.apk?x=1&amp;y=2\n"
+                + "[URL=&quot;https://example.com/b.zip&quot;]压缩包[/URL]\n"
+                + "看看这个 (https://example.com/c.apk)";
+        HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "", raw, 0L);
+
+        assertTrue(a.body.contains("下载：https://example.com/a.apk?x=1&y=2"));
+        java.util.List<String> urls = new java.util.ArrayList<>();
+        for (HiwearAnnouncement.Attachment att : a.attachments) urls.add(att.downloadUrl());
+        assertTrue(urls.contains("https://example.com/a.apk?x=1&y=2"));
+        assertTrue(urls.contains("https://example.com/b.zip"));
+        assertTrue(urls.contains("https://example.com/c.apk"));
+    }
+
+    @Test
+    public void negatedStatusWordsAreNotTreatedAsEnded() {
+        HiwearAnnouncement a = new HiwearAnnouncement();
+        a.status = "尚未失效";
+        assertFalse(a.isEnded());
+        a.status = "未过期";
+        assertFalse(a.isEnded());
+        a.status = "活动已结束";
+        assertTrue(a.isEnded());
+        a.status = "已作废";
+        assertTrue(a.isEnded());
+    }
 }

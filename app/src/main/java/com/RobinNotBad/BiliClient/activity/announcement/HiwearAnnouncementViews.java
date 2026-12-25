@@ -48,7 +48,8 @@ public final class HiwearAnnouncementViews {
         }
         container.setVisibility(android.view.View.VISIBLE);
 
-        final MaterialButton likeButton = createButton(activity, likeLabel(announcement));
+        final MaterialButton likeButton = createButton(activity,
+                likeLabel(announcement, HiwearAuth.isLoggedIn()));
         likeButton.setOnClickListener(v -> onLikeClick(activity, announcement, likeButton));
         container.addView(likeButton);
 
@@ -102,10 +103,14 @@ public final class HiwearAnnouncementViews {
         return button;
     }
 
-    /** 按钮文案：已赞 / 点赞（N）。 */
+    /** 按钮文案：已赞 / 点赞（N）。未登录时不显示旧的「已赞」，与列表口径一致。 */
     static String likeLabel(HiwearAnnouncement announcement) {
+        return likeLabel(announcement, true);
+    }
+
+    static String likeLabel(HiwearAnnouncement announcement, boolean loggedIn) {
         if (announcement == null) return "点赞";
-        boolean liked = HiwearLikeStore.isLiked(announcement.postId, announcement.isLiked);
+        boolean liked = loggedIn && HiwearLikeStore.isLiked(announcement.postId, announcement.isLiked);
         int count = HiwearLikeStore.likeCount(announcement.postId, announcement.likeCount);
         String base = liked ? "已赞" : "点赞";
         return count > 0 ? base + "（" + count + "）" : base;
@@ -137,7 +142,7 @@ public final class HiwearAnnouncementViews {
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     button.setEnabled(true);
-                    button.setText(likeLabel(announcement));
+                    button.setText(likeLabel(announcement, HiwearAuth.isLoggedIn()));
                     MsgUtil.showMsgLong(result.liked ? "已点赞" : "已取消点赞");
                 });
             } catch (Exception e) {
@@ -150,7 +155,7 @@ public final class HiwearAnnouncementViews {
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     button.setEnabled(true);
-                    button.setText(likeLabel(announcement));
+                    button.setText(likeLabel(announcement, HiwearAuth.isLoggedIn()));
                     MsgUtil.showMsgLong(hint);
                 });
             }

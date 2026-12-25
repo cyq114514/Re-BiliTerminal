@@ -93,24 +93,35 @@ public class HiwearAnnouncementActivity extends RefreshMainActivity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            // 新手势开始：上一轮若因系统吞掉 UP/CANCEL 残留了 handled，这里必须复位
+            swipeHandled = false;
+            swipeStartX = ev.getX();
+            swipeStartY = ev.getY();
+            // qookie 快捷面板展开时本页不抢手势，让基类先处理面板外左滑/收起
+            boolean fromRightEdge = ev.getX() >= getResources().getDisplayMetrics().widthPixels * 0.80f;
+            swipeAllowed = !isQuickPanelShowing();
+            if (swipeAllowed && fromRightEdge && SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false)) {
+                swipeAllowed = false;
+            }
+            swipeTracking = swipeAllowed;
+        }
         if (swipeHandled) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) swipeHandled = false;
             return true;
         }
-        if (action == MotionEvent.ACTION_DOWN) {
-            swipeStartX = ev.getX();
-            swipeStartY = ev.getY();
-            // 开启 qookie 快捷面板时，右缘起手的左滑留给快捷面板，避免抢手势
-            boolean fromRightEdge = ev.getX() >= getResources().getDisplayMetrics().widthPixels * 0.80f;
-            swipeAllowed = !(fromRightEdge && SharedPreferencesUtil.getBoolean(
-                    SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false));
-            swipeTracking = swipeAllowed;
-        } else if (action == MotionEvent.ACTION_MOVE && swipeTracking && swipeAllowed) {
+        if (action == MotionEvent.ACTION_MOVE && swipeTracking && swipeAllowed) {
             float dx = swipeStartX - ev.getX(); // 向左滑为正
             float dy = Math.abs(ev.getY() - swipeStartY);
             if (dx > swipeMinX && dy < swipeMaxY && dx > dy * 1.5f) {
                 swipeTracking = false;
                 swipeHandled = true;
+                // 已收到 DOWN 的列表/卡片需要一次 CANCEL 才会清掉按下态，不能直接吞后续事件
+                MotionEvent cancel = MotionEvent.obtain(ev);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
                 openProfile();
                 return true;
             }

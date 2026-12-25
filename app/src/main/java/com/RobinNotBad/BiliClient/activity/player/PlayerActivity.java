@@ -3773,7 +3773,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             //必须放在固定画质 onSourceFailure 分支之前：否则固定画质用户（fixedOnlineQuality>0）
             //会被 onSourceFailure 抢先拦截并 return，回退永远不执行。只回退一次、排除 DASH/直播/
             //第三方，正常视频 native 成功则完全不受影响。
-            if (LiveRouteAttempt.isNativeOpenFailure(what, extra)
+            if (LiveRouteAttempt.isNativeOpenFailure(what, extra) && !isPrepared
                     && !isLiveMode && !isThirdPartyPlayback && !isAudioOnlyMode
                     && dashProxy == null && indexedDashCore == null
                     && !nativeProxyFallbackTried && canRefreshSource()) {

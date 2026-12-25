@@ -124,4 +124,36 @@ public class HiwearCookieJarTest {
         assertTrue(HiwearCookieJar.decodeCookies("not json").isEmpty());
         assertTrue(HiwearCookieJar.decodeCookies("[{\"name\":\"xf_user\"}]").isEmpty());
     }
+
+    @Test
+    public void guestSessionCookieAloneIsNotLoggedIn() {
+        HttpUrl url = HttpUrl.parse("https://bbs.hiwear.net/");
+        Cookie session = Cookie.parse(url, "xf_session=guest; Path=/; Max-Age=3600");
+        HiwearCookieJar.get().saveFromResponse(url, Collections.singletonList(session));
+        assertFalse(HiwearCookieJar.get().hasCookies());
+    }
+
+    @Test
+    public void thirdPartyResponsesCannotOverwriteHiwearSession() {
+        HttpUrl site = HttpUrl.parse("https://bbs.hiwear.net/");
+        HttpUrl evil = HttpUrl.parse("https://github.com/");
+        HiwearCookieJar jar = HiwearCookieJar.get();
+        Cookie login = Cookie.parse(site, "xf_user=6339%2Creal; Path=/; Max-Age=86400");
+        jar.saveFromResponse(site, Collections.singletonList(login));
+
+        // 站外下载源返回同名 Cookie：不能删掉/覆盖 HiWear 会话
+        Cookie forged = Cookie.parse(evil, "xf_user=evil; Path=/; Max-Age=86400");
+        jar.saveFromResponse(evil, Collections.singletonList(forged));
+        List<Cookie> sent = jar.loadForRequest(site);
+        assertEquals(1, sent.size());
+        assertEquals("6339%2Creal", sent.get(0).value());
+
+        // 即使请求来自 hiwear.net 子域，Domain 指向其它站点的 Cookie 也要拒绝
+        HttpUrl sub = HttpUrl.parse("https://sub.hiwear.net/");
+        Cookie badDomain = new Cookie.Builder()
+                .name("xf_user").value("bad").domain("evil.com").path("/")
+                .expiresAt(System.currentTimeMillis() + 3600_000L).build();
+        jar.saveFromResponse(sub, Collections.singletonList(badDomain));
+        assertEquals("6339%2Creal", jar.loadForRequest(site).get(0).value());
+    }
 }

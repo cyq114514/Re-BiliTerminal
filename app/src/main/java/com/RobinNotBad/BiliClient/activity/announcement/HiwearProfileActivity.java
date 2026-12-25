@@ -43,6 +43,7 @@ public class HiwearProfileActivity extends BaseActivity {
     private HiwearAnnouncementApi.UserInfo profile;
     private boolean loadingProfile;
     private boolean profileFailed;
+    private boolean loginInFlight;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,6 +90,9 @@ public class HiwearProfileActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     loadingProfile = false;
                     if (isFinishing() || isDestroyed()) return;
+                    // 请求期间退出登录/切换了账号：旧账号的资料不能写回缓存和界面
+                    if (!HiwearAuth.isLoggedIn() || !username.equals(HiwearAuth.username())
+                            || !userId.equals(HiwearAuth.userId())) return;
                     profile = info;
                     HiwearAuth.saveProfile(info.iconUrl, info.displayText, info.postCount,
                             info.registrationTime, info.trophyPoints);
@@ -100,6 +104,8 @@ public class HiwearProfileActivity extends BaseActivity {
                 runOnUiThread(() -> {
                     loadingProfile = false;
                     if (isFinishing() || isDestroyed()) return;
+                    if (!HiwearAuth.isLoggedIn() || !username.equals(HiwearAuth.username())
+                            || !userId.equals(HiwearAuth.userId())) return;
                     profileFailed = true;
                     updateUi();
                     if (force) MsgUtil.showMsgLong("资料刷新失败，请检查网络后重试");
@@ -207,8 +213,8 @@ public class HiwearProfileActivity extends BaseActivity {
                         MsgUtil.showMsg("请输入密码");
                         return;
                     }
-                    startLogin(name, password, "", "");
-                })
+                    if (startLogin(name, password, "", "")) dialog.dismiss();
+                }, false)
                 .setNegativeButton("取消", null)
                 .show();
     }
@@ -234,14 +240,20 @@ public class HiwearProfileActivity extends BaseActivity {
                         MsgUtil.showMsg("请输入验证码");
                         return;
                     }
-                    startLogin(loginname, password, providerId, code);
-                })
+                    if (startLogin(loginname, password, providerId, code)) dialog.dismiss();
+                }, false)
                 .setNegativeButton("取消", null)
                 .show();
     }
 
-    private void startLogin(final String loginname, final String password,
-                            final String providerId, final String tfaCode) {
+    /** 发起登录请求；已有登录请求在途时忽略重复点击，返回是否真正发起。 */
+    private boolean startLogin(final String loginname, final String password,
+                               final String providerId, final String tfaCode) {
+        if (loginInFlight) {
+            MsgUtil.showMsg("正在登录，请稍候…");
+            return false;
+        }
+        loginInFlight = true;
         MsgUtil.showMsg("正在登录 HiWear…");
         CenterThreadPool.run(() -> {
             try {
@@ -252,6 +264,7 @@ public class HiwearProfileActivity extends BaseActivity {
                     result = HiwearAnnouncementApi.login(loginname, password, providerId, tfaCode);
                 }
                 runOnUiThread(() -> {
+                    loginInFlight = false;
                     if (isFinishing() || isDestroyed()) return;
                     handleLoginResult(loginname, password, result);
                 });
@@ -259,11 +272,13 @@ public class HiwearProfileActivity extends BaseActivity {
                 // 不记录密码与验证码
                 Logu.e("announcement", "HiWear 登录请求失败：" + e);
                 runOnUiThread(() -> {
+                    loginInFlight = false;
                     if (isFinishing() || isDestroyed()) return;
                     showLoginError("登录失败，请检查网络后重试");
                 });
             }
         });
+        return true;
     }
 
     private void handleLoginResult(String loginname, String password, HiwearAnnouncementApi.LoginResult result) {

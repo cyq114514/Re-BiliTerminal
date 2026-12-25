@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -178,23 +179,20 @@ public final class HiwearAttachmentDownloader {
     static File downloadToFile(Context context, String url, String fileName, Task task, ProgressSink sink)
             throws IOException {
         if (task != null && task.isCancelled()) throw new CancelledException();
+        HttpUrl parsed = HttpUrl.parse(url == null ? "" : url.trim());
+        if (parsed == null
+                || (!"http".equals(parsed.scheme()) && !"https".equals(parsed.scheme()))) {
+            throw new IOException("仅支持 http/https 下载链接");
+        }
         Request request = new Request.Builder()
-                .url(url)
+                .url(parsed)
                 .header("Accept", "*/*")
                 .header("User-Agent", USER_AGENT)
                 .header("Referer", "https://bbs.hiwear.net/")
                 .build();
-        Call call = client().newCall(request);
-        if (task != null) {
-            task.attach(call);
-            //attach 与 cancel() 可能擦肩而过：挂上后再看一次标志，避免漏掉刚发出的取消
-            if (task.isCancelled()) {
-                call.cancel();
-                throw new CancelledException();
-            }
-        }
         File part = null;
-        try (Response response = call.execute()) {
+        boolean saved = false;
+        try (Response response = executeWithRedirects(request, task)) {
             int code = response.code();
             if (code == 401 || code == 403) {
                 String hint = HiwearAuth.isLoggedIn()
@@ -208,7 +206,9 @@ public final class HiwearAttachmentDownloader {
             ResponseBody body = response.body();
             if (body == null) throw new IOException("附件下载失败：没有响应内容");
             File target = resolveTargetFile(context, fileName);
-            part = new File(target.getParentFile(), target.getName() + ".part");
+            // 临时文件带唯一后缀：两个并发下载同名附件时不会互相覆盖/抢同一个 .part
+            part = new File(target.getParentFile(),
+                    target.getName() + "." + System.nanoTime() + ".part");
             long total = body.contentLength();
             if (total <= 0) total = -1;
             try (InputStream in = body.byteStream();
@@ -223,19 +223,66 @@ public final class HiwearAttachmentDownloader {
                 }
                 throw e;
             }
-            if (target.exists() && !target.delete()) {
-                //覆盖旧附件失败时换一个不冲突的名字，避免把 .part 留在原地
-                target = uniqueFile(target.getParentFile(), target.getName());
-                part.renameTo(target);
-            } else {
-                part.renameTo(target);
+            synchronized (HiwearAttachmentDownloader.class) {
+                File destination = target.exists()
+                        ? uniqueFile(target.getParentFile(), target.getName()) : target;
+                if (!part.renameTo(destination)) {
+                    throw new IOException("附件保存失败");
+                }
+                target = destination;
             }
-            if (!target.exists()) throw new IOException("附件保存失败");
+            saved = true;
             return target;
         } catch (IOException e) {
             if (e instanceof CancelledException) throw e;
             if (task != null && task.isCancelled()) throw new CancelledException();
             throw e;
+        } finally {
+            if (!saved && part != null && part.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+            }
+        }
+    }
+
+    /**
+     * 手动跟随重定向：OkHttp 默认跟随会允许 https 被 302 降级到明文 http，
+     * 而且取消时只拿得到最初那次 Call。这里最多跳 5 次，拒绝非 http(s) 与降级，
+     * 每次新请求都更新 {@link Task} 持有的 Call，取消能立刻中断当前连接。
+     */
+    private static Response executeWithRedirects(Request request, Task task) throws IOException {
+        final int maxRedirects = 5;
+        for (int redirects = 0; ; redirects++) {
+            if (task != null && task.isCancelled()) throw new CancelledException();
+            Call call = client().newCall(request);
+            if (task != null) {
+                task.attach(call);
+                //attach 与 cancel() 可能擦肩而过：挂上后再看一次标志，避免漏掉刚发出的取消
+                if (task.isCancelled()) {
+                    call.cancel();
+                    throw new CancelledException();
+                }
+            }
+            Response response = call.execute();
+            if (!response.isRedirect()) return response;
+            String location = response.header("Location");
+            int code = response.code();
+            response.close();
+            if (location == null || location.trim().isEmpty()) {
+                throw new IOException("附件下载失败（HTTP " + code + "，重定向缺少地址）");
+            }
+            if (redirects >= maxRedirects) {
+                throw new IOException("附件下载失败：重定向次数过多");
+            }
+            HttpUrl next = request.url().resolve(location.trim());
+            if (next == null
+                    || (!"http".equals(next.scheme()) && !"https".equals(next.scheme()))) {
+                throw new IOException("附件下载地址无效，已拒绝跳转");
+            }
+            if ("https".equals(request.url().scheme()) && "http".equals(next.scheme())) {
+                throw new IOException("附件下载地址被降级为明文 HTTP，已拒绝");
+            }
+            request = request.newBuilder().url(next).build();
         }
     }
 
@@ -268,14 +315,20 @@ public final class HiwearAttachmentDownloader {
 
     private static File resolveTargetFile(Context context, String fileName) throws IOException {
         File dir = new File(new File(FileUtil.getDownloadPath(), "Re-BiliTerminal"), DOWNLOAD_SUBDIR);
-        if (!dir.exists() && !dir.mkdirs()) {
+        if (!ensureWritableDir(dir)) {
             // 公共目录不可写（未授权/分区限制）时退回应用外部下载目录，至少保证能拿到文件
             File base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (base == null) base = context.getFilesDir();
             dir = new File(base, DOWNLOAD_SUBDIR);
-            if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建附件保存目录");
+            if (!ensureWritableDir(dir)) throw new IOException("无法创建附件保存目录");
         }
         return uniqueFile(dir, fileName);
+    }
+
+    private static boolean ensureWritableDir(File dir) {
+        if (dir == null) return false;
+        if (!dir.isDirectory() && !dir.mkdirs()) return false;
+        return dir.canWrite();
     }
 
     private static File uniqueFile(File dir, String fileName) {
@@ -326,10 +379,11 @@ public final class HiwearAttachmentDownloader {
                     client = NetWorkUtil.applyExtraRoots(new OkHttpClient.Builder())
                             .cookieJar(HiwearCookieJar.get())
                             .dns(new NetWorkUtil.Inet4Selector())
+                            .followRedirects(false)
+                            .followSslRedirects(false)
                             .retryOnConnectionFailure(true)
                             .connectTimeout(10, TimeUnit.SECONDS)
                             .readTimeout(30, TimeUnit.SECONDS)
-                            .callTimeout(120, TimeUnit.SECONDS)
                             .build();
                 }
             }

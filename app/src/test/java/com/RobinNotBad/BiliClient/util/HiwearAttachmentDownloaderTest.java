@@ -103,4 +103,20 @@ public class HiwearAttachmentDownloaderTest {
         task.cancel(); //重复取消应幂等
         assertTrue(task.isCancelled());
     }
+
+    @Test
+    public void rejectsNonHttpSchemesBeforeNetwork() {
+        android.content.Context context =
+                androidx.test.core.app.ApplicationProvider.getApplicationContext();
+        for (String url : new String[]{"ftp://example.com/app.apk", "file:///sdcard/a.apk",
+                "javascript:alert(1)", "not a url", ""}) {
+            try {
+                HiwearAttachmentDownloader.downloadToFile(context, url, "a.apk", null, null);
+                fail("非 http/https 链接应拒绝：" + url);
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage() != null
+                        && expected.getMessage().contains("http/https"));
+            }
+        }
+    }
 }

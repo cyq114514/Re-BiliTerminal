@@ -37,6 +37,8 @@ public class DialogActivity extends BaseActivity {
     private AnnouncementTextZoom textZoom;
     /** 本次触摸流是否已被缩放接管：用于给页面补一次 CANCEL，避免按钮卡在按下态。 */
     private boolean zoomConsuming;
+    /** 公告弹窗携带的公告；真正可见（onStart）后才写已读，避免启动失败也标已读。 */
+    private HiwearAnnouncement announcement;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -99,7 +101,7 @@ public class DialogActivity extends BaseActivity {
     private void bindAnnouncementActions(Intent intent) {
         java.io.Serializable extra = intent.getSerializableExtra("hiwear_announcement");
         if (!(extra instanceof HiwearAnnouncement)) return;
-        HiwearAnnouncement announcement = (HiwearAnnouncement) extra;
+        announcement = (HiwearAnnouncement) extra;
         LinearLayout container = findViewById(R.id.attachment_container);
         if (container == null) return;
         HiwearAnnouncementViews.bind(this, container, announcement, textZoom);
@@ -142,6 +144,10 @@ public class DialogActivity extends BaseActivity {
         if (markShownKey != null && !markShownKey.isEmpty()) {
             SharedPreferencesUtil.putBoolean(markShownKey, true);
             markShownKey = null;
+        }
+        if (announcement != null) {
+            //公告弹窗真正展示给用户后才标已读；启动失败/被系统拦截时不会走到这里
+            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.markRead(announcement);
         }
     }
 
