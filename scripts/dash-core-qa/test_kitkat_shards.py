@@ -155,6 +155,12 @@ class Test(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"contradicted"):s.export(self.root)
         p.write_text(line);(self.root/"core"/"kitkat-os-failed.txt").touch()
         with self.assertRaisesRegex(ValueError,"observed system crash"):s.export(self.root)
+    def test_retry_history_does_not_replace_the_current_successful_shard(self):
+        history=self.root/"kitkat-os-retry"/"core-attempt1";history.mkdir(parents=True)
+        (history/"kitkat-os-failed.txt").write_text("OS_INFRA_FAILURE: android.process.acore\n")
+        s.export(self.root)
+        self.assertFalse((self.root/"kitkat-os-failed.txt").exists())
+        self.assertTrue((history/"kitkat-os-failed.txt").is_file())
     def test_explicit_android_failures_override_an_earlier_pass(self):
         p=self.root/"core"/"old.txt"; success=p.read_text()
         for line in ("INSTRUMENTATION_FAILED: result missing", "INSTRUMENTATION_RESULT: shortMsg=Process crashed.",
@@ -351,7 +357,7 @@ class Test(unittest.TestCase):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
         for shard,serial in (("au","5554"),("core","5556")):
             self.assertIn("avd-name: dash_"+shard+"19\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
-            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh 19 dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
+            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard "+shard+" --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk\n",wf)
         self.assertIn('test "$AU/$CORE" = success/success',wf)
         self.assertNotIn('continue-on-error:',wf)
         self.assertIn("if: matrix.api != 19",wf)
