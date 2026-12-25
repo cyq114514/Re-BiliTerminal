@@ -1,6 +1,9 @@
 """Offline contract: synthetic records exercise the exporter, never count as device passes."""
 import importlib.util
 import json
+import hashlib
+import struct
+import zlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +14,62 @@ s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","au-queue-square.txt","au-queue-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
           "p2.txt","short-transport.txt","short-native-soft.txt"}
+
+BOUNDARY="LYRIC_BOUNDARY_QA branch=clamp lines=3 page=120.0 clip=43,168 block=120.0 center=108.0 expected=108.0 ink=53,167 rows=100,101,102 minRowScore=0.7 minRowContrast=80.0"
+
+# Structural placeholder: host fixtures do not attest real PNG pixels.
+PNG_STUB=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB\x60\x82"
+def png_chunk(kind,data):
+    return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+
+def wrapped_png(raw=None,mode=2):
+    # Valid synthetic 240x240 pixels with 9 known bright grid points.
+    if raw is None:
+        rows=[]
+        for y in range(240):
+            line=bytearray(240*3)
+            if y==0:
+                for x in range(0,36,4):line[x*3:x*3+3]=b"\xff\xff\xff"
+            rows.append(b"\0"+line)
+        raw=b"".join(rows)
+    return (b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,mode,0,0,0))
+            +png_chunk(b"IDAT",zlib.compress(raw))+png_chunk(b"IEND",b""))
+
+def rgba_wrapped_png(alpha):
+    rows=[]
+    for y in range(240):
+        line=bytearray((0,0,0,alpha)*240)
+        if y==0:
+            for x in range(0,36,4):line[x*4:x*4+3]=b"\xff\xff\xff"
+        rows.append(b"\0"+line)
+    return wrapped_png(b"".join(rows),mode=6)
+
+QUIET_PNG=wrapped_png()
+PNG_HASH=hashlib.sha256(QUIET_PNG).hexdigest()
+ORDINARY=(" branch=clamp lines=2 page=120.0 clip=43,168 block=70.0 center=120.0 expected=120.0"
+          " ink=90,150 rows=100,101 minRowScore=0.7 minRowContrast=80.0")
+
+def wrapped_records(boundary=BOUNDARY):
+    records=[]
+    owner="1,2,3,4,0,5,6,7,1000,12000"
+    for index,stage in enumerate(("wrap","boundary","wrap-static")):
+        row=boundary if stage=="boundary" else "LYRIC_WRAPPED_QA stage="+stage+ORDINARY
+        geom=hashlib.sha256(row.rsplit(" minRowScore=",1)[0].encode()).hexdigest()
+        action=10000+index*4000
+        start=action+10;quiet=action+1420
+        for seq in (1,2):
+            pre=quiet+100+seq*150;begin=pre+10;end=begin+20;post=end+10
+            records.append(f"LYRIC_WRAPPED_FRAME stage={stage} seq={seq} attempt={seq} action={action}"
+                " initialHint=0 initialShown=true"
+                f" start={start} quiet={quiet} pre={pre} begin={begin} end={end} post={post}"
+                f" hintPre=8 shownPre=false hintPost=8 shownPost=false motion={'false' if stage=='wrap-static' else 'true'}"
+                f" anchor={owner} before={owner} after={owner} page=lyric paused=true focusSame=true"
+                f" geometry={geom} png={PNG_HASH} gridBright=9 score=0.7 contrast=80.0 contextScore=0.7 contextContrast=80.0"
+                " minRowScore=0.7 minRowContrast=80.0")
+        records.append(row)
+    return records
+
+def paired(line):return "INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n"
 
 class Test(unittest.TestCase):
     def setUp(self):
@@ -29,16 +88,40 @@ class Test(unittest.TestCase):
         for name in ("au-screen.txt","au-square-logcat.txt","au-round-logcat.txt"):
             (self.root/"au"/name).touch()
         for shard,f,marker in s.cases():
-            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS) if f=="au-round-animation.txt" else ""
+            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS+wrapped_records()) if f=="au-round-animation.txt" else ""
             (self.root/shard/f).write_text(receipts+marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" or f.startswith("au-queue-") else ""))
         self.synthetic_frames()
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
         for surface in ("music","queue"):
-            for view in s.MORE_FRAMES + (("stale-seek",) if surface=="queue" else ()):
+            for view in s.MORE_FRAMES + (s.COVER_FRAMES + ("stale-seek",) if surface=="queue" else ()):
                 (self.root/"au"/f"au-animation-{surface}-{view}.png").write_bytes(
-                    b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
-        (self.root/"au"/"au-round-animation-logcat.txt").touch()
+                    QUIET_PNG if view.startswith("lyrics-wrap") else PNG_STUB)
+        # Synthetic receipt structure exercises exporter rejection paths only.
+        def native(stage,playing,mono):
+            return ("COVER_NATIVE_STATE stage="+stage+" mono="+str(mono)
+                    +" service=1 expected=2 native=2 song=3 expectedSong=3 queue=4 index=0 generation=5"
+                    " position=1000 duration=96000 remaining=95000"
+                    " servicePlaying="+playing+" nativePlaying="+playing+" readable=true")
+        rows=["COVER_FIXTURE_BEGIN mono=100",native("fixture-start","true",101),
+              native("pixel-pair","true",104)]
+        for stage,playing,base in (("pause","true",110),("resume","false",140)):
+            rows.extend([native(stage+"-before",playing,base),
+                         native(stage+"-observation",playing,base+1),
+                         native(stage+"-inject",playing,base+2)])
+            rows.append("COVER_TOUCH_TARGET stage="+stage+" mono="+str(base+3)+" x=120 y=103"
+                        " prev=24,64,88,143 play=88,67,152,139 next=152,64,216,143")
+            for index,action in enumerate(("down","up")):
+                rows.append("COVER_TOUCH_EVENT stage="+stage+" action="+action+" hit=play x=120 y=103"
+                            +" eventMono="+str(base-40+index)+" receiveMono="+str(base+4+index)+" handled=true")
+            rows.append(native(stage+"-after",playing,base+7))
+            rows.append("COVER_TOUCH_DONE stage="+stage+" elapsed=4 down=1 up=1 cancel=0 wrong=0 handled=2")
+            if stage=="pause":rows.extend([native("pause-sample","false",base+9),
+                                           native("pause-sample","false",base+10)])
+        rows.append("COVER_FIXTURE_END mono=200")
+        (self.root/"au"/"au-round-animation-logcat.txt").write_text(
+            "\n".join("COVER_DIAG 12-25 05:00:01.000 "+row for row in rows)
+            +"\nCOVER_DIAG summary begin=1 end=1 malformed=0 complete=true\n")
         for shape in ("square","round"):
             (self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
             for stage in ("pause","resume","repeat","once"):
@@ -87,7 +170,7 @@ class Test(unittest.TestCase):
             for phase in ("boot","end"):
                 (self.root/shard/f"native-geometry-{phase}.txt").write_text(f"Physical size: {dim}\nPhysical density: 160\n")
         for shard,f,marker in s.cases(api):
-            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS) if f=="au-round-animation.txt" else ""
+            receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS+wrapped_records()) if f=="au-round-animation.txt" else ""
             (self.root/shard/f).write_text(receipts+marker+"\nINSTRUMENTATION_CODE: -1\n")
         self.synthetic_frames()
     def test_queue_marker_without_raw_terminal_rejected_on_kitkat(self):
@@ -98,6 +181,18 @@ class Test(unittest.TestCase):
             p.write_text(bad)
             with self.assertRaises(ValueError):s.export(self.root)
         p.write_text(good)
+    def test_missing_cover_motion_frame_rejected(self):
+        for name in ("cover-a","cover-b","cover-pause-target","cover-resume-target"):
+            p=self.root/"au"/f"au-animation-queue-{name}.png"
+            old=p.read_bytes();p.unlink()
+            with self.subTest(frame=name),self.assertRaises(FileNotFoundError):s.export(self.root)
+            p.write_bytes(old)
+    def test_missing_wrapped_lyric_frame_rejected(self):
+        for name in ("lyrics-wrap","lyrics-wrap-first","lyrics-wrap-static","lyrics-wrap-static-first","lyrics-wrap-boundary","lyrics-wrap-boundary-first"):
+            frame=self.root/"au"/f"au-animation-queue-{name}.png"
+            old=frame.read_bytes();frame.unlink()
+            with self.subTest(frame=name),self.assertRaises(FileNotFoundError):s.export(self.root)
+            frame.write_bytes(old)
     def test_missing_queue_control_frame_rejected(self):
         (self.root/"au"/"au-queue-round-repeat.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root)
@@ -139,6 +234,118 @@ class Test(unittest.TestCase):
         p.write_text(good)
         (self.root/"au"/"au-animation-music-sort-after.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root)
+    def test_boundary_receipt_distinguishes_full_ink_and_actual_fit(self):
+        p=self.root/"au"/"au-round-animation.txt";good=p.read_text()
+        overflow=BOUNDARY.replace("branch=clamp","branch=overflow-leading").replace(
+            "block=120.0 center=108.0 expected=108.0","block=126.0 center=105.5 expected=105.5")
+        # Keep genuine-format frame/geometry binding for both valid overflow
+        # on old API and invalid overflow on API28.
+        replacement="".join(map(paired,wrapped_records(overflow)))
+        original="".join(map(paired,wrapped_records()))
+        self.assertIn(original,good)
+        p.write_text(good.replace(original,replacement))
+        compact=[x.strip() for x in p.read_text().splitlines() if x.strip()]
+        s.lyric_boundary_receipt(compact,19,len(compact)-1,self.root/"au")
+        late=good.replace(paired(BOUNDARY),"").replace("INSTRUMENTATION_CODE: -1",paired(BOUNDARY)+"INSTRUMENTATION_CODE: -1")
+        for bad in (good.replace(BOUNDARY+"\n",""),good.replace(BOUNDARY,BOUNDARY+"\n"+BOUNDARY),
+                    good.replace(BOUNDARY,"LYRIC_BOUNDARY_QA"),
+                    good.replace(BOUNDARY,BOUNDARY+"\nLYRIC_BOUNDARY_Q"),
+                    good.replace(BOUNDARY,BOUNDARY+"\nLYRIC_BOUND"),
+                    good.replace(BOUNDARY,BOUNDARY+"\nLYRIC_BOUNDARY_QA\ttruncated"),
+                    good.replace(paired(BOUNDARY),"INSTRUMENTATION_RESULT: stream=\n"+paired(BOUNDARY)),
+                    late,
+                    good.replace("branch=clamp","branch=overflow-leading"),
+                    good.replace("block=120.0","block=126.0"),
+                    good.replace("center=108.0","center=120.0"),
+                    good.replace("ink=53,167","ink=53,169"),
+                    good.replace("rows=100,101,102","rows=100,0,102"),
+                    good.replace("rows=100,101,102","rows=57600,57600,57600"),
+                    good.replace("rows=100,101,102","rows=9000,9000,9000"),
+                    good.replace("minRowScore=0.7","minRowScore=0.44"),
+                    good.replace("minRowContrast=80.0","minRowContrast=19.0"),
+                    good.replace(BOUNDARY+"\nINSTRUMENTATION_STATUS_CODE: 2",BOUNDARY+"\nINSTRUMENTATION_STATUS_CODE: 0")):
+            self.assertNotEqual(bad,good)
+            p.write_text(bad)
+            with self.subTest(bad=bad[-160:]),self.assertRaises(ValueError):s.export(self.root)
+        self.native(28);p.write_text(p.read_text().replace(original,replacement))
+        with self.assertRaises(ValueError):s.export(self.root,28)
+
+    def test_wrapped_pair_rejects_overlay_stale_owner_clock_and_order(self):
+        p=self.root/"au"/"au-round-animation.txt";good=p.read_text()
+        frames=wrapped_records()
+        first,second=frames[:2]
+        for bad in (good.replace(paired(first),""),
+                    good.replace(paired(first),paired(first)*2),
+                    good.replace(first,first+"\nLYRIC_WRAPPED_FR"),
+                    good.replace(paired(first)+paired(second),paired(second)+paired(first)),
+                    good.replace("hintPre=8","hintPre=0",1),
+                    good.replace("shownPost=false","shownPost=true",1),
+                    good.replace("initialHint=0 initialShown=true","initialHint=0 initialShown=false",1),
+                    good.replace("initialHint=0 initialShown=true","initialHint=8 initialShown=false",1),
+                    good.replace("motion=false","motion=true",1),
+                    good.replace("after=1,2,3,4,0,5,6,7,1000,12000","after=1,9,3,4,0,5,6,7,1000,12000",1),
+                    good.replace("before=1,2,3,4,0,5,6,7,1000,12000","before=1,2,3,4,0,5,6,7,2000,12000",1),
+                    good.replace("focusSame=true","focusSame=false",1),
+                    good.replace("page=lyric paused=true","page=play paused=true",1),
+                    good.replace("quiet=11420 pre=11670","quiet=11660 pre=11670",1),
+                    good.replace("attempt=2 action=10000","attempt=3 action=10000",1),
+                    good.replace("post=11710","post=15000",1),
+                    good.replace("contextScore=0.7","contextScore=0.2",1),
+                    good.replace("score=0.7 contrast=80.0","score=0.7 contrast=19.0",1),
+                    good.replace("png="+PNG_HASH,"png="+"0"*64,1)):
+            self.assertNotEqual(bad,good)
+            p.write_text(bad)
+            with self.subTest(bad=bad[-140:]),self.assertRaises(ValueError):s.export(self.root)
+        p.write_text(good)
+        # Correct-size header/footer alone must not accept a different stale capture.
+        img=self.root/"au"/"au-animation-queue-lyrics-wrap-first.png"
+        self.assertEqual(img.read_bytes(),QUIET_PNG)
+        img.write_bytes(wrapped_png(b"\0"*(240*(240*3+1))))
+        with self.assertRaisesRegex(ValueError,"PNG mismatch/stale"):s.export(self.root)
+
+    def test_wrapped_png_matching_hash_damaged_pixels_never_pass(self):
+        p=self.root/"au"/"au-round-animation.txt";good=p.read_text()
+        img=self.root/"au"/"au-animation-queue-lyrics-wrap-first.png"
+        self.assertEqual(s.decoded_wrapped_grid(QUIET_PNG),9)
+        self.assertEqual(s.decoded_wrapped_grid(rgba_wrapped_png(255)),9)
+        # Bind the *correct digest of damaged bytes* so hash matching alone
+        # cannot satisfy the new actual PNG decoder.
+        wrong_filter=bytes([5])+b"\0"*(240*(240*3+1)-1)
+        wrong_grid=wrapped_png(b"\0"*(240*(240*3+1)))
+        crc_corrupt=QUIET_PNG[:45]+bytes([QUIET_PNG[45]^1])+QUIET_PNG[46:]
+        transparent_rgb=QUIET_PNG[:33]+png_chunk(b"tRNS",struct.pack(">HHH",255,255,255))+QUIET_PNG[33:]
+        for damaged in (PNG_STUB,QUIET_PNG[:-1],crc_corrupt,wrapped_png(b"\0"),
+                        wrapped_png(wrong_filter),wrong_grid,wrapped_png(mode=0),
+                        rgba_wrapped_png(0),rgba_wrapped_png(128),transparent_rgb):
+            img.write_bytes(damaged)
+            p.write_text(good.replace("png="+PNG_HASH,"png="+hashlib.sha256(damaged).hexdigest(),1))
+            with self.subTest(size=len(damaged)),self.assertRaises(ValueError):s.export(self.root)
+
+    def test_cover_transport_receipt_missing_duplicate_wrong_hit_or_owner_rejected(self):
+        p=self.root/"au"/"au-round-animation-logcat.txt";good=p.read_text()
+        line=next(row for row in good.splitlines() if "stage=pause action=down" in row)
+        startup=next(row for row in good.splitlines() if "stage=fixture-start" in row)
+        summary="COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"
+        noncenter="\n".join(row.replace("x=120 y=103","x=89 y=68") if "stage=pause " in row else row
+                             for row in good.splitlines())+"\n"
+        cases=(good.replace(line+"\n",""),good.replace(line,line+"\n"+line),
+               good.replace("stage=pause action=down hit=play","stage=pause action=down hit=next"),
+               good.replace("expected=2 native=2","expected=2 native=9",1),
+               good.replace("complete=true","complete=false"),noncenter,
+               good.replace("eventMono=70 receiveMono=114","eventMono=50000 receiveMono=0",1),
+               good.replace("service=1 expected=2","service=0 expected=2"),
+               good.replace("index=0 generation=5","index=1 generation=5",1),
+               good.replace(summary,"COVER_DIAG 12-25 05:00:01.000 rejected=malformed-qa\n"+summary),
+               good.replace(summary,"COVER_DIAG\n"+summary),
+               good.replace(summary,"COVER_DIAG\ttruncated\n"+summary),
+               good.replace(summary,startup+"\n"+summary),
+               good.replace("stage=fixture-start mono=101","stage=fixture-start mono=199"),
+               good.replace("stage=pause-sample mono=120","stage=pause-sample mono=141"))
+        for bad in cases:
+            self.assertNotEqual(bad,good)
+            p.write_text(bad)
+            with self.subTest(bad=bad[:60]),self.assertRaises(ValueError):s.export(self.root)
+        p.write_text(good)
 
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
@@ -152,5 +359,69 @@ class Test(unittest.TestCase):
             self.assertIn("avd-name: dash_"+shard+"${{ matrix.api }}\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
             self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
         self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}",wf)
+
+class CoverLifecycleEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        spec=importlib.util.spec_from_file_location("cover_evidence",DIR/"cover-lifecycle-evidence.py")
+        self.evidence=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.evidence)
+
+    @staticmethod
+    def record(tag, message, n=0):
+        return f"12-25 05:00:01.{n:03d}   123   456 I {tag}: {message}\n"
+
+    def test_scope_and_private_fields_never_emitted(self):
+        r=self.record
+        records,complete=self.evidence.extract([
+            r("audio-diag","onCompletion"),
+            r("AU-QA","COVER_FIXTURE_BEGIN mono=100",1),
+            r("audio-diag","playCurrent: local-personal-title aid=123 cid=456 index=0/1",2),
+            r("audio-diag","本地直读 /private/local-file",3),
+            r("audio-diag","prepareAndPlay local=true index=0/1 host=example.invalid src=/private/local-file",4),
+            r("audio-diag","onPrepared duration=96000 local=true host=example.invalid",5),
+            r("AU-QA","COVER_TOUCH_EVENT stage=pause action=down hit=play x=120 y=103 eventMono=102 receiveMono=103 handled=true",6),
+            r("audio-diag","onCompletion",7),
+            r("audio-diag","onError what=-10000 extra=0 local=true index=0",8),
+            r("audio-diag","unrecognized https://example.invalid/private",10),
+            r("AU-QA","COVER_FIXTURE_END mono=200",11),
+            r("audio-diag","onError what=123 extra=0 local=true index=0",12),
+        ])
+        self.assertTrue(complete)
+        result="\n".join(records)
+        self.assertIn("event=track item=other index=0 size=1",result)
+        self.assertIn("event=localOpen",result)
+        self.assertIn("event=prepare local=true index=0 candidates=1",result)
+        self.assertIn("event=prepared duration=96000 local=true",result)
+        self.assertIn("event=completion",result)
+        self.assertIn("event=error what=-10000 extra=0 local=true index=0",result)
+        self.assertIn("action=down hit=play",result)
+        for secret in ("local-personal-title","/private","example.invalid","aid=123","cid=456",
+                       "action=up hit=play","what=123"):
+            self.assertNotIn(secret,result)
+        self.assertEqual(result.count("event=completion"),1)
+
+    def test_malformed_known_receipt_rejected_without_exposure(self):
+        r=self.record
+        records,complete=self.evidence.extract([
+            r("AU-QA","COVER_FIXTURE_BEGIN mono=100"),
+            r("AU-QA","COVER_TOUCH_EVENT stage=pause action=up hit=play x=120 y=103 eventMono=105 receiveMono=106 handled=true extra=/private"),
+            r("AU-QA","COVER_FIXTURE_END mono=200"),
+        ])
+        self.assertFalse(complete)
+        self.assertIn("rejected=malformed-qa","\n".join(records))
+        self.assertNotIn("/private","\n".join(records))
+
+    def test_incomplete_duplicate_or_unscoped_receipt_not_complete(self):
+        r=self.record;begin=r("AU-QA","COVER_FIXTURE_BEGIN mono=100")
+        end=r("AU-QA","COVER_FIXTURE_END mono=200")
+        malformed_end=r("AU-QA","COVER_FIXTURE_END mono=x")
+        stray=r("AU-QA","COVER_TOUCH_EVENT stage=pause action=down hit=play x=120 y=103 eventMono=102 receiveMono=103 handled=true")
+        malformed_audio=r("audio-diag","onError what=broken /private")
+        for lines in ([],[begin],[end],[end,begin],[begin,begin,end],[begin,end,end],
+                      [begin,end,malformed_end],[malformed_end,begin,end],[stray,begin,end],
+                      [begin,end,stray],[begin,malformed_audio,end]):
+            with self.subTest(lines=lines):
+                records,complete=self.evidence.extract(lines)
+                self.assertFalse(complete)
+                self.assertIn("complete=false",records[-1])
 
 if __name__=="__main__":unittest.main()

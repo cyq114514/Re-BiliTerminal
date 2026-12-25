@@ -456,6 +456,8 @@ final class AudioGainDeviceChecks {
     private static final class TextMask {
         final Rect bounds;
         final int[] ink;
+        TextMask[] focusRows;
+        String geometryReceipt="";
         TextMask(Rect bounds,int[] ink){this.bounds=bounds;this.ink=ink;}
     }
 
@@ -502,6 +504,237 @@ final class AudioGainDeviceChecks {
         }finally{template.recycle();}
     }
 
+    /** Preserve the exact logical focus, full physical ink and layout center.
+     * Full natural line boxes include invisible font leading. Old Android font
+     * metrics can extend that box past the clip even when every actual glyph is
+     * intact. Never crop the reference to the viewport before examining ink. */
+    private static TextMask centeredLyricMask(TextView target, String expectedFocus,
+                                               boolean requireWrapped, boolean boundary) {
+        return centeredLyricMask(target,expectedFocus,requireWrapped,boundary,new String[]{""});
+    }
+
+    private static TextMask rejectFocus(String[] detail,String reason) {
+        detail[0]+=" reason="+reason;
+        return null;
+    }
+
+    private static boolean nearFocusColor(int c,int focus) {
+        return Math.abs(((c>>>16)&255)-((focus>>>16)&255))<=8
+                &&Math.abs(((c>>>8)&255)-((focus>>>8)&255))<=8
+                &&Math.abs((c&255)-(focus&255))<=8;
+    }
+
+    private static TextMask focusCrop(Rect ink,Rect available,Rect visible,int[] alpha) {
+        Rect crop=new Rect(ink);crop.inset(-3,-2);
+        if(!crop.intersect(available)||!crop.intersect(visible)||!crop.intersect(0,0,240,240))return null;
+        int[] result=new int[crop.width()*crop.height()];
+        for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+            result[y*crop.width()+x]=alpha[(crop.top-available.top+y)*available.width()+crop.left-available.left+x];
+        return new TextMask(crop,result);
+    }
+
+    private static TextMask centeredLyricMask(TextView target,String expectedFocus,
+                                               boolean requireWrapped,boolean boundary,String[] detail) {
+        detail[0]="focus";
+        if (!(target.getText() instanceof android.text.Spanned) || target.getLayout()==null
+                || target.getAlpha()<.99f || target.getTranslationX()!=0f || target.getTranslationY()!=0f)
+            return rejectFocus(detail,"unready-layer");
+        android.text.Spanned text=(android.text.Spanned)target.getText();
+        int start=-1,end=-1;
+        for(android.text.style.StyleSpan span:text.getSpans(0,text.length(),android.text.style.StyleSpan.class)){
+            if(span.getStyle()==android.graphics.Typeface.BOLD){
+                if(start>=0)return rejectFocus(detail,"multiple-bold");
+                start=text.getSpanStart(span);end=text.getSpanEnd(span);
+            }
+        }
+        if(start<0||end<=start||!text.subSequence(start,end).toString().equals(expectedFocus))
+            return rejectFocus(detail,"wrong-bold-identity");
+        android.text.Layout layout=target.getLayout();
+        int first=layout.getLineForOffset(start),last=layout.getLineForOffset(end-1);
+        int lineCount=last-first+1;
+        detail[0]+=" lines="+lineCount;
+        if(requireWrapped&&last<=first)return rejectFocus(detail,"not-wrapped");
+        if(boundary&&lineCount!=3)return rejectFocus(detail,"not-three-lines");
+        if(requireWrapped&&!boundary&&lineCount!=2)return rejectFocus(detail,"not-two-lines");
+        for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<.99f||v.getTranslationX()!=0f
+                    || v.getTranslationY()!=0f)return rejectFocus(detail,"ancestor-transform");
+        // Focus color identifies glyphs from this selected span only, never
+        // unrelated context that happens to be bright. The fixture has distinct
+        // surrounding colors; reject ambiguity rather than count their ink.
+        int focusColor=0,focusColors=0;
+        android.text.style.ForegroundColorSpan[] colors=text.getSpans(0,text.length(),
+                android.text.style.ForegroundColorSpan.class);
+        for(android.text.style.ForegroundColorSpan color:colors)
+            if(text.getSpanStart(color)==start&&text.getSpanEnd(color)==end){
+                focusColor=color.getForegroundColor();focusColors++;
+            }
+        if(focusColors!=1)return rejectFocus(detail,"ambiguous-focus-color");
+        for(android.text.style.ForegroundColorSpan color:colors)
+            if((text.getSpanStart(color)!=start||text.getSpanEnd(color)!=end)
+                    &&nearFocusColor(color.getForegroundColor(),focusColor))
+                return rejectFocus(detail,"context-color-collision");
+        int[] xy=new int[2];target.getLocationOnScreen(xy);
+        int tx=xy[0]+target.getTotalPaddingLeft()-target.getScrollX();
+        int ty=xy[1]+target.getTotalPaddingTop()-target.getScrollY();
+        int left=240,right=0;
+        for(int line=first;line<=last;line++){
+            if(layout.getEllipsisCount(line)!=0)return rejectFocus(detail,"ellipsis");
+            left=Math.min(left,(int)Math.floor(tx+layout.getLineLeft(line)));
+            right=Math.max(right,(int)Math.ceil(tx+layout.getLineRight(line)));
+        }
+        int rawTop=layout.getLineTop(first),rawBottom=layout.getLineBottom(last);
+        int top=ty+rawTop;
+        float lineBottom=ty+rawBottom;
+        if(last<layout.getLineCount()-1)lineBottom-=target.getLineSpacingExtra();
+        float actualCenter=(top+lineBottom)/2f;
+        Rect fullFocus=new Rect(left,top,right,(int)Math.ceil(lineBottom));
+        Rect visible=new Rect();
+        if(!target.getGlobalVisibleRect(visible))return rejectFocus(detail,"no-visible-rect");
+        int[] root=new int[2];target.getRootView().getLocationOnScreen(root);
+        visible.offset(root[0],root[1]);
+        if(fullFocus.isEmpty()||visible.isEmpty())return rejectFocus(detail,"empty-box");
+        View page=(View)((View)target.getParent()).getParent();
+        int[] pageXY=new int[2];page.getLocationOnScreen(pageXY);
+        float pageCenter=pageXY[1]+page.getHeight()/2f;
+        View viewport=(View)target.getParent();
+        int[] viewportXY=new int[2];viewport.getLocationOnScreen(viewportXY);
+        int clipTop=viewportXY[1]+viewport.getPaddingTop();
+        int clipBottom=viewportXY[1]+viewport.getHeight()-viewport.getPaddingBottom();
+        float focusHeight=lineBottom-top;
+        float minCenter=clipTop+focusHeight/2f;
+        float maxCenter=clipBottom-focusHeight/2f;
+        boolean fits=minCenter<=maxCenter;
+        // Independently calculate the product's documented overflow fallback.
+        // It still must retain every real fixture glyph. The API28 control
+        // must continue to demonstrate the actual fitting three-line clamp.
+        float expectedCenter=fits?Math.max(minCenter,Math.min(maxCenter,pageCenter))
+                :(clipTop+clipBottom)/2f;
+        detail[0]+=" box="+fullFocus.toShortString()+" visible="+visible.toShortString()
+                +" rawLineHeight="+(rawBottom-rawTop)+" spacing="+target.getLineSpacingExtra()
+                +" block="+focusHeight+" clip="+clipTop+","+clipBottom+" page="+pageCenter
+                +" center="+actualCenter+" expected="+expectedCenter+" fit="+fits;
+        if(focusHeight<=0||clipBottom<=clipTop)return rejectFocus(detail,"invalid-natural-geometry");
+        if(!boundary&&!fits)return rejectFocus(detail,"ordinary-focus-too-tall");
+        if(boundary&&android.os.Build.VERSION.SDK_INT>=28&&!fits)
+            return rejectFocus(detail,"lost-fitting-boundary-control");
+        if(boundary&&Math.abs(expectedCenter-pageCenter)<3f)return rejectFocus(detail,"not-boundary-clamp");
+        if(!boundary&&last-first<=1&&Math.abs(expectedCenter-pageCenter)>2f)
+            return rejectFocus(detail,"ordinary-not-physical-center");
+        if(Math.abs(actualCenter-expectedCenter)>2f)return rejectFocus(detail,"wrong-line-box-center");
+
+        // Draw the full un-clipped natural line range, including actual trailing
+        // line spacing, the whole layout width and font-sized overhang guard.
+        // Do not draw a clipped View into the bitmap: that would hide missing
+        // glyphs and allow a partially visible focus to pass.
+        int guard=Math.max(8,(int)Math.ceil(target.getTextSize()*2f));
+        if(guard>120||layout.getWidth()<=0)return rejectFocus(detail,"invalid-reference-width");
+        Rect available=new Rect(tx-guard,ty+rawTop-guard,
+                tx+layout.getWidth()+guard,ty+rawBottom+guard);
+        long area=(long)available.width()*available.height();
+        if(area<=0||area>262144)return rejectFocus(detail,"reference-area");
+        android.graphics.Bitmap reference=android.graphics.Bitmap.createBitmap(available.width(),available.height(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        try{
+            android.graphics.Canvas canvas=new android.graphics.Canvas(reference);
+            canvas.translate(tx-available.left,ty-available.top);
+            layout.draw(canvas);
+            int[] alpha=new int[(int)area];
+            reference.getPixels(alpha,0,available.width(),0,0,available.width(),available.height());
+            Rect allInk=new Rect();Rect[] rowInk=new Rect[lineCount];int[] counts=new int[lineCount];
+            for(int i=0;i<lineCount;i++)rowInk[i]=new Rect();
+            int inkCount=0;
+            Rect screen=new Rect(0,0,240,240);
+            for(int y=0;y<available.height();y++)for(int x=0;x<available.width();x++){
+                int offset=y*available.width()+x,sx=available.left+x,sy=available.top+y;
+                int c=alpha[offset],a=c>>>24;
+                int localY=sy-ty;
+                boolean isFocus=nearFocusColor(c,focusColor);
+                // All strong row-box ink is checked conservatively; the exact
+                // selected color is also checked outside the row box for overhang.
+                // Context never contributes to selected-row counts/correlation.
+                if(a>=96&&(isFocus||(localY>=rawTop&&localY<rawBottom))){
+                    if(!visible.contains(sx,sy)||!screen.contains(sx,sy)||sy<clipTop||sy>=clipBottom
+                            ||Math.hypot(sx-120,sy-120)>119)
+                        return rejectFocus(detail,"uncropped-ink-outside-clip@"+sx+","+sy);
+                }
+                alpha[offset]=isFocus?a:0;
+                if(a>=96&&isFocus){
+                    if(allInk.isEmpty())allInk.set(sx,sy,sx+1,sy+1);
+                    else allInk.union(sx,sy,sx+1,sy+1);
+                    inkCount++;
+                    // Guard-band ink is still checked above; each actual glyph
+                    // row must independently contribute strong focus pixels.
+                    int line=layout.getLineForVertical(localY)-first;
+                    if(line>=0&&line<lineCount){
+                        Rect row=rowInk[line];
+                        if(row.isEmpty())row.set(sx,sy,sx+1,sy+1);
+                        else row.union(sx,sy,sx+1,sy+1);
+                        counts[line]++;
+                    }
+                }
+            }
+            detail[0]+=" ink="+allInk.toShortString()+" counts="+java.util.Arrays.toString(counts);
+            if(inkCount<8||allInk.isEmpty()||Math.abs((allInk.top+allInk.bottom-1)/2f-expectedCenter)>9f)
+                return rejectFocus(detail,"wrong-ink-center");
+            TextMask result=focusCrop(allInk,available,visible,alpha);
+            if(result==null)return rejectFocus(detail,"empty-focus-crop");
+            result.focusRows=new TextMask[lineCount];
+            for(int i=0;i<lineCount;i++){
+                if(counts[i]<8)return rejectFocus(detail,"missing-focus-row-"+i);
+                result.focusRows[i]=focusCrop(rowInk[i],available,visible,alpha);
+                if(result.focusRows[i]==null)return rejectFocus(detail,"empty-row-crop-"+i);
+            }
+            if(requireWrapped){
+                StringBuilder rowCounts=new StringBuilder();
+                for(int count:counts){if(rowCounts.length()>0)rowCounts.append(',');rowCounts.append(count);}
+                result.geometryReceipt=(boundary?"LYRIC_BOUNDARY_QA":"LYRIC_WRAPPED_QA")
+                        +" branch="+(fits?"clamp":"overflow-leading")
+                        +" lines="+lineCount+" page="+pageCenter+" clip="+clipTop+","+clipBottom
+                        +" block="+focusHeight+" center="+actualCenter+" expected="+expectedCenter
+                        +" ink="+allInk.top+","+allInk.bottom+" rows="+rowCounts;
+            }
+            return result;
+        }finally{reference.recycle();}
+    }
+
+    /** Keep the original whole-lyric compositor correspondence for every glyph
+     * inside the real clipped view, in addition to the stricter full-focus proof.
+     * Only surrounding text beyond the intended viewport is excluded. */
+    private static TextMask visibleLyricContextMask(TextView target) {
+        Rect visible=new Rect();
+        if(target.getLayout()==null||!target.getGlobalVisibleRect(visible))return null;
+        int[] root=new int[2];target.getRootView().getLocationOnScreen(root);
+        visible.offset(root[0],root[1]);
+        if(!visible.intersect(0,0,240,240)||visible.isEmpty())return null;
+        int[] xy=new int[2];target.getLocationOnScreen(xy);
+        android.graphics.Bitmap reference=android.graphics.Bitmap.createBitmap(visible.width(),visible.height(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        try{
+            android.graphics.Canvas canvas=new android.graphics.Canvas(reference);
+            canvas.translate(xy[0]+target.getTotalPaddingLeft()-target.getScrollX()-visible.left,
+                    xy[1]+target.getTotalPaddingTop()-target.getScrollY()-visible.top);
+            target.getLayout().draw(canvas);
+            int[] ink=new int[visible.width()*visible.height()];
+            reference.getPixels(ink,0,visible.width(),0,0,visible.width(),visible.height());
+            Rect actualInk=new Rect();boolean seen=false;
+            for(int y=0;y<visible.height();y++)for(int x=0;x<visible.width();x++){
+                if((ink[y*visible.width()+x]>>>24)<96)continue;
+                int sx=visible.left+x,sy=visible.top+y;
+                if(Math.hypot(sx-120,sy-120)>119)return null;
+                if(!seen){actualInk.set(sx,sy,sx+1,sy+1);seen=true;}
+                else actualInk.union(sx,sy,sx+1,sy+1);
+            }
+            if(!seen)return null;
+            Rect crop=new Rect(actualInk);crop.inset(-3,-3);
+            if(!crop.intersect(visible))return null;
+            int[] alpha=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                alpha[y*crop.width()+x]=ink[(crop.top-visible.top+y)*visible.width()+crop.left-visible.left+x]>>>24;
+            return new TextMask(crop,alpha);
+        }finally{reference.recycle();}
+    }
+
     /** Correlate the actual screenshot luminance with the actual target's alpha glyph mask.
      *  A loading page or another page with unrelated bright pixels cannot stand in for lyrics.
      *  Allow a one-physical-pixel origin rounding error, never reflow or stretch evidence. */
@@ -527,22 +760,52 @@ final class AudioGainDeviceChecks {
         return new double[]{best,bestContrast,strong,clear};
     }
 
+    /** Independently resolve the expected first automatic lyric from the actual
+     * service clock and the parsed local fixture, not from a product focus index. */
+    private static String expectedClockLyric(Activity a) throws Exception {
+        Field field=AudioPlayerActivity.class.getDeclaredField("lyrics");field.setAccessible(true);
+        com.RobinNotBad.BiliClient.util.LyricProvider.Lyrics lyrics=
+                (com.RobinNotBad.BiliClient.util.LyricProvider.Lyrics)field.get(a);
+        if(lyrics==null||lyrics.isEmpty())return "";
+        long clock=AudioPlayerService.getPositionMs();
+        String expected=lyrics.lines.get(0).text;
+        for(com.RobinNotBad.BiliClient.util.LyricProvider.Line line:lyrics.lines){
+            if(line.timeMs>clock)break;
+            expected=line.text;
+        }
+        return expected;
+    }
+
     private static void captureAnimatedPage(Instrumentation inst, Activity a, String page,
                                             TextView expectedView, String expectedText) throws Exception {
+        require(!page.startsWith("lyrics-wrap"),"wrapped fixtures require owned quiet compositor pair");
         String owner=a instanceof MusicPlayerActivity?"music":"queue", frameName=owner+"-"+page;
         final int pageId=page.startsWith("lyrics")?R.id.pageLyric:R.id.pageMore;
-        long until=SystemClock.elapsedRealtime()+6000;
+        final boolean centeredRoute=a instanceof AudioPlayerActivity && page.startsWith("lyrics");
+        long until=SystemClock.elapsedRealtime()+(page.startsWith("lyrics-wrap")?3500:6000);
         int consecutive=0, nullFrames=0, attempts=0;
+        String lastExpectedFocus="",lastGeometryReceipt="";
         String diagnostic="no settled focus/target glyph";
         android.graphics.Bitmap last=null;
         try {
             do {
-                TextMask[] reference={null};
+                TextMask[] reference={null}, contextReference={null};
+                String[] frameExpectedFocus={""},focusDetail={"unready-page"};
                 ui(inst,()->{
                     View active=a.findViewById(pageId);
                     if(a.hasWindowFocus()&&active.isShown()&&active.getAlpha()==1f
                             &&expectedView.isShown()&&expectedView.getText().toString().contains(expectedText))
-                        reference[0]=maskFor(expectedView);
+                        if (centeredRoute) {
+                            require(expectedView.getParent() instanceof com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame,
+                                    "service-backed lyric viewport lost focused layout");
+                            String actual=expectedView.getText().toString();
+                            require(actual.contains("fixture line")&&actual.contains("second line")&&actual.contains("third"),
+                                    "centered lyric viewport dropped its surrounding rows");
+                            frameExpectedFocus[0]=page.equals("lyrics")?expectedClockLyric(a):expectedText;
+                            reference[0]=centeredLyricMask(expectedView,frameExpectedFocus[0],
+                                    page.startsWith("lyrics-wrap"),page.equals("lyrics-wrap-boundary"),focusDetail);
+                            contextReference[0]=visibleLyricContextMask(expectedView);
+                        } else reference[0]=maskFor(expectedView);
                 });
                 // Even a missing glyph should retain the last genuine app-focused frame.
                 boolean[] focused={false};ui(inst,()->focused[0]=a.hasWindowFocus());
@@ -571,11 +834,29 @@ final class AudioGainDeviceChecks {
                     }
                     TextMask ref=reference[0];
                     double[] score=ref==null?new double[]{-1,-1,0,0}:glyphScore(ref,pixels);
+                    double[] ctxScore=contextReference[0]==null?new double[]{-1,-1,0,0}:glyphScore(contextReference[0],pixels);
+                    boolean contextOk=!centeredRoute||(ctxScore[0]>=0.45&&ctxScore[1]>=20);
+                    double minRowScore=1,minRowContrast=255;
+                    if(centeredRoute&&ref!=null){
+                        for(TextMask row:ref.focusRows){
+                            double[] rowScore=glyphScore(row,pixels);
+                            minRowScore=Math.min(minRowScore,rowScore[0]);
+                            minRowContrast=Math.min(minRowContrast,rowScore[1]);
+                        }
+                    }
+                    boolean rowsOk=!centeredRoute||(ref!=null&&minRowScore>=0.45&&minRowContrast>=20);
                     diagnostic="frame="+frameName+" target="+(ref==null?"unsettled":ref.bounds.toShortString())
                             +" gridBright="+light+" brightPixels="+bright+" nonzero="+nonzero+" maxChannel="+max
                             +" glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" inkPixels="+score[2]
-                            +" attempts="+attempts+" null="+nullFrames;
-                    if(light>=8&&score[0]>=0.45&&score[1]>=20)consecutive++;else consecutive=0;
+                            +" attempts="+attempts+" null="+nullFrames
+                            +(centeredRoute?" visibleContextCorrelation="+ctxScore[0]+" visibleContextContrast="+ctxScore[1]
+                                +" minRowScore="+minRowScore+" minRowContrast="+minRowContrast+" "+focusDetail[0]:"");
+                    String geometryReceipt=ref==null?"":ref.geometryReceipt;
+                    if(centeredRoute&&(!frameExpectedFocus[0].equals(lastExpectedFocus)
+                            ||!geometryReceipt.equals(lastGeometryReceipt)))consecutive=0;
+                    lastExpectedFocus=frameExpectedFocus[0];
+                    lastGeometryReceipt=geometryReceipt;
+                    if(light>=8&&score[0]>=0.45&&score[1]>=20&&contextOk&&rowsOk)consecutive++;else consecutive=0;
                     if(consecutive>=2){
                         writeAnimatedFrame(inst,bitmap,frameName);
                         android.util.Log.i("AU-QA","rendered "+diagnostic);
@@ -591,6 +872,274 @@ final class AudioGainDeviceChecks {
             android.util.Log.e("AU-QA","no consecutive target frames "+diagnostic);
             throw new AssertionError("no consecutive compositor target frames: "+diagnostic);
         }finally{if(last!=null)last.recycle();}
+    }
+
+    /** One real owner sampled before the original user gesture. Only the
+     * separate wrapped fixtures use this stricter quiet-compositor witness. */
+    private static final class WrappedOwner {
+        final AudioPlayerActivity activity;
+        final TextView lyric;
+        final View hint;
+        final android.os.IBinder window;
+        final CoverOwnerState nativeOwner;
+        final boolean motion;
+        int initialHint=-1;
+        boolean initialShown;
+        long actionMono=-1;
+
+        WrappedOwner(AudioPlayerActivity a,TextView v,boolean motion) throws Exception {
+            activity=a;lyric=v;this.motion=motion;
+            hint=a.findViewById(R.id.crownHint);
+            window=a.getWindow().getDecorView().getWindowToken();
+            nativeOwner=coverOwnerState(a);
+            require(hint!=null&&window!=null&&nativeOwner.service!=null&&nativeOwner.current!=null
+                    &&nativeOwner.item!=null&&nativeOwner.readable&&!nativeOwner.servicePlaying
+                    &&!nativeOwner.nativePlaying&&actualNative(a)==nativeOwner.current,
+                    "wrapped fixture lacks a real paused native/lyric owner");
+            checkOwner();
+        }
+
+        CoverOwnerState checkOwner() throws Exception {
+            AudioPlayerActivity a=activity;
+            Field page=AudioPlayerActivity.class.getDeclaredField("roundPage");page.setAccessible(true);
+            Field resumed=AudioPlayerActivity.class.getDeclaredField("roundResumed");resumed.setAccessible(true);
+            Field locked=AudioPlayerActivity.class.getDeclaredField("lockScreenActive");locked.setAccessible(true);
+            require(a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()&&resumed.getBoolean(a)
+                    &&!locked.getBoolean(a)&&page.getInt(a)==1&&a.getWindow().getDecorView().getWindowToken()==window
+                    &&lyric.getWindowToken()==window&&hint.getWindowToken()==window
+                    &&a.findViewById(R.id.lyricLine)==lyric&&a.findViewById(R.id.crownHint)==hint
+                    &&a.findViewById(R.id.pageLyric).isShown()&&a.findViewById(R.id.pageLyric).getAlpha()==1f
+                    &&!a.findViewById(R.id.pagePlay).isShown()&&!a.findViewById(R.id.pageMore).isShown()
+                    &&lyric.isShown(),"wrapped fixture window/active lyric owner changed");
+            CoverOwnerState current=coverOwnerState(a);
+            require(current.service==nativeOwner.service&&current.current==nativeOwner.current
+                    &&actualNative(a)==nativeOwner.current&&current.item==nativeOwner.item
+                    &&current.queueGeneration==nativeOwner.queueGeneration&&current.index==nativeOwner.index
+                    &&current.resolving==nativeOwner.resolving&&current.readable
+                    &&!current.servicePlaying&&!current.nativePlaying&&current.duration==nativeOwner.duration
+                    &&Math.abs(current.position-nativeOwner.position)<=150,
+                    "wrapped fixture paused native owner/clock changed");
+            require((com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0)==motion,
+                    "wrapped fixture actual motion preference changed");
+            return current;
+        }
+
+        void observeOriginalAction() throws Exception {
+            checkOwner();
+            initialHint=hint.getVisibility();initialShown=hint.isShown();
+            actionMono=SystemClock.elapsedRealtime();
+            // All three existing actions actually select a different lyric.
+            // scrollRoundLyrics synchronously shows the hint on that change,
+            // including the existing motion-off crown branch. Do not reveal it
+            // with a second gesture or certify disappearance if never observed.
+            require(initialHint==View.VISIBLE&&initialShown,
+                    "real changed lyric did not visibly show its crown hint");
+        }
+
+        String ownerReceipt(CoverOwnerState state) {
+            return System.identityHashCode(state.service)+","+System.identityHashCode(state.current)+","
+                    +System.identityHashCode(state.item)+","+state.queueGeneration+","+state.index+","+state.resolving+","
+                    +System.identityHashCode(window)+","+System.identityHashCode(lyric)+","+state.position+","+state.duration;
+        }
+    }
+
+    private static WrappedOwner beforeWrappedAction(Instrumentation inst,AudioPlayerActivity player,
+                                                    TextView lyric,boolean motion) throws Exception {
+        WrappedOwner[] owner={null};
+        ui(inst,()->owner[0]=new WrappedOwner(player,lyric,motion));
+        return owner[0];
+    }
+
+    private static final class WrappedSample {
+        CoverOwnerState owner;
+        int hintVisibility;
+        boolean hintShown;
+        long mono;
+        TextMask focus,context;
+        String detail="";
+        boolean gone(){return hintVisibility==View.GONE&&!hintShown;}
+    }
+
+    private static WrappedSample wrappedSample(WrappedOwner owner,String expected,boolean boundary,
+                                               boolean makeMasks) throws Exception {
+        WrappedSample sample=new WrappedSample();
+        sample.owner=owner.checkOwner();
+        sample.hintVisibility=owner.hint.getVisibility();sample.hintShown=owner.hint.isShown();
+        sample.mono=SystemClock.elapsedRealtime();
+        if(sample.gone()&&makeMasks){
+            String actual=owner.lyric.getText().toString();
+            require(actual.contains("fixture line")&&actual.contains("second line")&&actual.contains("third"),
+                    "centered lyric viewport dropped its surrounding rows");
+            require(owner.lyric.getParent() instanceof com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame,
+                    "service-backed lyric viewport lost focused layout");
+            String[] detail={""};
+            sample.focus=centeredLyricMask(owner.lyric,expected,true,boundary,detail);
+            sample.context=visibleLyricContextMask(owner.lyric);
+            sample.detail=detail[0];
+        }
+        return sample;
+    }
+
+    private static boolean sameWrappedMask(TextMask first,TextMask second) {
+        if(first==null||second==null||!first.bounds.equals(second.bounds)||!Arrays.equals(first.ink,second.ink)
+                ||!first.geometryReceipt.equals(second.geometryReceipt))return false;
+        if(first.focusRows==null||second.focusRows==null)return first.focusRows==null&&second.focusRows==null;
+        if(first.focusRows.length!=second.focusRows.length)return false;
+        for(int i=0;i<first.focusRows.length;i++)
+            if(!sameWrappedMask(first.focusRows[i],second.focusRows[i]))return false;
+        return true;
+    }
+
+    private static String hexDigest(byte[] bytes) {
+        StringBuilder hex=new StringBuilder(bytes.length*2);
+        for(byte b:bytes){int n=b&255;hex.append(Character.forDigit(n>>>4,16)).append(Character.forDigit(n&15,16));}
+        return hex.toString();
+    }
+
+    private static String sha256(String value) throws Exception {
+        return hexDigest(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes("UTF-8")));
+    }
+
+    /** Hash the exact PNG bytes written to the existing base64 evidence file,
+     * not a second compression or a reference mask. The host checks both originals. */
+    private static String writeWrappedFrame(Instrumentation inst,android.graphics.Bitmap bitmap,String label) throws Exception {
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        File file=new File(inst.getTargetContext().getFilesDir(),"au-animation-"+label+".b64");
+        try(java.io.FileOutputStream raw=new java.io.FileOutputStream(file);
+            java.security.DigestOutputStream stream=new java.security.DigestOutputStream(
+                    new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP),digest)){
+            require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream),"save actual quiet lyric screenshot");
+        }
+        return hexDigest(digest.digest());
+    }
+
+    private static final class WrappedFrame {
+        android.graphics.Bitmap bitmap;
+        WrappedSample pre,post;
+        long quietSince,begin,end;
+        int attempt,gridBright;
+        double[] focusScore,contextScore;
+        double minRowScore,minRowContrast;
+        String geometry;
+        String receipt(WrappedOwner owner,String stage,int seq,long start,String png) throws Exception {
+            return "LYRIC_WRAPPED_FRAME stage="+stage+" seq="+seq+" attempt="+attempt
+                    +" action="+owner.actionMono+" initialHint="+owner.initialHint+" initialShown="+owner.initialShown
+                    +" start="+start+" quiet="+quietSince+" pre="+pre.mono+" begin="+begin+" end="+end+" post="+post.mono
+                    +" hintPre="+pre.hintVisibility+" shownPre="+pre.hintShown
+                    +" hintPost="+post.hintVisibility+" shownPost="+post.hintShown+" motion="+owner.motion
+                    +" anchor="+owner.ownerReceipt(owner.nativeOwner)+" before="+owner.ownerReceipt(pre.owner)
+                    +" after="+owner.ownerReceipt(post.owner)+" page=lyric paused=true focusSame=true"
+                    +" geometry="+sha256(geometry)+" png="+png+" gridBright="+gridBright
+                    +" score="+focusScore[0]+" contrast="+focusScore[1]
+                    +" contextScore="+contextScore[0]+" contextContrast="+contextScore[1]
+                    +" minRowScore="+minRowScore+" minRowContrast="+minRowContrast;
+        }
+    }
+
+    private static void actualWrappedStatus(Instrumentation inst,String receipt) {
+        Bundle result=new Bundle();result.putString("stream","\n"+receipt+"\n");
+        inst.sendStatus(2,result);android.util.Log.i("AU-QA",receipt);
+    }
+
+    /** Existing hint feedback remains visible for its normal lifetime. No
+     * dismiss, invalidation, animation override or extra time budget: wait for
+     * natural GONE and observe two independently read 240x240 compositor frames,
+     * with the same complete focused/context masks and paused owner pre/post. */
+    private static void captureQuietWrappedPair(Instrumentation inst,WrappedOwner owner,
+                                                String stage,String expected) throws Exception {
+        boolean boundary=stage.equals("boundary");
+        require(boundary||stage.equals("wrap")||stage.equals("wrap-static"),"unknown wrapped stage");
+        require(owner.actionMono>=0,"wrapped stage did not observe its real gesture");
+        String page=boundary?"lyrics-wrap-boundary":"lyrics-"+stage, label="queue-"+page;
+        long start=SystemClock.elapsedRealtime(),until=start+3500,quietSince=-1;
+        String diagnostic="waiting for natural GONE crown hint";
+        int attempts=0;
+        android.graphics.Bitmap last=null;
+        WrappedFrame first=null;
+        try {
+            while(SystemClock.elapsedRealtime()<until){
+                WrappedSample[] before={null};
+                ui(inst,()->before[0]=wrappedSample(owner,expected,boundary,true));
+                WrappedSample pre=before[0];
+                if(!pre.gone()){
+                    quietSince=-1;diagnostic="crown hint still shown visibility="+pre.hintVisibility+" shown="+pre.hintShown;
+                }else{
+                    if(quietSince<0)quietSince=pre.mono;
+                    diagnostic=pre.detail;
+                    // Observe an additional naturally quiet sample after the
+                    // GONE traversal. The real PNGs still require visual review.
+                    if(pre.mono-quietSince>=90&&pre.focus!=null&&pre.context!=null&&SystemClock.elapsedRealtime()<until){
+                        long begin=SystemClock.elapsedRealtime();
+                        android.graphics.Bitmap actual=actualWatchFrame(inst);attempts++;
+                        long end=SystemClock.elapsedRealtime();
+                        if(actual!=null){
+                            if(last!=null&&(first==null||first.bitmap!=last))last.recycle();
+                            last=actual;
+                            WrappedSample[] after={null};
+                            ui(inst,()->after[0]=wrappedSample(owner,expected,boundary,true));
+                            WrappedSample post=after[0];
+                            if(!post.gone())quietSince=-1;
+                            if(post.gone()&&post.mono<=until&&SystemClock.elapsedRealtime()<=until
+                                    &&sameWrappedMask(pre.focus,post.focus)&&sameWrappedMask(pre.context,post.context)
+                                    &&actual.getWidth()==240&&actual.getHeight()==240){
+                                int[] pixels=new int[240*240];actual.getPixels(pixels,0,240,0,0,240,240);
+                                int light=0;
+                                for(int y=0;y<240;y+=4)for(int x=0;x<240;x+=4){
+                                    int c=pixels[y*240+x];
+                                    if(Math.max((c>>>16)&255,Math.max((c>>>8)&255,c&255))>=100)light++;
+                                }
+                                double[] score=glyphScore(pre.focus,pixels),context=glyphScore(pre.context,pixels);
+                                double minRowScore=1,minRowContrast=255;
+                                for(TextMask row:pre.focus.focusRows){
+                                    double[] rowScore=glyphScore(row,pixels);
+                                    minRowScore=Math.min(minRowScore,rowScore[0]);
+                                    minRowContrast=Math.min(minRowContrast,rowScore[1]);
+                                }
+                                diagnostic="quiet frame "+label+" attempt="+attempts+" focus="+score[0]+"/"+score[1]
+                                        +" context="+context[0]+"/"+context[1]+" rows="+minRowScore+"/"+minRowContrast+" "+pre.detail;
+                                if(light>=8&&score[0]>=0.45&&score[1]>=20&&context[0]>=0.45&&context[1]>=20
+                                        &&minRowScore>=0.45&&minRowContrast>=20&&SystemClock.elapsedRealtime()<=until){
+                                    WrappedFrame frame=new WrappedFrame();frame.bitmap=actual;frame.pre=pre;frame.post=post;
+                                    frame.quietSince=quietSince;frame.begin=begin;frame.end=end;frame.attempt=attempts;
+                                    frame.gridBright=light;frame.focusScore=score;frame.contextScore=context;
+                                    frame.minRowScore=minRowScore;frame.minRowContrast=minRowContrast;
+                                    frame.geometry=pre.focus.geometryReceipt;
+                                    require(!frame.geometry.isEmpty(),"missing actual wrapped geometry");
+                                    if(!boundary)frame.geometry=frame.geometry.replace("LYRIC_WRAPPED_QA ",
+                                            "LYRIC_WRAPPED_QA stage="+stage+" ");
+                                    if(first!=null&&first.attempt+1==frame.attempt&&first.quietSince==frame.quietSince
+                                            &&first.post.mono<frame.pre.mono&&first.geometry.equals(frame.geometry)
+                                            &&sameWrappedMask(first.post.focus,frame.pre.focus)
+                                            &&sameWrappedMask(first.post.context,frame.pre.context)){
+                                        String firstHash=writeWrappedFrame(inst,first.bitmap,label+"-first");
+                                        String secondHash=writeWrappedFrame(inst,frame.bitmap,label);
+                                        actualWrappedStatus(inst,first.receipt(owner,stage,1,start,firstHash));
+                                        actualWrappedStatus(inst,frame.receipt(owner,stage,2,start,secondHash));
+                                        actualWrappedStatus(inst,frame.geometry+" minRowScore="+minRowScore+" minRowContrast="+minRowContrast);
+                                        return;
+                                    }
+                                    if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+                                    first=frame;
+                                    SystemClock.sleep(Math.min(90,Math.max(0,until-SystemClock.elapsedRealtime())));
+                                    continue;
+                                }
+                            }else diagnostic="quiet frame changed hint/focus/geometry or exceeded original deadline "+pre.detail+" / "+post.detail;
+                        }else diagnostic="missing actual compositor frame";
+                    }
+                }
+                // A visible hint, null frame, changed owner/focus/mask or failed
+                // compositor score always breaks the consecutive-pair witness.
+                if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+                first=null;
+                SystemClock.sleep(Math.min(90,Math.max(0,until-SystemClock.elapsedRealtime())));
+            }
+            if(last!=null)writeAnimatedFrame(inst,last,label+"-failure");
+            android.util.Log.e("AU-QA","no quiet wrapped compositor pair "+diagnostic);
+            throw new AssertionError("no quiet wrapped compositor pair: "+diagnostic);
+        } finally {
+            if(first!=null&&first.bitmap!=last)first.bitmap.recycle();
+            if(last!=null)last.recycle();
+        }
     }
 
     private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
@@ -1153,6 +1702,794 @@ final class AudioGainDeviceChecks {
         android.util.Log.i("AU-QA","STALE_ROUND_SEEK nativeBefore="+before+" nativeAfter="+after+" targetXY="+xy[0]+","+xy[1]);
     }
 
+    private static IjkMediaPlayer coverNative() throws Exception {
+        Field service=AudioPlayerService.class.getDeclaredField("sInstance");service.setAccessible(true);
+        Object instance=service.get(null);
+        if(instance==null)return null;
+        Field current=AudioPlayerService.class.getDeclaredField("currentPlayer");current.setAccessible(true);
+        return (IjkMediaPlayer)current.get(instance);
+    }
+
+    private static long coverNativeClock(Instrumentation inst,IjkMediaPlayer expected,boolean playing,String stage) throws Exception {
+        long[] clock={-1};
+        ui(inst,()->{
+            IjkMediaPlayer current=coverNative();
+            require(current==expected&&expected!=null,"actual native audio owner changed: "+stage
+                    +" expected="+System.identityHashCode(expected)+" actual="+System.identityHashCode(current));
+            boolean nativePlaying=expected.isPlaying(),servicePlaying=AudioPlayerService.isPlaying();
+            clock[0]=expected.getCurrentPosition();
+            require(nativePlaying==playing&&servicePlaying==playing,
+                    "actual native audio playback changed: "+stage+" service="+servicePlaying
+                            +" native="+nativePlaying+" expected="+playing+" clock="+clock[0]);
+            require(clock[0]>=0,"native clock unavailable: "+stage);
+        });
+        return clock[0];
+    }
+
+    /** Numeric-only witness of the actual native/service/queue owner. Never
+     * log titles, source paths, URLs or credentials from the offline fixture. */
+    private static final class CoverOwnerState {
+        AudioPlayerService service;
+        IjkMediaPlayer current;
+        Object item;
+        int resolving=-1,index=-1;
+        long queueGeneration=-1,position=-1,duration=-1;
+        boolean servicePlaying,nativePlaying,readable;
+        boolean same(IjkMediaPlayer expected,Object owner) {
+            return expected!=null&&current==expected&&owner!=null&&item==owner;
+        }
+        long remaining(){return position>=0&&duration>=position?duration-position:-1;}
+        String receipt(String stage,IjkMediaPlayer expected,Object owner) {
+            return "COVER_NATIVE_STATE stage="+stage+" mono="+SystemClock.elapsedRealtime()
+                    +" service="+System.identityHashCode(service)+" expected="+System.identityHashCode(expected)
+                    +" native="+System.identityHashCode(current)+" song="+System.identityHashCode(item)
+                    +" expectedSong="+System.identityHashCode(owner)+" queue="+queueGeneration
+                    +" index="+index+" generation="+resolving+" position="+position+" duration="+duration
+                    +" remaining="+remaining()+" servicePlaying="+servicePlaying
+                    +" nativePlaying="+nativePlaying+" readable="+readable;
+        }
+    }
+
+    private static CoverOwnerState coverOwnerState(Activity player) throws Exception {
+        CoverOwnerState snapshot=new CoverOwnerState();
+        Field service=AudioPlayerService.class.getDeclaredField("sInstance");service.setAccessible(true);
+        snapshot.service=(AudioPlayerService)service.get(null);
+        snapshot.current=coverNative();snapshot.item=song(player);
+        com.RobinNotBad.BiliClient.model.AudioQueue queue=com.RobinNotBad.BiliClient.model.AudioQueue.get();
+        snapshot.queueGeneration=queue.generation();snapshot.index=queue.getIndex();
+        if(snapshot.service!=null){
+            Field resolving=AudioPlayerService.class.getDeclaredField("resolvingGeneration");
+            resolving.setAccessible(true);snapshot.resolving=resolving.getInt(snapshot.service);
+        }
+        snapshot.servicePlaying=AudioPlayerService.isPlaying();
+        if(snapshot.current!=null)try{
+            snapshot.position=snapshot.current.getCurrentPosition();
+            snapshot.duration=snapshot.current.getDuration();
+            snapshot.nativePlaying=snapshot.current.isPlaying();
+            snapshot.readable=snapshot.position>=0&&snapshot.duration>0;
+        }catch(RuntimeException ignored){
+            // A replacement can be unprepared/released during diagnosis. Keep
+            // its real identity and explicit unreadable clocks; do not pass it.
+        }
+        return snapshot;
+    }
+
+    private static void requireCoverOwnerForTouch(CoverOwnerState state,IjkMediaPlayer expected,
+                                                   Object owner,boolean playing,String stage) {
+        String receipt=state.receipt(stage,expected,owner);
+        android.util.Log.i("AU-QA",receipt);
+        require(state.same(expected,owner)&&state.readable&&state.servicePlaying==playing
+                        &&state.nativePlaying==playing,
+                "cover touch lost the actual native owner/playback before input: "+receipt);
+        require(state.duration>=60000L&&state.remaining()>=5000L,
+                "cover fixture too near native completion before input: "+receipt);
+    }
+
+    /** Return actual complete screen hit boxes. Used for both pre-input
+     * assertion and read-only receipt at the real Window callback. */
+    private static Rect[] coverTransportRects(Activity player) {
+        View[] controls={player.findViewById(R.id.btnPrev),player.findViewById(R.id.btnPlay),
+                player.findViewById(R.id.btnNext)};
+        Rect[] rects=new Rect[3];
+        for(int i=0;i<controls.length;i++){
+            View v=controls[i];Rect visible=new Rect();int[] xy=new int[2];
+            if(v==null||!v.isShown()||!v.isEnabled()||!v.hasWindowFocus()
+                    ||!v.getGlobalVisibleRect(visible)||visible.width()!=v.getWidth()
+                    ||visible.height()!=v.getHeight())return null;
+            v.getLocationOnScreen(xy);
+            rects[i]=new Rect(xy[0],xy[1],xy[0]+v.getWidth(),xy[1]+v.getHeight());
+        }
+        return rects;
+    }
+
+    private static boolean disjointTransport(Rect[] boxes) {
+        return boxes!=null&&!Rect.intersects(boxes[0],boxes[1])
+                &&!Rect.intersects(boxes[0],boxes[2])&&!Rect.intersects(boxes[1],boxes[2]);
+    }
+
+    private static String simpleBounds(Rect box) {
+        return box.left+","+box.top+","+box.right+","+box.bottom;
+    }
+
+    /** One actual center touch only. The previous compositor pair already
+     * revealed this stationary control; do not scroll it again or wait for the
+     * whole window to become idle while the infinite cover animator is running.
+     * Instead bound the target observation and prove real full sibling hit
+     * geometry plus a genuine settled themed play disc before injecting input.
+     * The temporary Window callback forwards each original event unchanged,
+     * without altering any View's onTouch/onClick/gesture listeners. */
+    private static void tapCoverTransport(Instrumentation inst,AudioPlayerActivity player,
+                                          Object owner,IjkMediaPlayer expected,boolean playing,
+                                          CoverPhaseFit.PlayDisk prior,String stage) throws Exception {
+        View play=player.findViewById(R.id.btnPlay),cover=player.findViewById(R.id.coverCard);
+        awaitTargetFocus(inst,play);
+        long until=SystemClock.elapsedRealtime()+2500L;
+        Rect[][] confirmed={null};CoverPhaseFit.PlayDisk observed=null;
+        android.graphics.Bitmap last=null;
+        try{
+            do{
+                float[] geom=new float[7];int[] colors=new int[2];Rect[][] before={null};
+                ui(inst,()->{
+                    requireCoverOwnerForTouch(coverOwnerState(player),expected,owner,playing,stage+"-before");
+                    before[0]=coverTransportRects(player);
+                    require(player.hasWindowFocus()&&disjointTransport(before[0]),
+                            "cover transport sibling hit boxes clipped or overlap: "+Arrays.toString(before[0]));
+                    require(coverGeometry(cover,play,geom)
+                                    &&Math.abs(geom[1]-prior.centerX)<=2d&&Math.abs(geom[2]-prior.centerY)<=2d
+                                    &&geom[5]==prior.expectedWidth&&geom[6]==prior.expectedHeight,
+                            "cover center changed before actual transport touch");
+                    colors[0]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+                    colors[1]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText();
+                });
+                android.graphics.Bitmap shot=actualWatchFrame(inst);
+                if(shot==null){SystemClock.sleep(60);continue;}
+                if(last!=null)last.recycle();last=shot;
+                boolean[] stable={false};
+                ui(inst,()->{
+                    CoverOwnerState state=coverOwnerState(player);
+                    String receipt=state.receipt(stage+"-observation",expected,owner);
+                    android.util.Log.i("AU-QA",receipt);
+                    require(state.same(expected,owner),"native owner changed while observing transport: "+receipt);
+                    stable[0]=state.readable&&state.servicePlaying==playing&&state.nativePlaying==playing
+                            &&player.hasWindowFocus()&&Arrays.equals(before[0],coverTransportRects(player));
+                });
+                if(!stable[0]||shot.getWidth()!=240||shot.getHeight()!=240){
+                    SystemClock.sleep(60);continue;
+                }
+                int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                observed=CoverPhaseFit.playDisk(pixels,240,240,geom[1],geom[2],
+                        (int)geom[5],(int)geom[6],colors[0],colors[1]);
+                if(observed.accepted()){
+                    confirmed[0]=before[0];break;
+                }
+                SystemClock.sleep(60);
+            }while(SystemClock.elapsedRealtime()<until);
+            require(confirmed[0]!=null&&observed!=null&&observed.accepted(),
+                    "no settled actual transport disc before "+stage+": "+observed);
+            writeAnimatedFrame(inst,last,"queue-cover-"+stage+"-target");
+        }finally{if(last!=null)last.recycle();}
+
+        Rect target=confirmed[0][1];int x=target.centerX(),y=target.centerY();
+        final android.view.Window window=player.getWindow();
+        android.view.Window.Callback[] original={null},probe={null};
+        int[] events={0,0,0,0,0};boolean[] callbackChanged={false};
+        Throwable firstFailure=null;
+        try{
+            ui(inst,()->{
+                requireCoverOwnerForTouch(coverOwnerState(player),expected,owner,playing,stage+"-inject");
+                require(player.hasWindowFocus()&&Arrays.equals(confirmed[0],coverTransportRects(player)),
+                        "actual transport hit geometry changed before one tap");
+                original[0]=window.getCallback();require(original[0]!=null,"no active real window callback");
+                probe[0]=new androidx.appcompat.view.WindowCallbackWrapper(original[0]){
+                    @Override public boolean dispatchTouchEvent(MotionEvent event){
+                        int action=event.getActionMasked();
+                        Rect[] boxes=coverTransportRects(player);
+                        int rawX=Math.round(event.getRawX()),rawY=Math.round(event.getRawY());
+                        String hit="none";
+                        if(boxes!=null){
+                            if(!disjointTransport(boxes))hit="overlap";
+                            else for(int i=0;i<boxes.length;i++)if(boxes[i].contains(rawX,rawY))
+                                hit=new String[]{"prev","play","next"}[i];
+                        }
+                        boolean relevant=action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL;
+                        if(relevant){
+                            if(action==MotionEvent.ACTION_DOWN)events[0]++;
+                            if(action==MotionEvent.ACTION_UP)events[1]++;
+                            if(action==MotionEvent.ACTION_CANCEL)events[2]++;
+                            if(!"play".equals(hit)||rawX!=x||rawY!=y||!Arrays.equals(confirmed[0],boxes))events[3]++;
+                        }
+                        boolean handled=super.dispatchTouchEvent(event);
+                        if(relevant){
+                            if(handled)events[4]++;
+                            String kind=action==MotionEvent.ACTION_DOWN?"down":action==MotionEvent.ACTION_UP?"up":"cancel";
+                            android.util.Log.i("AU-QA","COVER_TOUCH_EVENT stage="+stage+" action="+kind
+                                    +" hit="+hit+" x="+rawX+" y="+rawY+" eventMono="+event.getEventTime()
+                                    +" receiveMono="+SystemClock.elapsedRealtime()+" handled="+handled);
+                        }
+                        return handled;
+                    }
+                };
+                window.setCallback(probe[0]);
+                android.util.Log.i("AU-QA","COVER_TOUCH_TARGET stage="+stage+" mono="+SystemClock.elapsedRealtime()
+                        +" x="+x+" y="+y+" prev="+simpleBounds(confirmed[0][0])+" play="+simpleBounds(target)
+                        +" next="+simpleBounds(confirmed[0][2]));
+            });
+            long start=SystemClock.elapsedRealtime(),down=SystemClock.uptimeMillis();
+            for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+                MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+                event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                try{inst.sendPointerSync(event);}finally{event.recycle();}
+            }
+            // runOnMainSync observes processing without waiting for global idle.
+            ui(inst,()->{
+                CoverOwnerState state=coverOwnerState(player);
+                android.util.Log.i("AU-QA",state.receipt(stage+"-after",expected,owner));
+                android.util.Log.i("AU-QA","COVER_TOUCH_DONE stage="+stage
+                        +" elapsed="+(SystemClock.elapsedRealtime()-start)+" down="+events[0]
+                        +" up="+events[1]+" cancel="+events[2]+" wrong="+events[3]+" handled="+events[4]);
+                require(events[0]==1&&events[1]==1&&events[2]==0&&events[3]==0&&events[4]==2,
+                        "one actual window transport touch was not handled at the exclusive play hit box");
+                require(state.same(expected,owner),"actual native/song owner replaced after transport touch: "
+                        +state.receipt(stage+"-after",expected,owner));
+            });
+        }catch(Exception|Error failure){
+            firstFailure=failure;throw failure;
+        }finally{
+            if(probe[0]!=null&&original[0]!=null)try{
+                ui(inst,()->{
+                    if(window.getCallback()==probe[0])window.setCallback(original[0]);
+                    else if(window.getCallback()!=original[0])callbackChanged[0]=true;
+                });
+            }catch(Exception|Error cleanup){
+                if(firstFailure!=null)firstFailure.addSuppressed(cleanup);else throw cleanup;
+            }
+        }
+        require(!callbackChanged[0],"transport Window callback changed during receipt");
+    }
+
+    /** A real pause tap can return before IJK's asynchronous native state changes.
+     * Every sample must still be the same owner; require two consecutive real
+     * paused samples within the existing 3.5s budget, then independently verify
+     * the original 1350ms frozen-clock and animator/angle gates. */
+    private static void awaitCoverPause(Instrumentation inst,AudioPlayerActivity player,
+                                        Object owner,IjkMediaPlayer expected) throws Exception {
+        long until=SystemClock.elapsedRealtime()+3500;
+        int consecutive=0,samples=0;
+        String[] diagnostic={""};boolean[] paused={false};
+        do {
+            ui(inst,()->{
+                CoverOwnerState state=coverOwnerState(player);
+                diagnostic[0]=state.receipt("pause-sample",expected,owner);
+                android.util.Log.i("AU-QA",diagnostic[0]);
+                require(state.same(expected,owner),"cover pause replaced native/song owner: "+diagnostic[0]);
+                require(state.readable,"native pause clock unavailable: "+diagnostic[0]);
+                paused[0]=!state.nativePlaying&&!state.servicePlaying;
+            });
+            samples++;
+            consecutive=paused[0]?consecutive+1:0;
+            if(consecutive>=2){
+                android.util.Log.i("AU-QA","ROUND_COVER_PAUSE sameNative=true stableSamples="+consecutive
+                        +" samples="+samples+" "+diagnostic[0]);
+                return;
+            }
+            SystemClock.sleep(50);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("cover did not reach stable native pause after one tap"+diagnostic[0]);
+    }
+
+    /** Two actual focused compositor frames of offline asymmetric art, not a View.draw mock. */
+    private static final class CoverFrame {
+        android.graphics.Bitmap bitmap;
+        float angle,cx,cy,inner,outer;
+        CoverPhaseFit.Fit fit;
+        CoverPhaseFit.PlayDisk disk;
+    }
+
+    /** A stationary sibling is the rotation center reference; also verify that
+     * the cover's own transformed pivot agrees in actual screen coordinates. */
+    private static boolean coverGeometry(View cover,View play,float[] geometry) {
+        if(cover.getParent()!=play.getParent()||cover.getWidth()<=0||cover.getHeight()<=0
+                ||play.getWidth()<=0||play.getHeight()<=0)return false;
+        float px=cover.getPivotX(),py=cover.getPivotY();
+        if(Math.abs(cover.getLeft()+px-play.getLeft()-play.getWidth()/2f)>2f
+                ||Math.abs(cover.getTop()+py-play.getTop()-play.getHeight()/2f)>2f)return false;
+        int[] coverAt=new int[2],playAt=new int[2];
+        cover.getLocationOnScreen(coverAt);play.getLocationOnScreen(playAt);
+        float[] transformed={0f,0f,px,py};cover.getMatrix().mapPoints(transformed);
+        float cx=playAt[0]+play.getWidth()/2f,cy=playAt[1]+play.getHeight()/2f;
+        if(Math.abs(coverAt[0]+transformed[2]-transformed[0]-cx)>2f
+                ||Math.abs(coverAt[1]+transformed[3]-transformed[1]-cy)>2f)return false;
+        geometry[0]=cover.getRotation();geometry[1]=cx;geometry[2]=cy;
+        geometry[3]=Math.min(cover.getWidth(),cover.getHeight())*.49f;
+        geometry[4]=Math.min(play.getWidth(),play.getHeight())*.46f;
+        geometry[5]=play.getWidth();geometry[6]=play.getHeight();
+        return geometry[3]>geometry[4];
+    }
+
+    private static CoverFrame coverFrame(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected,
+                                         String label) throws Exception {
+        View cover=a.findViewById(R.id.coverCard),play=a.findViewById(R.id.btnPlay);
+        // The initial awaitCoverRotation already revealed the real cover. Observing
+        // either rotating frame must not request its changing transformed bounds
+        // on screen again: that can scroll the window or outrun the compositor.
+        awaitTargetFocus(inst,cover);
+        long until=SystemClock.elapsedRealtime()+6000;
+        android.graphics.Bitmap last=null;
+        String diagnostic="no focused stable pivot";
+        try {
+            do{
+                float[] geometry=new float[7];boolean[] usable={false};int[] colors=new int[2];
+                ui(inst,()->{
+                    colors[0]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary();
+                    colors[1]=com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText();
+                    Rect r=new Rect();
+                    usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
+                            &&cover.getLocalVisibleRect(r)&&r.width()>0&&r.height()>0&&coverNative()==expected
+                            &&expected.isPlaying()&&coverGeometry(cover,play,geometry);
+                });
+                if(!usable[0]){SystemClock.sleep(80);continue;}
+                android.graphics.Bitmap shot=actualWatchFrame(inst);
+                if(shot==null){SystemClock.sleep(80);continue;}
+                boolean retained=false;
+                try{
+                    float[] after=new float[7];
+                    ui(inst,()->usable[0]=a.hasWindowFocus()&&cover.hasWindowFocus()&&cover.isShown()
+                            &&coverNative()==expected&&expected.isPlaying()&&coverGeometry(cover,play,after)
+                            &&Math.abs(after[1]-geometry[1])<2&&Math.abs(after[2]-geometry[2])<2
+                            &&Math.abs(after[3]-geometry[3])<1&&Math.abs(after[4]-geometry[4])<1
+                            &&after[5]==geometry[5]&&after[6]==geometry[6]
+                            &&colors[0]==com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getPrimary()
+                            &&colors[1]==com.RobinNotBad.BiliClient.ui.theme.ThemeManager.getOnPrimaryText());
+                    float lag=forwardAngle(geometry[0],after[0]);
+                    if(!usable[0]||lag>12f||shot.getWidth()!=240||shot.getHeight()!=240)continue;
+                    int[] pixels=new int[240*240];shot.getPixels(pixels,0,240,0,0,240,240);
+                    CoverPhaseFit.PlayDisk disk=CoverPhaseFit.playDisk(pixels,240,240,geometry[1],geometry[2],
+                            (int)geometry[5],(int)geometry[6],colors[0],colors[1]);
+                    CoverPhaseFit.Fit fit=CoverPhaseFit.fit(pixels,240,240,geometry[1],geometry[2],
+                            geometry[4],geometry[3]);
+                    diagnostic="pivot="+geometry[1]+","+geometry[2]+" inner="+geometry[4]
+                            +" outer="+geometry[3]+" lag="+lag+" "+disk+" "+fit;
+                    // A correct-looking colour phase around stale Java geometry is
+                    // not proof: the physically rendered stationary play disc and
+                    // its theme-foreground glyph must agree with that pivot.
+                    if(!disk.accepted()||!fit.accepted()){
+                        if(last!=null)last.recycle();
+                        last=shot;retained=true;
+                        continue;
+                    }
+                    CoverFrame frame=new CoverFrame();frame.bitmap=shot;
+                    frame.angle=(geometry[0]+lag/2f)%360f;frame.cx=geometry[1];frame.cy=geometry[2];
+                    frame.inner=geometry[4];frame.outer=geometry[3];frame.fit=fit;frame.disk=disk;
+                    android.util.Log.i("AU-QA","ROUND_COVER_FRAME "+label+" "+diagnostic+" viewAngle="+frame.angle);
+                    retained=true;return frame;
+                }finally{if(!retained)shot.recycle();}
+            }while(SystemClock.elapsedRealtime()<until);
+            if(last!=null)writeAnimatedFrame(inst,last,label+"-failure");
+            throw new AssertionError("no unambiguous focused red/green cover phase from actual compositor: "+diagnostic);
+        }finally{if(last!=null)last.recycle();}
+    }
+
+    private static CoverPhaseFit.PlayDisk verifyCoverPixels(Instrumentation inst,AudioPlayerActivity a,IjkMediaPlayer expected) throws Exception {
+        CoverPhaseFit.assertControls();
+        CoverFrame first=coverFrame(inst,a,expected,"queue-cover-a"),second=null;
+        try{
+            long before=coverNativeClock(inst,expected,true,"first pixel frame");
+            long until=SystemClock.elapsedRealtime()+7000;
+            while(forwardAngle(first.angle,coverAngle(inst,a))<32f&&SystemClock.elapsedRealtime()<until)
+                SystemClock.sleep(80);
+            second=coverFrame(inst,a,expected,"queue-cover-b");
+            float turn=forwardAngle(first.angle,second.angle);
+            double inkTurn=CoverPhaseFit.forward(first.fit.angle,second.fit.angle);
+            long after=coverNativeClock(inst,expected,true,"second pixel frame");
+            long elapsed=after-before;
+            Object owner=song(a);
+            ui(inst,()->android.util.Log.i("AU-QA",coverOwnerState(a).receipt("pixel-pair",expected,owner)));
+            boolean samePivot=Math.abs(first.cx-second.cx)<2f&&Math.abs(first.cy-second.cy)<2f
+                    &&Math.abs(first.inner-second.inner)<1f&&Math.abs(first.outer-second.outer)<1f
+                    &&Math.abs(first.disk.centerX-second.disk.centerX)<2d
+                    &&Math.abs(first.disk.centerY-second.disk.centerY)<2d
+                    &&first.disk.expectedWidth==second.disk.expectedWidth
+                    &&first.disk.expectedHeight==second.disk.expectedHeight;
+            boolean actual=CoverPhaseFit.matches(first.fit,second.fit,turn)&&samePivot&&elapsed>200;
+            writeAnimatedFrame(inst,first.bitmap,"queue-cover-a"+(actual?"":"-failure"));
+            writeAnimatedFrame(inst,second.bitmap,"queue-cover-b"+(actual?"":"-failure"));
+            String diagnostic="turn="+turn+" inkTurn="+inkTurn+" samePivot="+samePivot
+                    +" clockMs="+elapsed+" first="+first.disk+" "+first.fit+" second="+second.disk+" "+second.fit;
+            require(actual,"actual cover ink did not rotate with the View on the same advancing native clock: "+diagnostic);
+            android.util.Log.i("AU-QA","ROUND_COVER_PIXELS "+diagnostic+" sameNative=true");
+            return second.disk;
+        }finally{first.bitmap.recycle();if(second!=null)second.bitmap.recycle();}
+    }
+
+    private static float coverAngle(Instrumentation inst, Activity player) throws Exception {
+        float[] angle={0};
+        ui(inst,()->angle[0]=player.findViewById(R.id.coverCard).getRotation());
+        return angle[0];
+    }
+
+    private static float forwardAngle(float from,float to) {
+        return ((to-from)%360f+360f)%360f;
+    }
+
+    /** Require actual visible View rotation on the real service-backed AU page. */
+    private static float awaitCoverRotation(Instrumentation inst,Activity player,IjkMediaPlayer expected,float from,String stage) throws Exception {
+        View cover=player.findViewById(R.id.coverCard);
+        awaitTargetFocus(inst,cover);
+        reveal(inst,cover);
+        final long until=SystemClock.elapsedRealtime()+4500;
+        do {
+            float angle=coverAngle(inst,player), advanced=forwardAngle(from,angle);
+            if(advanced>2f && advanced<100f){
+                ui(inst,()->require(player.findViewById(R.id.pagePlay).isShown()
+                        && cover.hasWindowFocus() && cover.getLocalVisibleRect(new Rect())
+                        && AudioPlayerService.isPlaying(), "rotation was not on the visible active player: "+stage));
+                coverNativeClock(inst,expected,true,stage);
+                return angle;
+            }
+            SystemClock.sleep(60);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("round cover did not continue its rotation from the held angle: "+stage);
+    }
+
+    private static float requireFrozenCover(Instrumentation inst,Activity player,IjkMediaPlayer expected,
+                                             boolean nativePlaying,String stage) throws Exception {
+        Field field=AudioPlayerActivity.class.getDeclaredField("coverSpin");field.setAccessible(true);
+        boolean[] stopped={false};
+        long until=SystemClock.elapsedRealtime()+3000;
+        do {
+            ui(inst,()->{
+                android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)field.get(player);
+                stopped[0]=animator!=null&&!animator.isStarted();
+            });
+            if(stopped[0])break;
+            SystemClock.sleep(50);
+        }while(SystemClock.elapsedRealtime()<until);
+        require(stopped[0],"hidden/paused cover still has animation callbacks: "+stage);
+        float held=coverAngle(inst,player);
+        long before=coverNativeClock(inst,expected,nativePlaying,stage);
+        // Cross the normal one-second player refresh; it must not restart a hidden cover.
+        SystemClock.sleep(1350);
+        ui(inst,()->require(!((android.animation.ObjectAnimator)field.get(player)).isStarted(),
+                "periodic refresh resurrected cover motion: "+stage));
+        long afterClock=coverNativeClock(inst,expected,nativePlaying,stage);
+        require(nativePlaying?afterClock>before+150:Math.abs(afterClock-before)<=150,
+                "actual native clock changed contrary to playback intent: "+stage);
+        float after=coverAngle(inst,player);
+        float distance=forwardAngle(held,after);
+        require(Math.min(distance,360f-distance)<0.5f,"cover angle drifted or snapped: "+stage);
+        return held;
+    }
+
+    private static void chooseCoverMoreAction(Instrumentation inst,Activity player,String title) throws Exception {
+        ViewGroup list=player.findViewById(R.id.moreList);
+        int duration=com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190);
+        View[] choice={null};
+        for(int i=0;i<18;i++){
+            SystemClock.sleep(duration+80L);
+            ui(inst,()->{
+                View row=list.getChildAt(list.getChildCount()/2);
+                TextView label=row.findViewById(R.id.moreRowLabel);
+                if(title.contentEquals(label.getText())) choice[0]=row;
+                else {
+                    MotionEvent event=crown(1);
+                    try { require(player.dispatchGenericMotionEvent(event),"menu crown not consumed"); }
+                    finally {event.recycle();}
+                }
+            });
+            if(choice[0]!=null)break;
+        }
+        require(choice[0]!=null,"missing More action "+title);
+        tap(inst,choice[0],false,.5f);
+    }
+
+    /** The original motion-on suite already starts this actual local queue/IJK.
+     * Test the new round artwork motion without replacing the old gesture/gain checks. */
+    private static void verifyRoundCoverMotion(Instrumentation inst,AudioPlayerActivity player,
+                                                SharedPreferences prefs,Context ctx) throws Exception {
+        Object owner=song(player);
+        IjkMediaPlayer expected=coverNative();
+        require(expected!=null&&expected.getDuration()>=60000,"cover fixture is too short for same-native lifecycle test");
+        ui(inst,()->android.util.Log.i("AU-QA",coverOwnerState(player).receipt("fixture-start",expected,owner)));
+        float angle=awaitCoverRotation(inst,player,expected,coverAngle(inst,player),"playing");
+        CoverPhaseFit.PlayDisk stationary=verifyCoverPixels(inst,player,expected);
+        tapCoverTransport(inst,player,owner,expected,true,stationary,"pause");
+        awaitCoverPause(inst,player,owner,expected);
+        angle=requireFrozenCover(inst,player,expected,false,"pause");
+        tapCoverTransport(inst,player,owner,expected,false,stationary,"resume");
+        awaitCoverRotation(inst,player,expected,angle,"resume");
+
+        tap(inst,player.findViewById(R.id.tabLyric),false,.5f);
+        awaitPage(inst,player,R.id.pageLyric,R.id.pagePlay);
+        angle=requireFrozenCover(inst,player,expected,true,"lyrics");
+        tap(inst,player.findViewById(R.id.tabPlay),false,.5f);
+        awaitPage(inst,player,R.id.pagePlay,R.id.pageLyric);
+        awaitCoverRotation(inst,player,expected,angle,"return from lyrics");
+
+        tap(inst,player.findViewById(R.id.btnMore),false,.5f);
+        angle=requireFrozenCover(inst,player,expected,true,"More overlay");
+        chooseCoverMoreAction(inst,player,"锁屏模式");
+        ui(inst,()->require(player.findViewById(R.id.lockOverlay).isShown(),"lock action did not open lock"));
+        angle=requireFrozenCover(inst,player,expected,true,"lock");
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+        awaitPage(inst,player,R.id.pagePlay,R.id.lockOverlay);
+        awaitCoverRotation(inst,player,expected,angle,"unlock");
+
+        Activity queue=inst.startActivitySync(new Intent(ctx,
+                com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            require(queue instanceof com.RobinNotBad.BiliClient.activity.player.AudioQueueActivity,
+                    "actual queue activity did not open");
+            angle=requireFrozenCover(inst,player,expected,true,"background queue activity");
+            require(playing(player)&&song(player)==owner,"view lifecycle stopped/replaced the audio");
+        } finally {ui(inst,queue::finish);}
+        awaitCoverRotation(inst,player,expected,angle,"foreground return");
+
+        require(prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION,true).commit(),
+                "disable test motion");
+        try {angle=requireFrozenCover(inst,player,expected,true,"user motion setting");}
+        finally {
+            require(prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION,false).commit(),
+                    "restore test motion");
+        }
+        awaitCoverRotation(inst,player,expected,angle,"re-enable user motion");
+        require(song(player)==owner,"artwork motion changed the audio owner");
+        android.util.Log.i("AU-QA","ROUND_COVER rotation=true pause=true lyrics=true more=true lock=true foreground=true motionSetting=true cancelHidden=true");
+    }
+
+    private static void awaitCoverDisposed(Instrumentation inst,AudioPlayerActivity page) throws Exception {
+        Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+        Field observer=AudioPlayerActivity.class.getDeclaredField("coverVisibilityObserver");observer.setAccessible(true);
+        long until=SystemClock.elapsedRealtime()+4000;boolean[] disposed={false};
+        do{
+            ui(inst,()->disposed[0]=page.isDestroyed()&&spin.get(page)==null&&observer.get(page)==null);
+            if(disposed[0])return;
+            SystemClock.sleep(60);
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new AssertionError("finished player retained artwork animator/visibility observer");
+    }
+
+    /** The same long native media remains playing as the real square Activity is
+     * opened with motion explicitly enabled. Old square breathing must be live,
+     * but no spin animator may be allocated or change the angle. */
+    private static void verifySquareCoverMotion(Instrumentation inst, SharedPreferences prefs,Context ctx,
+                                                 IjkMediaPlayer expected) throws Exception {
+        String roundKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED;
+        String modeKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE;
+        boolean hadRound=prefs.contains(roundKey),oldRound=prefs.getBoolean(roundKey,true);
+        boolean hadMode=prefs.contains(modeKey);String oldMode=prefs.getString(modeKey,"round");
+        AudioPlayerActivity page=null;
+        require(prefs.edit().putBoolean(roundKey,false).putString(modeKey,"square").commit(),"square motion fixture");
+        try{
+            page=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            AudioPlayerActivity square=page;requireWatchViewport(square);
+            View cover=square.findViewById(R.id.coverCard);
+            awaitTargetFocus(inst,cover);reveal(inst,cover);
+            Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+            Field breathe=AudioPlayerActivity.class.getDeclaredField("coverBreathe");breathe.setAccessible(true);
+            boolean[] breathing={false};long until=SystemClock.elapsedRealtime()+3500;
+            do{
+                ui(inst,()->{
+                    require(square.findViewById(R.id.roundRoot)==null&&square.hasWindowFocus()
+                            &&cover.isShown()&&cover.getLocalVisibleRect(new Rect()),"real focused visible square cover missing");
+                    require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(1800)>0,
+                            "square proof used disabled motion");
+                    require(spin.get(square)==null&&cover.getRotation()==0f,"square cover allocated rotation");
+                    android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)breathe.get(square);
+                    breathing[0]=animator!=null&&animator.isStarted();
+                });
+                if(breathing[0])break;
+                SystemClock.sleep(60);
+            }while(SystemClock.elapsedRealtime()<until);
+            require(breathing[0],"square proof never observed active original breathing");
+            long before=coverNativeClock(inst,expected,true,"square motion start");
+            SystemClock.sleep(1350); // cross the ordinary player refresh with motion enabled
+            ui(inst,()->{
+                android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)breathe.get(square);
+                require(square.hasWindowFocus()&&cover.getLocalVisibleRect(new Rect())
+                        &&spin.get(square)==null&&cover.getRotation()==0f&&animator!=null&&animator.isStarted(),
+                        "square motion refresh unexpectedly started rotation or lost its real visible window");
+            });
+            long after=coverNativeClock(inst,expected,true,"square motion after refresh");
+            require(after>before+150,"square view transition did not preserve native clock");
+            android.util.Log.i("AU-QA","SQUARE_COVER motionEnabled=true focused=true breathing=true sameNative=true noRotationAnimator=true deltaMs="+(after-before));
+        }finally{
+            try {
+                if(page!=null){AudioPlayerActivity square=page;ui(inst,square::finish);awaitCoverDisposed(inst,square);}
+            } finally {
+                SharedPreferences.Editor restore=prefs.edit();
+                if(hadRound)restore.putBoolean(roundKey,oldRound);else restore.remove(roundKey);
+                if(hadMode)restore.putString(modeKey,oldMode);else restore.remove(modeKey);
+                require(restore.commit(),"restore shape after square cover proof");
+            }
+        }
+    }
+
+    private static void runCoverFixture(Instrumentation inst,SharedPreferences prefs,Context ctx) throws Exception {
+        long until=SystemClock.elapsedRealtime()+6000;
+        while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+        require(!AudioPlayerService.isRunning(),"previous AU service still running before cover fixture");
+        File media=new File(ctx.getFilesDir(),"au-cover-motion.m4a");
+        require(media.isFile()&&media.length()>0,"missing long stream-copied test fixture");
+        File art=new File(ctx.getFilesDir(),"au-cover-motion-art.png");
+        File lyrics=new File(ctx.getFilesDir(),"lyrics.json");
+        require(!art.exists()&&!lyrics.exists(),"cover fixture would overwrite existing files");
+        AudioPlayerActivity player=null;
+        android.util.Log.i("AU-QA","COVER_FIXTURE_BEGIN mono="+SystemClock.elapsedRealtime());
+        try{
+            android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(96,96,android.graphics.Bitmap.Config.ARGB_8888);
+            try{
+                android.graphics.Canvas canvas=new android.graphics.Canvas(bitmap);
+                android.graphics.Paint paint=new android.graphics.Paint();
+                paint.setColor(android.graphics.Color.RED);canvas.drawRect(0,0,48,96,paint);
+                paint.setColor(android.graphics.Color.GREEN);canvas.drawRect(48,0,96,96,paint);
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(art)){
+                    require(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"cover fixture art");
+                }
+            }finally{bitmap.recycle();}
+            try(java.io.FileOutputStream out=new java.io.FileOutputStream(lyrics)){
+                out.write("{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"cover fixture lyric\"}]}".getBytes("UTF-8"));
+            }
+            VideoCard item=new VideoCard();item.title="cover motion offline fixture";
+            item.localPath=media.getAbsolutePath();item.cover=android.net.Uri.fromFile(art).toString();
+            AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            until=SystemClock.elapsedRealtime()+18000;
+            while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
+                    &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+            require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,"long cover fixture not playing");
+            player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            requireWatchViewport(player);
+            verifyRoundCoverMotion(inst,player,prefs,ctx);
+            IjkMediaPlayer expected=coverNative();
+            AudioPlayerActivity roundPlayer=player;
+            ui(inst,roundPlayer::finish);
+            awaitCoverDisposed(inst,roundPlayer);
+            player=null;
+            coverNativeClock(inst,expected,true,"round page closed");
+            verifySquareCoverMotion(inst,prefs,ctx,expected);
+        }finally{
+            try{
+                if(player!=null)ui(inst,player::finish);
+                AudioPlayerService.stopService(ctx);
+                until=SystemClock.elapsedRealtime()+6000;
+                while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+                require(!AudioPlayerService.isRunning(),"cover native service cleanup");
+                require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+            }finally{android.util.Log.i("AU-QA","COVER_FIXTURE_END mono="+SystemClock.elapsedRealtime());}
+        }
+    }
+
+    private static String selectedLyricText(Instrumentation inst, TextView lyric) throws Exception {
+        String[] selected={""};
+        ui(inst,()->{
+            if (!(lyric.getText() instanceof android.text.Spanned)) return;
+            android.text.Spanned text=(android.text.Spanned)lyric.getText();
+            for(android.text.style.StyleSpan span:text.getSpans(0,text.length(),android.text.style.StyleSpan.class)){
+                if(span.getStyle()==android.graphics.Typeface.BOLD)
+                    selected[0]=text.subSequence(text.getSpanStart(span),text.getSpanEnd(span)).toString();
+            }
+        });
+        return selected[0];
+    }
+
+    /** Separate actual cached playback, so the original fixture text/time and
+     * sorting/seek/manual-refocus assertions stay untouched. */
+    private static void verifyWrappedFocus(Instrumentation inst, Context ctx, File original) throws Exception {
+        long until=SystemClock.elapsedRealtime()+6000;
+        while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+        require(!AudioPlayerService.isRunning(),"previous audio service did not stop before wrap fixture");
+        File folder=new File(ctx.getFilesDir(),"au-wrapped-lyric-fixture");
+        require(!folder.exists()&&folder.mkdir(),"wrapped lyric fixture collision");
+        File media=new File(folder,"track.m4a"),lyricsFile=new File(folder,"lyrics.json");
+        AudioPlayerActivity player=null;
+        try{
+            try(java.io.InputStream in=new java.io.FileInputStream(original);
+                java.io.OutputStream out=new java.io.FileOutputStream(media)){
+                byte[] buffer=new byte[16384];int n;
+                while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+            }
+            // The playhead remains on row one for the real short fixture.
+            // Moving to a naturally wrapped row is a genuine manual action.
+            String json="{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"fixture line\"},"
+                    +"{\"t\":120000,\"x\":\"second line wraps here\"},{\"t\":240000,\"x\":\"third line\\nthree rows\\nboundary\"},"
+                    +"{\"t\":360000,\"x\":\"fourth context phrase that wraps several times on a small watch\"}]}";
+            try(java.io.FileOutputStream out=new java.io.FileOutputStream(lyricsFile)){
+                out.write(json.getBytes("UTF-8"));
+            }
+            VideoCard item=new VideoCard();item.title="wrapped offline lyric fixture";item.localPath=media.getAbsolutePath();
+            AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            until=SystemClock.elapsedRealtime()+18000;
+            while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
+                    &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+            require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,
+                    "wrapped lyric native fixture not playing");
+            player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            requireWatchViewport(player);
+            final AudioPlayerActivity a=player;
+            tap(inst,a.findViewById(R.id.btnPlay),false,.5f);
+            until=SystemClock.elapsedRealtime()+3500;
+            while(playing(a)&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(60);
+            require(!playing(a),"wrap fixture could not pause its real native clock");
+            tap(inst,a.findViewById(R.id.tabLyric),false,.5f);
+            awaitPage(inst,a,R.id.pageLyric,R.id.pagePlay);
+            TextView lyric=a.findViewById(R.id.lyricLine);
+            until=SystemClock.elapsedRealtime()+4000;
+            while(!"fixture line".equals(selectedLyricText(inst,lyric))&&SystemClock.elapsedRealtime()<until)
+                SystemClock.sleep(50);
+            require("fixture line".equals(selectedLyricText(inst,lyric)),"wrong initial focus in wrapped fixture");
+            Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),
+                    "wrapped lyric root not visible"));
+            WrappedOwner wrap=beforeWrappedAction(inst,a,lyric,true);
+            bentLyricGesture(inst,screen);
+            ui(inst,wrap::observeOriginalAction);
+            require("second line wraps here".equals(selectedLyricText(inst,lyric)),
+                    "vertical gesture did not select the wrapped lyric");
+            captureQuietWrappedPair(inst,wrap,"wrap","second line wraps here");
+            WrappedOwner boundaryOwner=beforeWrappedAction(inst,a,lyric,true);
+            ui(inst,()->{
+                MotionEvent ev=crown(1);
+                try {require(a.dispatchGenericMotionEvent(ev),"three-line lyric crown was lost");}
+                finally {ev.recycle();}
+                boundaryOwner.observeOriginalAction();
+            });
+            String boundaryText="third line\nthree rows\nboundary";
+            require(boundaryText.equals(selectedLyricText(inst,lyric)),"three-line boundary focus not selected");
+            captureQuietWrappedPair(inst,boundaryOwner,"boundary",boundaryText);
+            ui(inst,()->{
+                MotionEvent ev=crown(-1);
+                try {require(a.dispatchGenericMotionEvent(ev),"reverse from boundary was lost");}
+                finally {ev.recycle();}
+            });
+            require("second line wraps here".equals(selectedLyricText(inst,lyric)),
+                    "reverse crown did not return from the boundary lyric");
+            ui(inst,()->{
+                MotionEvent ev=crown(-1);
+                try {require(a.dispatchGenericMotionEvent(ev),"reverse lyric crown was lost");}
+                finally {ev.recycle();}
+            });
+            require("fixture line".equals(selectedLyricText(inst,lyric)),
+                    "reverse crown did not return to previous lyric");
+            boolean[] centered={false};
+            until=SystemClock.elapsedRealtime()+2000;
+            do {
+                ui(inst,()->centered[0]=centeredLyricMask(lyric,"fixture line",false,false)!=null);
+                if(centered[0])break;
+                SystemClock.sleep(50);
+            }while(SystemClock.elapsedRealtime()<until);
+            require(centered[0],"return lyric did not settle to its center");
+            SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
+            String motionKey=com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.DISABLE_ANIMATION;
+            boolean motionWasDisabled=prefs.getBoolean(motionKey,false);
+            require(prefs.edit().putBoolean(motionKey,true).commit(),"disable motion for static lyric check");
+            try {
+                WrappedOwner staticOwner=beforeWrappedAction(inst,a,lyric,false);
+                ui(inst,()->{
+                    MotionEvent ev=crown(1);
+                    try {require(a.dispatchGenericMotionEvent(ev),"animation-off lyric crown was lost");}
+                    finally {ev.recycle();}
+                    staticOwner.observeOriginalAction();
+                });
+                require("second line wraps here".equals(selectedLyricText(inst,lyric)),
+                        "motion-off crown did not select wrapped lyric");
+                captureQuietWrappedPair(inst,staticOwner,"wrap-static","second line wraps here");
+            } finally {
+                require(prefs.edit().putBoolean(motionKey,motionWasDisabled).commit(),"restore motion preference");
+            }
+            android.util.Log.i("AU-QA","ROUND_LYRIC_CENTER wrapped=true native240 density288 physicalPixels=true reverseCrown=true motionOnOff=true threeLineAllInk=true boundaryGeometryRecorded=true quietPairs=3");
+        }finally{
+            if(player!=null)ui(inst,player::finish);
+            AudioPlayerService.stopService(ctx);
+            until=SystemClock.elapsedRealtime()+6000;
+            while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
+            require(!AudioPlayerService.isRunning(),"wrapped lyric service cleanup did not finish");
+            require((!lyricsFile.exists()||lyricsFile.delete())&&(!media.exists()||media.delete())&&folder.delete(),
+                    "wrapped lyric fixture cleanup");
+        }
+    }
+
     /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
     static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
@@ -1199,6 +2536,8 @@ final class AudioGainDeviceChecks {
             AudioPlayerService.stopService(ctx);
             require(lyrics.delete(),"temporary fixture lyric cleanup");
         }
+        runCoverFixture(inst,prefs,ctx);
+        verifyWrappedFocus(inst,ctx,media);
     }
 
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {
@@ -1244,6 +2583,15 @@ final class AudioGainDeviceChecks {
             cached = (AudioPlayerActivity)inst.startActivitySync(new Intent(ctx, AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if (round) roundPage(inst, cached, am, level, prefs);
+            else {
+                AudioPlayerActivity square=cached;
+                ui(inst,()->{
+                    Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
+                    IjkMediaPlayer nativePlayer=coverNative();
+                    require(nativePlayer!=null&&nativePlayer.isPlaying()&&spin.get(square)==null
+                            &&square.findViewById(R.id.coverCard).getRotation()==0f,"square native player rotated artwork");
+                });
+            }
             panel(inst, cached, AudioPlayerActivity.class, round ? R.id.btnVolume : R.id.volUp, true, am, level, prefs);
             if (round) verifyMore(inst, cached, AudioPlayerActivity.class);
             require(Math.round(prefs.getFloat(VolumeGainPanel.KEY, -1)) == 42
