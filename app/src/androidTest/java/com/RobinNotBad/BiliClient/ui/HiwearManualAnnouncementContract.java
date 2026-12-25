@@ -71,8 +71,6 @@ final class HiwearManualAnnouncementContract {
     private String caseTag;
     private Activity about;
     private Activity page;
-    private Activity probeActivity;
-    private final java.util.List<Activity> densityProbes=new java.util.ArrayList<>();
     private Instrumentation.ActivityMonitor monitor;
 
     HiwearManualAnnouncementContract(Instrumentation runner) {
@@ -168,8 +166,6 @@ final class HiwearManualAnnouncementContract {
             View entry = awaitView(about, entryId);
             require(reads.get() == 0, "About must not make an announcement request");
             awaitStableView(about, entry);
-            retire(probeActivity);
-            probeActivity = null;
             tap(about, entry, "entry");
             page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
@@ -257,9 +253,7 @@ final class HiwearManualAnnouncementContract {
             release.countDown();
             try {
                 if(monitor!=null)runner.removeMonitor(monitor);
-                try{retire(probeActivity);}finally{
-                    try{retire(page);}finally{retire(about);}
-                }
+                try{retire(page);}finally{retire(about);}
                 long until=SystemClock.uptimeMillis()+10000;
                 while(busyFlag.get()&&SystemClock.uptimeMillis()<until)SystemClock.sleep(50);
                 require(!busyFlag.get(),"fixture request retired before restoring client");
@@ -295,14 +289,6 @@ final class HiwearManualAnnouncementContract {
                 }finally{
                     onMain(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);
                     field.set(null,oldClient);net.set(oldNet);
-                    try {
-                        java.util.List<Activity> all=new java.util.ArrayList<>(densityProbes);
-                        densityProbes.clear();
-                        probeActivity=null;
-                        for(Activity probe:all)retire(probe);
-                    } catch(Exception|AssertionError cleanup){
-                        if(failure!=null)failure.addSuppressed(cleanup);else throw cleanup;
-                    }
                 }
             }
         }
@@ -350,16 +336,13 @@ final class HiwearManualAnnouncementContract {
     private DensityWitness densityProbe() {
         Activity probe = runner.startActivitySync(new Intent(context, HiwearAnnouncementActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        probeActivity = probe;
-        densityProbes.add(probe);
-        awaitView(probe, R.id.hiwear_announcement_load);
-        // Keep the probe alive until About is focused so the app task never falls
-        // back to the launcher between the two fixture activities. API28's debug
-        // app-compat warning is separately dismissed by awaitOwnedWindow below.
-        awaitOwnedWindow(probe);
-        DensityWitness[] result = new DensityWitness[1];
-        onMain(() -> result[0] = new DensityWitness(probe));
-        return result[0];
+        try {
+            awaitView(probe, R.id.hiwear_announcement_load);
+            awaitOwnedWindow(probe);
+            DensityWitness[] result = new DensityWitness[1];
+            onMain(() -> result[0] = new DensityWitness(probe));
+            return result[0];
+        } finally { retire(probe); }
     }
     private void retire(Activity activity) {
         if (activity == null) return;
@@ -473,18 +456,16 @@ final class HiwearManualAnnouncementContract {
         int to=wanted>0?from-distance:from+distance;
         long time=SystemClock.uptimeMillis();
         event(time, MotionEvent.ACTION_DOWN,x,from);
-        for(int i=1;i<=10;i++){
-            SystemClock.sleep(28);
-            event(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/10f);
+        for(int i=1;i<=5;i++){
+            SystemClock.sleep(24);
+            event(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/5f);
         }
-        // A physical drag, but end with repeated zero-velocity samples so a
-        // ScrollView fling cannot jump completely through the round safe band
-        // between two glyph observations.
-        SystemClock.sleep(140);
+        // Keep the real drag short, then hold and repeat the final position so
+        // the VelocityTracker fling velocity is zero; otherwise a single fling
+        // can jump completely through the round safe band between glyph samples.
+        SystemClock.sleep(100);
         event(time,MotionEvent.ACTION_MOVE,x,to);
-        SystemClock.sleep(90);
-        event(time,MotionEvent.ACTION_MOVE,x,to);
-        SystemClock.sleep(60);
+        SystemClock.sleep(40);
         event(time,MotionEvent.ACTION_UP,x,to);
         SystemClock.sleep(100);
     }
