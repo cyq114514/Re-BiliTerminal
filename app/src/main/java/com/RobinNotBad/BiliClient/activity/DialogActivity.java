@@ -19,6 +19,7 @@ import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.android.material.button.MaterialButton;
@@ -63,6 +64,11 @@ public class DialogActivity extends BaseActivity {
 
         textZoom = new AnnouncementTextZoom(contentView);
         bindAnnouncementActions(intent);
+        // 与列表/文本详情页一致的上下内缩：首尾内容可滚进圆屏安全区
+        View dialogScroll = findViewById(R.id.dialog_scroll);
+        if (dialogScroll instanceof android.view.ViewGroup) {
+            ScreenCenterScroll.applyDetailScrollView((android.view.ViewGroup) dialogScroll);
+        }
 
         if (intent.getIntExtra("wait_time", -1) > 0) {
             close_btn.setEnabled(false);

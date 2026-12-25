@@ -29,7 +29,8 @@
         android:layout_weight="1"
         android:fadeScrollbars="false"
         android:scrollbarSize="2dp"
-        android:scrollbarStyle="insideOverlay">
+        android:scrollbarStyle="insideOverlay"
+        android:clipToPadding="true">
 
         <LinearLayout
             android:layout_width="match_parent"
