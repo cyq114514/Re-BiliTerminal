@@ -118,6 +118,40 @@ public class CrownLoadMoreTest {
         list.layout(0, 0, 400, 400);
     }
 
+    private FrameLayout contentHost() {
+        // AppCompat's content parent is part of the real window focus tree.
+        return activity.findViewById(android.R.id.content);
+    }
+
+    private View dispatchRoot() {
+        // Same root as BaseActivity when there is no narrower page scope.
+        return activity.getWindow().getDecorView().getRootView();
+    }
+
+    private ScrollView attachSecondScrollOwner() {
+        FrameLayout host = contentHost();
+        ScrollView container = new ScrollView(activity);
+        View child = new View(activity);
+        child.setFocusableInTouchMode(true);
+        // ScrollView measures its child with an unspecified height; a plain View
+        // with only a large LayoutParams would measure at zero under Robolectric.
+        child.setMinimumHeight(1000);
+        container.addView(child, new FrameLayout.LayoutParams(100, 1000));
+        host.addView(container, new FrameLayout.LayoutParams(100, 200));
+        layout();
+        container.measure(View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
+        container.layout(0, 0, 100, 200);
+        assertEquals("native scroll viewport height", 200, container.getHeight());
+        assertTrue("native scroll content taller than viewport", child.getHeight() > container.getHeight());
+        assertTrue(child.requestFocus());
+        container.scrollTo(0, 0);
+        assertSame(child, container.findFocus());
+        assertSame("former owner must actually have window root focus", child, dispatchRoot().findFocus());
+        assertTrue("fixture's former target really can scroll down", container.canScrollVertically(1));
+        return container;
+    }
+
     private void fillAtBottom(int count, boolean loading) {
         activity.recyclerView.setAdapter(new FixedAdapter(count));
         if (!loading) activity.setRefreshing(false);
@@ -177,26 +211,20 @@ public class CrownLoadMoreTest {
     @Test
     public void aFormerScrollOwnerCannotCarryFractionIntoPagination() {
         fillAtBottom(0, false);
-        FrameLayout decor = (FrameLayout) activity.getWindow().getDecorView();
-        ScrollView former = new ScrollView(activity);
-        View child = new View(activity);
-        child.setFocusableInTouchMode(true);
-        former.addView(child, new FrameLayout.LayoutParams(100, 1000));
-        decor.addView(former, new FrameLayout.LayoutParams(100, 200));
-        layout();
-        assertTrue(child.requestFocus());
-        assertSame(child, former.findFocus());
-        assertTrue(former.canScrollVertically(1));
+        ScrollView former = attachSecondScrollOwner();
         int offset = former.getScrollY();
         assertTrue(crownPixels(.49f));
         assertEquals("first owner receives no whole pixel", offset, former.getScrollY());
+        assertSame("former owner still focused after its fraction",
+                former.getChildAt(0), dispatchRoot().findFocus());
         assertTrue(requests.isEmpty());
 
-        decor.removeView(former);
+        contentHost().removeView(former);
+        layout();
         View title = activity.findViewById(R.id.pageName);
         title.setFocusableInTouchMode(true);
         assertTrue(title.requestFocus());
-        layout();
+        assertSame("actual root focus returned to the primary page", title, dispatchRoot().findFocus());
         assertTrue(crownPixels(.02f));
         assertEquals("former .49 must not complete a pixel for this list", 1, activity.page);
         assertTrue(requests.isEmpty());
@@ -269,16 +297,7 @@ public class CrownLoadMoreTest {
     @Test
     public void otherScrollableTargetAndItsTerminalEdgeNeverPageTheList() {
         fillAtBottom(0, false);
-        FrameLayout decor = (FrameLayout) activity.getWindow().getDecorView();
-        ScrollView unrelated = new ScrollView(activity);
-        View child = new View(activity);
-        child.setFocusableInTouchMode(true);
-        unrelated.addView(child, new FrameLayout.LayoutParams(100, 1000));
-        decor.addView(unrelated, new FrameLayout.LayoutParams(100, 200));
-        layout();
-        assertTrue(child.requestFocus());
-        assertSame(child, unrelated.findFocus());
-        assertTrue(unrelated.canScrollVertically(1));
+        ScrollView unrelated = attachSecondScrollOwner();
         assertTrue(crown(-1f));
         assertTrue("actual other target moved", unrelated.getScrollY() > 0);
         assertTrue(requests.isEmpty());
@@ -295,22 +314,29 @@ public class CrownLoadMoreTest {
     @Test
     public void multilineEditorAndDisabledCrownNeverPageTheList() {
         fillAtBottom(0, false);
-        FrameLayout decor = (FrameLayout) activity.getWindow().getDecorView();
+        FrameLayout host = contentHost();
         EditText editor = new EditText(activity);
         editor.setSingleLine(false);
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < 40; i++) text.append("offline editor ").append(i).append('\n');
         editor.setText(text);
-        decor.addView(editor, new FrameLayout.LayoutParams(100, 100));
+        host.addView(editor, new FrameLayout.LayoutParams(100, 100));
         layout();
+        editor.measure(View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
+        editor.layout(0, 0, 100, 100);
+        assertNotNull(editor.getLayout());
+        assertTrue("real multiline layout exceeds viewport", editor.getLayout().getHeight() > editor.getHeight());
         assertTrue(editor.requestFocus());
         editor.setSelection(0);
         editor.scrollTo(0, 0);
+        assertSame("editor actually owns root focus before dispatch", editor, dispatchRoot().findFocus());
         assertTrue(crown(-1f));
-        assertSame("editor retains focus", editor, activity.getCurrentFocus());
+        assertTrue("editor retains focus", editor.isFocused());
+        assertSame("editor retains the root focus used by production", editor, dispatchRoot().findFocus());
         assertTrue("crown moved editor", editor.getScrollY() > 0);
         assertTrue(requests.isEmpty());
-        decor.removeView(editor);
+        host.removeView(editor);
         layout();
         prefs.edit().putBoolean(ROTARY, false).commit();
         crown(-1f);

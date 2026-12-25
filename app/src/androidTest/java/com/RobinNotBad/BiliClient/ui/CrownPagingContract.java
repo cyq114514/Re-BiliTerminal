@@ -152,41 +152,62 @@ final class CrownPagingContract {
                 // Introduce a real, separately focused native scroll container. Its tiny
                 // event cannot donate a pixel to the actual favorites list on owner change.
                 AtomicReference<ScrollView> previousOwner = new AtomicReference<>();
+                AtomicReference<String> formerGeometry = new AtomicReference<>("not attached");
                 scenario.onActivity(a -> {
                     int height = Math.max(40, a.recyclerView.getHeight() / 3);
                     int width = Math.max(40, a.recyclerView.getWidth() / 3);
                     ScrollView separate = new ScrollView(a);
                     View child = new View(a);
                     child.setFocusableInTouchMode(true);
+                    // A native ScrollView measures content with UNSPECIFIED height.
+                    // A plain View's LayoutParams height alone is not its desired height.
+                    child.setMinimumHeight(height * 4);
                     separate.addView(child, new FrameLayout.LayoutParams(width, height * 4));
-                    FrameLayout decor = (FrameLayout) a.getWindow().getDecorView();
-                    decor.addView(separate, new FrameLayout.LayoutParams(width, height));
+                    FrameLayout host = a.findViewById(android.R.id.content);
+                    host.addView(separate, new FrameLayout.LayoutParams(width, height));
                     previousOwner.set(separate);
                 });
                 await(scenario, "other native scroll owner attached", a -> {
                     ScrollView v = previousOwner.get();
-                    return v != null && v.isShown() && v.getHeight() > 0 && v.canScrollVertically(1);
-                });
+                    if (v == null || v.getChildCount() != 1) return false;
+                    View child = v.getChildAt(0);
+                    formerGeometry.set("viewport=" + v.getWidth() + "x" + v.getHeight()
+                            + ", childMeasuredH=" + child.getMeasuredHeight() + ", childH=" + child.getHeight()
+                            + ", attached=" + v.isAttachedToWindow() + ", shown=" + v.isShown()
+                            + ", canDown=" + v.canScrollVertically(1) + ", windowFocus=" + a.hasWindowFocus());
+                    return v.isAttachedToWindow() && v.isShown() && v.getWidth() > 0 && v.getHeight() > 0
+                            && child.getHeight() > v.getHeight() && v.canScrollVertically(1);
+                }, formerGeometry);
                 scenario.onActivity(a -> {
                     ScrollView v = previousOwner.get();
                     View child = v.getChildAt(0);
                     assertTrue(child.requestFocus());
+                    v.scrollTo(0, 0);
                     assertSame(child, v.findFocus());
+                    assertSame("former scroll owner actually owns production root focus", child,
+                            a.getWindow().getDecorView().getRootView().findFocus());
                     assertTrue(v.canScrollVertically(1));
+                    System.out.println("CROWN_PAGING_OTHER_OWNER " + formerGeometry.get());
                     int offsetBefore = v.getScrollY();
                     assertTrue(sendPixels(a, .49f));
                     assertEquals("former owner did not receive a whole pixel", offsetBefore, v.getScrollY());
+                    assertSame("former owner still focused after its fraction", child,
+                            a.getWindow().getDecorView().getRootView().findFocus());
                     assertEquals(1, a.page);
                     ((ViewGroup) v.getParent()).removeView(v);
 
                     View title = a.findViewById(R.id.pageName);
                     title.setFocusableInTouchMode(true);
                     assertTrue(title.requestFocus());
+                    assertSame("real focused title after transfer", title,
+                            a.getWindow().getDecorView().getRootView().findFocus());
                 });
                 await(scenario, "primary list settled after owner transfer", a ->
                         settled(a.recyclerView) && !a.recyclerView.canScrollVertically(1)
                                 && !a.swipeRefreshLayout.isRefreshing());
                 scenario.onActivity(a -> {
+                    assertSame("title retains production root focus after settled layout",
+                            a.findViewById(R.id.pageName), a.getWindow().getDecorView().getRootView().findFocus());
                     assertTrue(sendPixels(a, .02f));
                     assertEquals("the old owner's .49 must not complete the new list's .02", 1, a.page);
                     assertEquals("cross-owner fractional carry did not issue page 2", 0, second.get());
@@ -306,14 +327,24 @@ final class CrownPagingContract {
 
     private static void await(ActivityScenario<FavouriteOpusListActivity> scenario,
                               String explanation, Condition condition) {
+        await(scenario, explanation, condition, null);
+    }
+
+    private static void await(ActivityScenario<FavouriteOpusListActivity> scenario,
+                              String explanation, Condition condition,
+                              AtomicReference<String> diagnostics) {
         long deadline = SystemClock.uptimeMillis() + 8000;
         while (SystemClock.uptimeMillis() < deadline) {
             AtomicBoolean result = new AtomicBoolean();
-            scenario.onActivity(a -> result.set(a.hasWindowFocus() && condition.check(a)));
+            scenario.onActivity(a -> {
+                // Capture actual dimensions even if temporarily unfocused.
+                boolean satisfied = condition.check(a);
+                result.set(a.hasWindowFocus() && satisfied);
+            });
             if (result.get()) return;
             SystemClock.sleep(50);
         }
-        fail(explanation);
+        fail(explanation + (diagnostics == null ? "" : " (" + diagnostics.get() + ")"));
     }
 
     private static MotionEvent event(float axis) {
