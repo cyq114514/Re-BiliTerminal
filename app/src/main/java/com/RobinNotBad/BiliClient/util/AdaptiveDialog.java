@@ -90,6 +90,7 @@ public final class AdaptiveDialog {
         private String[] items;
         private boolean plainItems;
         private boolean compactControlTitle;
+        private boolean fitWatchActions;
         private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
@@ -153,6 +154,16 @@ public final class AdaptiveDialog {
         /** Only opt in for a custom touch control which needs a real viewport even at very high zoom. */
         Builder allowScrollingControlTitle(boolean allow) {
             this.compactControlTitle = allow;
+            return this;
+        }
+
+        /**
+         * Opt in for an item-owned action menu on a watch. In a constrained window
+         * the title and its one cancel action belong to the same scrollable list.
+         * Other setItems callers keep their existing layout and action semantics.
+         */
+        public Builder fitWatchActions() {
+            fitWatchActions = true;
             return this;
         }
 
@@ -377,6 +388,20 @@ public final class AdaptiveDialog {
             if (maxWidth <= 0 || maxHeight <= 0) return;
 
             boolean listMode = items != null && items.length > 0;
+            boolean watchActions = fitWatchActions && listMode && plainItems && buttons.size() == 1
+                    && buttons.get(0).which == DialogInterface.BUTTON_NEGATIVE;
+            boolean roundActions = watchActions && (ScreenProfile.isRoundScreen(context)
+                    || ScreenProfile.isRoundUi(context));
+            if (roundActions) {
+                // Use the physical safe square, including a little rounding room.
+                // A 92%-wide, 86%-tall rectangle cannot fit inside a circular screen.
+                int diameter = Math.min(metrics.widthPixels, metrics.heightPixels);
+                int safe = diameter - 2 * (RoundGeometry.inscribedInsetPx(diameter) + dp(2));
+                if (safe > 0) {
+                    maxWidth = Math.min(maxWidth, safe);
+                    maxHeight = Math.min(maxHeight, safe);
+                }
+            }
             View content = listMode ? listView : scrollView;
             ViewGroup.LayoutParams lp = content.getLayoutParams();
             int contentMarginTop = lp instanceof ViewGroup.MarginLayoutParams
@@ -393,9 +418,10 @@ public final class AdaptiveDialog {
             // 借用固定标题的高度，收起装饰留白，但保留常驻取消/关闭按钮。
             int initialSpace = maxHeight - chromeHeight - contentMarginTop;
             boolean compactChoice = listMode && !plainItems && initialSpace < dp(68);
+            boolean compactActions = watchActions && (roundActions || initialSpace < dp(68));
             boolean compactControl = compactControlTitle && !listMode && customContainer.getChildCount() > 0
                     && (message == null || message.length() == 0) && initialSpace < dp(68);
-            if (compactChoice || compactControl) {
+            if (compactChoice || compactControl || compactActions) {
                 int gap = dp(2);
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
@@ -407,7 +433,17 @@ public final class AdaptiveDialog {
                     card.setCardElevation(0f);
                     card.setMaxCardElevation(0f);
                 }
-                if (compactChoice) {
+                if (compactActions) {
+                    ButtonSpec cancel = buttons.get(0);
+                    // Moving the existing cancel action into the list buys one full
+                    // row's height. It is still an actual button and Back still works.
+                    buttonBar.setVisibility(View.GONE);
+                    choiceAdapter.useCompactActions(titleView.getVisibility() == View.VISIBLE ? title : null,
+                            cancel.text, () -> {
+                                if (cancel.listener != null) cancel.listener.onClick(dialog, cancel.which);
+                                dialog.dismiss();
+                            });
+                } else if (compactChoice) {
                     choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
                 } else {
                     // Keep the heading but let it scroll rather than squeeze a slider down to one pixel.
@@ -503,6 +539,7 @@ public final class AdaptiveDialog {
 
         private static final int TYPE_CHOICE = 0;
         private static final int TYPE_HEADING = 1;
+        private static final int TYPE_FOOTER = 2;
 
         private final String[] items;
         private final boolean showRadio;
@@ -510,6 +547,8 @@ public final class AdaptiveDialog {
         private int checked;
         private boolean compactRows;
         private CharSequence scrollingTitle;
+        private CharSequence scrollingCancel;
+        private Runnable cancelClick;
 
         ChoiceAdapter(String[] items, int checked, boolean showRadio, AdapterPick pick) {
             this.items = items;
@@ -524,13 +563,21 @@ public final class AdaptiveDialog {
             scrollingTitle = heading;
         }
 
+        void useCompactActions(@Nullable CharSequence heading, CharSequence cancel, Runnable onCancel) {
+            useCompactRows(heading);
+            scrollingCancel = cancel;
+            cancelClick = onCancel;
+        }
+
         private int headerCount() {
             return scrollingTitle == null ? 0 : 1;
         }
 
         @Override
         public int getItemViewType(int position) {
-            return position < headerCount() ? TYPE_HEADING : TYPE_CHOICE;
+            if (position < headerCount()) return TYPE_HEADING;
+            if (scrollingCancel != null && position == headerCount() + items.length) return TYPE_FOOTER;
+            return TYPE_CHOICE;
         }
 
         @NonNull
@@ -538,7 +585,23 @@ public final class AdaptiveDialog {
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             LayoutInflater inflater = LayoutInflater.from(parent.getContext());
             if (viewType == TYPE_HEADING) {
-                return new HeadingHolder(inflater.inflate(R.layout.item_dialog_choice_heading, parent, false));
+                HeadingHolder heading = new HeadingHolder(inflater.inflate(R.layout.item_dialog_choice_heading, parent, false));
+                if (scrollingCancel != null) {
+                    // Match the ordinary video menu title's two-line ellipsis.
+                    heading.text.setMaxLines(2);
+                    heading.text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }
+                return heading;
+            }
+            if (viewType == TYPE_FOOTER) {
+                MaterialButton button = (MaterialButton) inflater.inflate(R.layout.button_dialog_text, parent, false);
+                ThemeApplier.apply(button);
+                int min = Math.round(48 * parent.getResources().getDisplayMetrics().density);
+                button.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        Math.max(min, button.getMinHeight())));
+                button.setText(scrollingCancel);
+                button.setOnClickListener(v -> cancelClick.run());
+                return new RecyclerView.ViewHolder(button) {};
             }
             Holder holder = new Holder(inflater.inflate(R.layout.item_dialog_choice, parent, false));
             if (compactRows) {
@@ -559,6 +622,7 @@ public final class AdaptiveDialog {
                 ((HeadingHolder) viewHolder).text.setText(scrollingTitle);
                 return;
             }
+            if (getItemViewType(position) == TYPE_FOOTER) return;
             Holder holder = (Holder) viewHolder;
             int choice = position - headerCount();
             holder.text.setText(items[choice]);
@@ -587,7 +651,7 @@ public final class AdaptiveDialog {
 
         @Override
         public int getItemCount() {
-            return items.length + headerCount();
+            return items.length + headerCount() + (scrollingCancel == null ? 0 : 1);
         }
 
         static final class HeadingHolder extends RecyclerView.ViewHolder {
