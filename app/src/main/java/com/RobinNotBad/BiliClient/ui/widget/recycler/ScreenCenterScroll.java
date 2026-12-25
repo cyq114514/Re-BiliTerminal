@@ -567,6 +567,159 @@ public final class ScreenCenterScroll {
         applyScrollViewImpl(scroll, false, true);
     }
 
+    /** 阅读页圆屏目标可读带高度占屏幕短边的比例（与列表内容列 65% 相比留出更多横向呼吸） */
+    static final float READING_BAND_RATIO = 0.5f;
+    /** 阅读页最小上下留白(dp)：即使顶栏已把视口推入安全带，也保留可见的上下留空 */
+    static final int READING_MIN_GAP_DP = 16;
+
+    /**
+     * 文本阅读型详情页（公告整页详情 / 公告弹窗详情）的圆屏阅读内缩。
+     *
+     * <p>与列表用的 {@link #applyScrollView} / {@link #applyDetailScrollView} 不同，这里解决两件事：
+     * <ul>
+     *   <li><b>显示不全</b>：滚动区保持 {@code clipToPadding=true}，并把上下 padding 按圆屏几何
+     *       算成「整行都在内接圆里」的完整可读带。列表的 clipToPadding=false 会让正文铺满整块
+     *       方形窗口，屏幕上下缘的行左右两端落在圆外、被表框切掉——这就是详情页显示不全的根因。</li>
+     *   <li><b>可读带不能太矮</b>：整宽正文（360px）在 384 圆表上只有约 130px 的完整带，只够三四行。
+     *       所以同步把内容列收窄到 {@link #READING_BAND_RATIO} 对应的宽度（水平各加一点 padding），
+     *       换出约六行的阅读带；同时上下仍留 {@link #READING_MIN_GAP_DP} 的可见空白。</li>
+     * </ul>
+     * 非圆屏退回旧口径：上下对称固定内缩 + clipToPadding=false（方屏整块可用，不需要安全带裁剪）。
+     */
+    public static void applyReadingScrollView(final ViewGroup scroll) {
+        if (!(scroll instanceof ScrollView) && !(scroll instanceof NestedScrollView)) return;
+        Object old = scroll.getTag(R.id.screen_center_retry_count);
+        if (old instanceof View.OnLayoutChangeListener) {
+            scroll.removeOnLayoutChangeListener((View.OnLayoutChangeListener) old);
+        }
+        View.OnLayoutChangeListener listener = (v, l, t, r, b, ol, ot, or, ob) ->
+                recomputeReadingScroll((ViewGroup) v);
+        scroll.setTag(R.id.screen_center_retry_count, listener);
+        scroll.addOnLayoutChangeListener(listener);
+        recomputeReadingScroll(scroll);
+        scheduleFirstPreDraw(scroll, () -> recomputeReadingScroll(scroll));
+    }
+
+    private static void recomputeReadingScroll(ViewGroup scroll) {
+        if (scroll.getWidth() <= 0 || scroll.getHeight() <= 0) return;
+        int[] original = originalPadding(scroll);
+        int padH = 0;
+        int padTop = 0;
+        int padBottom = 0;
+        boolean keepClip = false;
+        if (shouldInset(scroll.getContext())) {
+            int gapPx = gapPixels(scroll.getResources());
+            int density = Math.max(1, Math.round(scroll.getResources().getDisplayMetrics().density));
+            int available = Math.max(0, scroll.getHeight() - original[1] - original[3]);
+            int minBand = Math.max(48 * density, available / 3);
+            ScreenProfile.Profile profile = ScreenProfile.current(scroll.getContext());
+            boolean round = profile != null && profile.roundUi && profile.widthPx > 0 && profile.heightPx > 0;
+            int safeInset = 0;
+            int viewTop = 0;
+            keepClip = round;
+            if (round) {
+                int innerWidth = Math.max(1, scroll.getWidth() - original[0] - original[2]);
+                int childPadH = 0;
+                if (scroll.getChildCount() > 0) {
+                    View child = scroll.getChildAt(0);
+                    childPadH = child.getPaddingLeft() + child.getPaddingRight();
+                }
+                int safeWidth = RoundGeometry.contentWidthForBand(
+                        profile.widthPx, profile.heightPx, READING_BAND_RATIO);
+                if (safeWidth <= 0) safeWidth = profile.contentWidth;
+                int targetText = Math.min(Math.max(1, innerWidth - childPadH), Math.max(1, safeWidth));
+                padH = readingSidePadding(innerWidth, childPadH, targetText);
+                int contentWidth = Math.max(1, innerWidth - 2 * padH - childPadH);
+                safeInset = RoundGeometry.verticalInsetForWidth(profile.widthPx, profile.heightPx, contentWidth);
+                if (safeInset <= 0) {
+                    round = false;
+                    keepClip = false;
+                    padH = 0;
+                } else {
+                    int[] loc = new int[2];
+                    scroll.getLocationInWindow(loc);
+                    viewTop = loc[1];
+                }
+            }
+            int[] insets = readingInsets(round, viewTop, scroll.getHeight(),
+                    profile == null ? 0 : profile.heightPx, safeInset, gapPx,
+                    Math.round(READING_MIN_GAP_DP * density), available, minBand);
+            padTop = insets[0];
+            padBottom = insets[1];
+        }
+        applyReadingPadding(scroll, original, padH, padTop, padBottom, keepClip);
+    }
+
+    /** 收窄阅读列时左右的对称 padding（纯计算，供单测）：富余宽度对半分给两侧。 */
+    static int readingSidePadding(int scrollWidth, int childPaddingH, int targetWidth) {
+        int slack = scrollWidth - Math.max(0, childPaddingH) - Math.max(1, targetWidth);
+        return slack > 0 ? slack / 2 : 0;
+    }
+
+    /**
+     * 阅读页上下内缩（纯计算，供单测）：
+     * 圆屏时把滚动视口夹进「内容列整宽都在圆内」的安全带 [safeInset, screenHeight - safeInset]，
+     * 按视口位置换算成顶部/底部 padding，并保证至少留 {@code minGap} 的可见空白；
+     * 非圆屏沿用固定 gap。两种情况都保证至少露出 {@code minBand} 像素正文，避免内缩把内容挤没。
+     *
+     * @param viewTopOnScreen 滚动视图顶边在屏幕上的 y（px）
+     * @return {顶部 padding, 底部 padding}
+     */
+    static int[] readingInsets(boolean round, int viewTopOnScreen, int viewHeight, int screenHeight,
+                               int safeInset, int fallbackGap, int minGap, int available, int minBand) {
+        if (available <= 0) return new int[]{0, 0};
+        int budget = Math.max(0, available - Math.max(0, minBand));
+        int top;
+        int bottom;
+        if (round && safeInset > 0 && screenHeight > 0) {
+            int floor = Math.max(0, minGap);
+            top = Math.max(floor, safeInset - viewTopOnScreen);
+            bottom = Math.max(floor, viewTopOnScreen + viewHeight - (screenHeight - safeInset));
+        } else {
+            top = Math.min(Math.max(0, fallbackGap), budget / 2);
+            bottom = top;
+        }
+        int sum = top + bottom;
+        if (sum > budget && sum > 0) {
+            top = (int) ((long) top * budget / sum);
+            bottom = (int) ((long) bottom * budget / sum);
+        }
+        return new int[]{top, bottom};
+    }
+
+    /**
+     * 阅读页专用：圆屏时保持 clipToPadding=true（正文只在安全带内绘制与裁剪），
+     * 非圆屏沿用列表口径 clipToPadding=false。
+     */
+    private static void applyReadingPadding(ViewGroup scroll, int[] original,
+                                            int padH, int padTop, int padBottom, boolean keepClip) {
+        int left = original[0] + padH;
+        int top = original[1] + padTop;
+        int right = original[2] + padH;
+        int bottom = original[3] + padBottom;
+        //KitKat 没有 getter：只有圆屏才需要 clip=true（布局默认值），非圆屏保持原样不动
+        boolean wantClipOn = keepClip || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP;
+        boolean clipOff = readingClipOff(scroll);
+        boolean clipOn = !clipOff;
+        int[] applied = (int[]) scroll.getTag(R.id.screen_center_applied);
+        boolean same = applied != null
+                && applied[0] == left && applied[1] == top && applied[2] == right && applied[3] == bottom
+                && scroll.getPaddingLeft() == left && scroll.getPaddingTop() == top
+                && scroll.getPaddingRight() == right && scroll.getPaddingBottom() == bottom
+                && clipOn == wantClipOn;
+        if (same) return;
+        if (clipOn != wantClipOn) {
+            scroll.setClipToPadding(wantClipOn);
+        }
+        scroll.setPadding(left, top, right, bottom);
+        scroll.setTag(R.id.screen_center_applied, new int[]{left, top, right, bottom});
+    }
+
+    /** 阅读页布局声明 clipToPadding=true，本类只会保持/复位它；KitKat 无 getter，按 true 处理。 */
+    private static boolean readingClipOff(ViewGroup view) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && !Api21.clipToPadding(view);
+    }
+
     /**
      * 只加底部内缩的 ScrollView 变体（视频详情页）。
      *
