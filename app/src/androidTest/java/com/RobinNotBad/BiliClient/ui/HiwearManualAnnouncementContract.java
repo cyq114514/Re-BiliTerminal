@@ -70,6 +70,7 @@ final class HiwearManualAnnouncementContract {
     private String caseTag;
     private Activity about;
     private Activity page;
+    private Activity probeActivity;
     private Instrumentation.ActivityMonitor monitor;
 
     HiwearManualAnnouncementContract(Instrumentation runner) {
@@ -165,6 +166,8 @@ final class HiwearManualAnnouncementContract {
             View entry = awaitView(about, entryId);
             require(reads.get() == 0, "About must not make an announcement request");
             awaitStableView(about, entry);
+            retire(probeActivity);
+            probeActivity = null;
             tap(about, entry, "entry");
             page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
@@ -252,7 +255,9 @@ final class HiwearManualAnnouncementContract {
             release.countDown();
             try {
                 if(monitor!=null)runner.removeMonitor(monitor);
-                try{retire(page);}finally{retire(about);}
+                try{retire(probeActivity);}finally{
+                    try{retire(page);}finally{retire(about);}
+                }
                 long until=SystemClock.uptimeMillis()+10000;
                 while(busyFlag.get()&&SystemClock.uptimeMillis()<until)SystemClock.sleep(50);
                 require(!busyFlag.get(),"fixture request retired before restoring client");
@@ -335,15 +340,15 @@ final class HiwearManualAnnouncementContract {
     private DensityWitness densityProbe() {
         Activity probe = runner.startActivitySync(new Intent(context, HiwearAnnouncementActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        try {
-            awaitView(probe, R.id.hiwear_announcement_load);
-            // A pure baseline density measurement does not need the activity to hold
-            // input focus; API28 Wear can drop/blur that window while it is still
-            // laying out. Real UI actions below still require the focused decor.
-            DensityWitness[] result = new DensityWitness[1];
-            onMain(() -> result[0] = new DensityWitness(probe));
-            return result[0];
-        } finally { retire(probe); }
+        probeActivity = probe;
+        awaitView(probe, R.id.hiwear_announcement_load);
+        // A pure baseline density measurement does not need the activity to hold
+        // input focus; API28 Wear can drop/blur that window while it is still
+        // laying out. Keep the probe alive until About is focused so the app task
+        // never falls back to the launcher between the two fixture activities.
+        DensityWitness[] result = new DensityWitness[1];
+        onMain(() -> result[0] = new DensityWitness(probe));
+        return result[0];
     }
     private void retire(Activity activity) {
         if (activity == null) return;
@@ -456,11 +461,18 @@ final class HiwearManualAnnouncementContract {
         int to=wanted>0?from-distance:from+distance;
         long time=SystemClock.uptimeMillis();
         event(time, MotionEvent.ACTION_DOWN,x,from);
-        for(int i=1;i<=5;i++){
-            SystemClock.sleep(24);
-            event(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/5f);
+        for(int i=1;i<=10;i++){
+            SystemClock.sleep(28);
+            event(time,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/10f);
         }
-        SystemClock.sleep(80); // no fling overshoot / no programmatic reposition
+        // A physical drag, but end with repeated zero-velocity samples so a
+        // ScrollView fling cannot jump completely through the round safe band
+        // between two glyph observations.
+        SystemClock.sleep(140);
+        event(time,MotionEvent.ACTION_MOVE,x,to);
+        SystemClock.sleep(90);
+        event(time,MotionEvent.ACTION_MOVE,x,to);
+        SystemClock.sleep(60);
         event(time,MotionEvent.ACTION_UP,x,to);
         SystemClock.sleep(100);
     }
@@ -752,7 +764,10 @@ final class HiwearManualAnnouncementContract {
             }
             SystemClock.sleep(120);
         }
-        throw new AssertionError("About entry never stabilised");
+        throw new AssertionError("About entry never stabilised: focus="+activity.hasWindowFocus()
+                +" finishing="+activity.isFinishing()+" destroyed="+activity.isDestroyed()
+                +" shown="+view.isShown()+" attached="+view.isAttachedToWindow()
+                +" size="+view.getWidth()+"x"+view.getHeight()+" last="+last);
     }
 
     private void waitForText(Activity activity, String... expected) {
