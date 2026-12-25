@@ -190,7 +190,7 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest RotarySensitivityDeviceTest)
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
-TEST_CLASSES+=(VersionCodenameDeviceTest)
+TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
@@ -335,6 +335,21 @@ SHOT_TMP="$REPORT/.shots-tmp"
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
+HIWEAR_CAPTURE_EXIT=0
+mkdir -p "$REPORT/hiwear-manual"
+for shape_scale in square-100 round-180; do
+    shape=${shape_scale%-*}; scale=${shape_scale#*-}
+    receipt="$REPORT/hiwear-manual/hiwear-$shape_scale.txt"
+    adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale.txt" > "$receipt" || HIWEAR_CAPTURE_EXIT=2
+    for stage in entry before loaded bottom; do
+        for suffix in -first ""; do
+            name="hiwear-$shape_scale-$stage$suffix.png"
+            adb exec-out run-as "$PKG" cat "files/hiwear-manual/$name.b64" | \
+                python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/screenshots/$name" || HIWEAR_CAPTURE_EXIT=2
+        done
+    done
+    python3 -B scripts/legacy-resources/evidence.py hiwear-frames "$REPORT/screenshots" "$receipt" "$shape" "$scale" || HIWEAR_CAPTURE_EXIT=2
+done
 WATCH_VISUAL_CAPTURE_EXIT=0
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     for shot in menu-enabled menu-hidden appearance wallpaper-library search-header-idle \
@@ -442,6 +457,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     printf '\n- Isolated menu glyphs (API %s): exit %s; see menu-glyphs/.\n' "$UI_API" "$MENU_GLYPH_EXIT" >> "$REPORT/job-summary.md"
 fi
 if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
+if (( HIWEAR_CAPTURE_EXIT != 0 )); then exit "$HIWEAR_CAPTURE_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
 if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
 if (( OFFLINE_PATH_EXIT != 0 )); then exit "$OFFLINE_PATH_EXIT"; fi

@@ -3,7 +3,7 @@ import unittest
 import json
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
-                      canonical_subject, producer_outputs, producer_binding, verify_pair)
+                      canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -144,6 +144,65 @@ class LegacyEvidence(unittest.TestCase):
             for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
+
+    @staticmethod
+    def hiwear_shape_records(shape, scale, hashes=None):
+        records=[]
+        for j,stage in enumerate(("entry","before","loaded","bottom")):
+            first,second=hashes[j] if hashes else (str(j+1)*64,str(j+5)*64)
+            owner,window=(111,41) if j==0 else (222,42)
+            records.append(f"HIWEAR_FRAME {shape}-{scale} {stage} sha={first},{second} px=240x240 "
+                           f"owner={owner} window={window} ink=40,70,190,95 q=555,678 contrast=35,42 scroll={50*j}")
+        records.append(f"HIWEAR_MANUAL {shape}-{scale} reads=4 explicit=true denial=true retired=true "
+                       "touch=true crown=true density=160 owners=311,322,333 restored=true")
+        return records
+
+    def test_hiwear_manual_requires_both_real_shape_receipts(self):
+        for api in ("19","21","28"):
+            for scale in ("100","180"):
+                body="".join("INSTRUMENTATION_STATUS: stream="+record+"\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                             for shape in ("square","round") for record in self.hiwear_shape_records(shape,scale))
+                terminal=self.transcript("hiwear-manual",api,scale);good=body+terminal
+                verify_result(good,api,"hiwear-manual",scale)
+                for bad in (good.replace("round-","square-",1),good.replace("reads=4","reads=5",1),
+                            good.replace("retired=true","retired=false",1),good.replace("crown=true","crown=false",1),
+                            good.replace("q=555","q=100",1),good.replace("px=240x240","px=320x240",1),
+                            good.replace("owners=311,322,333","owners=311,311,333",1),
+                            good.replace("owner=222 window=42","owner=111 window=42",1),
+                            good.replace("sha="+"2"*64,"sha="+"1"*64,1),
+                            terminal,body+"HIWEAR_FRAME\n"+terminal,
+                            body+"INSTRUMENTATION_STATUS_CODE: 0\n"+terminal,
+                            body+"INSTRUMENTATION_STATUS: stream=unknown HIWEAR_OTHER\nINSTRUMENTATION_STATUS_CODE: 0\n"+terminal,
+                            body+"INSTRUMENTATION_STATUS: stream=HIWEAR_MANUAL square-100\nINSTRUMENTATION_STATUS_CODE: 0\n"+terminal,
+                            good.replace("INSTRUMENTATION_RESULT:", "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT:",1),
+                            good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 2",1)):
+                    with self.assertRaises(ValueError):
+                        verify_result(bad,api,"hiwear-manual",scale)
+
+    def test_hiwear_actual_png_digest_and_dimension_binding(self):
+        import hashlib,struct,zlib
+        def png(color):
+            def chunk(kind,value):
+                return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
+            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
+                    +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory);hashes=[]
+            for j,stage in enumerate(("entry","before","loaded","bottom")):
+                pair=[]
+                for k,suffix in enumerate(("-first","")):
+                    data=png((j*40,k*60,122));file=folder/f"hiwear-square-100-{stage}{suffix}.png"
+                    file.write_bytes(data);pair.append(hashlib.sha256(data).hexdigest())
+                hashes.append(pair)
+            receipt=folder/"receipt.txt"
+            good="\n".join(self.hiwear_shape_records("square","100",hashes))+"\n"
+            receipt.write_text(good);verify_hiwear_files(folder,receipt,"square","100")
+            path=folder/"hiwear-square-100-entry.png"
+            data=path.read_bytes();path.write_bytes(png((0,33,122)))
+            with self.assertRaises(ValueError):verify_hiwear_files(folder,receipt,"square","100")
+            path.write_bytes(data);receipt.write_text(good.replace("px=240x240","px=320x240"))
+            with self.assertRaises(ValueError):verify_hiwear_files(folder,receipt,"square","100")
+            receipt.write_text(good)
 
     def test_rotary_requires_real_touch_and_ordered_exact_values(self):
         good = self.transcript("rotary-sensitivity", "19", "180")

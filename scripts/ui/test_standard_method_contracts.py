@@ -66,6 +66,8 @@ class StandardContracts(unittest.TestCase):
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}
                 self.assertLessEqual(shared, required)
+                self.assertLessEqual({PKG + "HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
+                                      PKG + "HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale"}, required)
                 self.assertLessEqual({PKG + "RotarySensitivityDeviceTest#" + method for method in (
                     "selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
                     "sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale")}, required)

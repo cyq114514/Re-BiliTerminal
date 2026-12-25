@@ -244,6 +244,84 @@ def qookie_progress(lines, result_index, suite, api, sort_codes):
                   "invalid or out-of-order wheel name receipt")
 
 
+HIWEAR_STAGES = ("entry", "before", "loaded", "bottom")
+HIWEAR_FRAME = re.compile(
+    r"HIWEAR_FRAME (square|round)-(100|180) (entry|before|loaded|bottom) "
+    r"sha=([0-9a-f]{64}),([0-9a-f]{64}) px=(\d+)x(\d+) owner=(-?\d+) window=(\d+) "
+    r"ink=(\d+),(\d+),(\d+),(\d+) q=(\d+),(\d+) contrast=(\d+),(\d+) scroll=(\d+)")
+HIWEAR_COMPLETE = re.compile(
+    r"HIWEAR_MANUAL (square|round)-(100|180) reads=4 explicit=true denial=true retired=true touch=true crown=true "
+    r"density=(\d+) owners=(-?\d+),(-?\d+),(-?\d+) restored=true")
+
+
+def hiwear_shape(lines, shape, scale):
+    check(shape in ("square", "round") and scale in ("100", "180") and len(lines) == 5, "unexpected HiWear receipt count/shape")
+    frames=[]
+    seen_frame_digests=set()
+    owners=[]
+    windows=[]
+    scrolls=[]
+    dimensions=[]
+    for stage,line in zip(HIWEAR_STAGES,lines[:4]):
+        match=HIWEAR_FRAME.fullmatch(line)
+        check(match is not None and match.groups()[:3]==(shape,scale,stage),"invalid or misordered HiWear frame")
+        width,height,owner,window,l,t,r,b,q1,q2,c1,c2,scroll=map(int,match.groups()[5:])
+        check(100<=width<=4096 and 100<=height<=4096 and owner!=0 and window>=0
+              and 0<=l<r<=width and 0<=t<b<=height and 450<=q1<=1000 and 450<=q2<=1000
+              and 20<=c1<=255 and 20<=c2<=255 and scroll>=0,"invalid physical HiWear glyph proof")
+        check(not seen_frame_digests.intersection((match[4],match[5])),"stale screenshot reused between stages")
+        seen_frame_digests.update((match[4],match[5]))
+        frames.append((stage,match[4],match[5],width,height))
+        owners.append(owner);windows.append(window);scrolls.append(scroll);dimensions.append((width,height))
+    done=HIWEAR_COMPLETE.fullmatch(lines[4])
+    check(done is not None and done.groups()[:2]==(shape,scale),"missing full HiWear behavior receipt")
+    dpi,original,rebuilt,ordinary=map(int,done.groups()[2:])
+    check(80<=dpi<=1600 and len({original,rebuilt,ordinary})==3 and 0 not in (original,rebuilt,ordinary)
+          and not {original,rebuilt,ordinary}.intersection(owners)
+          and owners[0]!=owners[1] and owners[1:]==[owners[1]]*3
+          and windows[1:]==[windows[1]]*3 and len(set(dimensions))==1 and scrolls[3]>scrolls[2],
+          "wrong HiWear window, scroll or fresh density ownership")
+    return frames
+
+
+def hiwear_transcript(text,api,scale):
+    # API19's boxed linker prints a benign startup warning to stdout before
+    # instrumentation output. It is not a runner status and has no owner.
+    lines=[line for line in text.splitlines() if line.strip()
+           and not line.startswith("WARNING: linker: ")]
+    end=["INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK "+api,"INSTRUMENTATION_CODE: -1"]
+    check(len(lines)==22 and lines[-2:]==end,"missing/extra/truncated HiWear transcript")
+    receipts=[]
+    for i in range(0,20,2):
+        prefix="INSTRUMENTATION_STATUS: stream="
+        check(lines[i].startswith(prefix) and lines[i+1]=="INSTRUMENTATION_STATUS_CODE: 0",
+              "unknown/orphan HiWear stream or status")
+        receipts.append(lines[i][len(prefix):])
+    verified={shape:hiwear_shape(receipts[i*5:(i+1)*5],shape,scale)
+              for i,shape in enumerate(("square","round"))}
+    dims={(width,height) for stages in verified.values() for _,_,_,width,height in stages}
+    check(len(dims)==1 and (api!="19" or dims=={(240,240)}),"wrong physical legacy HiWear display")
+    return verified
+
+
+def verify_hiwear_files(folder,transcript,shape,scale):
+    text=transcript.read_text()
+    # API19's boxed linker prints a benign warning before instrumentation output;
+    # strip it before deciding whether this is a legacy transcript or the direct
+    # UI receipt file.
+    lines=[line for line in text.splitlines() if not line.startswith("WARNING: linker: ")]
+    if "\n".join(lines).lstrip().startswith("INSTRUMENTATION_STATUS:"):
+        api_match=re.search(r"INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK (19|21|28)\n",text)
+        check(api_match is not None,"missing legacy API receipt")
+        frames=hiwear_transcript(text,api_match[1],scale)[shape]
+    else:
+        frames=hiwear_shape(lines,shape,scale)
+    for stage,first,second,width,height in frames:
+        for suffix,digest in (("-first",first),("",second)):
+            data=(folder/f"hiwear-{shape}-{scale}-{stage}{suffix}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==digest,"HiWear screenshot digest mismatch")
+            check(screenshot(base64.b64encode(data))==data,"invalid original PNG")
+            check(struct.unpack(">II",data[16:24])==(width,height),"HiWear screenshot dimensions mismatch")
 
 def verify_rotary_receipts(lines, terminal, api):
     """Require the three physical field frames PLUS each actual parent-return
@@ -478,7 +556,7 @@ def verify_rotary_receipts(lines, terminal, api):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("rotary-sensitivity", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -527,6 +605,10 @@ def verify_result(text, api, suite, scale):
                 stages.append(line[len(marker):])
         check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
               "missing, repeated or out-of-order comment pagination stages")
+    if suite == "hiwear-manual":
+        hiwear_transcript(text, api, scale)
+    elif any("HIWEAR_" in line for line in lines):
+        raise ValueError("unexpected HiWear receipt in another suite")
     if suite == "rotary-sensitivity":
         verify_rotary_receipts(lines, lines.index(results[0]), api)
     if suite == "codename":
@@ -594,6 +676,9 @@ def verify_rotary_screenshots(raw, api, folder):
 def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
+        return
+    if len(argv) == 5 and argv[0] == "hiwear-frames":
+        verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
         return
     if len(argv) == 4 and argv[0] == "rotary-screenshots":
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
