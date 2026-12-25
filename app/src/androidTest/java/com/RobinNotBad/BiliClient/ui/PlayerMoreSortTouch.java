@@ -442,7 +442,7 @@ public final class PlayerMoreSortTouch {
                     ink[i]=OfflineFeedDeviceEvidence.scrollTargetInk(v,bounds,profile);
                 }
             });
-            if(ink[0]==null||ink[1]==null)return;
+            if(ink[0]==null||ink[1]==null){diagnostic(inst,"PLAYER_MORE_PAIR_MEASURE_UNAVAILABLE attempt="+attempt+" first="+(ink[0]!=null)+" second="+(ink[1]!=null)+" viewport="+bounds);return;}
             int x=bounds.centerX(),top=bounds.top+8,bottom=bounds.bottom-9;
             while(top<bottom&&!OfflineFeedDeviceEvidence.inside(a,x,top))top++;
             while(bottom>top&&!OfflineFeedDeviceEvidence.inside(a,x,bottom))bottom--;
@@ -451,14 +451,14 @@ public final class PlayerMoreSortTouch {
             // fully drawn rows. The helper does NOT crop the template to the current viewport.
             int minShift=Math.max(ink[0].minimum,ink[1].minimum);
             int maxShift=Math.min(ink[0].maximum,ink[1].maximum);
-            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR_GEOMETRY viewport="+bounds+" ink="+ink[0].ink+","+ink[1].ink
+            diagnostic(inst,"PLAYER_MORE_PAIR_GEOMETRY attempt="+attempt+" viewport="+bounds+" ink="+ink[0].ink+","+ink[1].ink
                     +" possible="+(minShift<=maxShift)+" shifts="+minShift+".."+maxShift);
             if(minShift>maxShift)return; // actual geometry cannot fit both; let unchanged visual gate fail
             int delta=minShift+(maxShift-minShift)/2;
             if(delta==0||bottom-top<2*slop+1)return;
             int span=Math.min(bottom-top,Math.max(slop+1,Math.abs(delta)+slop));
             ownedWindow(inst,a);
-            android.util.Log.i("AU-QA","PLAYER_MORE_PAIR direction="+(delta>0?"up":"down")+" dy="+delta);
+            diagnostic(inst,"PLAYER_MORE_PAIR direction="+(delta>0?"up":"down")+" dy="+delta+" actualStroke="+span);
             drag(inst,x,delta>0?bottom:top,x,delta>0?bottom-span:top+span,0);
         }
     }
@@ -538,33 +538,99 @@ public final class PlayerMoreSortTouch {
         return target == PlayerMoreOrder.Target.AUDIO ? "圆屏音频「更多」排序" : "圆屏音乐「更多」排序";
     }
 
-    public static void backFromSort(Instrumentation inst,Activity old,Activity returning,Pages pages) throws Exception {
-        int prior=ownedWindow(inst,old);
-        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);inst.waitForIdleSync();
-        awaitSortRetired(inst,old,returning,pages,prior);
+    private static final java.util.concurrent.atomic.AtomicInteger diagnosticSequence=
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static void diagnostic(Instrumentation inst,String message){
+        android.util.Log.i("AU-QA",message);
+        int delimiter=message.indexOf(' ');
+        require(delimiter>0,"unnamed sorting diagnostic");
+        String receipt=message.substring(0,delimiter)+" diagSeq="+diagnosticSequence.incrementAndGet()
+                +message.substring(delimiter);
+        Bundle status=new Bundle();status.putString("stream","\n"+receipt+"\n");inst.sendStatus(2,status);
     }
 
-    /** On the real Back/recreate route, wait for the known fixture sort window to retire,
-     * including the OS observer: destroyed alone does not establish that it stopped occluding
-     * the settings/player Accessibility window. Never dismiss an unidentified window. */
-    private static void awaitSortRetired(Instrumentation inst,Activity old,Activity returning,Pages pages,int oldId) throws Exception {
-        require(oldId>=0&&(old instanceof MusicPlayerMoreSortActivity||old instanceof AudioPlayerMoreSortActivity),
+    private static final class SortWindow {
+        final Activity activity; final View decor; final int id;
+        final android.os.IBinder token;
+        final Rect bounds;
+        SortWindow(Activity a,int window){
+            activity=a;decor=a.getWindow().getDecorView();id=window;token=decor.getWindowToken();bounds=visible(a,decor);
+        }
+    }
+
+    private static SortWindow captureSortWindow(Instrumentation inst,Activity old) throws Exception {
+        int id=ownedWindow(inst,old);
+        AtomicReference<SortWindow> taken=new AtomicReference<>();
+        inst.runOnMainSync(()->taken.set(new SortWindow(old,id)));
+        SortWindow result=taken.get();
+        require(result.token!=null&&id==currentWindow(inst,old),"known sort window changed before Back/recreation");
+        return result;
+    }
+
+    public static void backFromSort(Instrumentation inst,Activity old,Activity returning,Pages pages) throws Exception {
+        SortWindow prior=captureSortWindow(inst,old);
+        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);inst.waitForIdleSync();
+        awaitSortRetired(inst,prior,returning,pages);
+    }
+
+    /** Back must retire the independent old window. Activity.recreate may legitimately retain
+     * its actual Decor/Window ID; prove the distinct NEW Activity/resumed owner and only allow
+     * an attached old Decor if it is that actual new Activity's own Decor. */
+    private static void awaitSortRetired(Instrumentation inst,SortWindow old,Activity returning,Pages pages) throws Exception {
+        require(old.id>=0&&(old.activity instanceof MusicPlayerMoreSortActivity||old.activity instanceof AudioPlayerMoreSortActivity),
                 "unexpected retired sort window");
         StringBuilder detail=new StringBuilder();
+        String[] previousStale={null};boolean[] rebound={false};
         try {
             await(()->{
-                boolean[] retired={false};
-                inst.runOnMainSync(()->retired[0]=old.isDestroyed()&&!old.getWindow().getDecorView().isAttachedToWindow());
-                if(!retired[0])return false;
-                if(Build.VERSION.SDK_INT<21)return true;
                 Activity next=returning==null?pages.resumed.get():returning;
-                if(next==null||next==old||pages.resumed.get()!=next||(returning==null&&!old.getClass().equals(next.getClass())))return false;
-                int expected=decorWindow(inst,next);
-                if(expected<0||expected==oldId)return false;
-                int visible=InteractiveWindows21.observe(inst,next,expected,oldId,detail);
-                return visible==expected;
+                boolean correct=next!=null&&next!=old.activity&&pages.resumed.get()==next
+                        &&(returning!=null||old.activity.getClass().equals(next.getClass()));
+                boolean[] state={false,false,false};
+                inst.runOnMainSync(()->{
+                    state[0]=old.activity.isDestroyed();
+                    state[1]=!old.decor.isAttachedToWindow()&&old.decor.getWindowToken()==null;
+                    state[2]=correct&&next.getWindow().getDecorView()==old.decor&&old.decor.isAttachedToWindow()
+                            &&old.decor.getWindowToken()!=null;
+                });
+                int expected=correct?decorWindow(inst,next):-1;
+                String lifecycle="old="+old.id+" destroyed="+state[0]+" detached="+state[1]+" sameActualDecor="+state[2]
+                        +" oldActivity="+System.identityHashCode(old.activity)+" nextActivity="+System.identityHashCode(next)
+                        +" correctOwner="+correct+" nextId="+expected;
+                detail.setLength(0);detail.append(lifecycle);
+                if(!state[0]||!correct||expected<0)return false;
+                boolean reused=returning==null&&expected==old.id;
+                if(returning!=null&&(!state[1]||state[2]||expected==old.id))return false;
+                if(returning==null&&!state[1]&&!state[2])return false;
+                if(Build.VERSION.SDK_INT<21){
+                    if(currentWindow(inst,next)!=expected)return false;
+                    diagnostic(inst,"PLAYER_MORE_RETIRE "+lifecycle+" reused="+reused);
+                    return true;
+                }
+                StringBuilder observation=new StringBuilder();String[] stale={null};
+                int visible=InteractiveWindows21.observe(inst,next,expected,reused?-1:old.id,observation,stale);
+                detail.append(' ').append(observation);
+                if(visible==expected){
+                    diagnostic(inst,"PLAYER_MORE_RETIRE "+detail+" reused="+reused+" rebound="+rebound[0]);
+                    return true;
+                }
+                // The ONLY rebinding case is an actual known independent destroyed/detached
+                // full-screen application window with no root, inactive/unfocused, above the
+                // exact current host; two identical observations, no other window. Never
+                // dismiss a window, accept invisible root or trust evidence with flags off.
+                if(!reused&&!rebound[0]&&Build.VERSION.SDK_INT==30&&state[1]&&stale[0]!=null&&stale[0].equals(previousStale[0])){
+                    boolean[] stillRetired={false};
+                    inst.runOnMainSync(()->stillRetired[0]=old.activity.isDestroyed()&&!old.decor.isAttachedToWindow()
+                            &&old.decor.getWindowToken()==null&&old.bounds!=null&&old.bounds.equals(screen(next)));
+                    if(!stillRetired[0]||decorWindow(inst,next)!=expected)return false;
+                    diagnostic(inst,"PLAYER_MORE_STALE_KNOWN_WINDOW "+detail);
+                    InteractiveWindows21.refreshObserver(inst);
+                    rebound[0]=true;
+                    previousStale[0]=null;
+                }else previousStale[0]=stale[0];
+                return false;
             },7000,"known previous sort Activity/window did not fully retire");
-        }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" old="+oldId+" "+detail,missing);}
+        }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}
     }
 
     private static Activity open(Instrumentation inst, Pages pages, Activity settings, PlayerMoreOrder.Target t,
@@ -650,12 +716,13 @@ public final class PlayerMoreSortTouch {
             },7000,"fresh density probe did not actually resume/layout "+stage);
             require(probe.createdCount(SettingTerminalPlayerActivity.class)==1,"density probe did not create exactly one actual Activity");
             DensityWitness result=found.get();
-            android.util.Log.i("AU-QA","PLAYER_MORE_DENSITY_PROBE "+stage+" "+result.receipt());
+            diagnostic(inst,"PLAYER_MORE_DENSITY_PROBE "+stage+" "+result.receipt());
             return result;
         }
     }
 
     public static void runSettings(Instrumentation inst, float scale, boolean legacy) throws Exception {
+        diagnosticSequence.set(0); // One independent transcript per actual settings suite invocation.
         Context ctx = inst.getTargetContext();
         require(BuildConfig.DEBUG && "com.RobinNotBad.BiliClient.re.test".equals(ctx.getPackageName())
                 && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)),
@@ -721,9 +788,9 @@ public final class PlayerMoreSortTouch {
                     Activity sorting = open(inst,pages,settings,target,untouched,capture,null);
                     List<String> order = swapFirstTwo(inst, sorting, target,capture);
                     int beforeRecreate=pages.createdCount(type(target));
-                    int beforeWindow=ownedWindow(inst,sorting);
+                    SortWindow beforeWindow=captureSortWindow(inst,sorting);
                     inst.runOnMainSync(sorting::recreate);
-                    awaitSortRetired(inst,sorting,null,pages,beforeWindow);
+                    awaitSortRetired(inst,beforeWindow,null,pages);
                     Activity recreated = pages.await(inst,type(target),sorting);
                     require(pages.createdCount(type(target))==beforeRecreate+1,"recreate did not create exactly one new sort page");
                     firstTwo(inst,recreated,target,order);
@@ -813,12 +880,22 @@ public final class PlayerMoreSortTouch {
 
     private static int observeWindow(Instrumentation inst,Activity a,StringBuilder detail) {
         int decor=decorWindow(inst,a);
+        StringBuilder local=new StringBuilder();
+        if(decor<0&&detail!=null)inst.runOnMainSync(()->{
+            View v=a.getWindow().getDecorView();
+            AccessibilityNodeInfo n=v.createAccessibilityNodeInfo();
+            try{local.append(" localFocus=").append(a.hasWindowFocus()).append(" decorFocus=").append(v.hasWindowFocus())
+                    .append(" attached=").append(v.isAttachedToWindow()).append(" token=").append(v.getWindowToken()!=null)
+                    .append(" shown=").append(v.isShown()).append(" finishing=").append(a.isFinishing())
+                    .append(" destroyed=").append(a.isDestroyed()).append(" localNodeId=").append(n==null?-1:n.getWindowId());}
+            finally{if(n!=null)n.recycle();}
+        });
         AccessibilityNodeInfo node=inst.getUiAutomation().getRootInActiveWindow();
         if(node==null&&decor>=0&&Build.VERSION.SDK_INT==28){
             // Android 9 occasionally drops the active root query despite the actual app
             // decor retaining input focus. Read the real interactive window list; never
             // accept decor focus alone or override a non-null, conflicting active root.
-            int observed=InteractiveWindows21.observe(inst,a,decor,-1,detail);
+            int observed=InteractiveWindows21.observe(inst,a,decor,-1,detail,null);
             if(observed!=decor)return -1;
             AccessibilityNodeInfo direct=inst.getUiAutomation().getRootInActiveWindow();
             if(direct!=null)try{
@@ -836,7 +913,12 @@ public final class PlayerMoreSortTouch {
             if(detail!=null){
                 detail.setLength(0);
                 detail.append("expected=").append(a.getClass().getSimpleName()).append(" decor=").append(decor)
-                    .append(" active=").append(active).append(" fresh=").append(fresh).append(" samePackage=").append(app).append(" rootVisible=").append(visible);
+                    .append(" active=").append(active).append(" fresh=").append(fresh).append(" samePackage=").append(app).append(" rootVisible=").append(visible).append(local);
+                if(decor<0&&node==null&&Build.VERSION.SDK_INT==28){
+                    StringBuilder windows=new StringBuilder();
+                    InteractiveWindows21.observe(inst,a,-1,-1,windows,null);
+                    detail.append(" interactive-diagnostic: ").append(windows);
+                }
             }
             return stable?decor:-1;
         }finally{if(node!=null)node.recycle();}
@@ -844,9 +926,22 @@ public final class PlayerMoreSortTouch {
 
     @androidx.annotation.RequiresApi(21)
     private static final class InteractiveWindows21 {
-        static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail) {
+        static void refreshObserver(Instrumentation inst){
+            android.app.UiAutomation a=inst.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=a.getServiceInfo();
+            require(info!=null,"interactive observer unavailable");
+            int flags=info.flags,tracking=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            try{
+                info.flags=flags|tracking;a.setServiceInfo(info);
+                info.flags=flags&~tracking;a.setServiceInfo(info);
+            }finally{info.flags=flags;a.setServiceInfo(info);}
+            require(a.getServiceInfo()!=null&&a.getServiceInfo().flags==flags,"original observer flags not restored after known stale window");
+        }
+
+        static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale) {
             android.app.UiAutomation automation=inst.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
+            if(stale!=null)stale[0]=null;
             if(info==null)return -1;
             final int prior=info.flags;
             final int flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
@@ -862,9 +957,9 @@ public final class PlayerMoreSortTouch {
                 int active=0,focused=0,match=0;
                 boolean oldPresent=false;
                 StringBuilder layers=new StringBuilder();
-                android.view.accessibility.AccessibilityWindowInfo candidate=null;
+                android.view.accessibility.AccessibilityWindowInfo candidate=null,retired=null;
                 for(android.view.accessibility.AccessibilityWindowInfo window:windows){
-                    if(window.getId()==retiredId)oldPresent=true;
+                    if(window.getId()==retiredId){oldPresent=true;retired=window;}
                     Rect bounds=new Rect();window.getBoundsInScreen(bounds);
                     layers.append(" [").append(window.getId()).append('/').append(window.getType())
                             .append(" layer=").append(window.getLayer()).append(" active=").append(window.isActive())
@@ -877,14 +972,24 @@ public final class PlayerMoreSortTouch {
                     }
                 }
                 proof+=" count="+windows.size()+" active="+active+" focused="+focused+" exact="+match+" oldPresent="+oldPresent+layers;
-                if(!oldPresent&&active==1&&focused==1&&match==1){
+                if(active==1&&focused==1&&match==1){
                     AccessibilityNodeInfo actual=candidate.getRoot();
                     if(actual!=null)try{
                         boolean fresh=actual.refresh(),app=actual.getPackageName()!=null&&a.getPackageName().contentEquals(actual.getPackageName());
                         boolean visible=actual.isVisibleToUser();
                         proof+=" windowRoot="+actual.getWindowId()+" fresh="+fresh+" samePackage="+app+" rootVisible="+visible;
-                        if(fresh&&app&&visible&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected){
-                            witnessed=expected;
+                        boolean exact=fresh&&app&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected;
+                        if(exact&&visible&&!oldPresent)witnessed=expected;
+                        if(exact&&stale!=null&&retired!=null&&windows.size()==2
+                                &&retired.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                                &&!retired.isActive()&&!retired.isFocused()&&retired.getLayer()>candidate.getLayer()){
+                            Rect hostBounds=new Rect(),oldBounds=new Rect();
+                            candidate.getBoundsInScreen(hostBounds);retired.getBoundsInScreen(oldBounds);
+                            AccessibilityNodeInfo oldRoot=retired.getRoot();
+                            boolean rootAbsent=oldRoot==null; if(oldRoot!=null)oldRoot.recycle();
+                            proof+=" retiredRootAbsent="+rootAbsent;
+                            if(rootAbsent&&hostBounds.equals(screen(a))&&oldBounds.equals(hostBounds))
+                                stale[0]=proof;
                         }
                     }finally{actual.recycle();}
                 }
@@ -896,7 +1001,7 @@ public final class PlayerMoreSortTouch {
             }
             if(detail!=null){detail.setLength(0);detail.append(proof);}
             android.util.Log.i("AU-QA","PLAYER_MORE_INTERACTIVE_WINDOW "+proof+" matched="+(witnessed>=0));
-            return witnessed==expected&&decorWindow(inst,a)==expected?expected:-1;
+            return expected>=0&&witnessed==expected&&decorWindow(inst,a)==expected?expected:-1;
         }
     }
 

@@ -196,6 +196,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         NotificationSettingsDeviceContract.run();
     }
 
+    @Test(timeout = 90000)
+    public void crownPagingRespectsTheOwnedListAndInitialLoad() throws Exception {
+        CrownPagingContract.run();
+    }
+
     @Test(timeout = 180000)
     public void favoriteSubscriptionCardScrollsAndOpens() throws Exception {
         FavoriteSubscriptionScrollContract.run();

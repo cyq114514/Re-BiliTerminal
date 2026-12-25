@@ -116,9 +116,18 @@ public final class SettingsEntryCheck {
                     || !stored.contains("player_dash_manual_v2")
                     || (Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
                 throw new AssertionError("Explicitly disabling DASH did not take effect");
-            if (!click(inst, "DASH 实现") || !click(inst, "原版 DASH")
-                    || stored.getInt("player_dash_core", -1) != 0 || (Boolean) dash.invoke(null))
-                throw new AssertionError("Selecting legacy DASH changed the master switch");
+            // Distinguish an unavailable real setting/dialog from actual stored-value
+            // corruption. The two original clicks and all assertions remain required.
+            boolean engineOpened=click(inst,"DASH 实现");
+            boolean legacyChosen=engineOpened&&click(inst,"原版 DASH");
+            int legacyCore=stored.getInt("player_dash_core",-1);
+            boolean masterAfter=(Boolean)dash.invoke(null);
+            if(!engineOpened||!legacyChosen||legacyCore!=0||masterAfter){
+                boolean[] focus={false};inst.runOnMainSync(()->focus[0]=activity.hasWindowFocus());
+                throw new AssertionError("Selecting legacy DASH changed the master switch: actualEngineOpened="+engineOpened
+                        +" actualLegacyChosen="+legacyChosen+" storedCore="+legacyCore+" masterAfter="+masterAfter
+                        +" settingWindowFocus="+focus[0]);
+            }
             if (!dashSwitch(inst, activity, false, true) || !dashSwitch(inst, activity, true, false)
                     || !(Boolean) dash.invoke(null) || (Boolean) indexed.invoke(null))
                 throw new AssertionError("Previously selected legacy DASH was not preserved");

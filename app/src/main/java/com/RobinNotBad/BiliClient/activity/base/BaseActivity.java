@@ -65,6 +65,7 @@ import com.RobinNotBad.BiliClient.util.QookieQuickActions;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
@@ -680,6 +681,7 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        rotaryPixels.reset();
         //离开页面/切后台时停掉呼吸动画，不留空转的 ValueAnimator
         setAmbientBreathing(false);
         //测37：离开本页时收起快捷面板，返回时不会残留浮层
@@ -704,13 +706,19 @@ public class BaseActivity extends AppCompatActivity {
      * <p>播放器 / 看图页自己用表冠缩放画面（{@link #rotaryHandledByPage()}），这两页让它们
      * 自己处理，基类不重复滚动。其余页面统一走这里。
      */
-    /** 表冠未满 1 像素的余量（跨事件累积，避免小 axis 值事件被 Math.round 吞掉） */
-    private float rotaryRemainderPx = 0f;
+    /** Subpixel carry belongs to one scope, target, direction and sensitivity. */
+    private final RotaryScrollHelper.ScrollAccumulator rotaryPixels = new RotaryScrollHelper.ScrollAccumulator();
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) rotaryPixels.reset();
+    }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
-        if (!isRotary) rotaryRemainderPx = 0f;
+        if (!isRotary) rotaryPixels.reset();
         //表冠判定/轴常量均已编译期内联、API 19+ 安全：不再卡 API 26（老华为 Android Wear 2.0 等也能用）
         boolean sdkOk = true;
         boolean enabled = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this);
@@ -729,6 +737,7 @@ public class BaseActivity extends AppCompatActivity {
         android.widget.EditText editor = focused instanceof android.widget.EditText
                 ? (android.widget.EditText) focused : null;
         if (editor != null && editor.getMaxLines() == 1) {
+            rotaryPixels.reset();
             return super.dispatchGenericMotionEvent(ev);
         }
 
@@ -736,7 +745,10 @@ public class BaseActivity extends AppCompatActivity {
         //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
         if (isRotary && sdkOk && isQuickPanelShowing()) {
             float axisPanel = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
-            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) return true;
+            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) {
+                rotaryPixels.reset();
+                return true;
+            }
         }
 
         //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
@@ -746,25 +758,50 @@ public class BaseActivity extends AppCompatActivity {
         //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
-            float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.userScrollMultiplier();
-            float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
-                    + rotaryRemainderPx;
-            int dy = Math.round(total);
-            rotaryRemainderPx = total - dy; //余量留到下一次，小轴值事件不丢步
-            if (dy == 0) return true;
-            View target = editor != null
-                    ? com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findEditorScrollTarget(root, editor, dy)
-                    : com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-            if (target == null) {
-                rotaryRemainderPx = 0f;
+            float axis = RotaryScrollHelper.rotaryAxisValue(ev);
+            if (axis == 0f) {
+                rotaryPixels.reset();
                 return true;
             }
-            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
+            // Select the real owner before rounding even a subpixel pulse. Fractional
+            // movement from another scope or editor must never start list pagination.
+            int direction = axis > 0f ? -1 : 1;
+            View target = editor != null
+                    ? RotaryScrollHelper.findEditorScrollTarget(root, editor, direction)
+                    : RotaryScrollHelper.findScrollTarget(root, direction);
+            // Only this normal page dispatch owns a pagination boundary. A consumed
+            // quick-panel/editor event (or a different scrolling target) is not a list edge.
+            boolean pageEdgeAllowed = editor == null && !isQuickPanelShowing();
+            boolean atBoundary = target == null;
+            if (atBoundary && pageEdgeAllowed) target = rotaryBoundaryTarget(root, direction);
+            if (target == null) {
+                rotaryPixels.reset();
+                return true;
+            }
+            int percent = RotaryScrollHelper.sensitivityPercent();
+            float delta = RotaryScrollHelper.rotaryDeltaPx(ev, this, percent / 100f);
+            int dy = rotaryPixels.take(editor != null ? editor : root, target, percent, delta);
+            if (dy == 0) return true;
+            if (!atBoundary) {
+                RotaryScrollHelper.scrollBy(target, dy);
+            }
+            if (pageEdgeAllowed) onRotaryTargetScrolled(target, dy);
             return true;
         }
 
         // 非表冠事件、系统版本不支持、未开启表冠滚动或页面自行处理：走系统默认分发
+        rotaryPixels.reset();
         return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /** Optional terminal scroll target, only after normal page routing found no movable target. */
+    @Nullable
+    protected View rotaryBoundaryTarget(@Nullable View root, int dy) {
+        return null;
+    }
+
+    /** Observes one nonzero, page-owned crown movement (or its selected terminal target). */
+    protected void onRotaryTargetScrolled(View target, int dy) {
     }
 
     /** 若页面主动限定表冠范围，只搜索此子树，到列表边界时也不滚动其他子页。 */
@@ -795,6 +832,7 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) rotaryPixels.reset();
         if (handleQuickPanelDismissGesture(ev)) return true;
         // The opening detector never saw the held DOWN; do not give it a stray MOVE/UP
         // which could reopen the panel using the previous fling's DOWN as its origin.
@@ -902,6 +940,7 @@ public class BaseActivity extends AppCompatActivity {
         //主菜单（轮盘页）禁止弹出：右缘左滑与按键呼出两条路径都经此守卫兜底。
         if (isMenuActivity()) return;
         if (isQuickPanelShowing() || isFinishing()) return;
+        rotaryPixels.reset();
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             if (quickPanel == null) {
@@ -1007,7 +1046,10 @@ public class BaseActivity extends AppCompatActivity {
     }
 
     private void dismissQuickPanel() {
-        if (quickPanel != null && quickPanel.isShowing()) quickPanel.dismiss();
+        if (quickPanel != null && quickPanel.isShowing()) {
+            rotaryPixels.reset();
+            quickPanel.dismiss();
+        }
     }
 
     /** 返回顶部：复用表冠的滚动目标查找，向前滚一大段到底部或顶部。 */
