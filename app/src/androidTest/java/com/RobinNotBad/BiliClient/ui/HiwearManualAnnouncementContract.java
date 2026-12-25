@@ -337,7 +337,9 @@ final class HiwearManualAnnouncementContract {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             awaitView(probe, R.id.hiwear_announcement_load);
-            awaitOwnedWindow(probe);
+            // A pure baseline density measurement does not need the activity to hold
+            // input focus; API28 Wear can drop/blur that window while it is still
+            // laying out. Real UI actions below still require the focused decor.
             DensityWitness[] result = new DensityWitness[1];
             onMain(() -> result[0] = new DensityWitness(probe));
             return result[0];
@@ -584,7 +586,23 @@ final class HiwearManualAnnouncementContract {
     private Painted reveal(Activity a,TextView text,String marker) {
         int stalled=0;
         for(int drag=0;drag<=96;drag++){
-            if(glyph(a,text,marker)!=null)return painted(a,text,marker);
+            if(glyph(a,text,marker)!=null){
+                // Let an in-flight fling settle before asking the compositor for two
+                // identical frames. Compare real glyph layouts rather than polling
+                // scrollY in a tight runOnMainSync loop.
+                OfflineFeedDeviceEvidence.EntryTarget previous=null;
+                int stable=0;
+                for(int settle=0;settle<5;settle++){
+                    SystemClock.sleep(160);
+                    OfflineFeedDeviceEvidence.EntryTarget now=glyph(a,text,marker);
+                    if(now==null){previous=null;stable=0;break;}
+                    if(previous!=null&&now.same(previous)){
+                        if(++stable>=2)return painted(a,text,marker);
+                    }else stable=0;
+                    previous=now;
+                }
+                if(glyph(a,text,marker)!=null)return painted(a,text,marker);
+            }
             if(drag==96)break;
             Rect area=tryViewport(a);
             if(area.isEmpty()){SystemClock.sleep(120);continue;}
@@ -602,13 +620,22 @@ final class HiwearManualAnnouncementContract {
         }
         int[] textPosition = new int[2];
         text.getLocationOnScreen(textPosition);
+        ScrollView diagScroll = a instanceof AboutActivity
+                ? a.findViewById(R.id.scrollView) : a.findViewById(R.id.hiwear_announcement_scroll);
+        ScreenProfile.Profile diagProfile = ScreenProfile.current(a);
+        int[] scrollLocation = new int[2];
+        if (diagScroll != null) diagScroll.getLocationOnScreen(scrollLocation);
         throw new AssertionError("complete glyph not reached by physical scroll: "
                 +(marker==null?text.getText():marker)
                 +" focus="+a.hasWindowFocus()
                 +" viewport="+tryViewport(a)
                 +" target="+targetCenter(text,marker)
                 +" scrollY="+scrollY(a)
-                +" text="+java.util.Arrays.toString(textPosition));
+                +" text="+java.util.Arrays.toString(textPosition)
+                +" profile="+diagProfile.roundUi+"/"+diagProfile.widthPx+"x"+diagProfile.heightPx
+                +" scroll="+(diagScroll==null?"null":diagScroll.getPaddingTop()+"/"+diagScroll.getPaddingBottom()
+                        +"//"+diagScroll.getHeight()+"/"+java.util.Arrays.toString(scrollLocation))
+                +" view="+text.getWidth()+"x"+text.getHeight());
     }
     private void tap(Activity a,View view,String stage) throws Exception {
         require(view instanceof TextView,"actual text action");

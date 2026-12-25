@@ -36,6 +36,10 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             scroll.setPadding(profile.contentInsetH, scroll.getPaddingTop(),
                     profile.contentInsetH, scroll.getPaddingBottom());
         allowRoundEdgeScroll(scroll);
+        // The padded ScrollView can be laid out before the header/content geometry is
+        // final on a forced-round phone; request one post-layout pass so the edge
+        // padding listener always sees the real frame size.
+        scroll.post(scroll::requestLayout);
         loadButton = findViewById(R.id.hiwear_announcement_load);
         body = findViewById(R.id.hiwear_announcement_body);
         loadButton.setOnClickListener(v -> beginLoad());
