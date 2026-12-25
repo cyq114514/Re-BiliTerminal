@@ -119,6 +119,9 @@ public class AboutActivity extends BaseActivity {
                 e.printStackTrace();
             }
 
+            findViewById(R.id.hiwear_announcement_entry).setOnClickListener(v ->
+                    startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity.class)));
+
             //版本代号彩蛋入口：当前版本没有登记代号时整张卡隐藏
             bindCodenameCard();
 

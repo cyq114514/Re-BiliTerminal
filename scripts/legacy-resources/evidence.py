@@ -184,7 +184,7 @@ def qookie_progress(lines, result_index, suite, api, sort_codes):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -233,6 +233,19 @@ def verify_result(text, api, suite, scale):
                 stages.append(line[len(marker):])
         check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
               "missing, repeated or out-of-order comment pagination stages")
+    if suite == "hiwear-manual":
+        marker = "INSTRUMENTATION_STATUS: stream=HIWEAR_MANUAL "
+        actual = []
+        for i, line in enumerate(lines):
+            if line.startswith(marker):
+                after = next((j for j in range(i + 1, len(lines)) if lines[j].strip()), len(lines))
+                check(after < lines.index(results[0]) and lines[after] == "INSTRUMENTATION_STATUS_CODE: 0",
+                      "unpaired HiWear receipt")
+                actual.append(line[len(marker):])
+        check(actual == [f"{shape}-{scale} reads=4 explicit=true denial=true retired=true touch=true crown=true"
+                         for shape in ("square", "round")], "missing, repeated or wrong HiWear behavior receipts")
+    elif any("HIWEAR_MANUAL " in line for line in lines):
+        raise ValueError("unexpected HiWear receipt in another suite")
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

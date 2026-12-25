@@ -1,6 +1,8 @@
 {
   "version": 1,
   "required_methods": [
+    "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
+    "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale",
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#mergesOfflineFixturesWithMeasurableProgressAndTwoTracks",
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#resumingCachePageFindsNewlyPublishedMediaButNotCoverOnly",
     "com.RobinNotBad.BiliClient.ui.DanmakuRetirementDeviceTest#slowReleaseDoesNotBlockUiAndSameViewStartsOnlyAfterOldEngineQuits",

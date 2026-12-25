@@ -190,7 +190,7 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest)
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
-TEST_CLASSES+=(VersionCodenameDeviceTest)
+TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)

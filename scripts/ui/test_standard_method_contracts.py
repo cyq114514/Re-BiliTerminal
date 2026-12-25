@@ -66,6 +66,8 @@ class StandardContracts(unittest.TestCase):
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}
                 self.assertLessEqual(shared, required)
+                self.assertLessEqual({PKG + "HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
+                                      PKG + "HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale"}, required)
                 self.assertEqual(PKG + "PlayerResumeDeviceTest#liveChatContinuesAcrossHeartbeatAndReconnect" in required,
                                  lane in ("round-watch", "small-phone"))
                 self.assertEqual(PKG + "PrivateNicknameDeviceTest#longNicknameMovesWithoutEllipsisAndRebindResets" in required,

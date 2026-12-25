@@ -153,6 +153,15 @@ run_suite() {
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+run_suite hiwear-manual 100
+run_suite hiwear-manual 180
+for scale in 100 180; do
+    for shape in square round; do
+        for stage in before loaded bottom; do
+            copy_menu_shot "hiwear-$shape-$scale-$stage.png" hiwear-manual
+        done
+    done
+done
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
 for width in 240 320; do

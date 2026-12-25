@@ -56,6 +56,21 @@ class LegacyEvidence(unittest.TestCase):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
 
+    def test_hiwear_manual_requires_both_real_shape_receipts(self):
+        for api in ("19", "21", "28"):
+            for scale in ("100", "180"):
+                body = "".join(f"INSTRUMENTATION_STATUS: stream=HIWEAR_MANUAL {shape}-{scale} "
+                               "reads=4 explicit=true denial=true retired=true touch=true crown=true\n"
+                               "INSTRUMENTATION_STATUS_CODE: 0\n" for shape in ("square", "round"))
+                good = body + self.transcript("hiwear-manual", api, scale)
+                verify_result(good, api, "hiwear-manual", scale)
+                for bad in (good.replace("round-", "square-", 1), good.replace("reads=4", "reads=5", 1),
+                            good.replace("retired=true", "retired=false", 1), good.replace("crown=true", "crown=false", 1),
+                            self.transcript("hiwear-manual", api, scale),
+                            good.replace("INSTRUMENTATION_STATUS_CODE: 0", "INSTRUMENTATION_STATUS_CODE: 2", 1)):
+                    with self.assertRaises(ValueError):
+                        verify_result(bad, api, "hiwear-manual", scale)
+
     def test_real_sorting_requires_both_ordered_receipts_and_scale(self):
         for api in ("19","21","28"):
             for scale in ("100","180"):
