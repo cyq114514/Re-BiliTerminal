@@ -111,6 +111,42 @@ public class SettingsBackupTypesTest {
     }
 
     @Test
+    public void rotaryRestoreKeepsLegacyClampAndIndependentTierValues() throws Exception {
+        // Import validation remains strict, while already-stored legacy values retain the old clamp.
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"ui_rotatory_sensitivity\":85}"));
+        assertEquals(0, SettingsBackupUtil.importFromJson("{\"ui_rotatory_sensitivity\":25}"));
+        assertEquals(85, sp.getInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 0));
+        sp.edit().putInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 25).commit();
+        for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
+            assertEquals(50, RotaryScrollHelper.sensitivityPercent(page));
+        }
+        assertEquals(25, sp.getInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 0));
+        // Migrated float backups write an in-range legacy fallback, including the former low bound.
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"ui_rotatory_scroll\":0.25}"));
+        assertEquals(50, sp.getInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 0));
+        assertEquals(0, SettingsBackupUtil.importFromJson("{\"ui_rotatory_sensitivity_detail\":5,"
+                + "\"ui_rotatory_sensitivity_general\":999}"));
+        assertEquals(3, SettingsBackupUtil.importFromJson("{\"ui_rotatory_sensitivity_detail\":10,"
+                + "\"ui_rotatory_sensitivity_comment\":75,\"ui_rotatory_sensitivity_general\":150}"));
+        assertEquals(10, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(75, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
+        assertEquals(150, RotaryScrollHelper.sensitivityPercent());
+        File exported = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(exported);
+        String json = new String(Files.readAllBytes(exported.toPath()), StandardCharsets.UTF_8);
+        sp.edit().clear().commit();
+        assertEquals(5, SettingsBackupUtil.importFromJson(json));
+        assertEquals(50, sp.getInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 0));
+        assertEquals(10, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(75, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
+        assertEquals(150, RotaryScrollHelper.sensitivityPercent());
+        // An old partial backup only changes the fallback for tiers without an explicit key.
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"ui_rotatory_scroll\":0.25}"));
+        assertEquals(10, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(50, sp.getInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 0));
+    }
+
+    @Test
     public void legacyRotaryRestoreDoesNotReplaceExplicitModernKey() {
         assertEquals(3, SettingsBackupUtil.importFromJson(
                 "{\"ui_rotatory_sensitivity\":85,\"ui_rotatory_recycler\":1.2,\"ui_rotatory_scroll\":1.5}"));

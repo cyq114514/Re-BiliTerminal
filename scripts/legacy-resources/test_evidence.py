@@ -41,6 +41,12 @@ class LegacyEvidence(unittest.TestCase):
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
+        elif suite == "rotary-sensitivity":
+            size = "240x240" if api == "19" else "320x320"
+            frames = "".join("INSTRUMENTATION_STATUS: stream=\nROTARY_LEGACY " + tier
+                             + " dpi=288 initial=50 raw=" + raw + " stored=" + stored
+                             + " touched=true frame=" + size + "\n\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                             for tier,raw,stored in (("detail","999","150"),("comment","55","55"),("general","3","10")))
         elif suite != "codename":
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
@@ -48,9 +54,21 @@ class LegacyEvidence(unittest.TestCase):
 
     def test_receipts(self):
         for api in ("19", "21", "28"):
-            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
+            for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
+
+    def test_rotary_requires_real_touch_and_ordered_exact_values(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        for changed in (good.replace("touched=true", "touched=false", 1),
+                        good.replace("initial=50", "initial=25", 1),
+                        good.replace("stored=150", "stored=149", 1),
+                        good.replace("frame=240x240", "frame=320x320", 1),
+                        good.replace("ROTARY_LEGACY detail", "ROTARY_LEGACY comment", 1),
+                        good.replace("ROTARY_LEGACY general", "OMITTED")):
+            with self.assertRaises(ValueError):
+                verify_result(changed, "19", "rotary-sensitivity", "180")
 
     def test_notification_receipt_requires_every_stage(self):
         from test_notification_evidence import module
@@ -127,7 +145,7 @@ class LegacyEvidence(unittest.TestCase):
                     good + "INSTRUMENTATION_CODE: -1\n", good + "Process crashed"):
             with self.subTest(output=bad[:100]), self.assertRaises(ValueError):
                 verify_result(bad, "19", "legacy-resources", "100")
-        for suite, scale in (("codename", "100"), ("codename", "180"), ("menu-glyphs", "180")):
+        for suite, scale in (("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
             normal = self.transcript(suite, scale=scale)
             with self.subTest(suite=suite, scale=scale), self.assertRaises(ValueError):
                 verify_result(receipts[0] + normal, "19", suite, scale)

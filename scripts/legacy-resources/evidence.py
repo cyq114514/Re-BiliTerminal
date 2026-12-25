@@ -150,7 +150,7 @@ def qookie_progress(lines, result_index, suite, api):
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("rotary-sensitivity", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -172,6 +172,20 @@ def verify_result(text, api, suite, scale):
         spec.loader.exec_module(module)
         stages = re.findall(r"NOTIFY_STAGE ([a-z-]+)", text)
         check(stages == list(module.STAGES), "missing or repeated notification stages")
+    if suite == "rotary-sensitivity":
+        receipts = [(i, line) for i, line in enumerate(lines) if line.startswith("ROTARY_LEGACY ")]
+        check(len(receipts) == 3, "missing or repeated legacy rotary field receipts")
+        for (index, receipt), tier, raw, stored in zip(receipts, ("detail", "comment", "general"),
+                                                      (999, 55, 3), (150, 55, 10)):
+            check(0 < index < lines.index(results[0]) and lines[index - 1] == "INSTRUMENTATION_STATUS: stream="
+                  and index + 2 < len(lines) and lines[index + 1] == ""
+                  and lines[index + 2] == "INSTRUMENTATION_STATUS_CODE: 0", "invalid rotary receipt envelope")
+            prefix = f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame="
+            match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+)", receipt)
+            check(match is not None, "wrong rotary field receipt")
+            size = (int(match[1]), int(match[2]))
+            check(min(size) > 0 and (api != "19" or size == (240, 240)),
+                  "API19 rotary proof must use the actual 240x240 compositor")
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

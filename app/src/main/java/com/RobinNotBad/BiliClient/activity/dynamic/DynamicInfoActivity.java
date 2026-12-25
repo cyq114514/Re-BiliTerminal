@@ -109,6 +109,11 @@ public class DynamicInfoActivity extends BaseActivity {
     }
 
     @Override
+    protected View rotaryScrollScope() {
+        return selectedPagerRotaryScope(findViewById(R.id.viewPager), findViewById(R.id.loading));
+    }
+
+    @Override
     protected boolean eventBusEnabled() {
         return true;
     }

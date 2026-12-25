@@ -96,6 +96,14 @@ cleanup() {
             fi
         done
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for tier in detail comment general; do
+            local rotary="rotary-legacy-$tier.png"
+            if has_menu_shot "$rotary" rotary-sensitivity; then
+                copy_menu_shot "$rotary" rotary-sensitivity || printf 'Rotary diagnostic could not be copied: %s\n' "$rotary" >&2
+            fi
+        done
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
@@ -176,8 +184,14 @@ for scale in 100 180; do
         copy_menu_shot "codename-$scale-$page.png" settings-acceptance
     done
 done
-# All original lanes and screenshots are now sealed. Only the new 1.8x menu
-# fixture starts with clean data to avoid leaking UI scale or account state.
+# Separate disposable 1.8x rotary settings fixture on the existing AVD.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite rotary-sensitivity 180
+for tier in detail comment general; do
+    copy_menu_shot "rotary-legacy-$tier.png" rotary-sensitivity
+    python3 -B -c 'from pathlib import Path; import re, struct, sys; t=sys.argv[1]; receipt=re.search(r"ROTARY_LEGACY "+t+r" [^\n]*frame=(\d+)x(\d+)",Path("legacy-evidence/rotary-sensitivity-180.txt").read_text()); image=Path("legacy-evidence/rotary-legacy-"+t+".png").read_bytes(); assert receipt and struct.unpack(">II",image[16:24])==(int(receipt[1]),int(receipt[2]))' "$tier"
+done
+# Preserve the original clean-data boundary for the menu/notification suites.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite menu-glyphs 180
 for shape in square round; do

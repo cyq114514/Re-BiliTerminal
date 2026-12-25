@@ -1,6 +1,8 @@
 {
   "version": 1,
   "required_methods": [
+    "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
+    "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale",
     "com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest#insertionPreservesThePreviousFirstRowAndOffset",
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#mergesOfflineFixturesWithMeasurableProgressAndTwoTracks",
     "com.RobinNotBad.BiliClient.service.DownloadDashMergeDeviceTest#resumingCachePageFindsNewlyPublishedMediaButNotCoverOnly",

@@ -1,10 +1,14 @@
 package com.RobinNotBad.BiliClient.activity.player;
 
 import android.view.MotionEvent;
+import android.content.SharedPreferences;
+import android.view.InputDevice;
 import android.view.View;
 import android.widget.RelativeLayout;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -59,6 +63,37 @@ public class QookiePlayerStateTest {
         assertFalse(hud.isMoreOpened());
         hud.setLocked(false);
         assertFalse(hud.onCrownScroll(1));
+    }
+
+    @Test public void crownMoreKeepsOriginalSmoothScrollAtGeneralSensitivity() {
+        String key = RotaryScrollHelper.RotaryPage.GENERAL.prefKey();
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        boolean had = prefs.contains(key);
+        int previous = prefs.getInt(key, 100);
+        prefs.edit().putInt(key, 70).commit();
+        try {
+            hud.setMoreOpened(true);
+            // Explicitly selecting 70% scales raw pulses continuously, not rounded row steps.
+            float[] expected = {0.7f, 1.4f, 1.75f};
+            int pulse = 0;
+            for (float axis : new float[]{-1f, -1f, -0.5f}) {
+                MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+                pointer.id = 0;
+                MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+                coords.setAxisValue(MotionEvent.AXIS_SCROLL, axis);
+                MotionEvent event = MotionEvent.obtain(0, 1, MotionEvent.ACTION_SCROLL, 1,
+                        new MotionEvent.PointerProperties[]{pointer}, new MotionEvent.PointerCoords[]{coords},
+                        0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+                try { assertTrue(player.onGenericMotionEvent(event)); }
+                finally { event.recycle(); }
+                assertEquals("continuous displacement after each actual player pulse",
+                        expected[pulse++], (float) getField(hud, "moreScroll"), 0.001f);
+            }
+            assertEquals(3, pulse);
+        } finally {
+            if (had) prefs.edit().putInt(key, previous).commit();
+            else prefs.edit().remove(key).commit();
+        }
     }
 
     @Test public void qualityDoesNotRequireRectangularButton() {
