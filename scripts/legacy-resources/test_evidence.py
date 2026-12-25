@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from evidence import screenshot, subject, verify_result, verify_native_seek
+from evidence import screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -48,6 +48,10 @@ class LegacyEvidence(unittest.TestCase):
         def emit(message):
             lines.append("INSTRUMENTATION_STATUS: stream=\n" + message + "\n\nINSTRUMENTATION_STATUS_CODE: 0\n")
 
+        def glyph(part, count):
+            return (f"{part}Glyphs={count} {part}Frames=2 {part}Corr=681 {part}Ink=815 "
+                    f"{part}Blank=899 {part}TitleCorr=715 {part}Frame={w}x{w} {part}Sha=" + "a" * 64)
+
         for tier, raw, stored in (("detail", "999", "150"), ("comment", "55", "55"), ("general", "3", "10")):
             mode = second if tier == "detail" else "single"
             frame_case, window_case = mode == "frame", mode == "window"
@@ -67,8 +71,11 @@ class LegacyEvidence(unittest.TestCase):
                  f"dismissalWindowAvailable={dismissal_available} dismissalWindowVisible=false dismissalWindowBounds=none "
                  "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 "
                  "callbackMain=true order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
-            emit(f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame={w}x{w}")
-        emit("ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true")
+            labels = {"detail": 12, "comment": 12, "general": 13}
+            emit(f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame={w}x{w} "
+                 + glyph("label", labels[tier]) + " " + glyph("editor", 2))
+        emit("ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true "
+             + " ".join(glyph(name, count) for name, count in (("detail", 3), ("comment", 2), ("general", 2))))
         return "".join(lines)
 
     @staticmethod
@@ -101,6 +108,55 @@ class LegacyEvidence(unittest.TestCase):
                         good.replace("ROTARY_LEGACY general", "OMITTED")):
             with self.assertRaises(ValueError):
                 verify_result(changed, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_actual_label_editor_and_reopen_frames_cannot_be_stale_or_missing(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        for bad in (good.replace("labelGlyphs=12", "labelGlyphs=11", 1),
+                    good.replace("labelFrames=2", "labelFrames=1", 1),
+                    good.replace("labelTitleCorr=715", "labelTitleCorr=449", 1),
+                    good.replace("labelCorr=681", "labelCorr=449", 1),
+                    good.replace("labelInk=815", "labelInk=599", 1),
+                    good.replace("labelBlank=899", "labelBlank=599", 1),
+                    good.replace("labelFrame=240x240", "labelFrame=240x320", 1),
+                    good.replace("labelSha=" + "a"*64, "labelSha=" + "b"*63, 1),
+                    good.replace("editorGlyphs=2", "editorGlyphs=1", 1),
+                    good.replace("editorTitleCorr=715", "editorTitleCorr=0", 1),
+                    good.replace("editorFrames=2", "editorFrames=1", 1),
+                    good.replace("detailGlyphs=3", "detailGlyphs=2", 1),
+                    good.replace("generalFrames=2", "generalFrames=1", 1),
+                    good.replace("generalFrame=240x240", "generalFrame=360x360", 1),
+                    good.replace("commentTitleCorr=715", "commentTitleCorr=0", 1),
+                    good.replace(" labelGlyphs=12", "", 1)):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_png_must_match_exact_checked_compositor_receipt(self):
+        import hashlib
+        import struct
+        import zlib
+
+        def chunk(tag, payload):
+            return (struct.pack(">I", len(payload)) + tag + payload
+                    + struct.pack(">I", zlib.crc32(tag + payload)))
+
+        def png(rgb):
+            # Tiny compressed synthetic host fixture, NOT device visual evidence.
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 240, 240, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress((b"\0" + rgb * 240) * 240)) + chunk(b"IEND", b""))
+
+        actual = png(b"\x12\x34\x56")
+        stale = png(b"\x17\x39\x57")  # intact PNG, identical dimensions, wrong actual bytes
+        good = self.transcript("rotary-sensitivity", "19", "180").replace("a"*64, hashlib.sha256(actual).hexdigest())
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for tier in ("detail", "comment", "general"):
+                for suffix in ("", "-label", "-reopened"):
+                    (folder / ("rotary-legacy-" + tier + suffix + ".png")).write_bytes(actual)
+            verify_rotary_screenshots(good, "19", folder)
+            (folder / "rotary-legacy-comment-reopened.png").write_bytes(stale)
+            with self.assertRaises(ValueError):
+                verify_rotary_screenshots(good, "19", folder)
 
     def test_rotary_lifecycle_and_reopen_must_be_paired_and_exact(self):
         good = self.transcript("rotary-sensitivity", "19", "180")

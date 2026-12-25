@@ -8,15 +8,14 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Layout;
-import android.util.Base64;
-import android.util.Base64OutputStream;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Xml;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -25,6 +24,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.Window;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.EditText;
@@ -37,8 +38,10 @@ import org.xmlpull.v1.XmlPullParser;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
+import java.lang.reflect.Field;
 
 /** Framework-only acceptance on isolated legacy API19/21/28 AVDs.
  * On API19 the compositor itself is 240x240, not a cropped or synthetic view.
@@ -76,6 +79,7 @@ final class LegacyRotarySensitivityAcceptance {
         check(owner != null, "actual app preference owner unavailable");
         final Application app = (Application) target.getApplicationContext();
         int[] expected = {50, 50, 50};
+        final LegacyRotaryGlyphEvidence glyphs = new LegacyRotaryGlyphEvidence(runner);
         // Start the real settings parent once. Each child is entered by physically
         // tapping its actual "界面设置" card, so Back returns to a normal task host.
         // CLEAR_TASK is used only to establish this parent, never to launch a child.
@@ -97,7 +101,11 @@ final class LegacyRotarySensitivityAcceptance {
                         final Activity screen = openFromParent(parent, life);
                         try (AutoCloseable retirement = retire(screen, life);
                              AutoCloseable backObserver = observeBack(screen, life)) {
-                            final Rect location = revealAndAwait(screen, viewId);
+                            final LegacyRotaryGlyphEvidence.Hit labelFrame = glyphs.capture(screen, viewId, true,
+                                    LegacyRotaryGlyphEvidence.label(index), "rotary-legacy-" + TIERS[index] + "-label");
+                            final String shown = String.valueOf(expected[index]);
+                            final LegacyRotaryGlyphEvidence.Hit editorFrame = glyphs.capture(screen, viewId, false,
+                                    shown, "rotary-legacy-" + TIERS[index]);
                             check(life.screen == screen && life.resumes > 0 && life.otherChildren == 0
                                             && screen.getApplication() == app,
                                     "actual settings lifecycle owner was not resumed: " + life.describe());
@@ -122,89 +130,105 @@ final class LegacyRotarySensitivityAcceptance {
                                         check(layout.getEllipsisCount(line) == 0, "label ellipsized");
                                 }
                             });
-                            String frame = capture(TIERS[index]);
-                            Rect beforeEditor = visibleWindow(screen);
-                            check(!beforeEditor.isEmpty(), "missing pre-edit physical visible frame");
-                            tap(location);
-                            runner.waitForIdleSync();
-                            onMain(new Runnable() {
-                                @Override public void run() {
-                                    EditText input = (EditText) screen.findViewById(viewId);
-                                    check(input.isFocused() && input.hasFocus(), "actual tap did not focus " + TIERS[index]);
+                            String frame = editorFrame.frame();
+                            check(labelFrame.frame().equals(frame), "actual label/editor display changed");
+                            try (AutoCloseable traceRegistration = observeTrace(screen, viewId, life)) {
+                                Rect beforeEditor = visibleWindow(screen);
+                                check(!beforeEditor.isEmpty(), "missing pre-edit physical visible frame");
+                                life.trace.recordFromRunner("before-target-tap");
+                                Rect location = glyphs.revalidateEditor(screen, viewId, shown, editorFrame);
+                                tap(location);
+                                runner.waitForIdleSync();
+                                onMain(new Runnable() {
+                                    @Override public void run() {
+                                        EditText input = (EditText) screen.findViewById(viewId);
+                                        check(input.isFocused() && input.hasFocus(), "actual tap did not focus " + TIERS[index]);
+                                    }
+                                });
+                                runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MOVE_END);
+                                for (int k = 0; k < 4; k++) runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DEL);
+                                for (char digit : RAW[index].toCharArray())
+                                    runner.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit - '0');
+                                runner.waitForIdleSync();
+                                onMain(new Runnable() {
+                                    @Override public void run() {
+                                        EditText input = (EditText) screen.findViewById(viewId);
+                                        check(input.isFocused() && RAW[index].equals(input.getText().toString()),
+                                                "actual key events not received by the intended editor");
+                                        life.trace.record("typed-exact");
+                                    }
+                                });
+                                // Real system Back: the requested finish is NOT destruction. BaseActivity
+                                // overrides isDestroyed() to include isFinishing(), so only actual
+                                // same-instance lifecycle callbacks and the real parent return may finish this test.
+                                BackProof back;
+                                try {
+                                    back = leaveWithBack(screen, beforeEditor, life);
+                                } catch (AssertionError failure) {
+                                    // A real title tap can diagnose whether the settings save path works
+                                    // independently of physical Back. It may NEVER turn this red into a pass.
+                                    try { diagnoseTitleReturn(screen, life, key, RESULT[index]); }
+                                    catch (Throwable diagnosticFailure) { failure.addSuppressed(diagnosticFailure); }
+                                    throw failure;
                                 }
-                            });
-                            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MOVE_END);
-                            for (int k = 0; k < 4; k++) runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DEL);
-                            for (char digit : RAW[index].toCharArray())
-                                runner.sendKeyDownUpSync(KeyEvent.KEYCODE_0 + digit - '0');
-                            runner.waitForIdleSync();
-                            onMain(new Runnable() {
-                                @Override public void run() {
-                                    EditText input = (EditText) screen.findViewById(viewId);
-                                    check(input.isFocused() && RAW[index].equals(input.getText().toString()),
-                                            "actual key events not received by the intended editor");
+                                check(life.retired(screen) && life.parentResumes > 0 && screenState(parent)[2],
+                                        "actual settings pause/stop/destroy and parent return not observed: " + life.describe());
+                                int appValue = owner.getInt(key, -1), targetValue = prefs.getInt(key, -1);
+                                String observation = " tier=" + TIERS[index] + " sameOwner=" + (owner == prefs)
+                                        + " ownerAtPause=" + life.ownerAtPause + " targetAtPause=" + life.targetAtPause
+                                        + " app=" + appValue + " target=" + targetValue;
+                                check(Integer.valueOf(RESULT[index]).equals(life.ownerAtPause)
+                                                && Integer.valueOf(RESULT[index]).equals(life.targetAtPause)
+                                                && appValue == RESULT[index] && targetValue == RESULT[index],
+                                        "save on actual Back/pause" + observation + " " + back.describe()
+                                                + " lifecycle=" + life.describe());
+                                check(owner == prefs, "app and instrumentation preference identity differ" + observation);
+                                awaitDiskValue(key, RESULT[index]);
+                                expected[index] = RESULT[index];
+                                for (int k = 0; k < TIERS.length; k++) {
+                                    String tierKey = PREFIX + "_" + TIERS[k];
+                                    if (k <= index) check(owner.getInt(tierKey, -1) == expected[k]
+                                            && prefs.getInt(tierKey, -1) == expected[k], "independent " + tierKey);
+                                    else check(!owner.contains(tierKey) && !prefs.contains(tierKey),
+                                            "visit materialized an untouched tier " + tierKey);
                                 }
-                            });
-                            // Real system Back: the requested finish is NOT destruction. BaseActivity
-                            // overrides isDestroyed() to include isFinishing(), so only actual
-                            // same-instance lifecycle callbacks and the real parent return may finish this test.
-                            BackProof back;
-                            try {
-                                back = leaveWithBack(screen, beforeEditor, life);
-                            } catch (AssertionError failure) {
-                                // A real title tap can diagnose whether the settings save path works
-                                // independently of physical Back. It may NEVER turn this red into a pass.
-                                try { diagnoseTitleReturn(screen, life, key, RESULT[index]); }
-                                catch (Throwable diagnosticFailure) { failure.addSuppressed(diagnosticFailure); }
+                                check(!owner.contains(PREFIX) && !prefs.contains(PREFIX)
+                                                && owner.getFloat("ui_rotatory_scroll", -1f) == 0.25f
+                                                && prefs.getFloat("ui_rotatory_scroll", -1f) == 0.25f,
+                                        "upgrade rewrote original preference");
+                                Bundle leave = new Bundle();
+                                leave.putString("stream", "\nROTARY_LEAVE_WITNESS" + observation
+                                        + " resumed=true paused=true stopped=true destroyed=true parentReturned=true actualBack=true disk=true "
+                                        + back.receipt() + " " + life.receipt() + "\n");
+                                runner.sendStatus(0, leave);
+                                Bundle status = new Bundle();
+                                status.putString("stream", "\nROTARY_LEGACY " + TIERS[index] + " dpi=288 initial=50 raw="
+                                        + RAW[index] + " stored=" + RESULT[index] + " touched=true frame=" + frame
+                                        + " " + labelFrame.receipt("label") + " " + editorFrame.receipt("editor") + "\n");
+                                runner.sendStatus(0, status);
+                            } catch (Exception | Error failure) {
+                                if (life.trace != null) failure.addSuppressed(new AssertionError(life.trace.describe()));
                                 throw failure;
                             }
-                            check(life.retired(screen) && life.parentResumes > 0 && screenState(parent)[2],
-                                    "actual settings pause/stop/destroy and parent return not observed: " + life.describe());
-                            int appValue = owner.getInt(key, -1), targetValue = prefs.getInt(key, -1);
-                            String observation = " tier=" + TIERS[index] + " sameOwner=" + (owner == prefs)
-                                    + " ownerAtPause=" + life.ownerAtPause + " targetAtPause=" + life.targetAtPause
-                                    + " app=" + appValue + " target=" + targetValue;
-                            check(Integer.valueOf(RESULT[index]).equals(life.ownerAtPause)
-                                            && Integer.valueOf(RESULT[index]).equals(life.targetAtPause)
-                                            && appValue == RESULT[index] && targetValue == RESULT[index],
-                                    "save on actual Back/pause" + observation);
-                            check(owner == prefs, "app and instrumentation preference identity differ" + observation);
-                            awaitDiskValue(key, RESULT[index]);
-                            expected[index] = RESULT[index];
-                            for (int k = 0; k < TIERS.length; k++) {
-                                String tierKey = PREFIX + "_" + TIERS[k];
-                                if (k <= index) check(owner.getInt(tierKey, -1) == expected[k]
-                                        && prefs.getInt(tierKey, -1) == expected[k], "independent " + tierKey);
-                                else check(!owner.contains(tierKey) && !prefs.contains(tierKey),
-                                        "visit materialized an untouched tier " + tierKey);
-                            }
-                            check(!owner.contains(PREFIX) && !prefs.contains(PREFIX)
-                                            && owner.getFloat("ui_rotatory_scroll", -1f) == 0.25f
-                                            && prefs.getFloat("ui_rotatory_scroll", -1f) == 0.25f,
-                                    "upgrade rewrote original preference");
-                            Bundle leave = new Bundle();
-                            leave.putString("stream", "\nROTARY_LEAVE_WITNESS" + observation
-                                    + " resumed=true paused=true stopped=true destroyed=true parentReturned=true actualBack=true disk=true "
-                                    + back.receipt() + " " + life.receipt() + "\n");
-                            runner.sendStatus(0, leave);
-                            Bundle status = new Bundle();
-                            status.putString("stream", "\nROTARY_LEGACY " + TIERS[index] + " dpi=288 initial=50 raw="
-                                    + RAW[index] + " stored=" + RESULT[index] + " touched=true frame=" + frame + "\n");
-                            runner.sendStatus(0, status);
                         }
                     }
                 }
 
                 // The next iteration already verifies all previously edited fields on a fresh
                 // real Activity. Reopen once more after the last edit to prove GENERAL too.
-                final int lastId = id("rotary_sensitivity_general_input");
                 final LifecycleProbe last = new LifecycleProbe(owner, prefs, PREFIX + "_general", parent);
                 try (AutoCloseable registration = observe(app, last)) {
                     final Activity reopened = openFromParent(parent, last);
                     try (AutoCloseable retirement = retire(reopened, last)) {
-                        revealAndAwait(reopened, lastId);
                         check(last.screen == reopened && last.resumes > 0 && last.otherChildren == 0,
                                 "final actual settings reopen did not resume: " + last.describe());
+                        StringBuilder actualReopen = new StringBuilder();
+                        for (int k = 0; k < TIERS.length; k++) {
+                            int field = id("rotary_sensitivity_" + TIERS[k] + "_input");
+                            LegacyRotaryGlyphEvidence.Hit proof = glyphs.capture(reopened, field, false,
+                                    String.valueOf(RESULT[k]), "rotary-legacy-" + TIERS[k] + "-reopened");
+                            actualReopen.append(' ').append(proof.receipt(TIERS[k]));
+                        }
                         onMain(new Runnable() {
                             @Override public void run() {
                                 for (int k = 0; k < TIERS.length; k++) {
@@ -215,7 +239,8 @@ final class LegacyRotarySensitivityAcceptance {
                             }
                         });
                         Bundle reopenedStatus = new Bundle();
-                        reopenedStatus.putString("stream", "\nROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true\n");
+                        reopenedStatus.putString("stream", "\nROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true"
+                                + actualReopen + "\n");
                         runner.sendStatus(0, reopenedStatus);
                     }
                 }
@@ -290,6 +315,7 @@ final class LegacyRotarySensitivityAcceptance {
         volatile int backDown, backUp, backHandled, backPairs;
         private long pendingBackDownTime = -1;
         volatile Object ownerAtPause, targetAtPause;
+        volatile RotaryTrace trace;
         volatile boolean callbackMainThread = true;
         volatile String order = "";
 
@@ -318,10 +344,15 @@ final class LegacyRotarySensitivityAcceptance {
             targetAtPause = target.getAll().get(key);
             pauses++;
             record("P");
+            if (trace != null) trace.record("application-paused");
         }
-        @Override public void onActivityStopped(Activity a) { if (a == screen) { stops++; record("T"); } }
+        @Override public void onActivityStopped(Activity a) { if (a == screen) {
+            stops++; record("T"); if (trace != null) trace.record("application-stopped");
+        } }
         @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
-        @Override public void onActivityDestroyed(Activity a) { if (a == screen) { destroys++; record("D"); } }
+        @Override public void onActivityDestroyed(Activity a) { if (a == screen) {
+            destroys++; record("D"); if (trace != null) trace.record("application-destroyed");
+        } }
 
         boolean retired(Activity a) {
             String events = order;
@@ -371,9 +402,14 @@ final class LegacyRotarySensitivityAcceptance {
                                 life.pendingBackDownTime = -1;
                             }
                         }
-                        boolean handled = super.dispatchKeyEvent(event);
-                        if (back && handled) life.backHandled++;
-                        return handled;
+                        if (back && life.trace != null) life.trace.record("window-back-" + event.getAction() + "-before");
+                        try {
+                            boolean handled = super.dispatchKeyEvent(event);
+                            if (back && handled) life.backHandled++;
+                            return handled;
+                        } finally {
+                            if (back && life.trace != null) life.trace.record("window-back-" + event.getAction() + "-after");
+                        }
                     }
                 };
                 screen.getWindow().setCallback(callbacks[1]);
@@ -411,6 +447,144 @@ final class LegacyRotarySensitivityAcceptance {
             }
         });
         return bounds;
+    }
+
+
+    /** Failure-only, read-only trace of the one disposable numeric editor and its
+     * own synthetic preference. Never wraps or replaces its product text/focus
+     * listeners; the real pause callback is delegated exactly once by the runner. */
+    private AutoCloseable observeTrace(final Activity screen, final int viewId, final LifecycleProbe life) {
+        final RotaryTrace trace = new RotaryTrace(screen, viewId, life);
+        life.trace = trace;
+        try {
+            onMain(new Runnable() {
+                @Override public void run() { trace.attach(); }
+            });
+        } catch (RuntimeException | Error failure) {
+            try {
+                onMain(new Runnable() { @Override public void run() { trace.detach(); } });
+            } catch (Throwable cleanupFailure) { failure.addSuppressed(cleanupFailure); }
+            throw failure;
+        }
+        return new AutoCloseable() {
+            @Override public void close() {
+                onMain(new Runnable() {
+                    @Override public void run() { trace.detach(); }
+                });
+            }
+        };
+    }
+
+    private final class RotaryTrace implements TextWatcher,
+            SharedPreferences.OnSharedPreferenceChangeListener,
+            ViewTreeObserver.OnGlobalFocusChangeListener,
+            KitkatWatchUiDeviceTest.PauseObservation {
+        final Activity screen;
+        final int viewId;
+        final LifecycleProbe life;
+        final List<String> events = new ArrayList<>();
+        EditText input;
+        private boolean detached;
+
+        RotaryTrace(Activity screen, int viewId, LifecycleProbe life) {
+            this.screen = screen; this.viewId = viewId; this.life = life;
+        }
+
+        void attach() {
+            input = (EditText) screen.findViewById(viewId);
+            check(input != null, "missing owned diagnostic editor");
+            input.addTextChangedListener(this);
+            input.getRootView().getViewTreeObserver().addOnGlobalFocusChangeListener(this);
+            life.owner.registerOnSharedPreferenceChangeListener(this);
+            ((KitkatWatchUiDeviceTest) runner).setRotaryPauseObservation(this);
+            record("trace-attached");
+        }
+
+        void detach() {
+            detached = true;
+            ((KitkatWatchUiDeviceTest) runner).setRotaryPauseObservation(null);
+            life.owner.unregisterOnSharedPreferenceChangeListener(this);
+            if (input != null) {
+                input.removeTextChangedListener(this);
+                ViewTreeObserver observer = input.getRootView().getViewTreeObserver();
+                if (observer.isAlive()) observer.removeOnGlobalFocusChangeListener(this);
+            }
+        }
+
+        @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+        @Override public void afterTextChanged(Editable text) { record("text-changed"); }
+        @Override public void onGlobalFocusChanged(View oldFocus, View newFocus) {
+            if (oldFocus == input || newFocus == input) record("focus-changed");
+        }
+        @Override public void onSharedPreferenceChanged(SharedPreferences preferences, String key) {
+            if (life.key.equals(key)) record("tier-preference-changed");
+        }
+        @Override public void beforePause(Activity activity) {
+            if (activity == screen) record("instrumentation-before-actual-pause");
+        }
+        @Override public void afterPause(Activity activity) {
+            if (activity == screen) record("instrumentation-after-actual-pause");
+        }
+
+        void recordFromRunner(final String stage) {
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() { record(stage); }
+            });
+        }
+
+        synchronized void record(String stage) {
+            // This probe never changes state and does not inspect any preference
+            // other than the selected synthetic rotary tier.
+            if (detached) return;
+            try {
+                String value = " owner=" + rawPref(life.owner) + " target=" + rawPref(life.target)
+                        + " sameOwner=" + (life.owner == life.target);
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    EditText live = (EditText) screen.findViewById(viewId);
+                    EditText mapped = mappedInput();
+                    value += " liveSame=" + (live == input) + " mapSame=" + (mapped == live)
+                            + " live=" + raw(live) + " mapped=" + raw(mapped)
+                            + " fieldFocus=" + (live != null && live.hasFocus())
+                            + " windowFocus=" + screen.hasWindowFocus() + " finishing=" + screen.isFinishing();
+                    if (live != null) value += " composing=" + BaseInputConnection.getComposingSpanStart(live.getText())
+                            + ":" + BaseInputConnection.getComposingSpanEnd(live.getText());
+                } else value += " nonMain=true";
+                if (events.size() < 64) events.add(stage + value);
+            } catch (Throwable failure) {
+                if (events.size() < 64) events.add(stage + " diagnosticError=" + failure.getClass().getSimpleName());
+            }
+        }
+
+        private EditText mappedInput() throws Exception {
+            Field field = screen.getClass().getDeclaredField("rotarySensitivityInputs");
+            field.setAccessible(true);
+            Object value = field.get(screen);
+            if (!(value instanceof Map)) return null;
+            for (Object candidate : ((Map<?, ?>) value).values()) {
+                if (candidate instanceof EditText && ((EditText) candidate).getId() == viewId)
+                    return (EditText) candidate;
+            }
+            return null;
+        }
+
+        private String rawPref(SharedPreferences preferences) {
+            if (!preferences.contains(life.key)) return "unset";
+            try { return String.valueOf(preferences.getInt(life.key, -1)); }
+            catch (ClassCastException wrongType) { return "wrong-type"; }
+        }
+
+        private String raw(EditText field) {
+            if (field == null) return "missing";
+            String text = field.getText().toString();
+            return text.matches("[0-9]{0,3}") ? ("[" + text + "]") : "non-numeric:length=" + text.length();
+        }
+
+        synchronized String describe() {
+            StringBuilder trace = new StringBuilder("ROTARY_FAILURE_DIAGNOSTIC (same owned synthetic tier only)");
+            for (String event : events) trace.append('\n').append(event);
+            return trace.toString();
+        }
     }
 
     private static final class ImeWindows {
@@ -563,6 +737,7 @@ final class LegacyRotarySensitivityAcceptance {
                     // frame. The actual TYPE_INPUT_METHOD window is independent evidence.
                     proof.firstIme = windows;
                     proof.imeInitiallyVisible = proof.frameOccluded || windows.visible;
+                    if (life.trace != null) life.trace.recordFromRunner("before-first-back-send");
                     boolean[] owned = screenState(screen);
                     if (!owned[0] && !owned[1] && owned[2] && life.screen == screen) {
                         proof.pairsBeforeFinalBack = life.backPairs;
@@ -588,6 +763,7 @@ final class LegacyRotarySensitivityAcceptance {
                             && (frameDismissed || windowDismissed) && allVisibleEvidenceCleared) {
                         // Same Activity is still active; an actual IME-visible -> hidden
                         // transition occurred. Otherwise never send the second Back.
+                        if (life.trace != null) life.trace.recordFromRunner("before-second-back-send");
                         boolean[] owned = screenState(screen);
                         if (!owned[0] && !owned[1] && owned[2] && life.screen == screen) {
                             proof.imeDismissed = true;
@@ -674,10 +850,6 @@ final class LegacyRotarySensitivityAcceptance {
         throw error;
     }
 
-    private Rect revealAndAwait(final Activity screen, final int viewId) {
-        return revealAndAwait(screen, viewId, false);
-    }
-
     private Rect revealAndAwait(final Activity screen, final int viewId, final boolean parentCard) {
         // Center the chosen row when it is below the initial viewport; this is a real scroll container.
         long deadline = SystemClock.uptimeMillis() + 12000;
@@ -719,23 +891,6 @@ final class LegacyRotarySensitivityAcceptance {
         }
         throw new AssertionError("legacy " + (parentCard ? "parent card" : "field")
                 + " not reachable under 1.8x: " + viewId);
-    }
-
-    private String capture(String tier) throws Exception {
-        runner.waitForIdleSync();
-        Bitmap screen = runner.getUiAutomation().takeScreenshot();
-        check(screen != null, "legacy screenshot unavailable");
-        try {
-            if (Build.VERSION.SDK_INT == 19)
-                check(screen.getWidth() == 240 && screen.getHeight() == 240, "API19 physical compositor not 240x240");
-            File dir = new File(target.getFilesDir(), "rotary-sensitivity");
-            check(dir.isDirectory() || dir.mkdir(), "private fixture screenshot directory");
-            try (FileOutputStream file = new FileOutputStream(new File(dir, "rotary-legacy-" + tier + ".png.b64"));
-                 Base64OutputStream out = new Base64OutputStream(file, Base64.NO_WRAP)) {
-                check(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "legacy screenshot encoding");
-            }
-            return screen.getWidth() + "x" + screen.getHeight();
-        } finally { screen.recycle(); }
     }
 
     private void tap(Rect location) {

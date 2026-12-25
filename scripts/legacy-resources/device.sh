@@ -98,10 +98,12 @@ cleanup() {
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         for tier in detail comment general; do
-            local rotary="rotary-legacy-$tier.png"
-            if has_menu_shot "$rotary" rotary-sensitivity; then
-                copy_menu_shot "$rotary" rotary-sensitivity || printf 'Rotary diagnostic could not be copied: %s\n' "$rotary" >&2
-            fi
+            for suffix in '' -label -reopened -unreachable -label-unreachable -reopened-unreachable; do
+                local rotary="rotary-legacy-$tier$suffix.png"
+                if has_menu_shot "$rotary" rotary-sensitivity; then
+                    copy_menu_shot "$rotary" rotary-sensitivity || printf 'Rotary diagnostic could not be copied: %s\n' "$rotary" >&2
+                fi
+            done
         done
     fi
     kill -TERM "$pid" 2>/dev/null || :
@@ -145,7 +147,11 @@ run_suite() {
         if (( API >= 21 )); then adb shell input keyevent 224; fi
         adb shell input keyevent 82
     fi
-    timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    local budget=130
+    # The rotary suite now independently verifies nine genuine screenshot pairs
+    # (label/editor per tier and three reopened values). Preserve all other budgets.
+    if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
+    timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
@@ -188,9 +194,12 @@ done
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite rotary-sensitivity 180
 for tier in detail comment general; do
-    copy_menu_shot "rotary-legacy-$tier.png" rotary-sensitivity
-    python3 -B -c 'from pathlib import Path; import re, struct, sys; t=sys.argv[1]; receipt=re.search(r"ROTARY_LEGACY "+t+r" [^\n]*frame=(\d+)x(\d+)",Path("legacy-evidence/rotary-sensitivity-180.txt").read_text()); image=Path("legacy-evidence/rotary-legacy-"+t+".png").read_bytes(); assert receipt and struct.unpack(">II",image[16:24])==(int(receipt[1]),int(receipt[2]))' "$tier"
+    for suffix in '' -label -reopened; do
+        copy_menu_shot "rotary-legacy-$tier$suffix.png" rotary-sensitivity
+    done
 done
+python3 -B scripts/legacy-resources/evidence.py rotary-screenshots legacy-evidence/rotary-sensitivity-180.txt "$API" legacy-evidence
+printf 'API %s: three-tier rotary settings actual label/editor and reopened compositor glyph pairs; physical Back, lifecycle, preference and disk proof.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 # Preserve the original clean-data boundary for the menu/notification suites.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite menu-glyphs 180

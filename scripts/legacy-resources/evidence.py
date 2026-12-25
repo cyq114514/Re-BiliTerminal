@@ -256,25 +256,50 @@ def verify_rotary_receipts(lines, terminal, api):
                   and (not occluded or frame_dismissed) and (not first_visible or window_dismissed)
                   and not after_visible, "second Back without actual owned IME visible-to-hidden proof")
 
+    def glyph_proof(parts, name, expected_glyphs, physical):
+        keys = [name + suffix for suffix in ("Glyphs", "Frames", "Corr", "Ink", "Blank", "TitleCorr", "Frame", "Sha")]
+        check(len(parts) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+              for p, k in zip(parts, keys)), "missing or malformed actual rotary compositor metrics")
+        v = dict(p.split("=") for p in parts)
+        check(v[name + "Glyphs"] == str(expected_glyphs) and v[name + "Frames"] == "2"
+              and v[name + "Frame"] == f"{physical[0]}x{physical[1]}"
+              and re.fullmatch(r"[0-9a-f]{64}", v[name + "Sha"]) is not None,
+              "wrong actual rotary glyph count, stable frame count or display")
+        for suffix, minimum in (("Corr", 450), ("Ink", 600), ("Blank", 600), ("TitleCorr", 450)):
+            value = v[name + suffix]
+            check(re.fullmatch(r"\d+", value) is not None and minimum <= int(value) <= 1000,
+                  "actual rotary compositor glyph/blank/owner-title evidence failed")
+
     leaves, fields, reopened = markers("ROTARY_LEAVE_WITNESS"), markers("ROTARY_LEGACY"), markers("ROTARY_REOPEN_WITNESS")
     check(not any("ROTARY_TITLE_DIAGNOSTIC" in l for l in lines), "title diagnostic cannot replace a physical Back")
     check(len(leaves) == len(fields) == 3 and len(reopened) == 1, "missing or repeated rotary leave/field/reopen receipts")
     positions = []
-    for ((leave_index, leave_text), (field_index, receipt), tier, raw, stored) in zip(
-            leaves, fields, ("detail", "comment", "general"), (999, 55, 3), (150, 55, 10)):
+    physical = None
+    for ((leave_index, leave_text), (field_index, receipt), tier, raw, stored, label_count) in zip(
+            leaves, fields, ("detail", "comment", "general"), (999, 55, 3), (150, 55, 10), (12, 12, 13)):
         positions.extend((leave_index, field_index))
         leave(leave_text, tier, stored)
         prefix = f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame="
-        match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+)", receipt)
+        match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+) (.+)", receipt)
         check(match is not None, "wrong rotary field receipt")
         size = (int(match[1]), int(match[2]))
         check(min(size) > 0 and (api != "19" or size == (240, 240)),
               "API19 rotary proof must use the actual 240x240 compositor")
+        check(physical is None or physical == size, "rotary screenshots have different physical displays")
+        physical = size
+        parts = match[3].split(" ")
+        check(len(parts) == 16, "missing actual label/editor compositor evidence")
+        glyph_proof(parts[:8], "label", label_count, size)
+        glyph_proof(parts[8:], "editor", 2, size)
     positions.append(reopened[0][0])
     check(positions == sorted(positions) and len(set(positions)) == len(positions),
           "out-of-order rotary leave/field/reopen receipts")
-    check(reopened[0][1] == "ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true",
-          "missing actual final reopened rotary values")
+    reopen_prefix = "ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true "
+    check(reopened[0][1].startswith(reopen_prefix), "missing actual final reopened rotary values")
+    parts = reopened[0][1][len(reopen_prefix):].split(" ")
+    check(len(parts) == 24, "missing actual reopened compositor evidence")
+    for i, (tier, count) in enumerate((("detail", 3), ("comment", 2), ("general", 2))):
+        glyph_proof(parts[8*i:8*(i+1)], tier, count, physical)
     # This custom framework suite emits exactly seven status0 stream envelopes.
     # Unknown/truncated ROTARY markers, extra status fields, and orphan status
     # codes cannot be silently ignored around otherwise valid positive receipts.
@@ -360,9 +385,29 @@ def screenshot(encoded):
     return data
 
 
+def verify_rotary_screenshots(raw, api, folder):
+    """Bind all nine actual PNGs to their exact successful device receipts."""
+    verify_result(raw, api, "rotary-sensitivity", "180")
+    reopened = re.search(r"^ROTARY_REOPEN_WITNESS [^\n]*", raw, re.MULTILINE)[0]
+    for tier in ("detail", "comment", "general"):
+        field = re.search(r"^ROTARY_LEGACY " + tier + r" [^\n]*", raw, re.MULTILINE)[0]
+        for suffix, part, line in (("", "editor", field), ("-label", "label", field),
+                                   ("-reopened", tier, reopened)):
+            receipt = re.search(r" " + part + r"Frame=(\d+)x(\d+) " + part + r"Sha=([0-9a-f]{64})(?: |$)", line)
+            check(receipt is not None, "missing paired rotary PNG identity")
+            data = (folder / ("rotary-legacy-" + tier + suffix + ".png")).read_bytes()
+            screenshot(base64.b64encode(data))  # same strict transport CRC checks
+            check(struct.unpack(">II", data[16:24]) == (int(receipt[1]), int(receipt[2]))
+                  and hashlib.sha256(data).hexdigest() == receipt[3],
+                  "actual rotary PNG differs from checked compositor receipt")
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
+        return
+    if len(argv) == 4 and argv[0] == "rotary-screenshots":
+        verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
         return
     if len(argv) == 5 and argv[0] == "result":
         verify_result(Path(argv[1]).read_text(), *argv[2:])

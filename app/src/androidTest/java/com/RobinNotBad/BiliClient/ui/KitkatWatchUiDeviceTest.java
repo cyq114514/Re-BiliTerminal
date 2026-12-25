@@ -58,6 +58,23 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         }
         start();
     }
+    // Test-only passive observation of the real targeted Activity pause. Never
+    // call a lifecycle method ourselves or intercept the normal Instrumentation.
+    interface PauseObservation {
+        void beforePause(Activity activity);
+        void afterPause(Activity activity);
+    }
+    private volatile PauseObservation rotaryPauseObservation;
+    void setRotaryPauseObservation(PauseObservation observation) {
+        rotaryPauseObservation = observation;
+    }
+    @Override public void callActivityOnPause(Activity activity) {
+        PauseObservation observation = rotaryPauseObservation;
+        if (observation != null) observation.beforePause(activity);
+        try { super.callActivityOnPause(activity); }
+        finally { if (observation != null) observation.afterPause(activity); }
+    }
+
     @Override public boolean onException(Object obj, Throwable e) {
         if (pullArgs != null) KitkatPullRefreshAcceptance.recordCrash(e);
         return super.onException(obj, e);
