@@ -238,7 +238,7 @@ done
 python3 -B scripts/legacy-resources/evidence.py rotary-screenshots legacy-evidence/rotary-sensitivity-180.txt "$API" legacy-evidence
 printf 'API %s: three-tier rotary settings actual label/editor and reopened compositor glyph pairs; physical Back, lifecycle, preference and disk proof.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 if [[ $API == 28 ]]; then
-    printf 'API 28 rotary numeric proof used an already-installed stock system keyboard, restored afterward; stock handwriting route NOT_RUN.\n' >>"$GITHUB_STEP_SUMMARY"
+    printf 'API 28 rotary numeric proof used the real androidTest-only InputMethodService in the actual Wear emulator; stock handwriting route NOT_RUN and original handwriting inventory restored.\n' >>"$GITHUB_STEP_SUMMARY"
 fi
 # Preserve the original clean-data boundary for the menu/notification suites.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success

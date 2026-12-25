@@ -78,15 +78,17 @@ class LegacyEvidence(unittest.TestCase):
             if api == "28":
                 wear = (f" imeDigits={raw} imeDeleteTouches=2 imeDone=true imeWindowClosed=true imeCommitted={raw} "
                         f"imeDoneFrame={w}x{w} imeDoneSha=" + "a"*64 + " imeDonePoint=160,160"
-                        " imeDoneComponent=com.google.android.wearable.input.latin/.LatinIME"
-                        " imeDoneWindowPackage=com.google.android.wearable.input.latin")
+                        " imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+                        " imeDoneWindowPackage=com.RobinNotBad.BiliClient.re.test.test"
+                        f" imeDoneBuffered={raw} imeDoneAppBefore=50")
                 if tier == "detail":
                     # Independent literal negative control receipt, actual IME
                     # cancel followed by a real owned parent Back, unchanged key.
                     wear += (f" imeCancelTyped=9 imeCancelDelete=true imeCancelFrame={w}x{w} imeCancelSha=" + "a"*64
-                             + " imeCancelComponent=com.google.android.wearable.input.latin/.LatinIME"
-                             " imeCancelWindowPackage=com.google.android.wearable.input.latin"
-                             + " imeCancelOld=50 " + glyph("cancelEditor", 2)
+                             + " imeCancelComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+                             " imeCancelWindowPackage=com.RobinNotBad.BiliClient.re.test.test"
+                             " imeCancelBuffered=empty imeCancelAppBefore=50"
+                             + " imeCancelOld=50 imeCancelAfterDismissal=50 " + glyph("cancelEditor", 2)
                              + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null "
                              "app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true "
                              "actualBack=true disk=true backCount=2 pairsBeforeFinalBack=0 imeInitiallyVisible=true imeDismissed=true "
@@ -227,12 +229,18 @@ class LegacyEvidence(unittest.TestCase):
         good = self.transcript("rotary-sensitivity", "28", "180")
         verify_result(good, "28", "rotary-sensitivity", "180")
         for bad in (good.replace("imeDone=true", "imeDone=false", 1),
+                    good.replace("imeDoneBuffered=999", "imeDoneBuffered=99", 1),
+                    good.replace("imeDoneAppBefore=50", "imeDoneAppBefore=999", 1),
+                    good.replace("imeDeleteTouches=2", "imeDeleteTouches=1", 1),
+                    good.replace("imeCancelBuffered=empty", "imeCancelBuffered=9", 1),
+                    good.replace("imeCancelAppBefore=50", "imeCancelAppBefore=0", 1),
+                    good.replace("imeCancelAfterDismissal=50", "imeCancelAfterDismissal=0", 1),
                     good.replace("imeCommitted=999", "imeCommitted=50", 1),
                     good.replace("imeWindowClosed=true", "imeWindowClosed=false", 1),
                     good.replace("imeDonePoint=160,160", "imeDonePoint=320,160", 1),
-                    good.replace("imeDoneWindowPackage=com.google.android.wearable.input.latin", "imeDoneWindowPackage=com.google.android.apps.handwriting.ime", 1),
-                    good.replace("imeDoneComponent=com.google.android.wearable.input.latin/.LatinIME", "imeDoneComponent=com.google.android.wearable.input.latin/.OtherIME", 1),
-                    good.replace("imeCancelWindowPackage=com.google.android.wearable.input.latin", "imeCancelWindowPackage=com.android.inputmethod.latin", 1),
+                    good.replace("imeDoneWindowPackage=com.RobinNotBad.BiliClient.re.test.test", "imeDoneWindowPackage=com.google.android.apps.handwriting.ime", 1),
+                    good.replace("imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService", "imeDoneComponent=com.RobinNotBad.BiliClient.re.test.test/com.RobinNotBad.BiliClient.ui.OtherIme", 1),
+                    good.replace("imeCancelWindowPackage=com.RobinNotBad.BiliClient.re.test.test", "imeCancelWindowPackage=com.android.inputmethod.latin", 1),
                     good.replace("imeCancelDelete=true", "imeCancelDelete=false", 1),
                     good.replace("wearCancelProof", "missingCancelProof", 1),
                     good.replace("ownerAtPause=null", "ownerAtPause=150", 1),

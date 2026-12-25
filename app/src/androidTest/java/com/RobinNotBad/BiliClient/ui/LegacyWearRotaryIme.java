@@ -6,6 +6,8 @@ import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.provider.Settings;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -21,7 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** API28 Wear full-screen IME contract. A Back that cancels an IME's separate
+/** API28 Wear full-screen androidTest-only IME contract. A Back that cancels an IME's separate
  * buffer is not a committed settings edit. Use only the actual visible keyboard
  * controls, actual touchscreen events, and the same app editor after Done. */
 @TargetApi(21)
@@ -30,7 +32,7 @@ final class LegacyWearRotaryIme {
     private final Activity owner;
     private final int inputId;
     private final LegacyRotaryGlyphEvidence glyphs;
-    private final String stem, selected, selectedPackage;
+    private final String stem, selected, selectedPackage, originalAppText;
 
     LegacyWearRotaryIme(Instrumentation runner, Activity owner, int inputId,
                         LegacyRotaryGlyphEvidence glyphs, String stem) {
@@ -38,16 +40,27 @@ final class LegacyWearRotaryIme {
         this.glyphs = glyphs; this.stem = stem;
         selected = currentIme();
         ComponentName service = selected == null ? null : ComponentName.unflattenFromString(selected);
-        check(service != null, "missing actual selected stock IME");
+        check(service != null, "missing actual selected test fixture IME");
         selectedPackage = service.getPackageName();
-        check(oneOf(selectedPackage, "com.android.inputmethod.latin", "com.google.android.inputmethod.latin",
-                "com.google.android.wearable.input.latin"), "selected IME is not an allowed stock keyboard");
+        check(Build.VERSION.SDK_INT == 28 && "com.RobinNotBad.BiliClient.re.test".equals(owner.getPackageName())
+                        && (owner.getPackageName() + ".test").equals(selectedPackage)
+                        && selectedPackage.equals(runner.getContext().getPackageName())
+                        && RotaryFixtureImeService.class.getName().equals(service.getClassName()),
+                "selected IME does not belong to the exact androidTest package/service on API28");
         try {
             ApplicationInfo info = owner.getPackageManager().getApplicationInfo(selectedPackage, 0);
-            check((info.flags & ApplicationInfo.FLAG_SYSTEM) != 0, "selected keyboard is not an installed system package");
+            ServiceInfo installed = owner.getPackageManager().getServiceInfo(service, 0);
+            check((info.flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                            && (info.flags & ApplicationInfo.FLAG_TEST_ONLY) != 0
+                            && selectedPackage.equals(installed.packageName) && installed.exported
+                            && "android.permission.BIND_INPUT_METHOD".equals(installed.permission)
+                            && (owner.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+                    "selected fixture is not the exact installed test-only input method");
         } catch (PackageManager.NameNotFoundException failure) {
-            throw new AssertionError("selected system keyboard package is not installed", failure);
+            throw new AssertionError("selected androidTest keyboard service is not installed", failure);
         }
+        originalAppText = readAppEditor();
+        check("50".equals(originalAppText), "initial synthetic editor value not observed before fixture input");
     }
 
     private String currentIme() {
@@ -56,14 +69,18 @@ final class LegacyWearRotaryIme {
 
     static final class Frame {
         final int width, height;
-        final String sha, component, windowPackage;
-        Frame(int width, int height, String sha, String component, String windowPackage) {
+        final String sha, component, windowPackage, buffered, appBefore;
+        Frame(int width, int height, String sha, String component, String windowPackage,
+              String buffered, String appBefore) {
             this.width = width; this.height = height; this.sha = sha;
             this.component = component; this.windowPackage = windowPackage;
+            this.buffered = buffered; this.appBefore = appBefore;
         }
         String receipt(String part) { return part + "Frame=" + width + "x" + height + " " + part + "Sha=" + sha; }
         String ownerReceipt(String part) {
-            return part + "Component=" + component + " " + part + "WindowPackage=" + windowPackage;
+            return part + "Component=" + component + " " + part + "WindowPackage=" + windowPackage
+                    + " " + part + "Buffered=" + (buffered.isEmpty() ? "empty" : buffered)
+                    + " " + part + "AppBefore=" + appBefore;
         }
     }
     static final class CommitProof {
@@ -129,12 +146,18 @@ final class LegacyWearRotaryIme {
         try {
             awaitKeyboard();
             int deletes = clearCurrent();
-            for (char digit : digits.toCharArray()) press(String.valueOf(digit), false);
+            String typed = "";
+            for (char digit : digits.toCharArray()) {
+                press(String.valueOf(digit), false);
+                typed += digit;
+                requireBufferedState(typed);
+            }
             Keyboard keyWindow = awaitKey("done", false);
             Key done = keyWindow.unique("done");
-            Frame before = capture(keyWindow, stem + "-ime-done");
+            Frame before = capture(keyWindow, stem + "-ime-done", digits);
             // The screenshot itself may block. Re-read the actual IME window
             // and the exact visible Done key just before real physical input.
+            requireBufferedState(digits);
             revalidate(keyWindow, done, "done");
             tap(done.bounds);
             awaitCommittedWindowClosed();
@@ -153,37 +176,47 @@ final class LegacyWearRotaryIme {
             awaitKeyboard();
             clearCurrent();
             press("9", false);
-            requireNumericState("9");
+            requireBufferedState("9");
             press("delete", false);
-            requireNumericState("");
-            return capture(awaitKeyboard(), stem + "-ime-cancel");
+            requireBufferedState("");
+            return capture(awaitKeyboard(), stem + "-ime-cancel", "");
         } catch (Exception | Error failure) {
             diagnostic(failure); throw failure;
         }
     }
 
-    private void requireNumericState(final String expected) {
+    private String readAppEditor() {
+        final String[] value = new String[1];
+        runner.runOnMainSync(new Runnable() { @Override public void run() {
+            EditText input = (EditText) owner.findViewById(inputId);
+            value[0] = input == null ? null : input.getText().toString();
+        }});
+        return value[0];
+    }
+
+    private boolean hasBufferedState(Keyboard now, String expected, String appText) {
+        return now.present() && sameEditorFocused() && originalAppText.equals(appText)
+                && now.numericEditors.size() == 1 && expected.equals(now.numericEditors.get(0));
+    }
+
+    private void requireBufferedState(String expected) {
         long deadline = SystemClock.uptimeMillis() + 3000;
         do {
             Keyboard now = readKeyboard();
-            final boolean[] actual = new boolean[1];
-            runner.runOnMainSync(new Runnable() { @Override public void run() {
-                EditText input = (EditText) owner.findViewById(inputId);
-                actual[0] = input != null && expected.contentEquals(input.getText());
-            }});
-            if (now.present() && sameEditorFocused() && (actual[0] || (now.numericEditors.size() == 1
-                    && expected.equals(now.numericEditors.get(0))))) return;
+            if (hasBufferedState(now, expected, readAppEditor())) return;
             runner.waitForIdleSync(); SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError("actual IME/app numeric state did not show synthetic deliberate edit length=" + expected.length());
+        throw new AssertionError("actual fixture IME buffer or untouched app editor differs; expected length="
+                + expected.length() + " " + readKeyboard().describe());
     }
 
     private int clearCurrent() throws Exception {
-        int count = 0;
-        // Three digits is the real editor's documented maximum length. A Wear
-        // IME may begin empty or disable deletion after the first real touch.
-        while (count < 3 && press("delete", true)) count++;
-        return count;
+        requireBufferedState(originalAppText);
+        for (int n = originalAppText.length(); n > 0; n--) {
+            press("delete", false);
+            requireBufferedState(originalAppText.substring(0, n - 1));
+        }
+        return originalAppText.length();
     }
 
     private boolean press(String role, boolean optional) throws Exception {
@@ -273,14 +306,17 @@ final class LegacyWearRotaryIme {
         throw new AssertionError("actual Done did not dismiss its IME and return to same settings owner");
     }
 
-    private Frame capture(Keyboard keyboard, String file) throws Exception {
+    private Frame capture(Keyboard keyboard, String file, String expectedBuffer) throws Exception {
         Bitmap actual = runner.getUiAutomation().takeScreenshot();
         check(actual != null, "missing actual IME compositor screenshot");
         try {
-            check(sameEditorFocused() && sameWindow(keyboard, readKeyboard())
+            Keyboard after = readKeyboard();
+            String appBefore = readAppEditor();
+            check(sameWindow(keyboard, after) && hasBufferedState(after, expectedBuffer, appBefore)
                             && Rect.intersects(keyboard.bounds, new Rect(0, 0, actual.getWidth(), actual.getHeight())),
-                    "actual IME owner/window changed while capturing");
-            return new Frame(actual.getWidth(), actual.getHeight(), glyphs.save(actual, file), selected, keyboard.windowPackage);
+                    "actual IME owner/buffer or untouched app editor changed while capturing");
+            return new Frame(actual.getWidth(), actual.getHeight(), glyphs.save(actual, file), selected, after.windowPackage,
+                    after.numericEditors.get(0), appBefore);
         } finally { actual.recycle(); }
     }
     private void diagnostic(Throwable primary) {
@@ -318,11 +354,15 @@ final class LegacyWearRotaryIme {
     }
     private static void collect(AccessibilityNodeInfo node, Keyboard keyboard, int[] visited) {
         if (++visited[0] > 256 || !keyboard.windowPackage.contentEquals(node.getPackageName() == null ? "" : node.getPackageName())) return;
-        if (node.isVisibleToUser() && node.isEditable()) {
+        // The fixture's actual local EditText is deliberately non-focusable.
+        // Match its own static accessibility label and actual visible text,
+        // never accept the target application's editor as the pending buffer.
+        if (node.isVisibleToUser() && "android.widget.EditText".contentEquals(node.getClassName() == null ? "" : node.getClassName())
+                && "Pending digits".contentEquals(node.getContentDescription() == null ? "" : node.getContentDescription())) {
             Rect editor = new Rect(); node.getBoundsInScreen(editor);
-            CharSequence raw = node.getText();
-            if (keyboard.bounds.contains(editor) && raw != null && raw.toString().matches("[0-9]{0,3}"))
-                keyboard.numericEditors.add(raw.toString());
+            String raw = node.getText() == null ? "" : node.getText().toString();
+            if (keyboard.bounds.contains(editor) && !editor.isEmpty() && raw.matches("[0-9]{0,3}"))
+                keyboard.numericEditors.add(raw);
         }
         if (node.isVisibleToUser() && !node.isEditable()) {
             Rect actual = new Rect(); node.getBoundsInScreen(actual);

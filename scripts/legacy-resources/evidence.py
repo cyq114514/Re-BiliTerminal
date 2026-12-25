@@ -10,7 +10,7 @@ import subprocess
 import sys
 import zlib
 from pathlib import Path
-from wear_ime import stock_component, verify_route
+from wear_ime import fixture_component, verify_route
 
 
 def check(ok, message):
@@ -396,33 +396,36 @@ def verify_rotary_receipts(lines, terminal, api):
         if api == "28":
             # Full-screen Wear IME must commit via its actual visible Done key;
             # a discarded IME edit is not an app settings persistence failure.
-            proof = parts[16:26]
-            keys = ("imeDigits imeDeleteTouches imeDone imeWindowClosed imeCommitted imeDoneFrame imeDoneSha imeDonePoint imeDoneComponent imeDoneWindowPackage").split()
+            proof = parts[16:28]
+            keys = ("imeDigits imeDeleteTouches imeDone imeWindowClosed imeCommitted imeDoneFrame imeDoneSha imeDonePoint imeDoneComponent imeDoneWindowPackage imeDoneBuffered imeDoneAppBefore").split()
             check(len(proof) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
                   for p, k in zip(proof, keys)), "missing actual Wear IME Done/commit proof")
             v = dict(p.split("=") for p in proof)
             check(v["imeDigits"] == str(raw) and v["imeCommitted"] == str(raw)
-                  and v["imeDeleteTouches"] in ("0", "1", "2", "3") and v["imeDone"] == v["imeWindowClosed"] == "true"
+                  and v["imeDeleteTouches"] == "2" and v["imeDone"] == v["imeWindowClosed"] == "true"
+                  and v["imeDoneBuffered"] == str(raw) and v["imeDoneAppBefore"] == "50"
                   and v["imeDoneFrame"] == f"{size[0]}x{size[1]}" and re.fullmatch(r"[0-9a-f]{64}", v["imeDoneSha"]),
                   "actual Wear numeric/Done committed value or compositor binding missing")
             hit = re.fullmatch(r"(\d+),(\d+)", v["imeDonePoint"])
             check(hit is not None and 0 <= int(hit[1]) < size[0] and 0 <= int(hit[2]) < size[1],
                   "actual Wear Done touch outside physical display")
-            component = stock_component(v["imeDoneComponent"], v["imeDoneWindowPackage"])
-            check(selected_ime is None or component == selected_ime, "stock keyboard owner changed across rotary tiers")
+            component = fixture_component(v["imeDoneComponent"], v["imeDoneWindowPackage"])
+            check(selected_ime is None or component == selected_ime, "androidTest fixture keyboard owner changed across rotary tiers")
             selected_ime = component
-            cancel = parts[26:]
+            cancel = parts[28:]
             if tier == "detail":
-                check(len(cancel) > 16 and cancel[:2] == ["imeCancelTyped=9", "imeCancelDelete=true"]
+                check(len(cancel) > 19 and cancel[:2] == ["imeCancelTyped=9", "imeCancelDelete=true"]
                       and cancel[2] == f"imeCancelFrame={size[0]}x{size[1]}"
                       and re.fullmatch(r"imeCancelSha=[0-9a-f]{64}", cancel[3]) is not None
                       and cancel[4:6] == ["imeCancelComponent=" + component, "imeCancelWindowPackage=" + v["imeDoneWindowPackage"]]
-                      and cancel[6] == "imeCancelOld=50" and cancel[15] == "wearCancelProof",
+                      and cancel[6:10] == ["imeCancelBuffered=empty", "imeCancelAppBefore=50",
+                                           "imeCancelOld=50", "imeCancelAfterDismissal=50"]
+                      and cancel[18] == "wearCancelProof",
                       "missing real deliberate-empty Wear IME cancellation proof")
                 # Old 50 before the actual cancel touch is itself an independently
                 # paired genuine editor frame, not merely an existing PNG file.
-                glyph_proof(cancel[7:15], "cancelEditor", 2, size)
-                negative = leave("CANCEL " + " ".join(cancel[16:]), "detail", None)
+                glyph_proof(cancel[10:18], "cancelEditor", 2, size)
+                negative = leave("CANCEL " + " ".join(cancel[19:]), "detail", None)
                 check(negative["backCount"] == "2" and negative["firstWindowVisible"] == "true"
                       and negative["windowDismissed"] == "true", "Wear cancel must prove actual IME dismissal and parent Back")
             else:
@@ -542,7 +545,7 @@ def verify_rotary_screenshots(raw, api, folder):
     verify_result(raw, api, "rotary-sensitivity", "180")
     if api == "28":
         owners = re.findall(r" imeDoneComponent=([^\s]+) imeDoneWindowPackage=([^\s]+)(?: |$)", raw, re.MULTILINE)
-        check(len(owners) == 3 and len(set(owners)) == 1, "missing stable stock IME owner receipts")
+        check(len(owners) == 3 and len(set(owners)) == 1, "missing stable androidTest fixture IME owner receipts")
         verify_route(json.loads((folder / "wear-ime-route.json").read_text()), *owners[0])
     reopened = re.search(r"^ROTARY_REOPEN_WITNESS [^\n]*", raw, re.MULTILINE)[0]
     for tier in ("detail", "comment", "general"):

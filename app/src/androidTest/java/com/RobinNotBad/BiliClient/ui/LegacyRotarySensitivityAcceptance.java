@@ -284,7 +284,7 @@ final class LegacyRotarySensitivityAcceptance {
                     }});
                     LegacyWearRotaryIme keyboard = new LegacyWearRotaryIme(runner, screen, field, glyphs, "rotary-legacy-detail");
                     LegacyWearRotaryIme.Frame cancelFrame = keyboard.prepareDeliberateEmpty();
-                    BackProof back = leaveWithBack(screen, baseline, life);
+                    BackProof back = leaveWithBack(screen, baseline, life, "50");
                     check(back.count == 2 && back.windowDismissed && life.retired(screen) && life.parentResumes > 0
                                     && screenState(parent)[2], "actual Wear IME cancel/parent return not witnessed " + back.describe());
                     check(owner == prefs && life.ownerAtPause == null && life.targetAtPause == null
@@ -293,7 +293,7 @@ final class LegacyRotarySensitivityAcceptance {
                     awaitDiskValue(key, null);
                     return "imeCancelTyped=9 imeCancelDelete=true " + cancelFrame.receipt("imeCancel")
                             + " " + cancelFrame.ownerReceipt("imeCancel")
-                            + " imeCancelOld=50 " + frame.receipt("cancelEditor")
+                            + " imeCancelOld=50 imeCancelAfterDismissal=" + back.cancelAfterDismissal + " " + frame.receipt("cancelEditor")
                             + " wearCancelProof tier=detail sameOwner=true ownerAtPause=null targetAtPause=null"
                             + " app=-1 target=-1 resumed=true paused=true stopped=true destroyed=true parentReturned=true actualBack=true disk=true "
                             + back.receipt() + " " + life.receipt();
@@ -711,6 +711,7 @@ final class LegacyRotarySensitivityAcceptance {
         final Rect baseline;
         final int threshold, tolerance;
         Rect firstFrame, lastFrame, dismissalFrame;
+        String cancelAfterDismissal;
         ImeWindows firstIme, lastIme, dismissalIme;
 
         BackProof(Rect baseline, int threshold, int tolerance) {
@@ -759,6 +760,11 @@ final class LegacyRotarySensitivityAcceptance {
     }
 
     private BackProof leaveWithBack(final Activity screen, Rect baseline, LifecycleProbe life) {
+        return leaveWithBack(screen, baseline, life, null);
+    }
+
+    private BackProof leaveWithBack(final Activity screen, Rect baseline, LifecycleProbe life,
+                                    String expectedAfterImeCancel) {
         long end = SystemClock.uptimeMillis() + 6000;
         final int[] slop = new int[1];
         onMain(new Runnable() {
@@ -824,6 +830,19 @@ final class LegacyRotarySensitivityAcceptance {
                         if (life.trace != null) life.trace.recordFromRunner("before-second-back-send");
                         boolean[] owned = screenState(screen);
                         if (!owned[0] && !owned[1] && owned[2] && life.screen == screen) {
+                            if (expectedAfterImeCancel != null) {
+                                final String[] actual = new String[1];
+                                onMain(() -> {
+                                    EditText field = life.trace.input;
+                                    check(life.screen == screen && screen.findViewById(field.getId()) == field
+                                                    && screen.hasWindowFocus(),
+                                            "actual canceled editor/owner changed after IME dismissal");
+                                    actual[0] = field.getText().toString();
+                                });
+                                check(expectedAfterImeCancel.equals(actual[0]),
+                                        "fixture Back did not preserve the original actual app editor");
+                                proof.cancelAfterDismissal = actual[0];
+                            }
                             proof.imeDismissed = true;
                             proof.frameDismissed = frameDismissed;
                             proof.windowDismissed = windowDismissed;
