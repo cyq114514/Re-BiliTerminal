@@ -634,7 +634,7 @@ final class HiwearManualAnnouncementContract {
                 +" text="+java.util.Arrays.toString(textPosition)
                 +" profile="+diagProfile.roundUi+"/"+diagProfile.widthPx+"x"+diagProfile.heightPx
                 +" scroll="+(diagScroll==null?"null":diagScroll.getPaddingTop()+"/"+diagScroll.getPaddingBottom()
-                        +"//"+diagScroll.getHeight()+"/"+java.util.Arrays.toString(scrollLocation))
+                        +"/"+diagScroll.getHeight()+"/"+java.util.Arrays.toString(scrollLocation))
                 +" view="+text.getWidth()+"x"+text.getHeight());
     }
     private void tap(Activity a,View view,String stage) throws Exception {
