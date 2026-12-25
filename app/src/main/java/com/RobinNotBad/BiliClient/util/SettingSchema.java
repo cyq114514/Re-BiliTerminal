@@ -92,7 +92,13 @@ public final class SettingSchema {
         // DesignTokens accepted 20–300 on disk, although the editor offers only 50–150.
         clampedInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100, 50, 150, 20, 300);
         clampedInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0, 0, 100, 0, 100);
+        //旧全局键仅保留导入/兼容读取；新值按页面独立设置
         clampedInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 100, 50, 150, 50, 150);
+        for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
+            clampedInt(page.prefKey(), page.defaultPercent,
+                    RotaryScrollHelper.SENSITIVITY_MIN, RotaryScrollHelper.SENSITIVITY_MAX,
+                    RotaryScrollHelper.SENSITIVITY_MIN, RotaryScrollHelper.SENSITIVITY_MAX);
+        }
         //旧版两个倍率键只读兼容迁移，不再提供编辑入口；保留规则让旧备份可导入
         number("ui_rotatory_recycler", 0f, 0, 20);
         number("ui_rotatory_scroll", 0f, 0, 20);

@@ -231,6 +231,11 @@ public class VideoInfoActivity extends BaseActivity {
     }
 
     @Override
+    protected View rotaryScrollScope() {
+        return selectedPagerRotaryScope(viewPager, loading);
+    }
+
+    @Override
     protected boolean eventBusEnabled() {
         return true;
     }

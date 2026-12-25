@@ -145,7 +145,7 @@ public class RotaryRecyclerView extends RecyclerView {
     private void initRotaryScroll() {
         {
             rotaryEnabled = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(getContext());
-            scrollMultiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.userScrollMultiplier();
+            scrollMultiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplierForContext(getContext());
 
             if (rotaryEnabled) {
                 setOnGenericMotionListener((v, ev) -> {

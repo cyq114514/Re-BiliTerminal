@@ -23,8 +23,8 @@ sdk=$("${device[@]}" shell getprop ro.build.version.sdk | tr -d '\r')
 aapt=${AAPT:-$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}/build-tools" -name aapt | sort -V | tail -1)}
 pkg() { "$aapt" dump badging "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
 [[ $(pkg "$app_apk") == "$app" && $(pkg "$test_apk") == "$app.test" ]]
-"${device[@]}" install "$app_apk" >&2
-"${device[@]}" install "$test_apk" >&2
+"${device[@]}" install "$app_apk" | tr -d '\r' | grep -Fx Success >&2
+"${device[@]}" install -t "$test_apk" | tr -d '\r' | grep -Fx Success >&2
 "${device[@]}" shell pm list instrumentation | tr -d '\r' | grep -Fxq "instrumentation:$runner (target=$app)"
 test -s "$fixture/fixtures.sha256"
 (cd "$fixture";sha256sum -c fixtures.sha256) >&2
