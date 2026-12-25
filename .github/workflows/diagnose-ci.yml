@@ -1,10 +1,7 @@
-name: Diagnose PR CI failures
+name: Diagnose CI failures
 
-# Temporary, read-only diagnostics for the three takeover PRs. This workflow
-# never modifies the repository, checks out code, or reads credentials. It only
-# asks the Actions API for the failed check runs of this PR head and prints the
-# exact failing lines as workflow-command annotations.
-
+# Temporary read-only probe: fetch the already-completed failed job logs or
+# artifacts for the takeover PRs and surface exact lines as annotations.
 on:
   pull_request:
     types: [synchronize, opened, reopened]
@@ -14,39 +11,58 @@ permissions:
   checks: read
   contents: read
 
+concurrency:
+  group: diagnose-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   diagnose:
     name: Diagnose CI failure details
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 25
     steps:
-      - name: Wait for sibling checks and annotate exact failures
+      - name: Fetch failed job logs or artifacts and annotate exact failures
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          MERGE_SHA: ${{ github.sha }}
-          SELF_RUN: ${{ github.run_id }}
         run: |
           python3 - <<'PY'
-          import io, json, os, re, sys, time, urllib.error, urllib.request, zipfile
+          import io, json, os, re, time, urllib.error, urllib.request, zipfile
 
           repo = os.environ["REPO"]
-          shas = list(dict.fromkeys([os.environ["PR_HEAD"], os.environ["MERGE_SHA"]]))
           token = os.environ["GH_TOKEN"]
-          self_run = int(os.environ["SELF_RUN"])
-          deadline = time.time() + 46 * 60
-          own_name = "Diagnose CI failure details"
+          jobs = {
+              "265-ui-standard": 160076839219,
+              "265-ui-round": 160076839162,
+              "265-device19": 160076770423,
+              "265-device21": 160076770385,
+              "265-device28": 160076770420,
+              "266-ui-square": 160085235302,
+              "266-ui-round": 160085235263,
+              "266-device19": 160085375273,
+              "266-device21": 160085375294,
+              "266-device28": 160085375321,
+              "261-animeko-lollipop": 160087398091,
+              "261-animeko-phone": 160087398117,
+              "261-animeko-kitkat": 160087398119,
+              "261-animeko-square": 160087398122,
+              "261-animeko-round": 160087398123,
+          }
+          interesting = re.compile(
+              r"AssertionError|FAIL:|FAILURES!!!|test timed out|Test failed|"
+              r"INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS: stack=|"
+              r"Process crashed|EPISODE_WINDOW|EPISODE-PIXELS|WATCH_LATER_|HIWEAR_|"
+              r"Traceback \(most recent|ValueError:|missing/ambiguous|"
+              r"required method|not reached|reported a failure|junit\.framework|"
+              r"expected:|but was:|expected=", re.I)
 
-          def api(path, raw=False):
+          def call(path, raw=False):
               req = urllib.request.Request(
                   "https://api.github.com" + path,
-                  headers={
-                      "Authorization": "Bearer " + token,
+                  headers={\n                      "Authorization": "Bearer " + token,
                       "Accept": "application/vnd.github+json",
-                      "User-Agent": "rebili-ci-diagnose",
-                  },
-              )
+                      "User-Agent": "rebili-ci-probe",
+                  })
               with urllib.request.urlopen(req, timeout=180) as response:
                   data = response.read()
               return data if raw else json.loads(data)
@@ -56,110 +72,85 @@ jobs:
               message = message.replace("%", "%25")[:1200]
               print(f"::{level}::{message}", flush=True)
 
-          def check_runs():
-              found = {}
-              for sha in shas:
-                  try:
-                      data = api(f"/repos/{repo}/commits/{sha}/check-runs?per_page=100&filter=all")
-                  except Exception as error:
-                      print(f"check-runs {sha}: {error}", flush=True)
-                      continue
-                  for run in data.get("check_runs", []):
-                      found[run["id"]] = run
-              return [run for run in found.values() if run.get("name") != own_name]
-
-          interesting = re.compile(
-              r"AssertionError|FAIL:|FAILURES!!!|test timed out|Test failed|"
-              r"INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS: stack=|"
-              r"Process crashed|EPISODE_WINDOW|EPISODE-PIXELS|WATCH_LATER_|HIWEAR_|"
-              r"Traceback \(most recent|ValueError:|unexpected|missing/ambiguous|"
-              r"required method|not reached|reported a failure|junit\.framework",
-              re.I,
-          )
-          text_suffixes = (".xml", ".txt", ".log", ".md", ".json", ".html")
-
-          def interesting_lines(text, limit=18):
-              out = []
+          def lines_for(text, limit=10):
+              found = []
               for line in text.splitlines():
                   if interesting.search(line):
                       line = " ".join(line.split())
-                      if line and line not in out:
-                          out.append(line[:900])
-                          if len(out) >= limit:
+                      if line and line not in found:
+                          found.append(line[:900])
+                          if len(found) >= limit:
                               break
-              return out
+              return found
 
-          def annotate_run_artifacts(run_id, title):
+          def scan_artifacts(run_id, label):
               try:
-                  artifacts = api(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
+                  artifacts = call(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
+              except urllib.error.HTTPError as error:
+                  emit("warning", f"{label}: artifact list HTTP {error.code}")
+                  return False
               except Exception as error:
-                  print(f"artifacts {run_id}: {error}", flush=True)
-                  return
+                  emit("warning", f"{label}: artifact list {type(error).__name__}: {error}")
+                  return False
+              used = False
               wanted = ("ui-report", "legacy-resources", "episode-results", "unit-test-results")
               for artifact in artifacts:
                   if not any(artifact.get("name", "").startswith(prefix) for prefix in wanted):
                       continue
                   try:
-                      blob = api(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
+                      blob = call(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
                       archive = zipfile.ZipFile(io.BytesIO(blob))
-                  except Exception as error:
-                      print(f"artifact {artifact.get('name')}: {error}", flush=True)
+                  except urllib.error.HTTPError as error:
+                      emit("warning", f"{label}: artifact {artifact.get('name')} HTTP {error.code}")
                       continue
+                  except Exception as error:
+                      emit("warning", f"{label}: artifact {artifact.get('name')} {type(error).__name__}: {error}")
+                      continue
+                  used = True
                   for member in archive.infolist():
                       if member.is_dir() or member.file_size > 4_000_000:
                           continue
-                      if not member.filename.lower().endswith(text_suffixes):
+                      if not member.filename.lower().endswith((".xml", ".txt", ".log", ".md", ".json")):
                           continue
                       try:
                           text = archive.read(member).decode("utf-8", "replace")
                       except Exception:
                           continue
-                      lines = interesting_lines(text)
-                      if lines:
-                          emit("error", f"{title} artifact {artifact['name']} {member.filename}: " + " | ".join(lines[:6]))
+                      found = lines_for(text, 12)
+                      if found:
+                          emit("error", f"{label} artifact {artifact['name']} {member.filename}: " + " | ".join(found[:8]))
+              if not used:
+                  emit("warning", f"{label}: no readable artifacts")
+              return used
 
-          # Wait for the sibling workflows to settle, then report every failure.
-          while True:
-              runs = check_runs()
-              pending = [run for run in runs if run.get("status") != "completed"]
-              if not pending or time.time() >= deadline:
-                  break
-              print(f"waiting for {len(pending)} checks: " + ", ".join(run["name"] for run in pending[:8]), flush=True)
-              time.sleep(30)
-
-          runs = check_runs()
-          failed = [run for run in runs if run.get("status") == "completed"
-                    and run.get("conclusion") in ("failure", "timed_out", "cancelled")]
-          print(f"completed={len(runs)} failed={len(failed)}", flush=True)
-          if not failed and not any(run.get("conclusion") == "failure" for run in runs):
-              emit("notice", "all sibling checks completed without a reported failure")
-          seen_jobs = set()
-          seen_log_titles = set()
-          for run in failed:
-              url = run.get("details_url") or ""
-              match = re.search(r"/actions/runs/(\d+)/job/(\d+)", url)
-              if not match:
-                  continue
-              job_id = int(match.group(2))
-              if job_id in seen_jobs:
-                  continue
-              seen_jobs.add(job_id)
+          for label, job_id in jobs.items():
               try:
-                  log = api(f"/repos/{repo}/actions/jobs/{job_id}/logs", raw=True).decode("utf-8", "replace")
+                  job = call(f"/repos/{repo}/actions/jobs/{job_id}")
               except urllib.error.HTTPError as error:
-                  print(f"log {run['name']} impossible: HTTP {error.code}", flush=True)
-                  log = ""
+                  emit("warning", f"{label} job {job_id}: info HTTP {error.code}")
+                  continue
               except Exception as error:
-                  print(f"log {run['name']}: {error}", flush=True)
-                  log = ""
-              if log:
-                  lines = interesting_lines(log, 12)
-                  if lines:
-                      emit("error", f"{run['name']} log: " + " | ".join(lines[:8]))
-                  else:
-                      emit("error", f"{run['name']} log tail: " + " | ".join(log.splitlines()[-3:]))
-              elif run["name"] not in seen_log_titles:
-                  annotate_run_artifacts(int(match.group(1)), run["name"])
-                  seen_log_titles.add(run["name"])
-          print("diagnosis complete", flush=True)
+                  emit("warning", f"{label} job {job_id}: info {type(error).__name__}: {error}")
+                  continue
+              name = job.get("name", label)
+              conclusion = job.get("conclusion")
+              try:
+                  log = call(f"/repos/{repo}/actions/jobs/{job_id}/logs", raw=True).decode("utf-8", "replace")
+              except urllib.error.HTTPError as error:
+                  emit("warning", f"{label} {name} ({conclusion}) logs HTTP {error.code}; trying artifacts")
+                  scan_artifacts(job.get("run_id"), label)
+                  continue
+              except Exception as error:
+                  emit("warning", f"{label} {name} ({conclusion}) logs {type(error).__name__}: {error}")
+                  scan_artifacts(job.get("run_id"), label)
+                  continue
+              found = lines_for(log, 12)
+              emit("warning", f"{label} {name} ({conclusion}) logs OK bytes={len(log)} matched={len(found)}")
+              if found:
+                  emit("error", f"{label} {name}: " + " | ".join(found[:8]))
+              elif log:
+                  emit("error", f"{label} {name} tail: " + " | ".join(log.splitlines()[-4:]))
+              else:
+                  emit("warning", f"{label} {name} produced an empty log")
+          print("probe complete", flush=True)
           PY
