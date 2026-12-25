@@ -306,12 +306,16 @@ def hiwear_transcript(text,api,scale):
 
 def verify_hiwear_files(folder,transcript,shape,scale):
     text=transcript.read_text()
-    if text.lstrip().startswith("INSTRUMENTATION_STATUS:"):
+    # API19's boxed linker prints a benign warning before instrumentation output;
+    # strip it before deciding whether this is a legacy transcript or the direct
+    # UI receipt file.
+    lines=[line for line in text.splitlines() if not line.startswith("WARNING: linker: ")]
+    if "\n".join(lines).lstrip().startswith("INSTRUMENTATION_STATUS:"):
         api_match=re.search(r"INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK (19|21|28)\n",text)
         check(api_match is not None,"missing legacy API receipt")
         frames=hiwear_transcript(text,api_match[1],scale)[shape]
     else:
-        frames=hiwear_shape(text.splitlines(),shape,scale)
+        frames=hiwear_shape(lines,shape,scale)
     for stage,first,second,width,height in frames:
         for suffix,digest in (("-first",first),("",second)):
             data=(folder/f"hiwear-{shape}-{scale}-{stage}{suffix}.png").read_bytes()

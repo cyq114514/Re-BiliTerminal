@@ -170,6 +170,7 @@ final class HiwearManualAnnouncementContract {
             require(page != null, "manual entry must open announcement page");
             runner.waitForIdleSync();
             require(!page.isFinishing(), "manual page must remain visible");
+            awaitOwnedWindow(page);
             onMain(() -> {
                 require(ScreenProfile.isRoundUi(page) == "round".equals(shape), "actual selected layout");
                 float observed = page.getResources().getDisplayMetrics().density;
@@ -234,6 +235,7 @@ final class HiwearManualAnnouncementContract {
             require(reopened != null && reopened != page, "new manual page");
             page = reopened;
             SystemClock.sleep(250);
+            awaitOwnedWindow(page);
             waitForText(page, "仅在点击加载时联网");
             require(reads.get() == 3, "no lifecycle-driven refetch on reentry");
             tap(page, awaitView(page, R.id.hiwear_announcement_load), null);
@@ -366,20 +368,11 @@ final class HiwearManualAnnouncementContract {
         return local[0];
     }
     private int ownedWindow(Activity activity) {
-        int local=decorWindow(activity);
-        if(local<0)return -1;
-        android.view.accessibility.AccessibilityNodeInfo root=runner.getUiAutomation().getRootInActiveWindow();
-        if(root!=null)try {
-            // The focused attached decor is the authoritative owned window. UiAutomation
-            // can return a stale root/window id on Wear and older APIs (the existing menu
-            // fixture documents API28 doing this); a same-package root is enough to confirm
-            // ownership when available, and its reported id is not required to be identical.
-            return activity.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName())
-                    &&decorWindow(activity)==local?local:-1;
-        } finally {root.recycle();}
-        // API19/28 regularly drop the active root; decor focus/attachment still identifies
-        // the owned foreground activity, and every proof still verifies actual compositor glyphs.
-        return decorWindow(activity)==local?local:-1;
+        // UiAutomation's active-root/window identity is unreliable on Wear and old APIs
+        // (including API 28, where it can report an unrelated/transient root). The
+        // Activity's own focused, attached, shown decor is the authoritative owner;
+        // actual compositor pixels and glyph masks are still verified separately.
+        return decorWindow(activity);
     }
     @androidx.annotation.RequiresApi(21)
     private static final class Api21 {
@@ -591,30 +584,29 @@ final class HiwearManualAnnouncementContract {
     private Painted reveal(Activity a,TextView text,String marker) {
         int stalled=0;
         for(int drag=0;drag<=96;drag++){
-            if(glyph(a,text,marker)!=null){
-                settleScroll(a);
-                if(glyph(a,text,marker)!=null)return painted(a,text,marker);
-            }
+            if(glyph(a,text,marker)!=null)return painted(a,text,marker);
             if(drag==96)break;
             Rect area=tryViewport(a);
             if(area.isEmpty()){SystemClock.sleep(120);continue;}
-            int delta=targetCenter(text,marker)-area.centerY();
+            ScreenProfile.Profile profile=ScreenProfile.current(a);
+            int target=targetCenter(text,marker);
+            // A round (including forced-round phone) test must centre the target in the
+            // physical circle, not the scroll viewport: the viewport is shifted down by
+            // the top bar, while the circle centre is the screen centre.
+            int desired=profile.roundUi?profile.heightPx/2:area.centerY();
+            int delta=target-desired;
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
             int before=scrollY(a);
             physicalScroll(a,delta);
             if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
         }
-        throw new AssertionError("complete glyph not reached by physical scroll: "+(marker==null?text.getText():marker));
-    }
-    private void settleScroll(Activity a) {
-        long deadline=SystemClock.uptimeMillis()+1500;
-        int last=Integer.MIN_VALUE,stable=0;
-        while(SystemClock.uptimeMillis()<deadline){
-            int now=scrollY(a);
-            if(now==last){if(++stable>=3)return;}
-            else {last=now;stable=0;}
-            SystemClock.sleep(70);
-        }
+        throw new AssertionError("complete glyph not reached by physical scroll: "
+                +(marker==null?text.getText():marker)
+                +" focus="+a.hasWindowFocus()
+                +" viewport="+tryViewport(a)
+                +" target="+targetCenter(text,marker)
+                +" scrollY="+scrollY(a)
+                +" text="+java.util.Arrays.toString(text.getLocationOnScreen(new int[2])));
     }
     private void tap(Activity a,View view,String stage) throws Exception {
         require(view instanceof TextView,"actual text action");

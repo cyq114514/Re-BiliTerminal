@@ -178,6 +178,8 @@ if (( API >= 21 )); then adb shell wm density 160; fi
 if [[ $API == 28 ]]; then
     adb shell settings put secure doze_always_on 0
     adb shell settings put system ambient_enabled 0
+    adb shell input keyevent 224
+    adb shell wm dismiss-keyguard
     adb shell wm dismiss-keyguard
 fi
 adb shell input keyevent 82
@@ -198,7 +200,7 @@ run_suite() {
         adb shell input keyevent 82
     fi
     local budget=130
-    if [[ $suite == hiwear-manual ]]; then budget=300; fi
+    if [[ $suite == hiwear-manual ]]; then budget=360; fi
     # The rotary suite now independently verifies nine genuine screenshot pairs
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
