@@ -44,8 +44,8 @@ import okhttp3.ResponseBody;
 public final class HiwearAnnouncementApi {
     /** ForumCopilot 的统一入口（POST application/json）。 */
     public static final String ENDPOINT = "https://bbs.hiwear.net/forumcopilot.php";
-    /** 公告帖主题 id（https://bbs.hiwear.net/threads/6055/）。 */
-    public static final long ANNOUNCEMENT_TOPIC_ID = 6055L;
+    /** 公告帖主题 id（https://bbs.hiwear.net/threads/6087/）。 */
+    public static final long ANNOUNCEMENT_TOPIC_ID = 6087L;
     /** 仅这些作者的帖子视为公告（比较时忽略大小写与首尾空白）。 */
     public static final String[] ANNOUNCEMENT_AUTHORS = {
             "Qcumber100",

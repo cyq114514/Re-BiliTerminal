@@ -38,6 +38,11 @@ public class HiwearAnnouncementApiTest {
     }
 
     @Test
+    public void announcementTopicPointsToNewThread() {
+        assertEquals(6087L, HiwearAnnouncementApi.ANNOUNCEMENT_TOPIC_ID);
+    }
+
+    @Test
     public void bundledRootsIncludeLetsEncryptNewRootYr() throws Exception {
         //bbs.hiwear.net 现用 Let's Encrypt 新根（Root YR 交叉签名）签发，系统 CA 库缺根的老设备
         //靠内置补根完成握手；缺了这份资源老设备会报 Trust anchor for certification path not found
