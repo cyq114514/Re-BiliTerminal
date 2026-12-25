@@ -178,8 +178,6 @@ if (( API >= 21 )); then adb shell wm density 160; fi
 if [[ $API == 28 ]]; then
     adb shell settings put secure doze_always_on 0
     adb shell settings put system ambient_enabled 0
-    adb shell input keyevent 224
-    adb shell wm dismiss-keyguard
     adb shell wm dismiss-keyguard
 fi
 adb shell input keyevent 82
