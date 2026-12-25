@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Base64;
@@ -342,10 +343,10 @@ final class HiwearManualAnnouncementContract {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         probeActivity = probe;
         awaitView(probe, R.id.hiwear_announcement_load);
-        // A pure baseline density measurement does not need the activity to hold
-        // input focus; API28 Wear can drop/blur that window while it is still
-        // laying out. Keep the probe alive until About is focused so the app task
-        // never falls back to the launcher between the two fixture activities.
+        // Keep the probe alive until About is focused so the app task never falls
+        // back to the launcher between the two fixture activities. API28's debug
+        // app-compat warning is separately dismissed by awaitOwnedWindow below.
+        awaitOwnedWindow(probe);
         DensityWitness[] result = new DensityWitness[1];
         onMain(() -> result[0] = new DensityWitness(probe));
         return result[0];
@@ -418,6 +419,7 @@ final class HiwearManualAnnouncementContract {
             int current=ownedWindow(activity);
             if(current>=0&&current==last)return current;
             last=current;
+            if(current<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(100);
         }
         throw new AssertionError("no exact stable active window: "+activity.getClass().getSimpleName());
@@ -761,6 +763,7 @@ final class HiwearManualAnnouncementContract {
             } else {
                 last = null;
                 stable = 0;
+                if (Build.VERSION.SDK_INT == 28) Api28DebugWarning.acknowledge(runner);
             }
             SystemClock.sleep(120);
         }
