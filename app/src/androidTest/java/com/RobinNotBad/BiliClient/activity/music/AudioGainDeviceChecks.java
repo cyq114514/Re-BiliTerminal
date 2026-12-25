@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.media.AudioManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.InputDevice;
@@ -21,6 +22,18 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
+import com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch;
+import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
+import com.RobinNotBad.BiliClient.activity.settings.MusicPlayerMoreSortActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity;
+import com.RobinNotBad.BiliClient.util.PlayerMoreOrder;
+import com.RobinNotBad.BiliClient.util.RoundLyricFocus;
+import android.text.Spanned;
+import android.text.style.StyleSpan;
+import android.graphics.Typeface;
+import android.view.KeyEvent;
+import java.util.List;
+
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.model.AudioSong;
 import com.RobinNotBad.BiliClient.model.MusicQueue;
@@ -443,6 +456,8 @@ final class AudioGainDeviceChecks {
     private static final class TextMask {
         final Rect bounds;
         final int[] ink;
+        TextMask[] focusRows;
+        String geometryReceipt="";
         TextMask(Rect bounds,int[] ink){this.bounds=bounds;this.ink=ink;}
     }
 
@@ -489,92 +504,193 @@ final class AudioGainDeviceChecks {
         }finally{template.recycle();}
     }
 
-    /** The centered lyric viewport deliberately clips peripheral *context* lines.
-     * Preserve the old complete-text mask for the old MusicPlayerActivity/More.
-     * For the new viewport, require all focused glyphs and every wrapped line to
-     * be inside the actual visible frame, centered in physical pixels; compare
-     * the focused glyph reference with SurfaceFlinger readback in the same gate. */
+    /** Preserve the exact logical focus, full physical ink and layout center.
+     * Full natural line boxes include invisible font leading. Old Android font
+     * metrics can extend that box past the clip even when every actual glyph is
+     * intact. Never crop the reference to the viewport before examining ink. */
     private static TextMask centeredLyricMask(TextView target, String expectedFocus,
                                                boolean requireWrapped, boolean boundary) {
+        return centeredLyricMask(target,expectedFocus,requireWrapped,boundary,new String[]{""});
+    }
+
+    private static TextMask rejectFocus(String[] detail,String reason) {
+        detail[0]+=" reason="+reason;
+        return null;
+    }
+
+    private static boolean nearFocusColor(int c,int focus) {
+        return Math.abs(((c>>>16)&255)-((focus>>>16)&255))<=8
+                &&Math.abs(((c>>>8)&255)-((focus>>>8)&255))<=8
+                &&Math.abs((c&255)-(focus&255))<=8;
+    }
+
+    private static TextMask focusCrop(Rect ink,Rect available,Rect visible,int[] alpha) {
+        Rect crop=new Rect(ink);crop.inset(-3,-2);
+        if(!crop.intersect(available)||!crop.intersect(visible)||!crop.intersect(0,0,240,240))return null;
+        int[] result=new int[crop.width()*crop.height()];
+        for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+            result[y*crop.width()+x]=alpha[(crop.top-available.top+y)*available.width()+crop.left-available.left+x];
+        return new TextMask(crop,result);
+    }
+
+    private static TextMask centeredLyricMask(TextView target,String expectedFocus,
+                                               boolean requireWrapped,boolean boundary,String[] detail) {
+        detail[0]="focus";
         if (!(target.getText() instanceof android.text.Spanned) || target.getLayout()==null
                 || target.getAlpha()<.99f || target.getTranslationX()!=0f || target.getTranslationY()!=0f)
-            return null;
+            return rejectFocus(detail,"unready-layer");
         android.text.Spanned text=(android.text.Spanned)target.getText();
         int start=-1,end=-1;
         for(android.text.style.StyleSpan span:text.getSpans(0,text.length(),android.text.style.StyleSpan.class)){
             if(span.getStyle()==android.graphics.Typeface.BOLD){
-                if(start>=0)return null; // exactly one highlighted lyric, not arbitrary text
+                if(start>=0)return rejectFocus(detail,"multiple-bold");
                 start=text.getSpanStart(span);end=text.getSpanEnd(span);
             }
         }
-        if(start<0||end<=start||!text.subSequence(start,end).toString().equals(expectedFocus))return null;
+        if(start<0||end<=start||!text.subSequence(start,end).toString().equals(expectedFocus))
+            return rejectFocus(detail,"wrong-bold-identity");
         android.text.Layout layout=target.getLayout();
         int first=layout.getLineForOffset(start),last=layout.getLineForOffset(end-1);
-        if(requireWrapped&&last<=first)return null;
-        if(boundary&&last-first!=2)return null;
+        int lineCount=last-first+1;
+        detail[0]+=" lines="+lineCount;
+        if(requireWrapped&&last<=first)return rejectFocus(detail,"not-wrapped");
+        if(boundary&&lineCount!=3)return rejectFocus(detail,"not-three-lines");
         for(View v=target;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
             if(v.getScaleX()!=1f||v.getScaleY()!=1f||v.getAlpha()<.99f||v.getTranslationX()!=0f
-                    || v.getTranslationY()!=0f)return null;
+                    || v.getTranslationY()!=0f)return rejectFocus(detail,"ancestor-transform");
+        // Focus color identifies glyphs from this selected span only, never
+        // unrelated context that happens to be bright. The fixture has distinct
+        // surrounding colors; reject ambiguity rather than count their ink.
+        int focusColor=0,focusColors=0;
+        android.text.style.ForegroundColorSpan[] colors=text.getSpans(0,text.length(),
+                android.text.style.ForegroundColorSpan.class);
+        for(android.text.style.ForegroundColorSpan color:colors)
+            if(text.getSpanStart(color)==start&&text.getSpanEnd(color)==end){
+                focusColor=color.getForegroundColor();focusColors++;
+            }
+        if(focusColors!=1)return rejectFocus(detail,"ambiguous-focus-color");
+        for(android.text.style.ForegroundColorSpan color:colors)
+            if((text.getSpanStart(color)!=start||text.getSpanEnd(color)!=end)
+                    &&nearFocusColor(color.getForegroundColor(),focusColor))
+                return rejectFocus(detail,"context-color-collision");
         int[] xy=new int[2];target.getLocationOnScreen(xy);
         int tx=xy[0]+target.getTotalPaddingLeft()-target.getScrollX();
         int ty=xy[1]+target.getTotalPaddingTop()-target.getScrollY();
         int left=240,right=0;
         for(int line=first;line<=last;line++){
-            if(layout.getEllipsisCount(line)!=0)return null;
+            if(layout.getEllipsisCount(line)!=0)return rejectFocus(detail,"ellipsis");
             left=Math.min(left,(int)Math.floor(tx+layout.getLineLeft(line)));
             right=Math.max(right,(int)Math.ceil(tx+layout.getLineRight(line)));
         }
-        int top=ty+layout.getLineTop(first);
-        float lineBottom=ty+layout.getLineBottom(last);
+        int rawTop=layout.getLineTop(first),rawBottom=layout.getLineBottom(last);
+        int top=ty+rawTop;
+        float lineBottom=ty+rawBottom;
         if(last<layout.getLineCount()-1)lineBottom-=target.getLineSpacingExtra();
-        int bottom=(int)Math.ceil(lineBottom);
-        Rect fullFocus=new Rect(left,top,right,bottom);
+        float actualCenter=(top+lineBottom)/2f;
+        Rect fullFocus=new Rect(left,top,right,(int)Math.ceil(lineBottom));
         Rect visible=new Rect();
-        if(!target.getGlobalVisibleRect(visible))return null;
+        if(!target.getGlobalVisibleRect(visible))return rejectFocus(detail,"no-visible-rect");
         int[] root=new int[2];target.getRootView().getLocationOnScreen(root);
         visible.offset(root[0],root[1]);
-        if(fullFocus.isEmpty()||!visible.contains(fullFocus)
-                ||!new Rect(0,0,240,240).contains(fullFocus))return null;
-        // Focus is centered in the actual whole page, not the asymmetric
-        // content padding or the transient lyric swap layer translation.
+        if(fullFocus.isEmpty()||visible.isEmpty())return rejectFocus(detail,"empty-box");
         View page=(View)((View)target.getParent()).getParent();
         int[] pageXY=new int[2];page.getLocationOnScreen(pageXY);
         float pageCenter=pageXY[1]+page.getHeight()/2f;
         View viewport=(View)target.getParent();
         int[] viewportXY=new int[2];viewport.getLocationOnScreen(viewportXY);
+        int clipTop=viewportXY[1]+viewport.getPaddingTop();
+        int clipBottom=viewportXY[1]+viewport.getHeight()-viewport.getPaddingBottom();
         float focusHeight=lineBottom-top;
-        float minCenter=viewportXY[1]+viewport.getPaddingTop()+focusHeight/2f;
-        float maxCenter=viewportXY[1]+viewport.getHeight()-viewport.getPaddingBottom()-focusHeight/2f;
-        // This fixture must fit in the viewport. A genuine three-line boundary
-        // must demonstrate the nearest safe center, not cropping at page center.
-        if(minCenter>maxCenter)return null;
-        float expectedCenter=Math.max(minCenter,Math.min(maxCenter,pageCenter));
-        if(boundary&&Math.abs(expectedCenter-pageCenter)<3f)return null;
-        if(!boundary&&last-first<=1&&Math.abs(expectedCenter-pageCenter)>2f)return null;
-        if(Math.abs((top+lineBottom)/2f-expectedCenter)>2f)return null;
-        Rect crop=new Rect(fullFocus);crop.inset(-3,-2);
-        if(!crop.intersect(visible)||!crop.intersect(0,0,240,240))return null;
-        android.graphics.Bitmap reference=android.graphics.Bitmap.createBitmap(crop.width(),crop.height(),
+        float minCenter=clipTop+focusHeight/2f;
+        float maxCenter=clipBottom-focusHeight/2f;
+        boolean fits=minCenter<=maxCenter;
+        // Independently calculate the product's documented overflow fallback.
+        // It still must retain every real fixture glyph. The API28 control
+        // must continue to demonstrate the actual fitting three-line clamp.
+        float expectedCenter=fits?Math.max(minCenter,Math.min(maxCenter,pageCenter))
+                :(clipTop+clipBottom)/2f;
+        detail[0]+=" box="+fullFocus.toShortString()+" visible="+visible.toShortString()
+                +" rawLineHeight="+(rawBottom-rawTop)+" spacing="+target.getLineSpacingExtra()
+                +" block="+focusHeight+" clip="+clipTop+","+clipBottom+" page="+pageCenter
+                +" center="+actualCenter+" expected="+expectedCenter+" fit="+fits;
+        if(focusHeight<=0||clipBottom<=clipTop)return rejectFocus(detail,"invalid-natural-geometry");
+        if(!boundary&&!fits)return rejectFocus(detail,"ordinary-focus-too-tall");
+        if(boundary&&android.os.Build.VERSION.SDK_INT>=28&&!fits)
+            return rejectFocus(detail,"lost-fitting-boundary-control");
+        if(boundary&&Math.abs(expectedCenter-pageCenter)<3f)return rejectFocus(detail,"not-boundary-clamp");
+        if(!boundary&&last-first<=1&&Math.abs(expectedCenter-pageCenter)>2f)
+            return rejectFocus(detail,"ordinary-not-physical-center");
+        if(Math.abs(actualCenter-expectedCenter)>2f)return rejectFocus(detail,"wrong-line-box-center");
+
+        // Draw the full un-clipped natural line range, including actual trailing
+        // line spacing, the whole layout width and font-sized overhang guard.
+        // Do not draw a clipped View into the bitmap: that would hide missing
+        // glyphs and allow a partially visible focus to pass.
+        int guard=Math.max(8,(int)Math.ceil(target.getTextSize()*2f));
+        if(guard>120||layout.getWidth()<=0)return rejectFocus(detail,"invalid-reference-width");
+        Rect available=new Rect(tx-guard,ty+rawTop-guard,
+                tx+layout.getWidth()+guard,ty+rawBottom+guard);
+        long area=(long)available.width()*available.height();
+        if(area<=0||area>262144)return rejectFocus(detail,"reference-area");
+        android.graphics.Bitmap reference=android.graphics.Bitmap.createBitmap(available.width(),available.height(),
                 android.graphics.Bitmap.Config.ARGB_8888);
         try{
             android.graphics.Canvas canvas=new android.graphics.Canvas(reference);
-            canvas.translate(tx-crop.left,ty-crop.top);
+            canvas.translate(tx-available.left,ty-available.top);
             layout.draw(canvas);
-            int[] alpha=new int[crop.width()*crop.height()];
-            reference.getPixels(alpha,0,crop.width(),0,0,crop.width(),crop.height());
-            int inkTop=240,inkBottom=0,inkCount=0;
-            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++){
-                int offset=y*crop.width()+x,sx=crop.left+x,sy=crop.top+y;
-                // Exclude any adjacent-context ink in the tiny reference border.
-                int a=fullFocus.contains(sx,sy)?alpha[offset]>>>24:0;
-                alpha[offset]=a;
-                if(a>=96){
-                    if(Math.hypot(sx-120,sy-120)>119)return null;
-                    inkTop=Math.min(inkTop,sy);inkBottom=Math.max(inkBottom,sy);inkCount++;
+            int[] alpha=new int[(int)area];
+            reference.getPixels(alpha,0,available.width(),0,0,available.width(),available.height());
+            Rect allInk=new Rect();Rect[] rowInk=new Rect[lineCount];int[] counts=new int[lineCount];
+            for(int i=0;i<lineCount;i++)rowInk[i]=new Rect();
+            int inkCount=0;
+            Rect screen=new Rect(0,0,240,240);
+            for(int y=0;y<available.height();y++)for(int x=0;x<available.width();x++){
+                int offset=y*available.width()+x,sx=available.left+x,sy=available.top+y;
+                int c=alpha[offset],a=c>>>24;
+                int localY=sy-ty;
+                boolean isFocus=nearFocusColor(c,focusColor);
+                // All strong row-box ink is checked conservatively; the exact
+                // selected color is also checked outside the row box for overhang.
+                // Context never contributes to selected-row counts/correlation.
+                if(a>=96&&(isFocus||(localY>=rawTop&&localY<rawBottom))){
+                    if(!visible.contains(sx,sy)||!screen.contains(sx,sy)||sy<clipTop||sy>=clipBottom
+                            ||Math.hypot(sx-120,sy-120)>119)
+                        return rejectFocus(detail,"uncropped-ink-outside-clip@"+sx+","+sy);
+                }
+                alpha[offset]=isFocus?a:0;
+                if(a>=96&&isFocus){
+                    if(allInk.isEmpty())allInk.set(sx,sy,sx+1,sy+1);
+                    else allInk.union(sx,sy,sx+1,sy+1);
+                    inkCount++;
+                    // Guard-band ink is still checked above; each actual glyph
+                    // row must independently contribute strong focus pixels.
+                    int line=layout.getLineForVertical(localY)-first;
+                    if(line>=0&&line<lineCount){
+                        Rect row=rowInk[line];
+                        if(row.isEmpty())row.set(sx,sy,sx+1,sy+1);
+                        else row.union(sx,sy,sx+1,sy+1);
+                        counts[line]++;
+                    }
                 }
             }
-            if(inkCount<8||Math.abs((inkTop+inkBottom)/2f-expectedCenter)>9f)return null;
-            return new TextMask(crop,alpha);
+            detail[0]+=" ink="+allInk.toShortString()+" counts="+java.util.Arrays.toString(counts);
+            if(inkCount<8||allInk.isEmpty()||Math.abs((allInk.top+allInk.bottom-1)/2f-expectedCenter)>9f)
+                return rejectFocus(detail,"wrong-ink-center");
+            TextMask result=focusCrop(allInk,available,visible,alpha);
+            if(result==null)return rejectFocus(detail,"empty-focus-crop");
+            result.focusRows=new TextMask[lineCount];
+            for(int i=0;i<lineCount;i++){
+                if(counts[i]<8)return rejectFocus(detail,"missing-focus-row-"+i);
+                result.focusRows[i]=focusCrop(rowInk[i],available,visible,alpha);
+                if(result.focusRows[i]==null)return rejectFocus(detail,"empty-row-crop-"+i);
+            }
+            if(boundary){
+                result.geometryReceipt="LYRIC_BOUNDARY_QA branch="+(fits?"clamp":"overflow-leading")
+                        +" lines=3 page="+pageCenter+" clip="+clipTop+","+clipBottom
+                        +" block="+focusHeight+" center="+actualCenter+" expected="+expectedCenter
+                        +" ink="+allInk.top+","+allInk.bottom+" rows="+counts[0]+","+counts[1]+","+counts[2];
+            }
+            return result;
         }finally{reference.recycle();}
     }
 
@@ -663,13 +779,13 @@ final class AudioGainDeviceChecks {
         final boolean centeredRoute=a instanceof AudioPlayerActivity && page.startsWith("lyrics");
         long until=SystemClock.elapsedRealtime()+(page.startsWith("lyrics-wrap")?3500:6000);
         int consecutive=0, nullFrames=0, attempts=0;
-        String lastExpectedFocus="";
+        String lastExpectedFocus="",lastGeometryReceipt="";
         String diagnostic="no settled focus/target glyph";
         android.graphics.Bitmap last=null;
         try {
             do {
                 TextMask[] reference={null}, contextReference={null};
-                String[] frameExpectedFocus={""};
+                String[] frameExpectedFocus={""},focusDetail={"unready-page"};
                 ui(inst,()->{
                     View active=a.findViewById(pageId);
                     if(a.hasWindowFocus()&&active.isShown()&&active.getAlpha()==1f
@@ -682,7 +798,7 @@ final class AudioGainDeviceChecks {
                                     "centered lyric viewport dropped its surrounding rows");
                             frameExpectedFocus[0]=page.equals("lyrics")?expectedClockLyric(a):expectedText;
                             reference[0]=centeredLyricMask(expectedView,frameExpectedFocus[0],
-                                    page.startsWith("lyrics-wrap"),page.equals("lyrics-wrap-boundary"));
+                                    page.startsWith("lyrics-wrap"),page.equals("lyrics-wrap-boundary"),focusDetail);
                             contextReference[0]=visibleLyricContextMask(expectedView);
                         } else reference[0]=maskFor(expectedView);
                 });
@@ -715,17 +831,38 @@ final class AudioGainDeviceChecks {
                     double[] score=ref==null?new double[]{-1,-1,0,0}:glyphScore(ref,pixels);
                     double[] ctxScore=contextReference[0]==null?new double[]{-1,-1,0,0}:glyphScore(contextReference[0],pixels);
                     boolean contextOk=!centeredRoute||(ctxScore[0]>=0.45&&ctxScore[1]>=20);
+                    double minRowScore=1,minRowContrast=255;
+                    if(centeredRoute&&ref!=null){
+                        for(TextMask row:ref.focusRows){
+                            double[] rowScore=glyphScore(row,pixels);
+                            minRowScore=Math.min(minRowScore,rowScore[0]);
+                            minRowContrast=Math.min(minRowContrast,rowScore[1]);
+                        }
+                    }
+                    boolean rowsOk=!centeredRoute||(ref!=null&&minRowScore>=0.45&&minRowContrast>=20);
                     diagnostic="frame="+frameName+" target="+(ref==null?"unsettled":ref.bounds.toShortString())
                             +" gridBright="+light+" brightPixels="+bright+" nonzero="+nonzero+" maxChannel="+max
                             +" glyphCorrelation="+score[0]+" glyphContrast="+score[1]+" inkPixels="+score[2]
                             +" attempts="+attempts+" null="+nullFrames
-                            +(centeredRoute?" visibleContextCorrelation="+ctxScore[0]+" visibleContextContrast="+ctxScore[1]:"");
-                    if(centeredRoute&&!frameExpectedFocus[0].equals(lastExpectedFocus))consecutive=0;
+                            +(centeredRoute?" visibleContextCorrelation="+ctxScore[0]+" visibleContextContrast="+ctxScore[1]
+                                +" minRowScore="+minRowScore+" minRowContrast="+minRowContrast+" "+focusDetail[0]:"");
+                    String geometryReceipt=ref==null?"":ref.geometryReceipt;
+                    if(centeredRoute&&(!frameExpectedFocus[0].equals(lastExpectedFocus)
+                            ||!geometryReceipt.equals(lastGeometryReceipt)))consecutive=0;
                     lastExpectedFocus=frameExpectedFocus[0];
-                    if(light>=8&&score[0]>=0.45&&score[1]>=20&&contextOk)consecutive++;else consecutive=0;
+                    lastGeometryReceipt=geometryReceipt;
+                    if(light>=8&&score[0]>=0.45&&score[1]>=20&&contextOk&&rowsOk)consecutive++;else consecutive=0;
                     if(consecutive>=2){
                         writeAnimatedFrame(inst,bitmap,frameName);
                         android.util.Log.i("AU-QA","rendered "+diagnostic);
+                        if(page.equals("lyrics-wrap-boundary")){
+                            require(!geometryReceipt.isEmpty(),"missing actual three-line geometry");
+                            Bundle result=new Bundle();
+                            String receipt=geometryReceipt+" minRowScore="+minRowScore+" minRowContrast="+minRowContrast;
+                            result.putString("stream","\n"+receipt+"\n");
+                            inst.sendStatus(2,result);
+                            android.util.Log.i("AU-QA",receipt);
+                        }
                         return;
                     }
                 }
@@ -740,7 +877,7 @@ final class AudioGainDeviceChecks {
         }finally{if(last!=null)last.recycle();}
     }
 
-    private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner, String offsetKey) throws Exception {
+    private static void animatedLyrics(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
         awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
         View page=a.findViewById(R.id.pageLyric);
         java.util.concurrent.atomic.AtomicBoolean moved=new java.util.concurrent.atomic.AtomicBoolean();
@@ -755,7 +892,6 @@ final class AudioGainDeviceChecks {
             require(moved.get(),"animation-on transition never rendered a displaced or fading frame");
         } finally { ui(inst,()->page.getViewTreeObserver().removeOnPreDrawListener(observer)); }
         // Wait for the actual parsed lyrics, not merely for a page view to exist.
-        Field offset=owner.getDeclaredField(offsetKey);offset.setAccessible(true);
         int lyricId=owner==MusicPlayerActivity.class?R.id.lyricText:R.id.lyricLine;
         TextView lyric=a.findViewById(lyricId);
         long until=SystemClock.elapsedRealtime()+4000;
@@ -767,8 +903,10 @@ final class AudioGainDeviceChecks {
         require(visible[0],"fixture lyrics not rendered");
         captureAnimatedPage(inst,a,"lyrics",lyric,"fixture line");
         Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),"root invisible"));
+        String first = highlighted(inst,lyric);
         bentLyricGesture(inst,screen);
-        ui(inst,()->require(page.isShown() && offset.getInt(a)>0,"vertical lyric drag was lost/stolen by horizontal paging"));
+        ui(inst,()->require(page.isShown() && manual(a,owner),"vertical lyric drag was lost/stolen by horizontal paging"));
+        require(!highlighted(inst,lyric).equals(first),"real vertical gesture did not change selected lyric");
         // A distinct horizontal gesture must work after UP released the direction lock.
         swipe(inst,screen.centerX()-screen.width()/3,screen.centerY(),screen.centerX()+screen.width()/3,screen.centerY());
         awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
@@ -866,6 +1004,437 @@ final class AudioGainDeviceChecks {
             ui(inst,()->require(overlay.getTranslationY()==0f && overlay.getAlpha()==1f,"outgoing visual not reset"));
         } finally {ui(inst,()->row.setOnTouchListener(null));}
         android.util.Log.i("AU-QA","stale overlay tap rejected on "+owner.getSimpleName()+" label="+dangerousLabel);
+    }
+
+    private static boolean manual(Activity a, Class<?> owner) throws Exception {
+        Field f=owner.getDeclaredField("lyricFocus"); f.setAccessible(true);
+        return ((RoundLyricFocus)f.get(a)).isManual(SystemClock.uptimeMillis());
+    }
+
+    private static TextView lyricView(Activity a) {
+        return a.findViewById(a instanceof MusicPlayerActivity?R.id.lyricText:R.id.lyricLine);
+    }
+
+    /** The actual bold centered lyric rendered by the real UI, not a setter or a test-injected index. */
+    private static String highlighted(Instrumentation inst,TextView lyric) throws Exception {
+        String[] selected={""};
+        ui(inst,()->{
+            CharSequence c=lyric.getText();
+            if (!(c instanceof Spanned)) return;
+            Spanned sp=(Spanned)c;
+            for(StyleSpan s:sp.getSpans(0,sp.length(),StyleSpan.class)) {
+                if(s.getStyle()==Typeface.BOLD) {
+                    require(selected[0].isEmpty(),"multiple selected lyric rows");
+                    selected[0]=sp.subSequence(sp.getSpanStart(s),sp.getSpanEnd(s)).toString();
+                }
+            }
+        });
+        require(!selected[0].isEmpty(),"no actual highlighted lyric");
+        return selected[0];
+    }
+
+    private static String expectedLine(long position) {
+        return position<3000?"fixture line":position<6000?"second line":position<9000?"third line":"fourth line";
+    }
+
+    private static void awaitRoundPlay(Instrumentation inst,Activity a) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
+        awaitTargetFocus(inst,a.findViewById(R.id.pagePlay));
+        PlayerMoreSortTouch.ownedWindow(inst,a);
+    }
+
+    private static Rect reachPlay(Instrumentation inst, Activity a, View child) throws Exception {
+        awaitRoundPlay(inst,a);
+        awaitTargetFocus(inst,child);
+        if(child instanceof android.widget.ImageView)
+            return com.RobinNotBad.BiliClient.service.StandaloneQueueDeviceAcceptance.settledImageControl(inst,a,child);
+        Rect visible=PlayerMoreSortTouch.visible(inst,a,child);
+        if(visible!=null && visible.height()>=Math.min(24,child.getHeight()))return visible;
+        // The existing compact-player code inserts a real ScrollView only if clipped.
+        // Await that actual layout, not a test-created container or requestRectangleOnScreen.
+        View[] scroll={null};
+        PlayerMoreSortTouch.await(()->{
+            ui(inst,()->{
+                for(View n=child;n!=null;n=n.getParent() instanceof View?(View)n.getParent():null)
+                    if(n instanceof ScrollView){scroll[0]=n;break;}
+            });
+            return scroll[0]!=null;
+        },2500,"play target clipped without a real scrollable ancestor");
+        return PlayerMoreSortTouch.reachable(inst,a,child,scroll[0]);
+    }
+
+    private static void tapTab(Instrumentation inst, Activity a, int tab, int target, int hidden) throws Exception {
+        View v=a.findViewById(tab);
+        Rect bounds=PlayerMoreSortTouch.visible(inst,a,v);
+        require(bounds!=null,"tab not visibly reachable");
+        PlayerMoreSortTouch.tap(inst,bounds);
+        awaitPage(inst,a,target,hidden);
+    }
+
+    private static void ensurePaused(Instrumentation inst,Activity a) throws Exception {
+        awaitRoundPlay(inst,a);
+        if(playing(a)) {
+            IjkMediaPlayer owner=actualNative(a);
+            Rect hit=reachPlay(inst,a,a.findViewById(R.id.btnPlay));
+            require(actualNative(a)==owner&&playing(a),"actual native pause owner changed before physical input");
+            PlayerMoreSortTouch.tap(inst,hit);
+            PlayerMoreSortTouch.await(()->actualNative(a)==owner&&!playing(a)&&!owner.isPlaying(),3500,"actual pause not applied");
+        }
+    }
+
+    private static IjkMediaPlayer actualNative(Activity a) throws Exception {
+        if(a instanceof MusicDeviceAcceptance.FixturePage)return ((MusicDeviceAcceptance.FixturePage)a).gainTarget;
+        Field service=AudioPlayerService.class.getDeclaredField("sInstance");
+        service.setAccessible(true);
+        Object instance=service.get(null);
+        require(instance!=null,"no current real audio service");
+        Field player=AudioPlayerService.class.getDeclaredField("player");
+        player.setAccessible(true);
+        IjkMediaPlayer current=(IjkMediaPlayer)player.get(instance);
+        require(current!=null,"no actual native audio player");
+        return current;
+    }
+
+    private static long nativeClock(Activity a) throws Exception { return actualNative(a).getCurrentPosition(); }
+
+    private static int seekByTouch(Instrumentation inst, Activity a, float ratio) throws Exception {
+        SeekBar bar=a.findViewById(R.id.seekBar);
+        reachPlay(inst,a,bar);
+        int[] target={0,0,0},last={Integer.MIN_VALUE,Integer.MIN_VALUE,-1};
+        int seekWindow=PlayerMoreSortTouch.ownedWindow(inst,a);
+        // The tiny layout physically scrolls the play button and bar in and out of view.
+        // Do not tap a transient coordinate from an earlier ScrollView layout.
+        PlayerMoreSortTouch.await(()->{
+            Rect visible=PlayerMoreSortTouch.visible(inst,a,bar);
+            if(visible==null){last[2]=-1;return false;}
+            boolean[] stable={false};
+            ui(inst,()->{
+                int[] xy=new int[2];bar.getLocationOnScreen(xy);
+                int usable=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
+                if(usable<12||bar.getMax()<10000){last[2]=-1;return;}
+                target[0]=xy[0]+bar.getPaddingLeft()+Math.round(usable*ratio);
+                target[1]=visible.centerY();target[2]=Math.round(bar.getMax()*ratio);
+                stable[0]=visible.contains(target[0],target[1])&&bar.isEnabled()
+                        &&java.util.Arrays.equals(last,target);
+                System.arraycopy(target,0,last,0,3);
+            });
+            return stable[0]&&PlayerMoreSortTouch.currentWindow(inst,a)==seekWindow;
+        },2500,"seek track did not stabilize at the actual touch coordinate");
+        IjkMediaPlayer nativeOwner=actualNative(a);
+        long clockBefore=nativeOwner.getCurrentPosition();
+        boolean queue=a instanceof AudioPlayerActivity;
+        Field gesture=(queue?AudioPlayerActivity.class:MusicPlayerActivity.class).getDeclaredField("roundSeekOwner");
+        gesture.setAccessible(true);
+        int[] queueRevision={-1,-1};Object[] service={null};Field revision;
+        if(queue){
+            Field singleton=AudioPlayerService.class.getDeclaredField("sInstance");singleton.setAccessible(true);
+            revision=AudioPlayerService.class.getDeclaredField("seekRevision");revision.setAccessible(true);
+            ui(inst,()->{service[0]=singleton.get(null);queueRevision[0]=revision.getInt(service[0]);});
+        }else revision=null;
+        ui(inst,()->require(gesture.get(a)==null&&actualNative(a)==nativeOwner,"stale native seek before DOWN"));
+        long down=SystemClock.uptimeMillis();boolean[] bound={false},cleared={false};
+        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,target[0],target[1]);
+        try{ui(inst,()->{
+            Object token=gesture.get(a);
+            if(!queue){bound[0]=token==nativeOwner;return;}
+            if(token==null||actualNative(a)!=nativeOwner)return;
+            Field player=token.getClass().getDeclaredField("nativePlayer");
+            Field endpoint=token.getClass().getDeclaredField("service");
+            Field rev=token.getClass().getDeclaredField("revision");
+            player.setAccessible(true);endpoint.setAccessible(true);rev.setAccessible(true);
+            bound[0]=player.get(token)==nativeOwner&&endpoint.get(token)==service[0]
+                    &&rev.getInt(token)==queueRevision[0]&&revision.getInt(service[0])==queueRevision[0];
+        });}
+        finally{PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,target[0],target[1]);}
+        int[] progress={-1};ui(inst,()->{
+            progress[0]=bar.getProgress();cleared[0]=gesture.get(a)==null;
+            if(queue)queueRevision[1]=revision.getInt(service[0]);
+        });
+        String evidence="surface="+(queue?"queue":"music")+" window="+seekWindow+" xy="+target[0]+","+target[1]
+                +" boundDown="+bound[0]+" clearedUp="+cleared[0]+" seekRevision="+queueRevision[0]+"->"+queueRevision[1]
+                +" barAfter="+progress[0]+" target="+target[2]+" nativeBefore="+clockBefore;
+        android.util.Log.i("AU-QA","ROUND_SEEK_TOUCH "+evidence);
+        require(bound[0]&&cleared[0]&&(!queue||queueRevision[1]==queueRevision[0]+1),
+                "physical seek did not reach the same native owner: "+evidence);
+        try{
+            PlayerMoreSortTouch.await(()->actualNative(a)==nativeOwner && Math.abs(nativeClock(a)-target[2])<=800,4500,
+                    "actual native seek did not reach requested region "+target[2]);
+        }catch(AssertionError failure){
+            throw new AssertionError(failure.getMessage()+" "+evidence+" sameNative="+(actualNative(a)==nativeOwner)
+                    +" nativeAfter="+nativeClock(a),failure);
+        }
+        android.util.Log.i("AU-QA","ROUND_LYRIC_SEEK target="+target[2]+" observed="+nativeClock(a)+" xy="+target[0]+","+target[1]);
+        return target[2];
+    }
+
+    private static void verticalHold(Instrumentation inst, Rect screen, long down) {
+        int x=screen.centerX(), y0=screen.centerY()+screen.height()/4, y1=screen.centerY()-screen.height()/4;
+        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y0);
+        for(int i=1;i<=8;i++) {
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_MOVE,x,y0+(y1-y0)*i/8f);
+            SystemClock.sleep(25);
+        }
+    }
+
+    private static void verifyRefocus(Instrumentation inst, Activity a, Class<?> owner) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        ensurePaused(inst,a);
+        seekByTouch(inst,a,.06f);
+        PlayerMoreSortTouch.tap(inst,reachPlay(inst,a,a.findViewById(R.id.btnPlay)));
+        PlayerMoreSortTouch.await(()->playing(a),3500,"cannot observe real playing lyric clock");
+        tapTab(inst,a,R.id.tabLyric,R.id.pageLyric,R.id.pagePlay);
+        TextView lyric=lyricView(a);
+        Rect screen=new Rect();ui(inst,()->require(a.findViewById(R.id.roundRoot).getGlobalVisibleRect(screen),"lyric root hidden"));
+        // The existing real bent gesture exercises absolute reading during the moving native clock.
+        String before=highlighted(inst,lyric);
+        long oldClock=nativeClock(a);
+        bentLyricGesture(inst,screen);
+        String anchored=highlighted(inst,lyric);
+        require(!anchored.equals(before),"no manual selected lyric change");
+        PlayerMoreSortTouch.await(()->nativeClock(a)>=oldClock+3200,4200,"native clock did not cross a fixture lyric boundary");
+        require(highlighted(inst,lyric).equals(anchored),"manual lyric drifted with the real native clock");
+        tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+        ensurePaused(inst,a);
+        // A real accepted seek replaces the still-manual reading anchor, including backward seeks.
+        seekByTouch(inst,a,.82f);
+        tapTab(inst,a,R.id.tabLyric,R.id.pageLyric,R.id.pagePlay);
+        final String sought=expectedLine(nativeClock(a));
+        PlayerMoreSortTouch.await(()->highlighted(inst,lyric).equals(sought),3500,"actual seek did not refocus current native lyric");
+        ui(inst,()->require(!manual(a,owner),"accepted seek still has manual lyric ownership"));
+        captureAnimatedPage(inst,a,"lyrics-seek",lyric,sought);
+
+        tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+        seekByTouch(inst,a,.06f);
+        tapTab(inst,a,R.id.tabLyric,R.id.pageLyric,R.id.pagePlay);
+        final String playingLine=expectedLine(nativeClock(a));
+        PlayerMoreSortTouch.await(()->highlighted(inst,lyric).equals(playingLine),3500,"seek-back lyric did not settle");
+        long down=SystemClock.uptimeMillis();
+        verticalHold(inst,screen,down);
+        final String held=highlighted(inst,lyric);
+        require(!held.equals(playingLine),"manual hold did not change actual highlighted line");
+        SystemClock.sleep(5200);
+        require(held.equals(highlighted(inst,lyric)),"manual focus expired while finger still down");
+        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,screen.centerX(),screen.centerY()-screen.height()/4);
+        long released=SystemClock.uptimeMillis();
+        captureAnimatedPage(inst,a,"lyrics-manual",lyric,held);
+        SystemClock.sleep(Math.max(0,released+4100-SystemClock.uptimeMillis()));
+        require(held.equals(highlighted(inst,lyric)),"manual focus expired before five seconds after release");
+        ui(inst,()->{
+            MotionEvent fractional=crown(.08f);
+            try { require(a.dispatchGenericMotionEvent(fractional),"fractional rotary sample not handled"); }
+            finally { fractional.recycle(); }
+        });
+        // Past the old release deadline, but before the renewed fractional-crown deadline.
+        SystemClock.sleep(1200);
+        require(held.equals(highlighted(inst,lyric)),"fractional rotary operation failed to extend focus");
+        PlayerMoreSortTouch.await(()->highlighted(inst,lyric).equals(playingLine),5600,"5-second refocus did not return to the actual playing line");
+        ui(inst,()->require(!manual(a,owner),"focus timer still manual after refocus"));
+        captureAnimatedPage(inst,a,"lyrics-follow",lyric,playingLine);
+        // A genuinely interrupted seek must neither seek the native player nor reset a manual lyric.
+        bentLyricGesture(inst,screen);
+        String manualLine=highlighted(inst,lyric);
+        require(!manualLine.equals(playingLine),"cancelled-seek fixture lacks actual manual anchor");
+        tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+        SeekBar cancelBar=a.findViewById(R.id.seekBar);
+        Rect cancelHit=reachPlay(inst,a,cancelBar);
+        IjkMediaPlayer nativeOwner=actualNative(a);
+        long originalClock=nativeClock(a);
+        int x0=cancelHit.left+cancelHit.width()/4,x1=cancelHit.right-cancelHit.width()/5, y=cancelHit.centerY();
+        long cancelledDown=SystemClock.uptimeMillis();
+        PlayerMoreSortTouch.event(inst,cancelledDown,MotionEvent.ACTION_DOWN,x0,y);
+        for(int step=1;step<=6;step++) {
+            PlayerMoreSortTouch.event(inst,cancelledDown,MotionEvent.ACTION_MOVE,x0+(x1-x0)*step/6f,y);
+            SystemClock.sleep(25);
+        }
+        PlayerMoreSortTouch.event(inst,cancelledDown,MotionEvent.ACTION_CANCEL,x1,y);
+        SystemClock.sleep(300);
+        require(actualNative(a)==nativeOwner && Math.abs(nativeClock(a)-originalClock)<=250,
+                "cancelled real seek changed native playback clock/owner");
+        tapTab(inst,a,R.id.tabLyric,R.id.pageLyric,R.id.pagePlay);
+        require(manualLine.equals(highlighted(inst,lyric)),"cancelled seek lost actual manual lyric anchor");
+        ui(inst,()->require(manual(a,owner),"cancelled seek reset manual state"));
+        tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+    }
+
+    private static void actualSortFrame(Instrumentation inst,android.graphics.Bitmap frame,String name) throws Exception {
+        require(frame!=null && frame.getWidth()==240 && frame.getHeight()==240,"wrong original sorting frame");
+        writeAnimatedFrame(inst,frame,name);
+    }
+
+    private static void twoPointer(Instrumentation inst,long down,int action,int x,int y) {
+        MotionEvent.PointerProperties a=new MotionEvent.PointerProperties(), b=new MotionEvent.PointerProperties();
+        a.id=0; b.id=1; a.toolType=b.toolType=MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords c=new MotionEvent.PointerCoords(), d=new MotionEvent.PointerCoords();
+        c.x=x;c.y=y;c.pressure=1;c.size=1;
+        d.x=x-20;d.y=y-10;d.pressure=1;d.size=1;
+        MotionEvent ev=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,2,
+                new MotionEvent.PointerProperties[]{a,b},new MotionEvent.PointerCoords[]{c,d},
+                0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        try { inst.sendPointerSync(ev); } finally { ev.recycle(); }
+    }
+
+    private static void verifyOwnedMoreSort(Instrumentation inst,Activity a,Class<?> owner,SharedPreferences prefs) throws Exception {
+        boolean music=owner==MusicPlayerActivity.class;
+        PlayerMoreOrder.Target target=music?PlayerMoreOrder.Target.MUSIC:PlayerMoreOrder.Target.AUDIO;
+        Class<?> sort=music?MusicPlayerMoreSortActivity.class:AudioPlayerMoreSortActivity.class;
+        String surface=music?"music":"queue";
+        Object prior=prefs.getAll().get(target.key);
+        require(prefs.edit().remove(target.key).commit(),"isolate actual More order");
+        try(PlayerMoreSortTouch.Pages routes=new PlayerMoreSortTouch.Pages(inst)) {
+            View more=a.findViewById(R.id.btnMore);
+            Rect hit=reachPlay(inst,a,more);
+            int x=hit.centerX(),y=hit.centerY();
+            // Almost five seconds is still a normal short action, not a sort launch.
+            long down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            SystemClock.sleep(Math.max(0,down+4850-SystemClock.uptimeMillis()));
+            require(routes.createdCount(sort)==0,"More hold fired early");
+            require(SystemClock.uptimeMillis()-down<5000,"4.85-second test overshot actual threshold");
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,x,y);
+            awaitPage(inst,a,R.id.pageMore,R.id.pagePlay);
+            require(routes.createdCount(sort)==0,"short More unexpectedly launched sort");
+            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+
+            // A multi-pointer gesture and explicit cancel each invalidate the real queued hold.
+            hit=reachPlay(inst,a,more);x=hit.centerX();y=hit.centerY();
+            down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            twoPointer(inst,down,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),x,y);
+            twoPointer(inst,down,MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),x,y);
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,x,y);
+            down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_CANCEL,x,y);
+            // The actual horizontal paging gesture cancels both the pressed button and pending owner.
+            down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            for(int i=1;i<=12;i++){
+                PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_MOVE,x-(x-10)*i/12f,y);
+                SystemClock.sleep(25);
+            }
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,10,y);
+            awaitPage(inst,a,R.id.pageLyric,R.id.pagePlay);
+            SystemClock.sleep(5200);
+            require(routes.createdCount(sort)==0,"cancelled, multi-pointer or departed page launched sort");
+            tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+
+            // A real app-owned foreground Activity supersedes input during a pending hold.
+            hit=reachPlay(inst,a,more);x=hit.centerX();y=hit.centerY();
+            down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            Activity settings=inst.startActivitySync(new Intent(inst.getTargetContext(),SettingTerminalPlayerActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try {
+                routes.await(inst,SettingTerminalPlayerActivity.class,null);
+                SystemClock.sleep(5200);
+                require(routes.createdCount(sort)==0,"paused/unfocused owner launched delayed sorting");
+                // Do not inject cancellation before the assertion: actual focus/lifecycle must disarm it.
+                PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_CANCEL,x,y);
+            } finally { ui(inst,settings::finish); }
+            routes.await(inst,owner,null);
+
+            hit=reachPlay(inst,a,more);x=hit.centerX();y=hit.centerY();
+            down=SystemClock.uptimeMillis();
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,x,y);
+            Activity sorting=routes.await(inst,sort,null);
+            require(SystemClock.uptimeMillis()-down>=5000,"5 second hold fired too early");
+            PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,x,y);
+            require(routes.createdCount(sort)==1 && !prefs.contains(target.key),"hold fired twice or wrote default");
+            List<String> order=PlayerMoreSortTouch.swapFirstTwo(inst,sorting,target,
+                    (page,stage,frame)->actualSortFrame(inst,frame,surface+"-sort-"+stage));
+            PlayerMoreSortTouch.backFromSort(inst,sorting,a,routes);
+            require(routes.await(inst,owner,null)==a,"sort did not return to same player");
+            PlayerMoreSortTouch.tap(inst,reachPlay(inst,a,more));
+            awaitPage(inst,a,R.id.pageMore,R.id.pagePlay);
+            ViewGroup list=a.findViewById(R.id.moreList);
+            TextView label=list.getChildAt(list.getChildCount()/2).findViewById(R.id.moreRowLabel);
+            String expected=music?"播放模式":"播放队列";
+            ui(inst,()->require(expected.contentEquals(label.getText()),"sorted first/focused stable ID not honored"));
+            ui(inst,()->{
+                MotionEvent e=crown(1);
+                try { require(a.dispatchGenericMotionEvent(e),"sorted more crown rejected"); }
+                finally { e.recycle(); }
+            });
+            PlayerMoreSortTouch.await(()->{
+                boolean[] correct={false};
+                ui(inst,()->correct[0]="歌词页".contentEquals(label.getText()));
+                return correct[0];
+            },3000,"new menu order not actually applied");
+            SystemClock.sleep(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(300)+100L);
+            captureAnimatedPage(inst,a,"more-order",label,"歌词页");
+            Rect sorted=PlayerMoreSortTouch.visible(inst,a,list.getChildAt(list.getChildCount()/2));
+            require(sorted!=null,"sorted action not physically reachable");
+            PlayerMoreSortTouch.tap(inst,sorted);
+            awaitPage(inst,a,R.id.pageLyric,R.id.pageMore);
+            tapTab(inst,a,R.id.tabPlay,R.id.pagePlay,R.id.pageLyric);
+            require(PlayerMoreOrder.serialize(order).equals(PlayerMoreOrder.stored(target)),"actual menu changed stored order");
+            String witness="PLAYER_MORE_QA "+surface+" holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true";
+            Bundle report=new Bundle();report.putString("stream","\n"+witness+"\n");inst.sendStatus(2,report);
+        } finally {
+            SharedPreferences.Editor e=prefs.edit();
+            if(prior instanceof String)e.putString(target.key,(String)prior);else e.remove(target.key);
+            require(e.commit(),"restore preexisting fixture menu order");
+        }
+    }
+
+    private static void rejectReplacedSeekOwner(Instrumentation inst, AudioPlayerActivity a,
+                                                Context ctx, File media) throws Exception {
+        awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
+        ensurePaused(inst,a);
+        SeekBar bar=a.findViewById(R.id.seekBar);
+        Rect hit=reachPlay(inst,a,bar);
+        int[] xy={0,hit.centerY()};
+        ui(inst,()->{
+            int[] point=new int[2];bar.getLocationOnScreen(point);
+            xy[0]=point[0]+bar.getPaddingLeft()+Math.round((bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight())*.9f);
+            require(hit.contains(xy[0],xy[1]),"late seek tap target physically hidden");
+        });
+        Field owner=AudioPlayerActivity.class.getDeclaredField("roundSeekOwner");owner.setAccessible(true);
+        Field dragging=AudioPlayerActivity.class.getDeclaredField("dragging");dragging.setAccessible(true);
+        IjkMediaPlayer old=actualNative(a);
+        long down=SystemClock.uptimeMillis();
+        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_DOWN,xy[0],xy[1]);
+        Object[] oldOwner={null};
+        ui(inst,()->{
+            oldOwner[0]=owner.get(a);
+            require(oldOwner[0]!=null && !dragging.getBoolean(a),"real DOWN did not capture owner before deferred tracking");
+        });
+        // Same actual public startQueue route as selecting another playable cached item.
+        VideoCard replacement=new VideoCard();
+        replacement.aid=918273L;replacement.title="replacement seek owner";replacement.localPath=media.getAbsolutePath();
+        AudioPlayerService.startQueue(ctx,Collections.singletonList(replacement),-1,"","fixture replacement");
+        PlayerMoreSortTouch.await(()->AudioPlayerService.getCurrentItem()==replacement
+                && AudioPlayerService.isPlaying() && actualNative(a)!=old && nativeClock(a)>=300,
+                12000,"replacement cached owner did not actually play");
+        IjkMediaPlayer current=actualNative(a);
+        ui(inst,()->require(owner.get(a)==oldOwner[0] && !dragging.getBoolean(a),
+                "old pending touch was not retained for the late-UP regression"));
+        long before=nativeClock(a);
+        require(before<4500,"replacement clock too late to distinguish rejected old seek");
+        PlayerMoreSortTouch.event(inst,down,MotionEvent.ACTION_UP,xy[0],xy[1]);
+        SystemClock.sleep(800);
+        long after=nativeClock(a);
+        ui(inst,()->require(owner.get(a)==null,"late UP never reached the real seek tracking listener"));
+        require(actualNative(a)==current && AudioPlayerService.getCurrentItem()==replacement
+                && after>=before && after-before<2200 && after<6500,
+                "late UP from replaced player sought the new native queue item");
+        // This is the moving playback page, not a static sorting frame. Preserve the
+        // actual replacement owner and same physical focused app throughout capture.
+        awaitRoundPlay(inst,a);
+        int window=PlayerMoreSortTouch.ownedWindow(inst,a);
+        require(actualNative(a)==current&&AudioPlayerService.getCurrentItem()==replacement,"replacement lost before original frame");
+        android.graphics.Bitmap staleFrame=actualWatchFrame(inst);
+        try {
+            require(PlayerMoreSortTouch.ownedWindow(inst,a)==window&&actualNative(a)==current
+                    &&AudioPlayerService.getCurrentItem()==replacement,"replacement lost during original frame");
+            actualSortFrame(inst,staleFrame,"queue-stale-seek");
+        } finally {if(staleFrame!=null)staleFrame.recycle();}
+        Bundle result=new Bundle();
+        result.putString("stream","\nPLAYER_MORE_STALE_SEEK queue nativeReplacement=true deferredDown=true lateUp=true rejected=true\n");
+        inst.sendStatus(2,result);
+        android.util.Log.i("AU-QA","STALE_ROUND_SEEK nativeBefore="+before+" nativeAfter="+after+" targetXY="+xy[0]+","+xy[1]);
     }
 
     private static IjkMediaPlayer coverNative() throws Exception {
@@ -1638,7 +2207,7 @@ final class AudioGainDeviceChecks {
             } finally {
                 require(prefs.edit().putBoolean(motionKey,motionWasDisabled).commit(),"restore motion preference");
             }
-            android.util.Log.i("AU-QA","ROUND_LYRIC_CENTER wrapped=true native240 density288 physicalPixels=true reverseCrown=true motionOnOff=true threeLineSafeClamp=true");
+            android.util.Log.i("AU-QA","ROUND_LYRIC_CENTER wrapped=true native240 density288 physicalPixels=true reverseCrown=true motionOnOff=true threeLineAllInk=true boundaryGeometryRecorded=true");
         }finally{
             if(player!=null)ui(inst,player::finish);
             AudioPlayerService.stopService(ctx);
@@ -1658,7 +2227,11 @@ final class AudioGainDeviceChecks {
         int level=am.getStreamVolume(AudioManager.STREAM_MUSIC);
         require(au!=null && au.appliedPercent==41,"missing prepared AU gain");
         requireWatchViewport(au);
-        animatedLyrics(inst,au,MusicPlayerActivity.class,"lyricOffset");
+        ensurePaused(inst,au);
+        seekByTouch(inst,au,.06f);
+        animatedLyrics(inst,au,MusicPlayerActivity.class);
+        verifyRefocus(inst,au,MusicPlayerActivity.class);
+        verifyOwnedMoreSort(inst,au,MusicPlayerActivity.class,prefs);
         panel(inst,au,MusicPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
         verifyMore(inst,au,MusicPlayerActivity.class);
         rejectStaleOverlayTap(inst,au,MusicPlayerActivity.class,"关闭播放器");
@@ -1666,7 +2239,7 @@ final class AudioGainDeviceChecks {
         require(prefs.edit().putFloat(VolumeGainPanel.KEY,41f).commit(),"seed queue gain");
         File media=new File(ctx.getFilesDir(),"au-qa.m4a");
         File lyrics=new File(media.getParentFile(),"lyrics.json");
-        String json="{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"fixture line\"},{\"t\":10000,\"x\":\"second line\"},{\"t\":20000,\"x\":\"third line\"}]}";
+        String json="{\"source\":\"fixture\",\"lines\":[{\"t\":0,\"x\":\"fixture line\"},{\"t\":3000,\"x\":\"second line\"},{\"t\":6000,\"x\":\"third line\"},{\"t\":9000,\"x\":\"fourth line\"}]}";
         require(!lyrics.exists(),"disposable fixture lyrics collision");
         try(java.io.FileOutputStream file=new java.io.FileOutputStream(lyrics)){file.write(json.getBytes("UTF-8"));}
         VideoCard item=new VideoCard();item.title="cached lyrics fixture";item.localPath=media.getAbsolutePath();
@@ -1678,10 +2251,15 @@ final class AudioGainDeviceChecks {
             require(AudioPlayerService.isPlaying() && AudioPlayerService.getPositionMs()>=300,"cached fixture not playing");
             cached=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(cached);
-            animatedLyrics(inst,cached,AudioPlayerActivity.class,"roundLyricOffset");
+            ensurePaused(inst,cached);
+            seekByTouch(inst,cached,.06f);
+            animatedLyrics(inst,cached,AudioPlayerActivity.class);
+            verifyRefocus(inst,cached,AudioPlayerActivity.class);
+            verifyOwnedMoreSort(inst,cached,AudioPlayerActivity.class,prefs);
             panel(inst,cached,AudioPlayerActivity.class,R.id.btnVolume,true,am,level,prefs);
             verifyMore(inst,cached,AudioPlayerActivity.class);
             rejectStaleOverlayTap(inst,cached,AudioPlayerActivity.class,"停止并退出");
+            rejectReplacedSeekOwner(inst,cached,ctx,media);
         } finally {
             if(cached!=null)ui(inst,cached::finish);
             AudioPlayerService.stopService(ctx);

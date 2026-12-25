@@ -273,6 +273,7 @@ jobs:
               assert a["capture_status"] == "ok" and a["markers_ordered"] is True and a["harness_sentinels_match"] is True
               assert a["marker_counts"] == {"ready": 1, "begin": 1, "end": 1, "drain": 1}
               assert a["private_path_matches"] == a["source_basename_matches"] == 0
+              assert type(a["native_source_log_records"]) is int and a["native_source_log_records"] > 0
               lines = Path(base).read_text().splitlines()
               marker = f"PASS offline-cache-feed {shape} SDK 21"
               assert sum(line in (marker, "INSTRUMENTATION_RESULT: stream=" + marker) for line in lines) == 1

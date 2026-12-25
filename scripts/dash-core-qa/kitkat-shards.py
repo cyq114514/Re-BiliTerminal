@@ -63,6 +63,13 @@ def validate_native_shard(d,shard):
         required(m and int(m[2])>int(m[1]),"wrong stock core viewport")
     return identity(d)
 
+MORE_FRAMES = ("lyrics","more","lyrics-seek","lyrics-manual","lyrics-follow","sort-before","sort-after","more-order")
+COVER_FRAMES = ("cover-a","cover-b","cover-pause-target","cover-resume-target","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary")
+MORE_RECEIPTS = [
+    "PLAYER_MORE_QA "+owner+" holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true"
+    for owner in ("music","queue")
+] + ["PLAYER_MORE_STALE_SEEK queue nativeReplacement=true deferredDown=true lateUp=true rejected=true"]
+
 def raw_terminal(lines):
     clean=[s.strip() for s in lines if s.strip()]
     return (bool(clean) and clean[-1]=="INSTRUMENTATION_CODE: -1"
@@ -211,6 +218,54 @@ def cover_transport_receipt(lines):
     required(all(first<=second for first,second in zip(ordered,ordered[1:])),
              "reversed cover elapsedRealtime receipt")
 
+def lyric_boundary_receipt(compact,api,terminal):
+    # One actual paired status after the original More witnesses. This does not
+    # replace the complete real 240x240 PNG or Java full unclipped ink checks.
+    # Recognize malformed/truncated members of this receipt family as well;
+    # an extra partial marker must not be hidden alongside one valid witness.
+    def is_boundary_line(line):
+        token=line.split(maxsplit=1)[0]
+        return (line.startswith("LYRIC_BOUNDARY") or
+                (token.startswith("LYRIC") and "LYRIC_BOUNDARY_QA".startswith(token)))
+    rows=[(i,x) for i,x in enumerate(compact) if is_boundary_line(x)]
+    required(len(rows)==1,"missing/duplicate three-line geometry receipt")
+    i,row=rows[0]
+    final=[j for j,line in enumerate(compact) if line.startswith("PASS AU-ANIMATION ")]
+    required(len(final)==1 and compact.index(MORE_RECEIPTS[-1])<i<terminal-1
+             and i+1<final[0]<terminal
+             and all(not line.startswith("INSTRUMENTATION_RESULT") for line in compact[:i+1])
+             and compact[i-1]=="INSTRUMENTATION_STATUS: stream="
+             and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 2","unpaired/out-of-order three-line receipt")
+    num=r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+    m=re.fullmatch(rf"LYRIC_BOUNDARY_QA branch=(clamp|overflow-leading) lines=3 page=({num})"
+                   rf" clip=(\d+),(\d+) block=({num}) center=({num}) expected=({num})"
+                   rf" ink=(\d+),(\d+) rows=(\d+),(\d+),(\d+)"
+                   rf" minRowScore=({num}) minRowContrast=({num})",row)
+    required(m is not None,"malformed three-line geometry")
+    branch=m[1];page=float(m[2]);top,bottom=int(m[3]),int(m[4])
+    block,center,expected=map(float,m.group(5,6,7))
+    ink_top,ink_bottom=map(int,m.group(8,9))
+    counts=tuple(map(int,m.group(10,11,12)))
+    score,contrast=map(float,m.group(13,14))
+    required(0<=top<bottom<=240 and 118<=page<=122 and 0<block<=480
+             and top<=ink_top<ink_bottom<=bottom
+             and all(8<=n<=57600 for n in counts)
+             and 0.45<=score<=1.000001 and 20<=contrast<=255,
+             "invalid three-line ink or viewport")
+    # Counts are disjoint physical pixels of the selected rows, all inside
+    # this measured ink band and real screen circle. Contradictory total ink
+    # cannot become valid just because each individual count is numeric.
+    capacity=sum(1 for y in range(ink_top,ink_bottom) for x in range(240)
+                 if (x-120)**2+(y-120)**2<=119**2)
+    required(sum(counts)<=capacity,"impossible disjoint focus ink count")
+    minimum=top+block/2;maximum=bottom-block/2
+    fits=minimum<=maximum
+    required((branch=="clamp")==fits and (api!=28 or fits),"wrong/missing fitting clamp branch")
+    predicted=max(minimum,min(maximum,page)) if fits else (top+bottom)/2
+    required(abs(predicted-page)>=3 and abs(predicted-expected)<=0.01
+             and abs(center-expected)<=2 and abs((ink_top+ink_bottom-1)/2-expected)<=9,
+             "incorrect actual focus center")
+
 def export(root,api=19):
     required(api in (19,21,28),"unknown API")
     au,core=root/"au",root/"core"
@@ -226,9 +281,21 @@ def export(root,api=19):
         d=root/shard;lines=(d/f).read_text().splitlines()
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
+        if f=="au-round-animation.txt":
+            compact=[s.strip() for s in lines if s.strip()]
+            terminal=compact.index("INSTRUMENTATION_CODE: -1")
+            receipts=[]
+            for index,line in enumerate(compact):
+                if line.startswith(("PLAYER_MORE_QA ","PLAYER_MORE_STALE_SEEK ")):
+                    required(0<index<terminal-1 and compact[index-1]=="INSTRUMENTATION_STATUS: stream="
+                             and compact[index+1]=="INSTRUMENTATION_STATUS_CODE: 2",
+                             "unpaired actual More / lyric receipt")
+                    receipts.append(line)
+            required(receipts==MORE_RECEIPTS, "missing, repeated or out-of-order actual More / lyric receipts")
+            lyric_boundary_receipt(compact,api,terminal)
         copies.append((d,f))
     for surface in ("music","queue"):
-        for view in (("lyrics","more","cover-a","cover-b","cover-pause-target","cover-resume-target","lyrics-wrap","lyrics-wrap-static","lyrics-wrap-boundary") if surface=="queue" else ("lyrics","more")):
+        for view in MORE_FRAMES + (COVER_FRAMES + ("stale-seek",) if surface=="queue" else ()):
             f=f"au-animation-{surface}-{view}.png"
             b=(au/f).read_bytes()
             required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")

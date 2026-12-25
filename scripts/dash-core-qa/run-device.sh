@@ -6,6 +6,7 @@ mode=${4:?au/core}
 shard=$mode
 case "$api/$mode" in 19/au|19/core|21/au|21/core|28/au|28/core) ;;*) echo 'unexpected API/shard'; exit 2;;esac
 script="$(cd "$(dirname "$0")" && pwd)"
+source "$script/queue-first-black.sh"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
 aapt="${AAPT:-$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}/build-tools" -name aapt | sort -V | tail -1)}"
@@ -133,7 +134,11 @@ for shape in square round; do
             cover_receipt_failed=1
         fi
         marker="PASS AU-ANIMATION api=$api shape=round viewport=240x240 density=288 horizontal+vertical-lock=true transition=true fastSwipe=true staleTapRejected=true gain=41:42"
-        if [[ "$cover_receipt_failed" != 0 ]] \
+        more_receipts=$(grep -E '^PLAYER_MORE_(QA|STALE_SEEK) ' "$out/au-round-animation.txt" || true)
+        expected_more=$'PLAYER_MORE_QA music holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true\nPLAYER_MORE_QA queue holdEarly=true holdOnce=true cancelled=true pageOwner=true focusOwner=true realSort=true applied=true refocus=true seekCancel=true\nPLAYER_MORE_STALE_SEEK queue nativeReplacement=true deferredDown=true lateUp=true rejected=true'
+        if [[ "$more_receipts" != "$expected_more" ]] \
+            || [[ "$cover_receipt_failed" != 0 ]] \
+            || [[ $(grep -c '^LYRIC_BOUNDARY_QA ' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -Fxc "$marker" "$out/au-round-animation.txt") != 1 ]] \
             || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-round-animation.txt" \
             || [[ $(grep -c '^INSTRUMENTATION_CODE:' "$out/au-round-animation.txt") != 1 ]] \
@@ -143,17 +148,16 @@ for shape in square round; do
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do
-                views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order sort-readiness control)
+                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
-                    # A late failure must not discard earlier actual focused
-                    # screenshots. Mark them partial; never count as PASS.
-                    for suffix in -failure ''; do
+                    for suffix in "" "-failure"; do
                         shot="au-animation-$surface-$view$suffix"
                         destination="$shot"
                         if [[ -z "$suffix" ]]; then destination="$shot-partial"; fi
-                        if adb shell "run-as $dp sh -c 'test -s files/$shot.b64 && echo READY'" | tr -d '\r' | grep -Fxq READY; then
-                            adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$destination.png" || echo 'failure screenshot transport unavailable'
+                        present=$(adb shell "run-as $dp sh -c 'if [ -f files/$shot.b64 ]; then echo AU_EVIDENCE_PRESENT; fi'" </dev/null | tr -d '\r')
+                        if [[ "$present" == AU_EVIDENCE_PRESENT ]]; then
+                            adb shell run-as "$dp" cat "files/$shot.b64" </dev/null | tr -d '\r\n' | python3 -c 'import base64,pathlib,sys; d=base64.b64decode(sys.stdin.buffer.read(),validate=True); assert d.startswith(b"\x89PNG\r\n\x1a\n"); pathlib.Path(sys.argv[1]).write_bytes(d)' "$out/$destination.png" || echo 'failure screenshot transport unavailable'
                         fi
                     done
                 done
@@ -162,8 +166,8 @@ for shape in square round; do
             # Read only these known synthetic app-owned frames. Base64 avoids old ADB shell
             # CR/LF translation corrupting PNG bytes; no filesystem/user screenshot access.
             for surface in music queue; do
-                views=(lyrics more)
-                if [[ "$surface" == queue ]]; then views+=(cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
+                views=(lyrics more lyrics-seek lyrics-manual lyrics-follow sort-before sort-after more-order)
+                if [[ "$surface" == queue ]]; then views+=(stale-seek cover-a cover-b cover-pause-target cover-resume-target lyrics-wrap lyrics-wrap-static lyrics-wrap-boundary); fi
                 for view in "${views[@]}"; do
                     shot="au-animation-$surface-$view"
                     if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
@@ -208,6 +212,20 @@ assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240
 pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
                 queue_failed=1
             fi
+        fi
+        # Optional diagnostic is the first actual all-black frame from the same fixture
+        # owner, whether or not the ordinary strict two-frame gate later recovers.
+        shot="au-queue-$shape-$stage-first-black"
+        if queue_first_black_presence "$dp" "$shape" "$stage" "$out/au-queue-$shape-logcat.txt"; then
+            if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
+import base64,pathlib,sys
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then queue_failed=1; fi
+        elif [[ $? != 1 ]]; then
+            echo "unverified first-black frame presence ($shape/$stage)"
+            queue_failed=1
         fi
         shot="au-queue-$shape-$stage-failure"
         if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
@@ -261,10 +279,54 @@ for lane in "${lanes[@]}"; do
     run=$((run + 1))
     evidence="$out/$lane.txt"
     if [[ "$lane" == p2rapid ]]; then evidence="$out/$lane-$run.txt"; fi
-    adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+    # This exact file belongs only to the disposable SettingsEntryCheck fixture.
+    # Never confuse a previous lane's compositor evidence with the first failure.
+    adb shell "run-as $dp sh -c 'rm -f files/dash-settings-failure.png.b64; test ! -e files/dash-settings-failure.png.b64 && echo DASH_FAILURE_FRAME_RESET'" \
+        | tr -d '\r' | grep -Fx DASH_FAILURE_FRAME_RESET
+    lane_failed=0
+    if ! adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
-        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
-    grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then lane_failed=1; fi
+    if ! grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"; then lane_failed=1; fi
+    if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then lane_failed=1; fi
+    if [[ "$lane_failed" != 0 ]]; then
+        # The original failing assertion is already retained. This raw PNG was
+        # captured before the Activity finished, never generated by the host.
+        if [[ $(grep -Fc 'DASH_SETTINGS_FAILURE_FRAME saved=true ' "$evidence" || true) == 1 ]]; then
+            if ! adb shell run-as "$dp" cat files/dash-settings-failure.png.b64 </dev/null | tr -d '\r\n' | python3 -B -c '
+import base64,pathlib,struct,sys,zlib
+b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
+assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82"), "invalid failure PNG"
+w,h=struct.unpack(">II",b[16:24]);assert w>0 and h>0
+if sys.argv[2]=="19": assert (w,h)==(320,640),"wrong KitKat core failure viewport"
+else:
+    import re
+    m=re.search(r"^Physical size: ([0-9]+)x([0-9]+)$",pathlib.Path(sys.argv[3]).read_text(),re.M)
+    assert m and (w,h)==(int(m[1]),int(m[2])),"wrong native core failure viewport"
+# Verify every transported chunk CRC and required image data before writing.
+offset=8;image=False;ended=False
+while offset<len(b):
+    assert offset+12<=len(b),"truncated PNG chunk"
+    size=struct.unpack(">I",b[offset:offset+4])[0];tag=b[offset+4:offset+8];end=offset+8+size
+    assert end+4<=len(b) and zlib.crc32(b[offset+4:end])==struct.unpack(">I",b[end:end+4])[0],"corrupt PNG chunk"
+    if offset==8: assert tag==b"IHDR" and size==13
+    elif tag==b"IHDR": raise ValueError("repeated PNG header")
+    elif tag==b"IDAT": image|=size>0
+    elif tag==b"IEND":
+        assert size==0 and end+4==len(b);ended=True
+    offset=end+4
+assert image and ended,"missing PNG image data/end"
+pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$lane-settings-failure.png" "$api" "$out/native-geometry-boot.txt"; then
+                printf '%s\n' 'DASH settings failure screenshot export unavailable' >&2
+            fi
+        fi
+        if [[ "$api" == 19 ]]; then
+            # Scope is identical to existing KitKat acore checks; after instrumentation exit.
+            # This is NOT a core-end proof and never turns any failed lane green.
+            python3 "$script/kitkat-au-guest.py" core-failure "$out" || printf '%s\n' 'Scoped KitKat failure observation unavailable' >&2
+        fi
+        exit 1
+    fi
 done
 
 # Reuse the already-running isolated AVD on each SDK rather than starting three more.
