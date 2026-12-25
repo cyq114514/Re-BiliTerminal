@@ -1,0 +1,27 @@
+probe run 51850170086
+
+== 265-device-28-160299526258 ==
+log: 2026-12-25T21:22:33.4140975Z Traceback (most recent call last):
+log: 2026-12-25T21:22:33.4158743Z ValueError: missing or ambiguous runner result
+artifact legacy-resources-api21-1 failure.txt: Failed at line 206 (API 21)
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 entry sha=67701d20472a63e05ef16e5399238b0d66a0f85a313b66508ce9e6fb1772df1f,bcf6df9ecd468582b6fcf176a838725730012e5de9b578b6149fb1567b5d3c7d px=480x800 owner=816310151 window=9 ink=178,137,304,148 q=988,988 contrast=102,102 scroll=1547
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 before sha=2d8a7cd7a62e3e24f9c311d2878a86e7f4a654f422378eb6f7c576b8be044224,a01758602a8ff6bab683112b9b8e3ee57dca9196a7131075391a806555c63440 px=480x800 owner=488885985 window=10 ink=214,43,264,54 q=992,999 contrast=145,153 scroll=0
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 loaded sha=e597d56c0973be1e3671285648ac530fd55cd67bbec348414f849263e0697105,e2c79b2673928ffa0b423689be1a7e6a3c5569081ac95a817ed92313265e804a px=480x800 owner=488885985 window=10 ink=7,80,155,91 q=998,998 contrast=173,173 scroll=0
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 bottom sha=ddc77ff39bbbc077217222d1aae27c85416abde987f729716bf690f0d1c889fa,5381bfae1758f850d768b47d1f9574905970806f52f34e8286e07ebee00604ee px=480x800 owner=488885985 window=10 ink=7,783,141,794 q=999,998 contrast=155,182 scroll=726
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_MANUAL square-100 reads=4 explicit=true denial=true retired=true touch=true crown=true density=160 owners=347229588,486726416,103490449 restored=true
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: no two real stable complete glyph frames
+artifact legacy-resources-api28-1 failure.txt: Failed at line 206 (API 28)
+artifact legacy-resources-api28-1 hiwear-manual-100.txt: INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: no exact stable active window: HiwearAnnouncementActivity
+
+== 265-device-21-160299526208 ==
+log: 2026-12-25T21:23:33.3741226Z Traceback (most recent call last):
+log: 2026-12-25T21:23:37.7984006Z ValueError: missing or ambiguous runner result
+artifact legacy-resources-api21-1 failure.txt: Failed at line 206 (API 21)
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 entry sha=67701d20472a63e05ef16e5399238b0d66a0f85a313b66508ce9e6fb1772df1f,bcf6df9ecd468582b6fcf176a838725730012e5de9b578b6149fb1567b5d3c7d px=480x800 owner=816310151 window=9 ink=178,137,304,148 q=988,988 contrast=102,102 scroll=1547
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 before sha=2d8a7cd7a62e3e24f9c311d2878a86e7f4a654f422378eb6f7c576b8be044224,a01758602a8ff6bab683112b9b8e3ee57dca9196a7131075391a806555c63440 px=480x800 owner=488885985 window=10 ink=214,43,264,54 q=992,999 contrast=145,153 scroll=0
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 loaded sha=e597d56c0973be1e3671285648ac530fd55cd67bbec348414f849263e0697105,e2c79b2673928ffa0b423689be1a7e6a3c5569081ac95a817ed92313265e804a px=480x800 owner=488885985 window=10 ink=7,80,155,91 q=998,998 contrast=173,173 scroll=0
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_FRAME square-100 bottom sha=ddc77ff39bbbc077217222d1aae27c85416abde987f729716bf690f0d1c889fa,5381bfae1758f850d768b47d1f9574905970806f52f34e8286e07ebee00604ee px=480x800 owner=488885985 window=10 ink=7,783,141,794 q=999,998 contrast=155,182 scroll=726
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_STATUS: stream=HIWEAR_MANUAL square-100 reads=4 explicit=true denial=true retired=true touch=true crown=true density=160 owners=347229588,486726416,103490449 restored=true
+artifact legacy-resources-api21-1 hiwear-manual-100.txt: INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: no two real stable complete glyph frames
+artifact legacy-resources-api28-1 failure.txt: Failed at line 206 (API 28)
+artifact legacy-resources-api28-1 hiwear-manual-100.txt: INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: no exact stable active window: HiwearAnnouncementActivity
