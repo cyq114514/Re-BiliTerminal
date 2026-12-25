@@ -95,7 +95,7 @@ class OfflineFeedLogTest(unittest.TestCase):
         begin = lines.index("        run: |", start) + 1
         end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
         gate = textwrap.dedent("\n".join(lines[begin:end]))
-        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker"):
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "hidden-control", "repeated-hidden-control"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 def put(name, value):
@@ -113,6 +113,7 @@ class OfflineFeedLogTest(unittest.TestCase):
                         put(prefix + f"-{phase}-screen.txt", screen)
                     base = "short-result-offline-" + shape
                     put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
+                              "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced\n"
                               f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
                               "INSTRUMENTATION_CODE: -1\n")
                     put(base + "-path-audit.json", json.dumps(audit([READY, BEGIN, END, DRAIN], "ok")))
@@ -133,6 +134,11 @@ class OfflineFeedLogTest(unittest.TestCase):
                         out.write("INSTRUMENTATION_CODE: 0\n")
                 elif fault == "geometry":
                     put("short-result-offline-round", (d / "short-result-offline-round").read_text().replace("density=288", "density=160"))
+                elif fault in ("hidden-control", "repeated-hidden-control"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    marker = "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced\n"
+                    put(name, source.replace(marker, "" if fault == "hidden-control" else marker*2))
                 elif fault == "marker":
                     put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
                 proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)

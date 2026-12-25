@@ -134,9 +134,10 @@ jobs:
             audit=0
             offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
+            if [[ $(grep -Fxc "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced" "$out" || true) != 1 ]]; then failed=1; fi
             # Export every actual proof available, including failure; do not stop after one
             # failed shape or treat a missing PNG as an achieved rendering result.
-            for proof in entry-before-touch mp4-playing ts-playing paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
+            for proof in entry-before-touch mp4-playing ts-playing controls-hidden-overlap controls-visible-paused paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
               file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
               capture=0
               adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
@@ -246,6 +247,7 @@ jobs:
               assert not any(re.search(r"INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL[: ]|^java\..*(Exception|Error)", line) for line in lines)
               geometry = f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}"
               assert lines.count(geometry) == 1
+              assert lines.count("OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced") == 1
           Path("short-result-api21-combined.json").write_text(
               json.dumps({"api": 21, "shapes": ["square", "round"],
                           "distinct_guests": True, "same_apk_media": True, "both_strict": True}) + "\n")
