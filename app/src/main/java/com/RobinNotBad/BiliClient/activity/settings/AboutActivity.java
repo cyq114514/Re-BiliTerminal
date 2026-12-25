@@ -165,16 +165,14 @@ public class AboutActivity extends BaseActivity {
             }
 
             //维护者卡片：不打包静态头像，打开页面时从B站实时拉取昵称与头像；
-            //点击进入其空间详情页。cyq114514、qcumber100 与紫色空灵三张卡片共用同一套绑定逻辑。
+            //点击进入其空间详情页。cyq114514、qcumber100、紫色空灵与跃迁信绪共用同一套绑定逻辑。
             bindMaintainerCard(R.id.cyq_card, R.id.cyqAvatar, R.id.cyqName, 3493117674130401L);
             bindMaintainerCard(R.id.qcumber_card, R.id.qcumberAvatar, R.id.qcumberName, 675069750L);
             bindMaintainerCard(R.id.zise_card, R.id.ziseAvatar, R.id.ziseName, 591904067L);
+            bindMaintainerCard(R.id.yueqianxinxu_card, R.id.yueqianxinxu_avatar,
+                    R.id.yueqianxinxu_name, 3493286641666133L);
             bindMaintainerCard(R.id.ijk_contributor_card, R.id.ijkContributorAvatar,
                     R.id.ijkContributorName, 245882644L);
-
-            findViewById(R.id.yueqianxinxu_card).setOnClickListener(v ->
-                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
-                            "https://github.com/yueqianxinxu"));
 
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
