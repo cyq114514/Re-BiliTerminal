@@ -1,5 +1,6 @@
 name: Legacy resource and Vinland compatibility
-# PR-only read-only probe. A complete rerun is needed if the run attempt changes.
+# PR-only read-only probe. A failed-device retry consumes the successful pair job
+# outputs from its actual producing attempt, never a guessed current-attempt artifact.
 on:
   pull_request:
     branches: [main]
@@ -13,6 +14,15 @@ on:
       - 'app/src/main/java/com/RobinNotBad/BiliClient/**/Hiwear*.java'
       - 'app/src/main/res/layout/activity_hiwear_announcement.xml'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyRotarySensitivityAcceptance.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyRotaryGlyphEvidence.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RotaryFixtureImeService.java'
+      - 'app/src/androidTest/AndroidManifest.xml'
+      - 'app/src/androidTest/res/xml/rotary_fixture_ime.xml'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingUIActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/RotaryScrollHelper.java'
+      - 'app/src/main/res/layout/activity_setting_ui.xml'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/PlayerMoreSortTouch.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/*PlayerMoreSortActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/PlayerMoreOrder.java'
@@ -55,12 +65,18 @@ jobs:
   pair:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      producer_attempt: ${{ steps.build_pair.outputs.producer_attempt }}
+      subject_sha256: ${{ steps.build_pair.outputs.subject_sha256 }}
+      artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '17', cache: gradle}
       - name: Build once with the Dalvik-compatible instrumentation runner
+        id: build_pair
         run: |
           set -euo pipefail
           test ! -e local.properties
@@ -72,10 +88,12 @@ jobs:
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/
           python3 -B scripts/legacy-resources/evidence.py build pair
       - uses: actions/upload-artifact@v4
+        id: upload_pair
         with:
-          name: legacy-resources-pair-${{ github.run_attempt }}
+          name: legacy-resources-pair-${{ steps.build_pair.outputs.producer_attempt }}
           path: pair/
           if-no-files-found: error
+          overwrite: false
           retention-days: 3
   device:
     needs: pair
@@ -85,12 +103,23 @@ jobs:
       fail-fast: false
       matrix:
         api: [19, 21, 28]
+    env:
+      PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}
+      PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}
+      PAIR_ARTIFACT_ID: ${{ needs.pair.outputs.artifact_id }}
+      PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
+      # Blank output would make download-artifact select all artifacts. Reject
+      # missing/invalid producer outputs before the download step, then select
+      # only the immutable uploaded ID in the default current run (no token).
+      - name: Validate successful pair producer outputs before download
+        run: python3 -B scripts/legacy-resources/evidence.py producer
       - uses: actions/download-artifact@v4
         with:
-          name: legacy-resources-pair-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.pair.outputs.artifact_id }}
+          merge-multiple: true
           path: pair
       - name: Check pair, start fresh isolated AVD, exercise actual screens
         env:
