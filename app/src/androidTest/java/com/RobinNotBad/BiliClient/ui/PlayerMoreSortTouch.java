@@ -443,6 +443,41 @@ public final class PlayerMoreSortTouch {
         });
     }
 
+    // This is an ordinary scroll, not the held drag used for reordering. Cross
+    // the actual platform touch-slop on the very first MOVE, before any long-press
+    // recognition can own a small 1.8x scroll. The rest is a real slow stroke.
+    private static void scrollPairStroke(Instrumentation inst,int x,int y1,int y2,int slop) {
+        long down=SystemClock.uptimeMillis();
+        int direction=y2>y1?1:-1;
+        int crossing=y1+direction*(slop+1);
+        require(Math.abs(y2-y1)>slop+1,"pair scroll has no movement beyond touch slop");
+        event(inst,down,MotionEvent.ACTION_DOWN,x,y1);
+        event(inst,down,MotionEvent.ACTION_MOVE,x,crossing);
+        for(int step=1;step<=20;step++){
+            event(inst,down,MotionEvent.ACTION_MOVE,x,crossing+(y2-crossing)*step/20f);
+            SystemClock.sleep(25);
+        }
+        // Avoid a fling without any programmatic scroll or fake layout callback.
+        SystemClock.sleep(80);
+        event(inst,down,MotionEvent.ACTION_UP,x,y2);
+        inst.waitForIdleSync();
+    }
+
+    private static int[] pairScrollState(Instrumentation inst,Activity a) {
+        int[] state={Integer.MIN_VALUE,Integer.MIN_VALUE,-1,-1};
+        inst.runOnMainSync(()->{
+            RecyclerView list=a.findViewById(R.id.recyclerView);
+            if(list==null)return;
+            state[2]=list.computeVerticalScrollOffset();state[3]=list.getScrollState();
+            for(int i=0;i<2;i++){
+                RecyclerView.ViewHolder h=list.findViewHolderForAdapterPosition(i);
+                if(h==null)continue;
+                int[] pos=new int[2];h.itemView.getLocationOnScreen(pos);state[i]=pos[1];
+            }
+        });
+        return state;
+    }
+
     /** Center the actual two text rows by a short normal scroll if the next row is cut by
      * the physical bottom edge at 1.8x. Do not drag/drop until both original glyphs fit. */
     private static void revealPair(Instrumentation inst,Activity a,PlayerMoreOrder.Target target,
@@ -479,10 +514,19 @@ public final class PlayerMoreSortTouch {
             if(minShift>maxShift)return; // actual geometry cannot fit both; let unchanged visual gate fail
             int delta=minShift+(maxShift-minShift)/2;
             if(delta==0||bottom-top<2*slop+1)return;
-            int span=Math.min(bottom-top,Math.max(slop+1,Math.abs(delta)+slop));
-            ownedWindow(inst,a);
-            diagnostic(inst,"PLAYER_MORE_PAIR direction="+(delta>0?"up":"down")+" dy="+delta+" actualStroke="+span);
-            drag(inst,x,delta>0?bottom:top,x,delta>0?bottom-span:top+span,0);
+            int span=Math.min(bottom-top,Math.max(slop+2,Math.abs(delta)+slop+1));
+            if(span<=slop+1)return;
+            int window=ownedWindow(inst,a);
+            int[] before=pairScrollState(inst,a);
+            require(currentWindow(inst,a)==window,"pair scroll owner changed before physical input");
+            diagnostic(inst,"PLAYER_MORE_PAIR phase=before direction="+(delta>0?"up":"down")+" dy="+delta
+                    +" actualStroke="+span+" firstMove="+(slop+1)+" rowY0,rowY1,offset,scrollState="+java.util.Arrays.toString(before));
+            long started=SystemClock.uptimeMillis();
+            scrollPairStroke(inst,x,delta>0?bottom:top,delta>0?bottom-span:top+span,slop);
+            int[] after=pairScrollState(inst,a);
+            diagnostic(inst,"PLAYER_MORE_PAIR phase=after elapsedMs="+(SystemClock.uptimeMillis()-started)
+                    +" rowY0,rowY1,offset,scrollState="+java.util.Arrays.toString(after)+" window="+currentWindow(inst,a));
+            require(currentWindow(inst,a)==window,"pair scroll owner changed after physical input");
         }
     }
 

@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-STAGES = {"au-boot", "core-boot", "pre-square", "post-square", "pre-round", "post-round", "au-end", "core-end"}
+STAGES = {"au-boot", "core-boot", "pre-square", "post-square", "pre-round", "post-round", "au-end", "core-end", "core-failure"}
 PROCESS = "android.process.acore"
 FOCUS = re.compile(r"^\s*mCurrentFocus=Window\{[0-9a-fA-F]+ (?:u\d+ )?Application Error: android\.process\.acore\}\s*$")
 LOG = re.compile(r"^E/AndroidRuntime\(\s*(\d+)\):\s?(.*)$")
