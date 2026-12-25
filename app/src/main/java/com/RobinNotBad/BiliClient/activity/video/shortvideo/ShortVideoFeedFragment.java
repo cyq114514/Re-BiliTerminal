@@ -1692,21 +1692,25 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         }
     }
 
-    /** 这一下点在控件上吗？（控件已收起时一定是 false：INVISIBLE 的 View 没有可见区域） */
+    /** 这一下点在实际可见的控件上吗？ */
     private boolean isOnControls(MotionEvent e) {
         int x = (int) e.getRawX();
         int y = (int) e.getRawY();
         Rect rect = new Rect();
         ShortVideoPagerAdapter.Holder holder = holderAt(currentIndex);
         if (holder != null) {
-            if (holder.actionColumn.getGlobalVisibleRect(rect) && rect.contains(x, y)) return true;
-            if (holder.bottomInfo.getGlobalVisibleRect(rect) && rect.contains(x, y)) return true;
+            if (hitsShownControl(holder.actionColumn, rect, x, y)) return true;
+            if (hitsShownControl(holder.bottomInfo, rect, x, y)) return true;
         }
         //返回键和加载/失败提示条也是可点的，别被当成"点画面"顺手暂停
-        if (btnBack != null && btnBack.getVisibility() == View.VISIBLE
-                && btnBack.getGlobalVisibleRect(rect) && rect.contains(x, y)) return true;
-        return textPlayHint != null && textPlayHint.getVisibility() == View.VISIBLE
-                && textPlayHint.getGlobalVisibleRect(rect) && rect.contains(x, y);
+        return hitsShownControl(btnBack, rect, x, y) || hitsShownControl(textPlayHint, rect, x, y);
+    }
+
+    private static boolean hitsShownControl(View control, Rect rect, int x, int y) {
+        // API 19/21 的 getGlobalVisibleRect 只计算布局与祖先裁切，INVISIBLE
+        // 控件仍可能有非空矩形。在小屏底栏覆盖画面中心时不可误吞揭栏手势。
+        return control != null && control.isShown()
+                && control.getGlobalVisibleRect(rect) && rect.contains(x, y);
     }
 
     private boolean startSpeedBoost() {

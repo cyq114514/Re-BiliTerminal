@@ -16,6 +16,7 @@ on:
       - 'scripts/ui/prepare-offline-feed-fixtures.sh'
       - 'scripts/ui/offline-feed-log-capture.sh'
       - 'scripts/ui/check_offline_feed_log.py'
+      - 'scripts/ui/verify_short_hidden_receipts.py'
       - 'scripts/ui/test_check_offline_feed_log.py'
       - 'app/src/androidTest/java/**/KitkatWatchUiDeviceTest.java'
       - '.github/workflows/short-video-legacy.yml'
@@ -134,9 +135,12 @@ jobs:
             audit=0
             offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
+            # Both shape jobs and the final API21 aggregation use the same strict
+            # stream/status2 receipt verifier. Terminal/privacy/PNG gates remain separate.
+            if ! python3 -B scripts/ui/verify_short_hidden_receipts.py "$out"; then failed=1; fi
             # Export every actual proof available, including failure; do not stop after one
             # failed shape or treat a missing PNG as an achieved rendering result.
-            for proof in entry-before-touch mp4-playing ts-playing paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
+            for proof in entry-before-touch mp4-playing ts-playing controls-hidden-overlap controls-visible-paused paused-restored cover-valid cover-corrupt cover-deleted cover-restored entry-reentry reentry-playing entry-unmatched entry-reentry-unmatched entry-last-drag entry-reentry-last-drag failure; do
               file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
               capture=0
               adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
@@ -148,6 +152,35 @@ jobs:
                 if [[ "$proof" != failure && "$proof" != entry-unmatched && "$proof" != entry-reentry-unmatched && "$proof" != entry-last-drag && "$proof" != entry-reentry-last-drag ]]; then failed=1; fi
               fi
             done
+            # Bounded KitKat round sampling evidence, separate from the mandatory verdict
+            # images above. A real PNG receipt must map to exactly one intact 240x240 PNG;
+            # missing evidence is a failure, never a substitute for the existing cover proof.
+            if [[ "$TEST_API" == 19 && "$shape" == round ]]; then
+              for cover in cover-valid cover-corrupt cover-deleted cover-restored; do
+                exported=0
+                for sample in $(seq 1 67); do
+                  receipt="OFFLINE_COVER_SAMPLE name=$cover sample=$sample png=true "
+                  count=$(grep -Fc "$receipt" "$out" || true)
+                  if [[ "$count" == 0 ]]; then continue; fi
+                  if [[ "$count" != 1 ]]; then failed=1; continue; fi
+                  proof="$cover-sample-$sample"
+                  file="$RUNNER_TEMP/short-result-offline-$shape-$proof.png"
+                  capture=0
+                  adb shell run-as "$app" cat "files/offline-feed-proof/$proof.png.b64" 2>/dev/null \
+                    | tr -d '\r\n' | base64 -d > "$file" || capture=$?
+                  if [[ "$capture" != 0 ]] \
+                     || ! python3 -B -c 'import sys,struct; b=open(sys.argv[1],"rb").read(); assert b.startswith(b"\x89PNG\r\n\x1a\n") and b.endswith(b"IEND\xaeB`\x82") and struct.unpack(">II",b[16:24])==(240,240)' "$file"; then
+                    rm -f "$file"; failed=1
+                  else
+                    exported=$((exported+1))
+                  fi
+                done
+                claimed=$(grep -Ec "OFFLINE_COVER_SAMPLE name=$cover sample=[0-9]+ png=true " "$out" || true)
+                if [[ "$claimed" != "$exported" ]] || { verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API" && (( exported < 2 )); }; then
+                  failed=1
+                fi
+              done
+            fi
           done
           if [[ "$TEST_API" == 21 ]]; then
             native_shape_geometry end
@@ -211,6 +244,7 @@ jobs:
           ROUND: ${{ steps.api21-round.outcome }}
         run: |
           set -euo pipefail
+          repo_root="$PWD"
           cd "$RUNNER_TEMP"
           rm -f short-result-api21-combined.json
           test "$SQUARE/$ROUND" = success/success
@@ -226,6 +260,7 @@ jobs:
             cmp "$prefix-boot-screen.txt" "$prefix-end-screen.txt"
             cmp short-result-fixture-sha256.txt "$prefix-fixture-sha256.txt"
             test -s "short-result-offline-$shape"
+            python3 -B "$repo_root/scripts/ui/verify_short_hidden_receipts.py" "short-result-offline-$shape"
           done
           python3 -B - <<'PY_GATE'
           import json
