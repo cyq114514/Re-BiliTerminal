@@ -238,4 +238,8 @@ for stage in default-off baseline decrease growth invalid-preserves invalid-reco
 done
 wait "$probe"
 python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notifications 100
+# New independent guest read/parse suite; prior notification/visual receipts remain intact.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+run_suite comment-paging 100
+printf 'API %s: optional legacy comment pagination actual request/parse/refusal contract (offline synthetic).\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

@@ -523,7 +523,10 @@
     <string name="audio_ab_set_a">A–B 复读：设 A 点</string>
     <string name="audio_ab_set_b">A %1$s · 设 B 点（长按取消）</string>
     <string name="audio_ab_stop">%1$s–%2$s · 关闭复读</string>
-    <string name="desc_folded_reply_hint">从下次加载评论区起，随正常翻页统计收到的主评论和子回复预览，不额外请求。点数量可查看说明。</string>
+    <string name="desc_folded_reply_hint">默认关闭，仅显示平台总数。开启后从下次加载起，随正常翻页统计实际收到的主评论和子回复预览，不额外请求。点数量可查看说明。</string>
+    <string name="reply_legacy_paging_title">使用旧版评论分页接口（实验）</string>
+    <string name="desc_reply_legacy_paging">下次刷新或重进普通评论区时生效。可能显示更多评论，但不保证完整。接口不可用时请关闭后刷新；定位评论与楼中楼不受影响。</string>
+    <string name="reply_legacy_paging_failed">可关闭旧版分页开关后重新刷新。</string>
     <string name="folded_reply_hint_title">评论加载数量</string>
     <string name="folded_reply_hint_why">为什么数量不同？</string>
     <string name="folded_reply_hint_back">返回正文</string>

@@ -148,9 +148,147 @@ def qookie_progress(lines, result_index, suite, api):
                   "invalid or out-of-order wheel name receipt")
 
 
+
+def verify_rotary_receipts(lines, terminal, api):
+    """Require the three physical field frames PLUS each actual parent-return
+    lifecycle, durable tier, and final real reopen. A diagnostic title tap can
+    never substitute for a failed physical Back."""
+    def markers(name):
+        found = [(i, line) for i, line in enumerate(lines) if name in line]
+        for i, line in found:
+            check(line.startswith(name + " ") and 0 < i < terminal
+                  and lines[i - 1] == "INSTRUMENTATION_STATUS: stream="
+                  and i + 2 < terminal and lines[i + 1] == ""
+                  and lines[i + 2] == "INSTRUMENTATION_STATUS_CODE: 0",
+                  "malformed or unpaired rotary receipt")
+        return found
+
+    def rect(value, optional=False):
+        if optional and value == "none":
+            return None
+        check(re.fullmatch(r"-?\d+,-?\d+,-?\d+,-?\d+", value) is not None, "bad rotary visible frame")
+        r = tuple(map(int, value.split(",")))
+        check(r[2] > r[0] and r[3] > r[1], "empty rotary visible frame")
+        return r
+
+    def window(v, prefix):
+        available = v[prefix + "Available"] == "true"
+        visible = v[prefix + "Visible"] == "true"
+        bounds = v[prefix + "Bounds"]
+        check(v[prefix + "Available"] in ("true", "false") and v[prefix + "Visible"] in ("true", "false"),
+              "invalid IME window state")
+        if visible:
+            pattern = r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\];"
+            check(available and re.fullmatch("(?:" + pattern + ")+", bounds) is not None,
+                  "missing physical IME window bounds")
+            for actual in re.finditer(pattern, bounds):
+                x0, y0, x1, y1 = map(int, actual.groups())
+                check(x1 > x0 and y1 > y0, "empty IME window bounds")
+        else:
+            check(bounds == "none", "hidden IME has contradictory bounds")
+        if api == "19":
+            check(not available and not visible, "API19 has no interactive IME window enumeration")
+        return available, visible
+
+    def leave(receipt, tier, stored):
+        keys = ("tier sameOwner ownerAtPause targetAtPause app target resumed paused stopped destroyed "
+                "parentReturned actualBack disk backCount pairsBeforeFinalBack imeInitiallyVisible imeDismissed frameOccluded "
+                "frameDismissed windowDismissed threshold tolerance baseline beforeBack dismissalFrame "
+                "firstWindowAvailable firstWindowVisible firstWindowBounds dismissalWindowAvailable "
+                "dismissalWindowVisible dismissalWindowBounds created resumes pauses stops destroys "
+                "parentResumes otherChildren callbackMain order dispatchBackDown dispatchBackUp dispatchBackHandled dispatchBackPairs").split()
+        parts = receipt.split(" ")[1:]
+        check(len(parts) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+              for p, k in zip(parts, keys)), "malformed, missing or repeated rotary leave field")
+        v = dict(p.split("=") for p in parts)
+        check(v["tier"] == tier and all(v[k] == str(stored) for k in
+              ("ownerAtPause", "targetAtPause", "app", "target")), "wrong saved rotary tier or owner value")
+        check(all(v[k] == "true" for k in ("sameOwner", "resumed", "paused", "stopped", "destroyed",
+              "parentReturned", "actualBack", "disk", "created", "callbackMain")),
+              "missing actual lifecycle, return, disk or Back evidence")
+        numeric = ("backCount", "pairsBeforeFinalBack", "threshold", "tolerance", "resumes", "pauses", "stops", "destroys",
+                   "parentResumes", "otherChildren", "dispatchBackDown", "dispatchBackUp", "dispatchBackHandled", "dispatchBackPairs")
+        check(all(re.fullmatch(r"\d+", v[k]) is not None for k in numeric), "invalid rotary counts")
+        n = {k: int(v[k]) for k in numeric}
+        check(n["backCount"] in (1, 2) and n["otherChildren"] == 0 and n["destroys"] == 1
+              and min(n["resumes"], n["pauses"], n["stops"], n["parentResumes"]) > 0,
+              "missing/ambiguous exact rotary Activity lifecycle")
+        order = v["order"]
+        check(re.fullmatch(r"CS[SRPT]*R[SRPT]*P[SRPT]*T[SRPT]*D", order) is not None
+              and order.count("R") == n["resumes"] and order.count("P") == n["pauses"]
+              and order.count("T") == n["stops"] and order.count("D") == n["destroys"],
+              "wrong exact owner callback order or count")
+        check(1 <= n["dispatchBackPairs"] <= min(n["dispatchBackDown"], n["dispatchBackUp"])
+              and n["dispatchBackDown"] <= n["backCount"] and n["dispatchBackUp"] <= n["backCount"]
+              and n["dispatchBackHandled"] <= n["dispatchBackDown"] + n["dispatchBackUp"]
+              and 0 <= n["pairsBeforeFinalBack"] < n["backCount"]
+              and n["dispatchBackPairs"] == n["pairsBeforeFinalBack"] + 1,
+              "missing final complete owned Back DOWN/UP dispatch or inconsistent counts")
+        flags = ("imeInitiallyVisible", "imeDismissed", "frameOccluded", "frameDismissed", "windowDismissed")
+        check(all(v[k] in ("true", "false") for k in flags), "invalid rotary IME proof flag")
+        b = {k: v[k] == "true" for k in flags}
+        baseline, before = rect(v["baseline"]), rect(v["beforeBack"])
+        after = rect(v["dismissalFrame"], optional=True)
+        threshold, tolerance = n["threshold"], n["tolerance"]
+        check(threshold >= max(4, (baseline[3] - baseline[1]) // 8) and 2 <= tolerance <= 12,
+              "invalid IME physical measurement threshold")
+        same_edges = lambda a, c: all(abs(a[i] - c[i]) <= tolerance for i in (0, 1, 2))
+        height = lambda a: a[3] - a[1]
+        occluded = (baseline[3] - before[3] >= threshold and height(baseline) - height(before) >= threshold
+                    and same_edges(baseline, before))
+        first_available, first_visible = window(v, "firstWindow")
+        after_available, after_visible = window(v, "dismissalWindow")
+        check(b["frameOccluded"] == occluded and b["imeInitiallyVisible"] == (occluded or first_visible),
+              "contradictory rotary initial IME state")
+        if n["backCount"] == 1:
+            check(after is None and not after_available and not after_visible
+                  and not b["imeDismissed"] and not b["frameDismissed"] and not b["windowDismissed"],
+                  "single Back claims unobserved IME dismissal")
+        else:
+            check(after is not None, "second Back lacks actual after-frame")
+            frame_dismissed = (occluded and after[3] - before[3] >= threshold
+                               and abs(after[3] - baseline[3]) <= tolerance
+                               and abs(height(after) - height(baseline)) <= tolerance
+                               and same_edges(baseline, after))
+            window_dismissed = first_available and first_visible and after_available and not after_visible
+            check(b["imeDismissed"] and b["frameDismissed"] == frame_dismissed
+                  and b["windowDismissed"] == window_dismissed and (frame_dismissed or window_dismissed)
+                  and (not occluded or frame_dismissed) and (not first_visible or window_dismissed)
+                  and not after_visible, "second Back without actual owned IME visible-to-hidden proof")
+
+    leaves, fields, reopened = markers("ROTARY_LEAVE_WITNESS"), markers("ROTARY_LEGACY"), markers("ROTARY_REOPEN_WITNESS")
+    check(not any("ROTARY_TITLE_DIAGNOSTIC" in l for l in lines), "title diagnostic cannot replace a physical Back")
+    check(len(leaves) == len(fields) == 3 and len(reopened) == 1, "missing or repeated rotary leave/field/reopen receipts")
+    positions = []
+    for ((leave_index, leave_text), (field_index, receipt), tier, raw, stored) in zip(
+            leaves, fields, ("detail", "comment", "general"), (999, 55, 3), (150, 55, 10)):
+        positions.extend((leave_index, field_index))
+        leave(leave_text, tier, stored)
+        prefix = f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame="
+        match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+)", receipt)
+        check(match is not None, "wrong rotary field receipt")
+        size = (int(match[1]), int(match[2]))
+        check(min(size) > 0 and (api != "19" or size == (240, 240)),
+              "API19 rotary proof must use the actual 240x240 compositor")
+    positions.append(reopened[0][0])
+    check(positions == sorted(positions) and len(set(positions)) == len(positions),
+          "out-of-order rotary leave/field/reopen receipts")
+    check(reopened[0][1] == "ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true",
+          "missing actual final reopened rotary values")
+    # This custom framework suite emits exactly seven status0 stream envelopes.
+    # Unknown/truncated ROTARY markers, extra status fields, and orphan status
+    # codes cannot be silently ignored around otherwise valid positive receipts.
+    check(not any(("ROTARY_" in line or line.startswith("ROTARY")) and i not in positions
+                  for i, line in enumerate(lines)), "unknown/truncated rotary evidence")
+    fields = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS:")]
+    codes = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS_CODE:")]
+    check(fields == [i - 1 for i in positions] and codes == [i + 2 for i in positions],
+          "extra or orphan rotary status envelope")
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("comment-paging", "100"), ("rotary-sensitivity", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -172,20 +310,19 @@ def verify_result(text, api, suite, scale):
         spec.loader.exec_module(module)
         stages = re.findall(r"NOTIFY_STAGE ([a-z-]+)", text)
         check(stages == list(module.STAGES), "missing or repeated notification stages")
+    if suite == "comment-paging":
+        marker = "INSTRUMENTATION_STATUS: stream=COMMENT_PAGING_STAGE "
+        stages = []
+        for i, line in enumerate(lines):
+            if line.startswith(marker):
+                after = next((j for j in range(i + 1, len(lines)) if lines[j].strip()), len(lines))
+                check(after < lines.index(results[0]) and lines[after] == "INSTRUMENTATION_STATUS_CODE: 0",
+                      "unpaired comment paging stage")
+                stages.append(line[len(marker):])
+        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
+              "missing, repeated or out-of-order comment pagination stages")
     if suite == "rotary-sensitivity":
-        receipts = [(i, line) for i, line in enumerate(lines) if line.startswith("ROTARY_LEGACY ")]
-        check(len(receipts) == 3, "missing or repeated legacy rotary field receipts")
-        for (index, receipt), tier, raw, stored in zip(receipts, ("detail", "comment", "general"),
-                                                      (999, 55, 3), (150, 55, 10)):
-            check(0 < index < lines.index(results[0]) and lines[index - 1] == "INSTRUMENTATION_STATUS: stream="
-                  and index + 2 < len(lines) and lines[index + 1] == ""
-                  and lines[index + 2] == "INSTRUMENTATION_STATUS_CODE: 0", "invalid rotary receipt envelope")
-            prefix = f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame="
-            match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+)", receipt)
-            check(match is not None, "wrong rotary field receipt")
-            size = (int(match[1]), int(match[2]))
-            check(min(size) > 0 and (api != "19" or size == (240, 240)),
-                  "API19 rotary proof must use the actual 240x240 compositor")
+        verify_rotary_receipts(lines, lines.index(results[0]), api)
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"

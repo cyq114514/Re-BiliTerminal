@@ -36,17 +36,49 @@ class LegacyEvidence(unittest.TestCase):
         return lines
 
     @staticmethod
-    def transcript(suite="codename", api="19", scale="100"):
+    def rotary_receipts(api, second="single"):
+        # Literal fixture cases independent of device or parser code. The original
+        # physical field receipt remains paired with the real lifecycle/Back proof.
+        w = 240 if api == "19" else 320
+        frame = f"0,0,{w},{w}"
+        threshold = w // 8
+        windows = "false" if api == "19" else "true"
+        lines = []
+
+        def emit(message):
+            lines.append("INSTRUMENTATION_STATUS: stream=\n" + message + "\n\nINSTRUMENTATION_STATUS_CODE: 0\n")
+
+        for tier, raw, stored in (("detail", "999", "150"), ("comment", "55", "55"), ("general", "3", "10")):
+            mode = second if tier == "detail" else "single"
+            frame_case, window_case = mode == "frame", mode == "window"
+            before = f"0,0,{w},{w // 2}" if frame_case else frame
+            two = frame_case or window_case
+            dismiss = frame if two else "none"
+            visible = "true" if window_case else "false"
+            bounds = f"[0,{w // 2}][{w},{w}];" if window_case else "none"
+            dismissal_available = windows if two else "false"
+            emit(f"ROTARY_LEAVE_WITNESS tier={tier} sameOwner=true ownerAtPause={stored} targetAtPause={stored} "
+                 f"app={stored} target={stored} resumed=true paused=true stopped=true destroyed=true parentReturned=true "
+                 f"actualBack=true disk=true backCount={2 if two else 1} pairsBeforeFinalBack=0 imeInitiallyVisible={str(two).lower()} "
+                 f"imeDismissed={str(two).lower()} frameOccluded={str(frame_case).lower()} "
+                 f"frameDismissed={str(frame_case).lower()} windowDismissed={str(window_case).lower()} "
+                 f"threshold={threshold} tolerance=8 baseline={frame} beforeBack={before} dismissalFrame={dismiss} "
+                 f"firstWindowAvailable={windows} firstWindowVisible={visible} firstWindowBounds={bounds} "
+                 f"dismissalWindowAvailable={dismissal_available} dismissalWindowVisible=false dismissalWindowBounds=none "
+                 "created=true resumes=1 pauses=1 stops=1 destroys=1 parentResumes=1 otherChildren=0 "
+                 "callbackMain=true order=CSRPTD dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1")
+            emit(f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame={w}x{w}")
+        emit("ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true")
+        return "".join(lines)
+
+    @staticmethod
+    def transcript(suite="codename", api="19", scale="100", second="single"):
         frames = "".join("INSTRUMENTATION_STATUS: stream=\nCODENAME codename-" + scale + " captured " + page +
                          "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
         elif suite == "rotary-sensitivity":
-            size = "240x240" if api == "19" else "320x320"
-            frames = "".join("INSTRUMENTATION_STATUS: stream=\nROTARY_LEGACY " + tier
-                             + " dpi=288 initial=50 raw=" + raw + " stored=" + stored
-                             + " touched=true frame=" + size + "\n\nINSTRUMENTATION_STATUS_CODE: 0\n"
-                             for tier,raw,stored in (("detail","999","150"),("comment","55","55"),("general","3","10")))
+            frames = LegacyEvidence.rotary_receipts(api, second)
         elif suite != "codename":
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
@@ -70,6 +102,71 @@ class LegacyEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_result(changed, "19", "rotary-sensitivity", "180")
 
+    def test_rotary_lifecycle_and_reopen_must_be_paired_and_exact(self):
+        good = self.transcript("rotary-sensitivity", "19", "180")
+        verify_result(good, "19", "rotary-sensitivity", "180")
+        start = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNESS")
+        mid = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEGACY detail")
+        end = good.index("INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNESS tier=comment")
+        leave, field = good[start:mid], good[mid:end]
+        for bad in (good.replace(leave, "", 1), good.replace(leave, leave * 2, 1),
+                    field + leave + good[end:],
+                    good.replace("ROTARY_LEAVE_WITNESS tier=detail", "ROTARY_LEAVE_WITNESS tier=comment", 1),
+                    good.replace("sameOwner=true", "sameOwner=false", 1),
+                    good.replace("ownerAtPause=150", "ownerAtPause=50", 1),
+                    good.replace("targetAtPause=150", "targetAtPause=50", 1),
+                    good.replace("parentReturned=true", "parentReturned=false", 1),
+                    good.replace("actualBack=true", "actualBack=false", 1),
+                    good.replace("disk=true", "disk=false", 1),
+                    good.replace("stops=1", "stops=0", 1), good.replace("destroys=1", "destroys=0", 1),
+                    good.replace("callbackMain=true", "callbackMain=false", 1),
+                    good.replace("order=CSRPTD", "order=CSRTPD", 1),
+                    good.replace("otherChildren=0", "otherChildren=1", 1),
+                    good.replace("resumes=1", "resumes=2", 1),
+                    good.replace("dispatchBackDown=1", "dispatchBackDown=3", 1),
+                    good.replace("dispatchBackUp=1", "dispatchBackUp=0", 1),
+                    good.replace("dispatchBackPairs=1", "dispatchBackPairs=0", 1),
+                    good.replace("pairsBeforeFinalBack=0", "pairsBeforeFinalBack=1", 1),
+                    good.replace("dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1",
+                                 "dispatchBackDown=0 dispatchBackUp=0 dispatchBackHandled=0 dispatchBackPairs=0", 1),
+                    good.replace("disk=true backCount=", "disk=true disk=true backCount=", 1),
+                    good.replace("ROTARY_REOPEN_WITNESS", "OMITTED"),
+                    good.replace("general=10 actualResumed=true", "general=11 actualResumed=true"),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 0", "INSTRUMENTATION_STATUS_CODE: 2", 1),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "ROTARY_TITLE_DIAGNOSTIC actualTap=true\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=\nROTARY_LEAVE_WITNES bogus\n\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=\nROTARY_UNKNOWN x\n\nINSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_RESULT: stream=PASS"),
+                    good.replace("INSTRUMENTATION_RESULT: stream=PASS", "INSTRUMENTATION_STATUS: stream=orphan\nINSTRUMENTATION_RESULT: stream=PASS")):
+            with self.subTest(output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, "19", "rotary-sensitivity", "180")
+
+    def test_rotary_second_back_requires_real_ime_dismissal(self):
+        single = self.transcript("rotary-sensitivity", "19", "180")
+        frame = self.transcript("rotary-sensitivity", "19", "180", "frame")
+        window = self.transcript("rotary-sensitivity", "28", "180", "window")
+        verify_result(frame, "19", "rotary-sensitivity", "180")
+        verify_result(window, "28", "rotary-sensitivity", "180")
+        # A first Back pair can be delivered and dismiss the IME; the final Back
+        # must add another complete pair on the same actual window.
+        both = window.replace("pairsBeforeFinalBack=0", "pairsBeforeFinalBack=1", 1).replace(
+            "dispatchBackDown=1 dispatchBackUp=1 dispatchBackHandled=2 dispatchBackPairs=1",
+            "dispatchBackDown=2 dispatchBackUp=2 dispatchBackHandled=4 dispatchBackPairs=2", 1)
+        verify_result(both, "28", "rotary-sensitivity", "180")
+        for api, bad in (("19", single.replace("backCount=1", "backCount=2", 1)),
+                         ("19", frame.replace("dismissalFrame=0,0,240,240", "dismissalFrame=0,0,240,120", 1)),
+                         ("19", frame.replace("frameDismissed=true", "frameDismissed=false", 1)),
+                         ("19", frame.replace("imeDismissed=true", "imeDismissed=false", 1)),
+                         ("28", window.replace("firstWindowBounds=[0,160][320,320];", "firstWindowBounds=none", 1)),
+                         ("28", window.replace("firstWindowBounds=[0,160][320,320];", "firstWindowBounds=[0,320][320,320];", 1)),
+                         ("28", window.replace("dismissalWindowAvailable=true", "dismissalWindowAvailable=false", 1)),
+                         ("28", both.replace("dispatchBackPairs=2", "dispatchBackPairs=1", 1)),
+                         ("28", window.replace("dismissalWindowVisible=false dismissalWindowBounds=none",
+                                               "dismissalWindowVisible=true dismissalWindowBounds=[0,160][320,320];", 1)),
+                         ("28", window.replace("windowDismissed=true", "windowDismissed=false", 1))):
+            with self.subTest(api=api, output=bad[:200]), self.assertRaises(ValueError):
+                verify_result(bad, api, "rotary-sensitivity", "180")
+
     def test_notification_receipt_requires_every_stage(self):
         from test_notification_evidence import module
         good = "".join("INSTRUMENTATION_STATUS: stream=NOTIFY_STAGE " + stage
@@ -81,6 +178,16 @@ class LegacyEvidence(unittest.TestCase):
                     good.replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0")):
             with self.assertRaises(ValueError):
                 verify_result(bad, "19", "notifications", "100")
+
+    def test_comment_paging_requires_all_real_read_stage_receipts(self):
+        names = ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"]
+        good = "".join("INSTRUMENTATION_STATUS: stream=COMMENT_PAGING_STAGE " + name + "\nINSTRUMENTATION_STATUS_CODE: 0\n" for name in names)
+        good += self.transcript("comment-paging")
+        verify_result(good, "19", "comment-paging", "100")
+        for bad in (self.transcript("comment-paging"), good.replace("legacy-next", "legacy-short"),
+                    good.replace("denial-no-fallback", "fallback"), good.replace("CODE: -1", "CODE: 0")):
+            with self.assertRaises(ValueError):
+                verify_result(bad, "19", "comment-paging", "100")
 
     def test_reject_incomplete_or_conflicting_results(self):
         good = self.transcript()

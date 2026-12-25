@@ -24,6 +24,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean legacyResources;
     private boolean menuGlyphs;
     private boolean notifications;
+    private boolean commentPaging;
     private boolean rotarySensitivity;
     private Bundle settingsArgs;
     private Bundle recommendCardsArgs;
@@ -46,8 +47,9 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         legacyResources = args != null && "legacy-resources".equals(args.getString("suite"));
         menuGlyphs = args != null && "menu-glyphs".equals(args.getString("suite"));
         notifications = args != null && "notifications".equals(args.getString("suite"));
+        commentPaging = args != null && "comment-paging".equals(args.getString("suite"));
         rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
-        if (rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        if (commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -75,6 +77,13 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 LegacyResourcesAcceptance.seed(this);
                 new NotificationAcceptance(this).run();
                 result.putString("stream", "PASS notifications SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (commentPaging) {
+                LegacyResourcesAcceptance.seed(this);
+                new LegacyCommentPagingAcceptance(this).run();
+                result.putString("stream", "PASS comment paging SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }
