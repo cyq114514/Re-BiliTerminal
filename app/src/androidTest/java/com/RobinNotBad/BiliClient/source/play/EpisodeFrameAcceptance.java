@@ -151,7 +151,7 @@ public final class EpisodeFrameAcceptance {
                     }
                     if(!clicked[0])SystemClock.sleep(100);
                 }
-                if(action==null)throw new AssertionError("EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused");
+                if(action==null)throw new AssertionError("EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused; last="+windows.lastReject);
                 long start=SystemClock.elapsedRealtime();player=inst.waitForMonitorWithTimeout(monitor,24000);
                 if(player==null)throw new AssertionError("no player handoff; manifest requests="+playlists.get());
                 if(web)runtime.assertHandoff(monitor);
@@ -294,6 +294,7 @@ public final class EpisodeFrameAcceptance {
     }
     private static final class EpisodeWindows implements AutoCloseable{
         final Instrumentation inst;final UiAutomation automation;final Interactive21 interactive;
+        String lastReject="none";
         EpisodeWindows(Instrumentation inst){
             this.inst=inst;automation=inst.getUiAutomation();
             interactive=Build.VERSION.SDK_INT>=21?new Interactive21(automation):null;
@@ -307,9 +308,11 @@ public final class EpisodeFrameAcceptance {
             MainSample before=area[0];
             AccessibilityNodeInfo root=automation.getRootInActiveWindow();
             boolean visible=false,owner=false,foreign=false,refreshed=false;int cachedId=-1,id=-1;
+            boolean rootPresent=root!=null;String rootPackage=null;boolean cachedOwned=false;
             if(root!=null)try{
                 CharSequence cachedPackage=root.getPackageName();
-                boolean cachedOwned=cachedPackage!=null&&activity.getPackageName().contentEquals(cachedPackage);
+                rootPackage=cachedPackage==null?"":cachedPackage.toString();
+                cachedOwned=cachedPackage!=null&&activity.getPackageName().contentEquals(cachedPackage);
                 foreign=cachedPackage!=null&&!cachedOwned;
                 cachedId=root.getWindowId();
                 // No foreign/stale-ID node qualifies as the actual Activity.
@@ -335,6 +338,11 @@ public final class EpisodeFrameAcceptance {
             inst.runOnMainSync(()->area[0]=mainSample(activity,target));
             boolean accepted=ownedWindow(before.same(area[0]),visible,owner,refreshed,before.decorId,cachedId,id,
                     interactive!=null,count,active,overlap);
+            if(!accepted)lastReject="ready="+before.ready+" same="+before.same(area[0])+" root="+rootPresent
+                    +" rootPkg="+rootPackage+" cachedOwned="+cachedOwned+" visible="+visible+" owner="+owner
+                    +" refreshed="+refreshed+" decorId="+before.decorId+" cachedId="+cachedId+" id="+id
+                    +" interactive="+(interactive!=null)+" count="+count+" active="+active+" overlap="+overlap
+                    +" area="+before.area;
             return new WindowSample(before,id,accepted,foreign||overlap,refreshed);
         }
         @Override public void close(){if(interactive!=null)interactive.close();}
