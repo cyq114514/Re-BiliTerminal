@@ -58,6 +58,7 @@ class StandardContracts(unittest.TestCase):
                     "replyComposerEntryByTouch", "honestCommentCountOnNormalPaging",
                     "commentReadDenialStopsAlternateRequests",
                     "favoriteSubscriptionCardScrollsAndOpens",
+                    "crownPagingRespectsTheOwnedListAndInitialLoad",
                     "notificationSettingsOptInViaActualTouch",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
