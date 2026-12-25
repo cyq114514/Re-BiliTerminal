@@ -221,8 +221,10 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue("retry did not reopen same repaired local source", await(inst, 12000, () ->
                     item(playing) != null && "bad".equals(item(playing).title)));
             pixelsAndClock(inst, playing, false);
-            if(highZoom)verifyHiddenControlHit(inst,ctx,playing);
-            seekActual(inst,playing,false);
+            // Resume intentionally leaves auto-hide unarmed until user interaction.
+            // Reuse the EXISTING real seek, then observe its natural visibility change.
+            SeekWitness hiddenPrerequisite=seekActual(inst,playing,false,highZoom);
+            if(highZoom)verifyHiddenControlHit(inst,ctx,playing,hiddenPrerequisite);
             exercisePausedResume(inst,ctx,playing);
             awaitControlsHidden(inst, playing);
             swipe(inst, playing, R.id.recyclerView, initiallyBad.get());
@@ -551,28 +553,17 @@ public class OfflineFeedPlaybackDeviceTest {
         return out.length()==0?"none":out.toString();
     }
 
-    // The original 6.5s window must contain a genuinely captured, passing frame before
-    // any confirmation grace is even considered. The extended operation is exactly one
-    // new compositor capture of that ORIGINAL owner/generation, not another attempt to
-    // make the UI ready. Limit it to the observed KitKat round cover-valid case.
-    private static boolean captureCanConsumeLastConfirmation(long start,long deadline,long firstValidEnd,
-                long lastCaptureMs,long totalCaptureMs,long now) {
-        return firstValidEnd>=start&&firstValidEnd<=deadline && lastCaptureMs>0
-                && totalCaptureMs*2>=now-start
-                && deadline-firstValidEnd<=100+lastCaptureMs
-                && now+100>=deadline;
-    }
-
+    // Keep both real independent captures inside the original 6.5s window.
+    // The measured KitKat transition is compositor state plus transient Snackbar,
+    // not capture latency; no confirmation grace is justified.
     private static void coverProof(Instrumentation inst,Context ctx,OfflineFeedActivity a,String name,boolean valid) {
         assertTrue("actual current error page cover and visible terminal glyph",await(inst,5000,()->coverTarget(a,valid)!=null));
         final long started=SystemClock.uptimeMillis(),deadline=started+6500;
         final boolean diagnostic=Build.VERSION.SDK_INT==19&&ScreenProfile.isRoundUi(a);
-        final boolean allowOneConfirmation=diagnostic&&valid&&"cover-valid".equals(name);
         long totalCaptureMs=0,lastValidEnd=-1;
         int sample=0;
-        boolean confirmOnly=false;
         CoverFrameTarget anchor=null;
-        while(confirmOnly||SystemClock.uptimeMillis()<deadline){
+        while(SystemClock.uptimeMillis()<deadline){
             AtomicReference<CoverFrameTarget> before=new AtomicReference<>(),after=new AtomicReference<>();
             AtomicReference<String> snackBefore=new AtomicReference<>("not-sampled"),snackAfter=new AtomicReference<>("not-sampled");
             OfflineFeedDeviceEvidence.main(()->{
@@ -580,18 +571,8 @@ public class OfflineFeedPlaybackDeviceTest {
                 if(diagnostic)snackBefore.set(snackbarGeometry(a,before.get()));
             });
             CoverFrameTarget target=before.get();
-            if(confirmOnly&&(anchor==null||!anchor.same(target))){
-                receipt(inst,"OFFLINE_COVER_CONFIRM name="+name+" result=owner-changed-before-capture");
-                break;
-            }
             long request=SystemClock.uptimeMillis();
-            if(!confirmOnly&&request>=deadline)break;
-            // Do not turn a stalled main-thread layout/diagnostic write into a long grace.
-            // The ordinary 100ms sample interval and one promptly requested capture suffice.
-            if(confirmOnly&&request>deadline+1000){
-                receipt(inst,"OFFLINE_COVER_CONFIRM name="+name+" result=late-confirm-request");
-                break;
-            }
+            if(request>=deadline)break;
             Bitmap screen=captureScreen(inst,a);
             long returned=SystemClock.uptimeMillis(),captureMs=returned-request;
             totalCaptureMs+=captureMs;
@@ -610,14 +591,14 @@ public class OfflineFeedPlaybackDeviceTest {
                             &&(valid?green>=.10:green<=.01);
                     // A preceding independently captured frame must be timely and from the
                     // exact owner/generation/drawable/geometry of this new capture.
-                    confirm=match&&anchor!=null&&anchor.same(target)&&lastValidEnd<=deadline;
+                    confirm=match&&returned<=deadline&&anchor!=null&&anchor.same(target)&&lastValidEnd<=deadline;
                     if(diagnostic)saveProof(ctx,screen,name+"-sample-"+sample);
                     receipt(inst,"OFFLINE_COVER_COMPOSITOR name="+name+" green="+green+" terminalGlyph="+glyph[0]+" contrast="+glyph[1]
                             +" stable="+(confirm?2:match&&returned<=deadline?1:0));
                     if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=true "
                             +" request_ms="+(request-started)+" returned_ms="+(returned-started)+" capture_ms="+captureMs
                             +" totalCapture_ms="+totalCaptureMs+" observed_ms="+(SystemClock.uptimeMillis()-started)
-                            +" deadline_ms=6500 extra="+confirmOnly+" match="+match
+                            +" deadline_ms=6500 extra=false match="+match
                             +" before="+(target==null?"none":target.geometry())
                             +" after="+(after.get()==null?"none":after.get().geometry())
                             +" snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
@@ -625,20 +606,11 @@ public class OfflineFeedPlaybackDeviceTest {
                 }else if(diagnostic)receipt(inst,"OFFLINE_COVER_SAMPLE name="+name+" sample="+sample+" png=false "
                             +" request_ms="+(request-started)+" returned_ms="+(returned-started)
                             +" capture_ms="+captureMs+" totalCapture_ms="+totalCaptureMs
-                            +" extra="+confirmOnly+" snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
+                            +" extra=false snackbarBefore="+snackBefore.get()+" snackbarAfter="+snackAfter.get());
             }finally{if(screen!=null)screen.recycle();}
-            if(confirmOnly)break; // At most one extra capture; never refresh or retry the page.
             anchor=match&&returned<=deadline?target:null;
             lastValidEnd=anchor!=null?returned:-1;
-            long now=SystemClock.uptimeMillis();
-            if(allowOneConfirmation&&anchor!=null
-                    &&captureCanConsumeLastConfirmation(started,deadline,lastValidEnd,captureMs,totalCaptureMs,now)){
-                confirmOnly=true;
-                receipt(inst,"OFFLINE_COVER_CONFIRM name="+name+" result=one-independent-frame-reserved"
-                        +" timelyFirst_ms="+(lastValidEnd-started)+" cumulativeCapture_ms="+totalCaptureMs
-                        +" elapsed_ms="+(now-started)+" "+anchor.geometry());
-            }
-            if(!confirmOnly&&now+100>=deadline)break;
+            if(SystemClock.uptimeMillis()+100>=deadline)break;
             SystemClock.sleep(100); // Keep original independent-sample interval.
         }
         throw new AssertionError("no two real composited terminal cover frames for "+name);
@@ -786,13 +758,29 @@ public class OfflineFeedPlaybackDeviceTest {
                 &&item(a)==item&&nativePlayer(a)==player;
     }
 
-    private static void verifyHiddenControlHit(Instrumentation inst,Context ctx,OfflineFeedActivity a) {
-        final ShortVideoItem[] owner={null};final IjkMediaPlayer[] player={null};
-        OfflineFeedDeviceEvidence.main(()->{
-            owner[0]=item(a);player[0]=nativePlayer(a);
-            assertTrue("actual MP4 fixture owner required",owner[0]!=null&&player[0]!=null&&foregroundFrameVisible(a,false));
+    private static void verifyHiddenControlHit(Instrumentation inst,Context ctx,OfflineFeedActivity a,SeekWitness seek) {
+        assertNotNull("preceding real MP4 seek",seek);
+        assertFalse("hidden fixture follows the real MP4 seek",seek.blue);
+        assertTrue("real controls were shown at the preceding seek",seek.controlsShown);
+        final ShortVideoItem[] owner={seek.item};final IjkMediaPlayer[] player={seek.player};
+        OfflineFeedDeviceEvidence.main(()->assertTrue("same actual MP4 owner from before physical seek",
+                owner[0]!=null&&player[0]!=null&&sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)));
+        boolean hiddenNaturally=await(inst,6000,()->{
+            seek.observe(a);
+            View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            return sameMedia(a,owner[0],player[0])&&nativePlaying(a)&&info!=null
+                    &&info.getVisibility()==View.INVISIBLE&&!info.isShown()
+                    &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
         });
-        awaitControlsHidden(inst,a);
+        assertEquals("all real visibility observations must keep a focused owner and consistent view","",seek.invalidObservation);
+        assertTrue("same native controls did not naturally auto-hide after real seek",hiddenNaturally);
+        long earlyShownElapsed=seek.earlyShownAt-seek.touchStarted;
+        long naturalHideElapsed=seek.firstHiddenAt-seek.touchStarted;
+        assertFalse("the original native item/player must not change during observation",seek.ownerLost);
+        assertTrue("need real same-owner shown observation after seek before 3500ms",
+                seek.earlyShownAt>=seek.touchStarted&&earlyShownElapsed<3500);
+        assertTrue("first observed hide must follow full existing actual seek timer",
+                seek.firstHiddenAt>=seek.touchStarted&&naturalHideElapsed>=3500&&earlyShownElapsed<naturalHideElapsed);
         OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
         Rect hiddenGeometry=new Rect(),video=new Rect();
         final int[][] point={null};
@@ -814,6 +802,8 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue(hiddenGeometry.contains(point[0][0],point[0][1])&&video.contains(point[0][0],point[0][1]));
             View hint=a.findViewById(R.id.textPlayHint);assertTrue(hint==null||!hint.isShown());
         });
+        receipt(inst,"OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs="+naturalHideElapsed
+                +" earlyShownMs="+earlyShownElapsed);
         receipt(inst,"OFFLINE_HIDDEN_HIT_GEOMETRY rawHidden="+hiddenGeometry+" actualVideo="+video+" point="+point[0][0]+","+point[0][1]);
         Bitmap hidden=captureScreen(inst,a);
         assertNotNull("actual hidden controls compositor frame",hidden);
@@ -912,17 +902,61 @@ public class OfflineFeedPlaybackDeviceTest {
         touch(inst,point[0],point[1]);
     }
 
-    private static void seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue) {
+    private static final class SeekWitness {
+        final ShortVideoItem item;
+        final IjkMediaPlayer player;
+        final long touchStarted;
+        final boolean blue,controlsShown,watchHide;
+        volatile long earlyShownAt=-1,firstHiddenAt=-1;
+        volatile boolean ownerLost;
+        volatile String invalidObservation="";
+        void invalid(String reason){if(invalidObservation.isEmpty())invalidObservation=reason;}
+        SeekWitness(ShortVideoItem item,IjkMediaPlayer player,long touchStarted,boolean blue,
+                    boolean controlsShown,boolean watchHide){
+            this.item=item;this.player=player;this.touchStarted=touchStarted;this.blue=blue;
+            this.controlsShown=controlsShown;this.watchHide=watchHide;
+        }
+        // Only sample while the existing real seek/visibility waits already inspect the UI;
+        // no additional delay, gesture, timer manipulation or manufactured hidden state.
+        void observe(OfflineFeedActivity a){
+            if(!watchHide)return;
+            if(OfflineFeedPlaybackDeviceTest.item(a)!=item||nativePlayer(a)!=player){
+                ownerLost=true;invalid("native item/player changed");return;
+            }
+            // Decode may transiently stall, but we cannot silently lose visibility
+            // evidence at a sampled point due to focus, a missing holder or split state.
+            if(!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()){
+                invalid("activity lost focus or retired");return;
+            }
+            View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            if(info==null||!info.isAttachedToWindow()){invalid("bottomInfo owner detached");return;}
+            boolean visible=Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
+            boolean shown=visible&&info.isShown()&&info.getVisibility()==View.VISIBLE;
+            boolean hidden=!visible&&info.getVisibility()==View.INVISIBLE&&!info.isShown();
+            if(!shown&&!hidden){invalid("visibility flag and actual control diverged");return;}
+            long now=SystemClock.uptimeMillis();
+            if(shown&&now-touchStarted<3500&&earlyShownAt<0)earlyShownAt=now;
+            if(hidden&&firstHiddenAt<0)firstHiddenAt=now;
+        }
+    }
+    private static SeekWitness seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue) {
+        return seekActual(inst,a,blue,false);
+    }
+    private static SeekWitness seekActual(Instrumentation inst,OfflineFeedActivity a,boolean blue,boolean watchHide) {
         showControls(inst,a);
         final int[] point={0,0,0};
         final long[] before={-1};
         final ShortVideoItem[] same={null};
+        final IjkMediaPlayer[] samePlayer={null};
+        final boolean[] controlsShown={false};
         OfflineFeedDeviceEvidence.main(() -> {
             same[0]=item(a);
+            samePlayer[0]=nativePlayer(a);
             before[0]=nativePosition(a);
             View cell=activeCell(a);
             SeekBar bar=cell==null?null:cell.findViewById(R.id.seekBar);
             assertNotNull(bar);
+            controlsShown[0]=bar.isShown()&&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"));
             assertTrue("seek needs a genuine sufficiently long fixture",bar.getMax()>=20);
             int desired=before[0]<7000 ? Math.min(bar.getMax()-5,14):3;
             int[] xy=new int[2];bar.getLocationOnScreen(xy);
@@ -936,10 +970,12 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue("seek gesture point outside actual round safe area",insideRound(a,point[0],point[1]));
             assertTrue("seek target too close to the old native clock",Math.abs(point[2]-before[0])>=3500);
         });
+        SeekWitness witness=new SeekWitness(same[0],samePlayer[0],SystemClock.uptimeMillis(),blue,controlsShown[0],watchHide);
         touch(inst,point[0],point[1]);
         // The old clock could not naturally move this far in the wrong direction or short window.
         java.util.concurrent.atomic.AtomicLong landed=new java.util.concurrent.atomic.AtomicLong(-1);
         assertTrue("actual IJK seek did not reach requested region",await(inst,4200,() -> {
+            witness.observe(a);
             long value=nativePosition(a);
             if (item(a)!=same[0] || Math.abs(value-point[2])>1400) return false;
             if (point[2]>before[0] && value-before[0]<3500) return false;
@@ -947,10 +983,13 @@ public class OfflineFeedPlaybackDeviceTest {
             landed.set(value);
             return true;
         }));
-        assertTrue("native seek clock stuck or switched clip",await(inst,3500,() -> item(a)==same[0]
-                && nativePlaying(a) && nativePosition(a)-landed.get()>=330 && nativePosition(a)<point[2]+5000));
+        assertTrue("native seek clock stuck or switched clip",await(inst,3500,() -> {
+            witness.observe(a);
+            return item(a)==same[0]&&nativePlaying(a)&&nativePosition(a)-landed.get()>=330&&nativePosition(a)<point[2]+5000;
+        }));
         receipt(inst,"OFFLINE_SEEK format="+(blue?"TS":"MP4")+" before="+before[0]
                 +" requested="+point[2]+" landed="+landed.get()+" clock=advanced");
+        return witness;
     }
 
     private static void exercisePausedResume(Instrumentation inst,Context ctx,OfflineFeedActivity a) throws Exception {
