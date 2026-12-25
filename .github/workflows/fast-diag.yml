@@ -1,0 +1,236 @@
+name: Diagnose CI failures
+
+# Temporary read-only probe: fetch the already-completed failed job logs or
+# artifacts for the takeover PRs and surface exact lines as annotations.
+on:
+  push:
+    paths:
+      - '.github/workflows/fast-diag.yml'
+
+permissions:
+  actions: read
+  checks: read
+  contents: write
+
+concurrency:
+  group: fast-diag-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    name: Diagnose CI failure details
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Fetch failed job logs or artifacts and annotate exact failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import base64, io, json, os, re, time, urllib.error, urllib.parse, urllib.request, zipfile
+
+          repo = os.environ["REPO"]
+          token = os.environ["GH_TOKEN"]
+
+          class NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new is not None:
+                      old_host = urllib.parse.urlparse(req.full_url).hostname
+                      new_host = urllib.parse.urlparse(newurl).hostname
+                      if old_host != new_host:
+                          new.remove_header("Authorization")
+                  return new
+
+          opener = urllib.request.build_opener(NoAuthRedirect())
+          jobs = {}
+          interesting = re.compile(
+              r"AssertionError|FAIL:|FAILURES!!!|test timed out|Test failed|"
+              r"INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS: stack=|"
+              r"Process crashed|EPISODE_WINDOW|EPISODE-PIXELS|WATCH_LATER_|HIWEAR_|"
+              r"Traceback \(most recent|ValueError:|missing/ambiguous|"
+              r"required method|not reached|reported a failure|junit\.framework|"
+              r"expected:|but was:|expected=|FAILED|Execution failed|Compilation failed|"
+              r"error: |> Task .* FAILED", re.I)
+
+          def call(path, raw=False):
+              req = urllib.request.Request(
+                  "https://api.github.com" + path,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/vnd.github+json",
+                      "User-Agent": "rebili-ci-probe",
+                  })
+              with opener.open(req, timeout=180) as response:
+                  data = response.read()
+              return data if raw else json.loads(data)
+
+          def emit(level, message):
+              message = str(message).replace("\r", " ").replace("\n", " ")
+              message = message.replace("%", "%25")[:5000]
+              print(f"::{level}::{message}", flush=True)
+
+          jobs = {
+              "265-merge-workflow": 160238875502,
+              "266-ui-square": 160227447168,
+              "266-ui-round": 160227447150,
+              "266-device19": 160227579960,
+              "266-device28": 160227580078,
+          }
+          print("hardcoded jobs: " + ", ".join(f"{k}:{v}" for k, v in jobs.items()), flush=True)
+
+          def lines_for(text, limit=8):
+              found = []
+              for line in text.splitlines():
+                  if interesting.search(line):
+                      line = " ".join(line.split())
+                      if line and line not in found:
+                          found.append(line[:700])
+                          if len(found) >= limit:
+                              break
+              return found
+
+          artifact_cache = {}
+          evidence_files = {}
+
+          def load_artifacts(run_id):
+              if run_id in artifact_cache:
+                  return artifact_cache[run_id]
+              entries = []
+              error_text = None
+              try:
+                  artifacts = call(f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100").get("artifacts", [])
+              except Exception as error:
+                  artifact_cache[run_id] = ([], f"artifact list {type(error).__name__}: {error}")
+                  return artifact_cache[run_id]
+              wanted = ("ui-report", "legacy-resources", "episode-results", "unit-test-results")
+              for artifact in artifacts:
+                  if not any(artifact.get("name", "").startswith(prefix) for prefix in wanted):
+                      continue
+                  try:
+                      blob = call(f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", raw=True)
+                      entries.append((artifact.get("name", "artifact"), zipfile.ZipFile(io.BytesIO(blob))))
+                  except Exception as error:
+                      entries.append((artifact.get("name", "artifact"), error))
+              artifact_cache[run_id] = (entries, None)
+              return artifact_cache[run_id]
+
+          def scan_artifacts(run_id, label):
+              entries, error_text = load_artifacts(run_id)
+              found = []
+              if error_text:
+                  return found, error_text
+              if not entries:
+                  return found, None
+              for name, archive in entries:
+                  if isinstance(archive, Exception):
+                      found.append(f"artifact {name} {type(archive).__name__}: {archive}")
+                      continue
+                  for member in archive.infolist():
+                      if member.is_dir() or member.file_size > 1_500_000:
+                          continue
+                      lower_name = member.filename.lower()
+                      if lower_name.endswith(".png"):
+                          if "failure" in lower_name or "hiwear" in lower_name:
+                              try:
+                                  evidence_files[f"png/{run_id}/{name}/{member.filename}"] = archive.read(member)
+                              except Exception:
+                                  pass
+                          continue
+                      if not lower_name.endswith((".xml", ".txt", ".log", ".md", ".json", ".html")):
+                          continue
+                      try:
+                          raw = archive.read(member)
+                      except Exception:
+                          continue
+                      text = raw.decode("utf-8", "replace")
+                      evidence_files[f"artifacts/{run_id}/{name}/{member.filename}"] = raw
+                      for line in lines_for(text, 40):
+                          found.append(f"artifact {name} {member.filename}: {line}")
+              return found, None
+
+          results = {}
+          inaccessible = []
+          for label, job_id in jobs.items():
+              try:
+                  job = call(f"/repos/{repo}/actions/jobs/{job_id}")
+              except Exception as error:
+                  results[label] = [f"job info {type(error).__name__}: {error}"]
+                  continue
+              name = job.get("name", label)
+              conclusion = job.get("conclusion")
+              lines = []
+              try:
+                  log = call(f"/repos/{repo}/actions/jobs/{job_id}/logs", raw=True).decode("utf-8", "replace")
+              except Exception as error:
+                  log = ""
+                  lines.append(f"log error {type(error).__name__}/{getattr(error, 'code', '')}: {error}")
+              else:
+                  if len(log) <= 2_000_000:
+                      evidence_files[f"logs/{label}.log"] = log.encode("utf-8", "replace")
+                  for line in lines_for(log, 20):
+                      lines.append("log: " + line)
+                  if not lines_for(log, 1) and log:
+                      lines.append("log tail: " + " | ".join(" ".join(line.split()) for line in log.splitlines()[-30:] if line.strip()))
+              artifact_lines, detail = scan_artifacts(job.get("run_id"), label)
+              lines.extend(artifact_lines)
+              if detail:
+                  lines.append(detail)
+              if not lines:
+                  inaccessible.append(f"{label} {name} logs/artifacts unavailable")
+              results[label] = lines or ["empty evidence"]
+
+          groups = {}
+          for label, lines in results.items():
+              group = label.split("-", 1)[0]
+              groups.setdefault(group, []).append(f"{label}: " + " | ".join(lines[:5]))
+          for group in sorted(groups):
+              emit("error", f"CI failure evidence {group}: " + " || ".join(groups[group]))
+          if inaccessible:
+              emit("warning", "unavailable job evidence: " + " || ".join(inaccessible)[:2000])
+          emit("notice", "probe complete; jobs=" + ",".join(f"{k}:{len(v)}" for k, v in results.items()))
+          report = [f"probe run {os.environ.get('RUN_ID', '?')}", ""]
+          for label in jobs:
+              report.append("== " + label + " ==")
+              report.extend(results.get(label, ["missing"]))
+              report.append("")
+          if inaccessible:
+              report.append("== unavailable ==")
+              report.extend(inaccessible)
+          report_text = "\n".join(report)
+          if os.environ.get("RUN_ID"):
+              def put_file(filename, content, message):
+                  payload = json.dumps({
+                      "message": message,
+                      "content": base64.b64encode(content).decode("ascii"),
+                      "branch": "diag/ci-report",
+                  }).encode("utf-8")
+                  req = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/contents/{filename}",
+                      data=payload, method="PUT",
+                      headers={
+                          "Authorization": "Bearer " + token,
+                          "Accept": "application/vnd.github+json",
+                          "Content-Type": "application/json",
+                          "User-Agent": "rebili-ci-probe",
+                      })
+                  with urllib.request.urlopen(req, timeout=60) as response:
+                      print("written", response.status, filename, flush=True)
+              try:
+                  filename = f"ci-report-{os.environ['RUN_ID']}.txt"
+                  put_file(filename, report_text.encode("utf-8"), f"ci probe report {os.environ['RUN_ID']}")
+              except Exception as error:
+                  emit("warning", f"probe report write failed {type(error).__name__}: {error}")
+              try:
+                  buffer = io.BytesIO()
+                  with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+                      for path, data in evidence_files.items():
+                          bundle.writestr(path, data)
+                  put_file(f"ci-evidence-{os.environ['RUN_ID']}.zip", buffer.getvalue(),
+                           f"ci probe evidence {os.environ['RUN_ID']}")
+              except Exception as error:
+                  emit("warning", f"probe evidence write failed {type(error).__name__}: {error}")
+          print("probe complete", flush=True)
+          PY
