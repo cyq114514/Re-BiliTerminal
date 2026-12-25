@@ -221,6 +221,7 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue("retry did not reopen same repaired local source", await(inst, 12000, () ->
                     item(playing) != null && "bad".equals(item(playing).title)));
             pixelsAndClock(inst, playing, false);
+            if(highZoom)verifyHiddenControlHit(inst,ctx,playing);
             seekActual(inst,playing,false);
             exercisePausedResume(inst,ctx,playing);
             awaitControlsHidden(inst, playing);
@@ -775,6 +776,106 @@ public class OfflineFeedPlaybackDeviceTest {
             return progress.getProgress()>progressStart.get();
         }));
         receipt(inst,"OFFLINE_FRAME format="+(blue?"TS":"MP4")+" compositor=expected-color holder=transparent native_clock=advanced");
+    }
+
+    /** Regression for a real INVISIBLE bottomInfo retaining the old geometric hit rect
+     * on API 19/21. No test-added layout, direct visibility call, or manufactured gesture
+     * result: natural auto-hide, one genuine video touch, two genuine native controls. */
+    private static boolean sameMedia(OfflineFeedActivity a,ShortVideoItem item,IjkMediaPlayer player) {
+        return a.hasWindowFocus()&&!a.isDestroyed()&&!a.isFinishing()
+                &&item(a)==item&&nativePlayer(a)==player;
+    }
+
+    private static void verifyHiddenControlHit(Instrumentation inst,Context ctx,OfflineFeedActivity a) {
+        final ShortVideoItem[] owner={null};final IjkMediaPlayer[] player={null};
+        OfflineFeedDeviceEvidence.main(()->{
+            owner[0]=item(a);player[0]=nativePlayer(a);
+            assertTrue("actual MP4 fixture owner required",owner[0]!=null&&player[0]!=null&&foregroundFrameVisible(a,false));
+        });
+        awaitControlsHidden(inst,a);
+        OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+        Rect hiddenGeometry=new Rect(),video=new Rect();
+        final int[][] point={null};
+        OfflineFeedDeviceEvidence.main(()->{
+            View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
+            assertTrue("same native media remains naturally auto-hidden",sameMedia(a,owner[0],player[0])&&nativePlaying(a)
+                    &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible")));
+            assertNotNull(bottom);
+            assertEquals(View.INVISIBLE,bottom.getVisibility());assertFalse(bottom.isShown());
+            // Reconstruct precisely the old production geometric check even while hidden,
+            // retaining the RAW rectangle as well as screen-space clipping.
+            assertTrue("hidden control must retain the old non-empty hit rectangle",bottom.getGlobalVisibleRect(hiddenGeometry));
+            assertTrue(OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.videoTexture),video));
+            Rect overlap=new Rect(hiddenGeometry);int[] offset=new int[2];
+            bottom.getRootView().getLocationOnScreen(offset);overlap.offset(offset[0],offset[1]);
+            assertTrue("hidden control's real geometry must overlap the actual video",overlap.intersect(hiddenGeometry)&&overlap.intersect(video));
+            point[0]=safePoint(a,overlap);
+            assertNotNull("actual old hidden hit region has no round-safe point",point[0]);
+            assertTrue(hiddenGeometry.contains(point[0][0],point[0][1])&&video.contains(point[0][0],point[0][1]));
+            View hint=a.findViewById(R.id.textPlayHint);assertTrue(hint==null||!hint.isShown());
+        });
+        receipt(inst,"OFFLINE_HIDDEN_HIT_GEOMETRY rawHidden="+hiddenGeometry+" actualVideo="+video+" point="+point[0][0]+","+point[0][1]);
+        Bitmap hidden=captureScreen(inst,a);
+        assertNotNull("actual hidden controls compositor frame",hidden);
+        try {
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            OfflineFeedDeviceEvidence.main(()->{
+                View cell=activeCell(a),bottom=cell==null?null:cell.findViewById(R.id.bottomInfo);
+                Rect check=new Rect();
+                assertTrue("hidden overlap changed before physical reveal",
+                        sameMedia(a,owner[0],player[0])&&foregroundFrameVisible(a,false)
+                                &&bottom!=null&&!bottom.isShown()&&bottom.getGlobalVisibleRect(check)&&check.equals(hiddenGeometry)
+                                &&!Boolean.TRUE.equals(field(fragment(a),"controlsVisible")));
+            });
+            assertTrue("actual hidden frame must show the red MP4",colorVotes(hidden,new Rect(video),false)>=16);
+            saveProof(ctx,hidden,"controls-hidden-overlap");
+            // EXACTLY ONE real touch at the old incorrectly blocked point. Do not retry.
+            touch(inst,point[0][0],point[0][1]);
+            assertTrue("a real tap on hidden old control geometry must reveal controls, without changing playback",
+                    await(inst,2500,()->{
+                        View cell=activeCell(a),info=cell==null?null:cell.findViewById(R.id.bottomInfo);
+                        return sameMedia(a,owner[0],player[0])&&nativePlaying(a)
+                                &&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))&&info!=null&&info.isShown();
+                    }));
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            Rect button=activeBounds(inst,a,R.id.btnPlayPause);
+            assertNotNull("visible playback control must have an actual safe touch point",safePoint(a,button));
+            // A visible real control must still consume its own tap: actual paused native
+            // player, same owner and controls retained after single-tap arbitration.
+            tapActive(inst,a,R.id.btnPlayPause);
+            assertTrue("visible pause control did not own its real tap",await(inst,3500,()->sameMedia(a,owner[0],player[0])&&pausedReady(a)));
+            long[] position={-1};OfflineFeedDeviceEvidence.main(()->position[0]=nativePosition(a));
+            assertTrue("visible pause did not retain a real native clock",position[0]>0);
+            SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout()+90L);
+            OfflineFeedDeviceEvidence.main(()->assertTrue("visible pause tap toggled or replaced controls",
+                    sameMedia(a,owner[0],player[0])&&pausedReady(a)&&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))
+                            &&Math.abs(nativePosition(a)-position[0])<=250));
+            Bitmap visible=captureScreen(inst,a);
+            assertNotNull("actual visible pause compositor frame",visible);
+            try {
+                OfflineFeedDeviceEvidence.main(()->assertTrue("same paused control changed before visual evidence",
+                        sameMedia(a,owner[0],player[0])&&pausedReady(a)));
+                Rect area=activeBounds(inst,a,R.id.btnPlayPause);
+                assertNotNull("actual paused control must retain safe touch area",safePoint(a,area));
+                assertTrue("actual visible/hidden frame dimensions changed",visible.getWidth()==hidden.getWidth()&&visible.getHeight()==hidden.getHeight());
+                assertTrue("actual paused control outside current frame",area.intersect(0,0,visible.getWidth(),visible.getHeight()));
+                int changed=0;
+                for(int y=area.top;y<area.bottom;y+=2)for(int x=area.left;x<area.right;x+=2){
+                    int old=hidden.getPixel(x,y),now=visible.getPixel(x,y);
+                    if(Math.max(Math.abs(((old>>16)&255)-((now>>16)&255)),
+                            Math.max(Math.abs(((old>>8)&255)-((now>>8)&255)),Math.abs((old&255)-(now&255))))>=40)changed++;
+                }
+                assertTrue("actual visible control pixels did not differ from the hidden video frame",changed>=8);
+                saveProof(ctx,visible,"controls-visible-paused");
+            }finally{visible.recycle();}
+            OfflineFeedDeviceEvidence.requireOwnedWindow(inst,a);
+            tapActive(inst,a,R.id.btnPlayPause);
+            SystemClock.sleep(android.view.ViewConfiguration.getDoubleTapTimeout()+90L);
+            assertTrue("visible continue tap did not preserve controls and advance same real native clock",
+                    await(inst,2500,()->sameMedia(a,owner[0],player[0])&&nativePlaying(a)&&nativePosition(a)>=position[0]+330
+                            &&Boolean.TRUE.equals(field(fragment(a),"controlsVisible"))));
+            receipt(inst,"OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced");
+        }finally{hidden.recycle();}
     }
 
     private static void showControls(Instrumentation inst,OfflineFeedActivity a) {
