@@ -127,7 +127,7 @@ public final class WatchLaterMenuContract {
         Map<String, ?> before = prefs.getAll();
         boolean force = BiliTerminal.DPI_FORCE_CHANGE;
         final int originalContextConfig = ctx.getResources().getConfiguration().densityDpi;
-        final int originalContextMetrics = ctx.getResources().getDisplayMetrics().densityDpi;
+        final int originalContextMetrics = ctx.getDisplayMetrics().densityDpi;
         Field clientField = NetWorkUtil.class.getDeclaredField("INSTANCE");
         clientField.setAccessible(true);
         AtomicReference<OkHttpClient> clients = (AtomicReference<OkHttpClient>) clientField.get(null);
@@ -301,7 +301,10 @@ public final class WatchLaterMenuContract {
             if (blocked != null) {
                 blocked.countDown();
                 try {
-                    if (!release.await(22, TimeUnit.SECONDS)) throw new java.io.IOException("fixture gate timeout");
+                    // Keep the synthetic delete in flight while the test proves the deferred
+                    // refresh path; a short gate used to expire during slow high-scale proofs
+                    // and release the delete early, making the test race its own fixture.
+                    if (!release.await(120, TimeUnit.SECONDS)) throw new java.io.IOException("fixture gate timeout");
                 } catch (InterruptedException e) { throw new java.io.IOException("fixture gate interrupted", e); }
             }
             String mode = deleteMode;
@@ -331,7 +334,7 @@ public final class WatchLaterMenuContract {
             proof(menu, "option" + i, OPTIONS[i]);
             stage("option" + i);
         }
-        String cancelText=ctx.getString(android.R.string.cancel);
+        String cancelText=ctx.getString(R.string.watch_later_cancel);
         Rect cancel = readable(menu, cancelText, true);
         proof(menu, "cancel", cancelText);
         Rect currentCancel=readable(menu,cancelText,true);
@@ -362,7 +365,7 @@ public final class WatchLaterMenuContract {
             stage("filter");
         }
         final int initialReads = reads.get();
-        final String filter = lastFilter, cancelText = ctx.getString(android.R.string.cancel);
+        final String filter = lastFilter, cancelText = ctx.getString(R.string.watch_later_cancel);
         View menu = openRow(A);
         tap(menu, readable(menu, OPTIONS[0], true));
         await(() -> views.get() == 1 && messages.playFailed.get() == 1 && active() == menu, 5500, "ordinary play request and same menu");
@@ -619,13 +622,12 @@ public final class WatchLaterMenuContract {
     // Read the actual focused decor; never select arbitrary same-package stale/underlying dialogs.
     private View active() throws Exception {
         AccessibilityNodeInfo node = inst.getUiAutomation().getRootInActiveWindow();
-        if (node == null) return null;
-        final int id;
-        try {
-            if (!ctx.getPackageName().contentEquals(node.getPackageName() == null ? "" : node.getPackageName())
-                    || !node.refresh() || !node.isVisibleToUser()) return null;
-            id = node.getWindowId();
+        int resolvedId = -1;
+        if (node != null) try {
+            if (ctx.getPackageName().contentEquals(node.getPackageName() == null ? "" : node.getPackageName())
+                    && node.refresh() && node.isVisibleToUser()) resolvedId = node.getWindowId();
         } finally { node.recycle(); }
+        final int id = resolvedId;
         final View[] found = new View[1];
         final Throwable[] problem = new Throwable[1];
         inst.runOnMainSync(() -> {
@@ -634,11 +636,23 @@ public final class WatchLaterMenuContract {
                     if (view == null || !view.hasWindowFocus() || !view.isShown() || !view.isAttachedToWindow()) continue;
                     AccessibilityNodeInfo own = view.createAccessibilityNodeInfo();
                     if (own != null) try {
-                        if (own.getWindowId() == id) {
+                        if (id >= 0 && own.getWindowId() == id) {
                             if (found[0] != null && found[0] != view) throw new AssertionError("ambiguous focused window");
                             found[0] = view;
                         }
                     } finally { own.recycle(); }
+                }
+                if (found[0] == null && Build.VERSION.SDK_INT == 28) {
+                    // Android 9 (especially Wear) occasionally drops the active-root
+                    // result or reports a stale window id. All views in this observer
+                    // belong to our process; the sole focused attached window is the
+                    // actual owner, while tests that expect a dialog still compare the
+                    // returned decor identity before touching it.
+                    for (View view : windowViews()) {
+                        if (view == null || !view.hasWindowFocus() || !view.isShown() || !view.isAttachedToWindow()) continue;
+                        if (found[0] != null && found[0] != view) throw new AssertionError("ambiguous focused window");
+                        found[0] = view;
+                    }
                 }
             } catch (Exception | Error failure) { problem[0] = failure; }
         });

@@ -60,6 +60,15 @@ public class WatchLaterActivity extends RefreshListActivity {
         adapter = new VideoCardAdapter(this, cards);
         adapter.setOnLongClickListener(this::showItemActions);
         setAdapter(adapter);
+        // Full-width rows are wider than the circle at their top/bottom corners.
+        // Register the round-edge padding owner so the first/last row can scroll
+        // into the interactive safe band on round watches and forced-round previews.
+        com.RobinNotBad.BiliClient.util.ScreenProfile.Profile profile = getScreenProfile();
+        if (profile != null && profile.roundUi) {
+            com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.applyWithRoundEdge(
+                    recyclerView,
+                    getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal));
+        }
 
         findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
         filterAll = findViewById(R.id.filterAll);
@@ -195,7 +204,7 @@ public class WatchLaterActivity extends RefreshListActivity {
                     if (which == removeIndex) confirmRemove(chosen, itemMenu);
                     else actions.get(which).run();
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(R.string.watch_later_cancel, null)
                 .setOnDismissListener(dialog -> {
                     if (dialog == itemMenu) {
                         itemMenu = null;
@@ -270,7 +279,7 @@ public class WatchLaterActivity extends RefreshListActivity {
                 .setPositiveButton(R.string.watch_later_remove_positive, (dialog, which) -> {
                     if (dialog == removeConfirmation) removeItem(card.aid, owner);
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(R.string.watch_later_cancel, null)
                 .setOnDismissListener(dialog -> {
                     if (dialog == removeConfirmation) {
                         removeConfirmation = null;

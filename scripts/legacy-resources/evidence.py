@@ -185,7 +185,10 @@ def qookie_progress(lines, result_index, suite, api, sort_codes):
 def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
     """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
     mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
-    nonempty = [(index, line) for index, line in enumerate(lines) if line.strip()]
+    # API19's boxed linker emits a benign startup warning on stdout before the
+    # instrumentation stream. It has no owner and must not be parsed as a receipt.
+    nonempty = [(index, line) for index, line in enumerate(lines)
+                if line.strip() and not line.startswith("WARNING: linker: ")]
     stream = "INSTRUMENTATION_STATUS: stream="
     codes = set()
     frames = {}
@@ -263,7 +266,7 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
         if scale=="100":expected.append("stage:ordinary")
     else:
         expected=["stage:filter"] if scale=="100" else []
-        expected+=["stage:ordinary"]+pair("confirm")
+        expected+=['stage:ordinary']+pair("confirm")
         for name in ("cancelled","failed","success"):expected+=pair(name)+["stage:"+name]
         expected+=["stage:read-"+x for x in ("http","null-row","missing-aid","zero-aid","null-list")]
         expected+=pair("malformed")+pair("reread")+["stage:reread"]
