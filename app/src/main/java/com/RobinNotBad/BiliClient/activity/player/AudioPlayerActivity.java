@@ -1220,8 +1220,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     }
 
     private void syncKaraokeTicker() {
-        handler.removeCallbacks(karaokeTicker);
-        if (shouldRunKaraokeTicker()) handler.postDelayed(karaokeTicker, KARAOKE_TICK_MS);
+        if (shouldRunKaraokeTicker()) {
+            //已在队列中的节拍不重复移除重排，保持 100ms 节拍相位稳定
+            if (!handler.hasCallbacks(karaokeTicker)) handler.postDelayed(karaokeTicker, KARAOKE_TICK_MS);
+        } else {
+            handler.removeCallbacks(karaokeTicker);
+        }
     }
 
     private int dpToPx(int dp) {
