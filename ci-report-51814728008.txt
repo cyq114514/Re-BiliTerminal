@@ -1,0 +1,96 @@
+probe run 51814728008
+
+== 265-ui-standard ==
+2026-12-25T11:54:38.4731927Z Traceback (most recent call last):
+2026-12-25T11:54:38.5897563Z Traceback (most recent call last):
+2026-12-25T11:54:38.7057420Z Traceback (most recent call last):
+2026-12-25T11:54:38.7066302Z verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+2026-12-25T11:54:38.7069074Z File "/home/runner/work/Re-BiliTerminal/Re-BiliTerminal/scripts/legacy-resources/evidence.py", line 249, in verify_hiwear_files
+2026-12-25T11:54:38.7070193Z frames=hiwear_shape(text.splitlines(),shape,scale)
+2026-12-25T11:54:38.7071203Z File "/home/runner/work/Re-BiliTerminal/Re-BiliTerminal/scripts/legacy-resources/evidence.py", line 196, in hiwear_shape
+2026-12-25T11:54:38.7075916Z ValueError: unexpected HiWear receipt count/shape
+2026-12-25T11:54:38.9579505Z Traceback (most recent call last):
+2026-12-25T11:54:39.0797093Z Traceback (most recent call last):
+
+== 265-ui-small ==
+2026-12-25T11:56:23.4994015Z Traceback (most recent call last):
+2026-12-25T11:56:23.6108440Z Traceback (most recent call last):
+2026-12-25T11:56:23.7248991Z Traceback (most recent call last):
+2026-12-25T11:56:23.8403257Z Traceback (most recent call last):
+2026-12-25T11:56:23.9540614Z Traceback (most recent call last):
+2026-12-25T11:56:24.0602200Z Traceback (most recent call last):
+2026-12-25T11:56:24.1695767Z Traceback (most recent call last):
+2026-12-25T11:56:24.2849395Z Traceback (most recent call last):
+2026-12-25T11:56:24.3962222Z Traceback (most recent call last):
+2026-12-25T11:56:24.3969256Z verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+
+== 265-ui-round ==
+2026-12-25T12:01:03.4864162Z Traceback (most recent call last):
+2026-12-25T12:01:03.5687795Z Traceback (most recent call last):
+2026-12-25T12:01:03.6528391Z Traceback (most recent call last):
+2026-12-25T12:01:03.7414113Z Traceback (most recent call last):
+2026-12-25T12:01:03.8286242Z Traceback (most recent call last):
+2026-12-25T12:01:03.9178372Z Traceback (most recent call last):
+2026-12-25T12:01:04.0014824Z Traceback (most recent call last):
+2026-12-25T12:01:04.0922589Z Traceback (most recent call last):
+2026-12-25T12:01:04.1784562Z Traceback (most recent call last):
+2026-12-25T12:01:04.1788962Z verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+
+== 265-ui-square ==
+2026-12-25T11:56:36.1251557Z Traceback (most recent call last):
+2026-12-25T11:56:36.2094759Z Traceback (most recent call last):
+2026-12-25T11:56:36.2973900Z Traceback (most recent call last):
+2026-12-25T11:56:36.3833199Z Traceback (most recent call last):
+2026-12-25T11:56:36.4685551Z Traceback (most recent call last):
+2026-12-25T11:56:36.5509031Z Traceback (most recent call last):
+2026-12-25T11:56:36.6336146Z Traceback (most recent call last):
+2026-12-25T11:56:36.6343189Z verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+2026-12-25T11:56:36.6344065Z File "/home/runner/work/Re-BiliTerminal/Re-BiliTerminal/scripts/legacy-resources/evidence.py", line 249, in verify_hiwear_files
+2026-12-25T11:56:36.6344534Z frames=hiwear_shape(text.splitlines(),shape,scale)
+
+== 265-device19 ==
+2026-12-25T11:47:09.6595952Z Traceback (most recent call last):
+2026-12-25T11:47:09.6605835Z ValueError: missing or ambiguous runner result
+
+== 265-device21 ==
+2026-12-25T11:47:11.5685975Z Traceback (most recent call last):
+2026-12-25T11:47:11.5697226Z ValueError: missing or ambiguous runner result
+
+== 265-device28 ==
+2026-12-25T11:46:54.5450872Z Traceback (most recent call last):
+2026-12-25T11:46:54.5459489Z ValueError: missing or ambiguous runner result
+
+== 266-ui-square ==
+tail: 2026-12-25T12:19:18.3673767Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url | 2026-12-25T12:19:18.4222879Z Cleaning up orphan processes | 2026-12-25T12:19:18.4588619Z Terminate orphan process: pid (2941) (adb) | 2026-12-25T12:19:18.4705357Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+
+== 266-ui-round ==
+tail: 2026-12-25T12:24:56.0566627Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url | 2026-12-25T12:24:56.1046046Z Cleaning up orphan processes | 2026-12-25T12:24:56.1416723Z Terminate orphan process: pid (2950) (adb) | 2026-12-25T12:24:56.1527728Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/download-artifact@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+
+== 266-device19 ==
+2026-12-25T12:12:00.0132094Z Traceback (most recent call last):
+2026-12-25T12:12:00.0141906Z watch_codes, _ = watch_later_progress(lines, result_index, suite, api, scale)
+2026-12-25T12:12:00.0143248Z File "/home/runner/work/Re-BiliTerminal/Re-BiliTerminal/scripts/legacy-resources/evidence.py", line 204, in watch_later_progress
+2026-12-25T12:12:00.0145496Z ValueError: unexpected or orphan Watch Later stream
+
+== 266-device21 ==
+2026-12-25T12:13:29.4245932Z Traceback (most recent call last):
+2026-12-25T12:13:29.4262737Z ValueError: missing or ambiguous runner result
+
+== 266-device28 ==
+2026-12-25T12:11:25.9313885Z Traceback (most recent call last):
+2026-12-25T12:11:25.9322874Z ValueError: missing or ambiguous runner result
+
+== 261-animeko-lollipop ==
+2026-12-25T12:15:12.8048616Z FAIL: java.lang.AssertionError: EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused
+
+== 261-animeko-phone ==
+2026-12-25T12:15:33.1515669Z FAIL: java.lang.AssertionError: EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused
+
+== 261-animeko-kitkat ==
+2026-12-25T12:15:51.5739086Z FAIL: java.lang.AssertionError: EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused
+
+== 261-animeko-square ==
+2026-12-25T12:15:21.5455373Z FAIL: java.lang.AssertionError: EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused
+
+== 261-animeko-round ==
+2026-12-25T12:17:07.6330851Z FAIL: java.lang.AssertionError: EPISODE_WINDOW_BLOCKED phase=selection; episode row unavailable or app not focused
