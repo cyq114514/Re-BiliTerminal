@@ -8458,7 +8458,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 step = Math.max(1.01f, Math.min(3f, step));
                 //视频页表冠灵敏度（默认 70%）：只缩放「档位增减量」，1.0 本身不动
                 float sensitivity = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplier(
-                        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.VIDEO);
+                        com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.GENERAL);
                 float effectiveStep = Math.max(1.001f, 1f + (step - 1f) * sensitivity);
                 float next = layout_video.getScaleX() * (axis > 0 ? effectiveStep : 1f / effectiveStep);
                 next = Math.max(1f, Math.min(5f, next));

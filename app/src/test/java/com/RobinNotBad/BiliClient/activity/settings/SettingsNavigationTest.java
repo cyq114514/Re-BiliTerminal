@@ -128,22 +128,23 @@ public class SettingsNavigationTest {
         try (var controller = Robolectric.buildActivity(SettingUIActivity.class).setup()) {
             SettingUIActivity ui = controller.get();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            EditText list = ui.findViewById(R.id.rotary_sensitivity_list_input);
+            EditText detail = ui.findViewById(R.id.rotary_sensitivity_detail_input);
             EditText comment = ui.findViewById(R.id.rotary_sensitivity_comment_input);
-            EditText more = ui.findViewById(R.id.rotary_sensitivity_qookie_more_input);
-            assertEquals("70", list.getText().toString());
+            EditText general = ui.findViewById(R.id.rotary_sensitivity_general_input);
+            assertEquals("70", detail.getText().toString());
             assertEquals("70", comment.getText().toString());
-            assertEquals("40", more.getText().toString());
-            list.setText("999");
+            assertEquals("70", general.getText().toString());
+            detail.setText("999");
             comment.setText("55");
-            more.setText("3");
+            general.setText("3");
             controller.pause();
-            assertEquals(150, prefs.getInt("ui_rotatory_sensitivity_list", -1));
+            assertEquals(150, prefs.getInt("ui_rotatory_sensitivity_detail", -1));
             assertEquals(55, prefs.getInt("ui_rotatory_sensitivity_comment", -1));
-            assertEquals(10, prefs.getInt("ui_rotatory_sensitivity_qookie_more", -1));
-            assertEquals("150", list.getText().toString());
-            assertEquals("10", more.getText().toString());
-            assertFalse("未改动的页面不应落盘", prefs.contains("ui_rotatory_sensitivity_video"));
+            assertEquals(10, prefs.getInt("ui_rotatory_sensitivity_general", -1));
+            assertEquals("150", detail.getText().toString());
+            assertEquals("10", general.getText().toString());
+            assertFalse("旧版按页面细分的键不应再出现", prefs.contains("ui_rotatory_sensitivity_video"));
+            assertFalse("旧版按页面细分的键不应再出现", prefs.contains("ui_rotatory_sensitivity_qookie_more"));
             controller.resume();
         }
     }

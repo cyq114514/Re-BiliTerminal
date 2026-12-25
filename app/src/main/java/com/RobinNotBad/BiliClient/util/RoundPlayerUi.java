@@ -483,7 +483,7 @@ public final class RoundPlayerUi {
 
     /** 接收已经识别为表冠的事件；正轴值增大音量或指向后续歌词、菜单项。 */
     public static int takeCrownSteps(CrownSteps state, MotionEvent event, CrownTarget target) {
-        return takeCrownSteps(state, event, RotaryScrollHelper.RotaryPage.AUDIO, target);
+        return takeCrownSteps(state, event, RotaryScrollHelper.RotaryPage.GENERAL, target);
     }
 
     /** 按页面灵敏度换算表冠步数（各页面单独设置，默认 70%）。 */

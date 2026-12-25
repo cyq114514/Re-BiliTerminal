@@ -19,7 +19,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-/** 表冠默认开启与按页面灵敏度（10%~150%，默认 70%，Qookie 更多 40%）的读写/迁移契约。 */
+/** 表冠默认开启与三档灵敏度（详情 / 评论 / 通用，10%~150%，默认 70%）的读写/迁移契约。 */
 @RunWith(RobolectricTestRunner.class)
 @Config(application = Application.class)
 public class RotarySettingsTest {
@@ -58,75 +58,89 @@ public class RotarySettingsTest {
 
     @Test
     public void sensitivityDefaultsByPageAndClampsTo10Through150() {
+        assertEquals(3, RotaryScrollHelper.RotaryPage.values().length);
         for (RotaryScrollHelper.RotaryPage page : RotaryScrollHelper.RotaryPage.values()) {
-            int expected = page == RotaryScrollHelper.RotaryPage.QOOKIE_MORE ? 40 : 70;
-            assertEquals(page.name(), expected, RotaryScrollHelper.sensitivityPercent(page));
-            assertEquals(page.name(), expected / 100f, RotaryScrollHelper.scrollMultiplier(page), 0.0001f);
+            assertEquals(page.name(), 70, RotaryScrollHelper.sensitivityPercent(page));
+            assertEquals(page.name(), 0.7f, RotaryScrollHelper.scrollMultiplier(page), 0.0001f);
         }
         assertEquals(70, RotaryScrollHelper.sensitivityPercent());
-        assertEquals(0.7f, RotaryScrollHelper.scrollMultiplier(RotaryScrollHelper.RotaryPage.LIST), 0.0001f);
+        assertEquals(0.7f, RotaryScrollHelper.scrollMultiplier(RotaryScrollHelper.RotaryPage.GENERAL), 0.0001f);
 
-        //每个页面独立保存，互不影响
-        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.LIST.prefKey(), 125);
-        assertEquals(125, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
+        //三档独立保存，互不影响
+        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.DETAIL.prefKey(), 125);
+        assertEquals(125, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
         assertEquals(70, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
-        assertEquals(40, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.QOOKIE_MORE));
+        assertEquals(70, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.GENERAL));
 
-        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.QOOKIE_MORE.prefKey(), 95);
-        assertEquals(95, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.QOOKIE_MORE));
-        assertEquals(125, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
+        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.COMMENT.prefKey(), 95);
+        assertEquals(95, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
+        assertEquals(125, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
 
         //越界值夹取到 10~150
-        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.VIDEO.prefKey(), 5);
-        assertEquals(10, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.VIDEO));
-        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.VIDEO.prefKey(), 999);
-        assertEquals(150, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.VIDEO));
+        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.GENERAL.prefKey(), 5);
+        assertEquals(10, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.GENERAL));
+        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.GENERAL.prefKey(), 999);
+        assertEquals(150, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.GENERAL));
     }
 
     @Test
     public void legacyGlobalAndMultipliersRemainCompatibleFallback() {
-        //旧全局键：非 Qookie 更多页面兜底使用，Qookie 更多仍保持默认 40%
+        //旧全局键：三档都当作兜底，用户单独设过某档后该档以新键为准
         SharedPreferencesUtil.putInt(SharedPreferencesUtil.ROTARY_SENSITIVITY, 85);
-        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
-        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.VIDEO));
-        assertEquals(40, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.QOOKIE_MORE));
-        //页面自己的键优先于旧全局键
-        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.LIST.prefKey(), 60);
-        assertEquals(60, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
-        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DYNAMIC));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.GENERAL));
+        SharedPreferencesUtil.putInt(RotaryScrollHelper.RotaryPage.DETAIL.prefKey(), 60);
+        assertEquals(60, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(85, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
 
-        //旧版倍率 key 兜底（没有页面键、也没有旧全局键时）
+        //旧版倍率 key 兜底（没有档位键、也没有旧全局键时）
         SharedPreferencesUtil.sharedPreferences.edit().clear().commit();
         SharedPreferencesUtil.putFloat("ui_rotatory_recycler", 0.5f);
-        assertEquals(50, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
+        assertEquals(50, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.DETAIL));
         SharedPreferencesUtil.putFloat("ui_rotatory_recycler", 2.0f);
-        assertEquals(150, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
+        assertEquals(150, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.GENERAL));
         SharedPreferencesUtil.putFloat("ui_rotatory_recycler", 0f);
         SharedPreferencesUtil.putFloat("ui_rotatory_scroll", 1.2f);
-        assertEquals(120, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.LIST));
-        assertEquals(40, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.QOOKIE_MORE));
+        assertEquals(120, RotaryScrollHelper.sensitivityPercent(RotaryScrollHelper.RotaryPage.COMMENT));
     }
 
     @Test
     public void pageResolutionCoversVendorAndDetailPages() {
-        assertEquals(RotaryScrollHelper.RotaryPage.LIST, RotaryScrollHelper.pageOf(null));
-        assertEquals(RotaryScrollHelper.RotaryPage.LIST, RotaryScrollHelper.pageOf(new Object()));
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOf(null));
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOf(new Object()));
+        //评论：独立评论页 + 详情页里的评论列表
         assertEquals(RotaryScrollHelper.RotaryPage.COMMENT, RotaryScrollHelper.pageOfClassName(
                 "com.RobinNotBad.BiliClient.activity.reply.ReplyInfoActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.DYNAMIC, RotaryScrollHelper.pageOfClassName(
-                "com.RobinNotBad.BiliClient.activity.dynamic.DynamicInfoActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.OPUS, RotaryScrollHelper.pageOfClassName(
-                "com.RobinNotBad.BiliClient.activity.article.OpusInfoActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.OPUS, RotaryScrollHelper.pageOfClassName(
-                "com.RobinNotBad.BiliClient.activity.ImageViewerActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.VIDEO, RotaryScrollHelper.pageOfClassName(
+        assertEquals(RotaryScrollHelper.RotaryPage.COMMENT, RotaryScrollHelper.pageOfAdapterName(
+                "com.RobinNotBad.BiliClient.adapter.ReplyAdapter",
+                RotaryScrollHelper.RotaryPage.DETAIL));
+        assertEquals(RotaryScrollHelper.RotaryPage.DETAIL, RotaryScrollHelper.pageOfAdapterName(
+                "com.RobinNotBad.BiliClient.adapter.VideoCardAdapter",
+                RotaryScrollHelper.RotaryPage.DETAIL));
+        //详情：视频详情、动态内页、图文详情
+        assertEquals(RotaryScrollHelper.RotaryPage.DETAIL, RotaryScrollHelper.pageOfClassName(
                 "com.RobinNotBad.BiliClient.activity.video.info.VideoInfoActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.VIDEO, RotaryScrollHelper.pageOfClassName(
+        assertEquals(RotaryScrollHelper.RotaryPage.DETAIL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.dynamic.DynamicInfoActivity"));
+        assertEquals(RotaryScrollHelper.RotaryPage.DETAIL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.article.OpusInfoActivity"));
+        //动态主列表 / 话题动态列表属于普通列表，走「通用」
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity"));
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.dynamic.TopicDynamicActivity"));
+        //通用：其余全部（列表、搜索、播放器缩放、Qookie 更多、看图、音频）
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.ImageViewerActivity"));
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
                 "com.RobinNotBad.BiliClient.activity.player.PlayerActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.AUDIO, RotaryScrollHelper.pageOfClassName(
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
                 "com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity"));
-        assertEquals(RotaryScrollHelper.RotaryPage.LIST, RotaryScrollHelper.pageOfClassName(
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
                 "com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivity"));
+        assertEquals(RotaryScrollHelper.RotaryPage.GENERAL, RotaryScrollHelper.pageOfClassName(
+                "com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity"));
     }
 
     @Test

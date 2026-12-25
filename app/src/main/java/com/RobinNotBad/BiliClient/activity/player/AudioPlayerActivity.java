@@ -1582,7 +1582,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private void handleRoundCrown(MotionEvent ev) {
         if (RotaryScrollHelper.rotaryAxisValue(ev) == 0f || lockScreenActive) return;
         if (roundPage == 1 || roundPage == 2) {
-            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RotaryScrollHelper.RotaryPage.AUDIO, RoundPlayerUi.CrownTarget.LIST);
+            int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RotaryScrollHelper.RotaryPage.GENERAL, RoundPlayerUi.CrownTarget.LIST);
             if (steps == 0) return;
             if (roundPage == 2) {
                 if (roundMorePage != null) roundMorePage.onCrown(steps);
@@ -1591,7 +1591,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             }
             return;
         }
-        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RotaryScrollHelper.RotaryPage.AUDIO, RoundPlayerUi.CrownTarget.VOLUME);
+        int steps = RoundPlayerUi.takeCrownSteps(crownSteps, ev, RotaryScrollHelper.RotaryPage.GENERAL, RoundPlayerUi.CrownTarget.VOLUME);
         if (steps == 0) return;
         int percent = com.RobinNotBad.BiliClient.util.RoundSystemVolume.stepLevels(steps);
         if (percent < 0) return;

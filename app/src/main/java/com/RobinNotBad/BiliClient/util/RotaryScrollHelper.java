@@ -57,20 +57,21 @@ public final class RotaryScrollHelper {
     public static final int SENSITIVITY_MAX = 150;
 
     /**
-     * 按页面区分的表冠灵敏度，全部页面默认 70%，Qookie 播放器「更多」默认 40%。
+     * 表冠灵敏度，按使用场景分三档，默认都是 70%：
+     * <ul>
+     *   <li>{@link #DETAIL} 详情：视频详情、动态内页、图文详情；</li>
+     *   <li>{@link #COMMENT} 评论：上面这些页面的评论区（含独立评论页）；</li>
+     *   <li>{@link #GENERAL} 通用：其余所有页面（列表、搜索、设置、播放器缩放、Qookie 更多等）。</li>
+     * </ul>
      *
-     * <p>每个页面独立一个键 {@code ui_rotatory_sensitivity_<id>}，互不影响；
-     * 旧版全局键 {@code ui_rotatory_sensitivity} 仅作为未迁移页面的兼容兜底保留，
-     * Qookie「更多」不继承旧全局键，保证升级后仍落在 40%。
+     * <p>每一档独立一个键 {@code ui_rotatory_sensitivity_<id>}，互不影响；
+     * 旧版全局键 {@code ui_rotatory_sensitivity} 与旧倍率键 {@code ui_rotatory_recycler} /
+     * {@code ui_rotatory_scroll} 仅作为升级兼容兜底保留。
      */
     public enum RotaryPage {
-        LIST("list", "普通页面", 70),
-        COMMENT("comment", "评论区", 70),
-        DYNAMIC("dynamic", "动态", 70),
-        OPUS("opus", "图文 / 看图", 70),
-        VIDEO("video", "视频", 70),
-        AUDIO("audio", "音频播放器", 70),
-        QOOKIE_MORE("qookie_more", "Qookie 更多", 40);
+        DETAIL("detail", "详情", 70),
+        COMMENT("comment", "评论", 70),
+        GENERAL("general", "通用", 70);
 
         public final String id;
         public final String label;
@@ -88,30 +89,28 @@ public final class RotaryScrollHelper {
         }
     }
 
-    /** 兼容旧调用：无页面信息时按普通页面口径取灵敏度（默认 70%）。 */
+    /** 兼容旧调用：无页面信息时按「通用」口径取灵敏度（默认 70%）。 */
     public static int sensitivityPercent() {
-        return sensitivityPercent(RotaryPage.LIST);
+        return sensitivityPercent(RotaryPage.GENERAL);
     }
 
-    /** 指定页面的表冠灵敏度百分比（10~150），未设置时读旧全局键或页面默认值。 */
+    /** 指定档位的表冠灵敏度百分比（10~150），未设置时读旧全局键或默认值。 */
     public static int sensitivityPercent(RotaryPage page) {
-        if (page == null) page = RotaryPage.LIST;
+        if (page == null) page = RotaryPage.GENERAL;
         try {
             String key = page.prefKey();
             if (SharedPreferencesUtil.isSet(key)) {
                 return clampSensitivity(SharedPreferencesUtil.getInt(key, page.defaultPercent));
             }
-            //旧全局键只对非 Qookie「更多」页面做兼容，Qookie 更多保持自己的默认 40%
-            if (page != RotaryPage.QOOKIE_MORE) {
-                if (SharedPreferencesUtil.isSet(SharedPreferencesUtil.ROTARY_SENSITIVITY)) {
-                    return clampSensitivity(SharedPreferencesUtil.getInt(
-                            SharedPreferencesUtil.ROTARY_SENSITIVITY, page.defaultPercent));
-                }
-                float legacy = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
-                if (legacy <= 0f) legacy = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
-                if (legacy > 0f && !Float.isNaN(legacy) && !Float.isInfinite(legacy)) {
-                    return clampSensitivity(Math.round(legacy * 100f));
-                }
+            //升级兼容：旧全局键 / 旧倍率键只作兜底，用户一旦单独设置过该档位就以新键为准
+            if (SharedPreferencesUtil.isSet(SharedPreferencesUtil.ROTARY_SENSITIVITY)) {
+                return clampSensitivity(SharedPreferencesUtil.getInt(
+                        SharedPreferencesUtil.ROTARY_SENSITIVITY, page.defaultPercent));
+            }
+            float legacy = SharedPreferencesUtil.getFloat("ui_rotatory_recycler", 0f);
+            if (legacy <= 0f) legacy = SharedPreferencesUtil.getFloat("ui_rotatory_scroll", 0f);
+            if (legacy > 0f && !Float.isNaN(legacy) && !Float.isInfinite(legacy)) {
+                return clampSensitivity(Math.round(legacy * 100f));
             }
         } catch (Throwable ignored) {
         }
@@ -123,28 +122,41 @@ public final class RotaryScrollHelper {
         return sensitivityPercent(page) / 100f;
     }
 
-    /** 根据页面 / Activity 实例判定所属灵敏度页面（按类名匹配，避免工具类反向依赖页面）。 */
+    /** 根据页面 / Activity 实例判定所属灵敏度档位（按类名匹配，避免工具类反向依赖页面）。 */
     public static RotaryPage pageOf(Object pageOrActivity) {
-        return pageOrActivity == null ? RotaryPage.LIST
+        return pageOrActivity == null ? RotaryPage.GENERAL
                 : pageOfClassName(pageOrActivity.getClass().getName());
     }
 
-    /** 按页面类名判定所属灵敏度页面（纯函数，便于单测）。 */
+    /** 按页面类名判定所属灵敏度档位（纯函数，便于单测）。 */
     public static RotaryPage pageOfClassName(String name) {
-        if (name == null) return RotaryPage.LIST;
+        if (name == null) return RotaryPage.GENERAL;
+        //独立评论页（从详情页点进单条评论 / 回复列表）
         if (name.endsWith(".reply.ReplyInfoActivity")) return RotaryPage.COMMENT;
-        if (name.endsWith(".dynamic.DynamicActivity")
-                || name.endsWith(".dynamic.TopicDynamicActivity")
-                || name.endsWith(".dynamic.DynamicInfoActivity")) return RotaryPage.DYNAMIC;
-        if (name.endsWith(".article.OpusInfoActivity")
-                || name.endsWith(".user.favorite.FavouriteOpusListActivity")
-                || name.endsWith(".ImageViewerActivity")) return RotaryPage.OPUS;
+        //详情：视频详情、动态内页（单条动态）、图文详情
         if (name.endsWith(".video.info.VideoInfoActivity")
-                || name.endsWith(".video.shortvideo.ShortVideoPlayerActivity")
-                || name.endsWith(".player.PlayerActivity")) return RotaryPage.VIDEO;
-        if (name.endsWith(".player.AudioPlayerActivity")
-                || name.endsWith(".music.MusicPlayerActivity")) return RotaryPage.AUDIO;
-        return RotaryPage.LIST;
+                || name.endsWith(".dynamic.DynamicInfoActivity")
+                || name.endsWith(".article.OpusInfoActivity")) return RotaryPage.DETAIL;
+        //其余（列表、搜索、设置、播放器 / 看图缩放、Qookie 更多等）统一走「通用」
+        return RotaryPage.GENERAL;
+    }
+
+    /**
+     * 结合滚动容器本身再判一次：详情页里的评论区（ReplyFragment 等）用的是
+     * {@code ReplyAdapter}，命中就按「评论」档，否则沿用页面自身判定。
+     */
+    public static RotaryPage pageOfScrollTarget(View target, RotaryPage fallback) {
+        if (target instanceof RecyclerView) {
+            RecyclerView.Adapter<?> adapter = ((RecyclerView) target).getAdapter();
+            if (adapter != null) return pageOfAdapterName(adapter.getClass().getName(), fallback);
+        }
+        return fallback == null ? RotaryPage.GENERAL : fallback;
+    }
+
+    /** 按适配器类名细化档位：评论/回复列表一律按「评论」档（纯函数，便于单测）。 */
+    public static RotaryPage pageOfAdapterName(String adapterName, RotaryPage fallback) {
+        if (adapterName != null && adapterName.endsWith(".ReplyAdapter")) return RotaryPage.COMMENT;
+        return fallback == null ? RotaryPage.GENERAL : fallback;
     }
 
     /** 从 View 的 Context（可能是 ContextThemeWrapper）解出当前页面并取倍率。 */

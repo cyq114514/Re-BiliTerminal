@@ -1604,8 +1604,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
     /** 表冠（旋转编码器）滚动更多展开区：一格对应一个槽位；返回 true 表示已消费。 */
     public boolean onCrownScroll(float axisValue) {
         if (!moreOpened || isLocked || getVisibility() != VISIBLE) return false;
-        // 原版手感：直接按轴值连续平滑滚动（不折算成整格、不节流），只按「Qookie 更多」页灵敏度缩放（默认 40%）。
-        float scaled = axisValue * RotaryScrollHelper.scrollMultiplier(RotaryScrollHelper.RotaryPage.QOOKIE_MORE);
+        // 原版手感：直接按轴值连续平滑滚动（不折算成整格、不节流），只按「通用」档灵敏度缩放。
+        float scaled = axisValue * RotaryScrollHelper.scrollMultiplier(RotaryScrollHelper.RotaryPage.GENERAL);
         // 镜像只改变 X，不改变纵向位置或表冠滚动方向。
         setScrollOffset(moreScroll - scaled);
         call(host -> host.qookieScrollActive(true));

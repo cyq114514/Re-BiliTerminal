@@ -226,7 +226,7 @@
                         android:layout_marginHorizontal="6dp"
                         android:layout_marginTop="1dp"
                         android:alpha="0.9"
-                        android:text="默认开启，自动适配各品牌手表表冠；个别设备误触发时可关闭。灵敏度按页面单独设置：直接填数字（10–150，不用写 %），超限自动取最小/最大；各页面默认 70%，Qookie 更多默认 40%。"
+                        android:text="默认开启，自动适配各品牌手表表冠；个别设备误触发时可关闭。灵敏度分三档、直接填数字（10–150，不用写 %），超限自动取最小/最大：详情（视频详情 / 动态内 / 图文详情）、评论（详情页里的评论区）、通用（其余所有页面，含 Qookie 更多），默认都是 70%。"
                         android:textSize="11sp" />
 
                     <LinearLayout
@@ -247,12 +247,12 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_list_input"
-                                android:text="普通页面（默认 70）"
+                                android:labelFor="@id/rotary_sensitivity_detail_input"
+                                android:text="详情（视频 / 动态 / 图文，默认 70）"
                                 android:textSize="13sp" />
 
                             <EditText
-                                android:id="@+id/rotary_sensitivity_list_input"
+                                android:id="@+id/rotary_sensitivity_detail_input"
                                 android:layout_width="72dp"
                                 android:layout_height="wrap_content"
                                 android:gravity="end"
@@ -275,7 +275,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:labelFor="@id/rotary_sensitivity_comment_input"
-                                android:text="评论区（默认 70）"
+                                android:text="评论（视频 / 动态 / 图文评论区，默认 70）"
                                 android:textSize="13sp" />
 
                             <EditText
@@ -301,120 +301,12 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_dynamic_input"
-                                android:text="动态（默认 70）"
+                                android:labelFor="@id/rotary_sensitivity_general_input"
+                                android:text="通用（其余页面，默认 70）"
                                 android:textSize="13sp" />
 
                             <EditText
-                                android:id="@+id/rotary_sensitivity_dynamic_input"
-                                android:layout_width="72dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:inputType="number"
-                                android:maxLength="3"
-                                android:selectAllOnFocus="true"
-                                android:singleLine="true"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_opus_input"
-                                android:text="图文 / 看图（默认 70）"
-                                android:textSize="13sp" />
-
-                            <EditText
-                                android:id="@+id/rotary_sensitivity_opus_input"
-                                android:layout_width="72dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:inputType="number"
-                                android:maxLength="3"
-                                android:selectAllOnFocus="true"
-                                android:singleLine="true"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_video_input"
-                                android:text="视频（默认 70）"
-                                android:textSize="13sp" />
-
-                            <EditText
-                                android:id="@+id/rotary_sensitivity_video_input"
-                                android:layout_width="72dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:inputType="number"
-                                android:maxLength="3"
-                                android:selectAllOnFocus="true"
-                                android:singleLine="true"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_audio_input"
-                                android:text="音频播放器（默认 70）"
-                                android:textSize="13sp" />
-
-                            <EditText
-                                android:id="@+id/rotary_sensitivity_audio_input"
-                                android:layout_width="72dp"
-                                android:layout_height="wrap_content"
-                                android:gravity="end"
-                                android:inputType="number"
-                                android:maxLength="3"
-                                android:selectAllOnFocus="true"
-                                android:singleLine="true"
-                                android:textSize="13sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:labelFor="@id/rotary_sensitivity_qookie_more_input"
-                                android:text="Qookie 更多（默认 40）"
-                                android:textSize="13sp" />
-
-                            <EditText
-                                android:id="@+id/rotary_sensitivity_qookie_more_input"
+                                android:id="@+id/rotary_sensitivity_general_input"
                                 android:layout_width="72dp"
                                 android:layout_height="wrap_content"
                                 android:gravity="end"

@@ -746,20 +746,26 @@ public class BaseActivity extends AppCompatActivity {
         //搜索根用上面锁定的 scope（有则只滚当前页，避免误滚离屏子页）。
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper
                 .shouldConsumeRotaryAlone(isRotary, sdkOk, enabled, pageHandles)) {
+            float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
+            if (axis == 0f) return true;
+            //先按轴向定位要滚的容器，再按容器所属档位（详情 / 评论 / 通用）取灵敏度：
+            //详情页里的评论区用的是 ReplyAdapter，命中就按「评论」档，其余按页面判定。
+            int direction = axis > 0f ? -1 : 1;
+            View target = editor != null
+                    ? com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findEditorScrollTarget(root, editor, direction)
+                    : com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, direction);
+            if (target == null) {
+                rotaryRemainderPx = 0f;
+                return true;
+            }
             float multiple = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplier(
-                    currentRotaryPage());
+                    com.RobinNotBad.BiliClient.util.RotaryScrollHelper.pageOfScrollTarget(
+                            target, currentRotaryPage()));
             float total = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryDeltaPx(ev, this, multiple)
                     + rotaryRemainderPx;
             int dy = Math.round(total);
             rotaryRemainderPx = total - dy; //余量留到下一次，小轴值事件不丢步
             if (dy == 0) return true;
-            View target = editor != null
-                    ? com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findEditorScrollTarget(root, editor, dy)
-                    : com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, dy);
-            if (target == null) {
-                rotaryRemainderPx = 0f;
-                return true;
-            }
             com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, dy);
             return true;
         }
@@ -768,7 +774,7 @@ public class BaseActivity extends AppCompatActivity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    /** 当前实际获得焦点的页面：评论标签页正在显示时按「评论区」灵敏度，其余按 Activity 类型。 */
+    /** 当前实际获得焦点的页面：评论标签页正在显示时按「评论」档，其余按 Activity 类型（详情 / 通用）。 */
     private com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage currentRotaryPage() {
         try {
             for (androidx.fragment.app.Fragment f : getSupportFragmentManager().getFragments()) {

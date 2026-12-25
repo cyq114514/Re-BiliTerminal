@@ -188,7 +188,7 @@ public class SettingUIActivity extends BaseActivity {
             panelAlphaInput.setText(String.valueOf(
                     SharedPreferencesUtil.getInt(SharedPreferencesUtil.UI_PANEL_ALPHA, 0)));
 
-            //表冠适配（从实验室并入本页）：默认开启；灵敏度按页面单独设置（10–150，直接填数字），即时生效
+            //表冠适配（从实验室并入本页）：默认开启；灵敏度按 详情 / 评论 / 通用 三档单独设置（10–150，直接填数字），离开即生效
             SwitchMaterial rotarySwitch = findViewById(R.id.switch_rotary);
             if (rotarySwitch != null) {
                 rotarySwitch.setChecked(RotaryScrollHelper.isRotaryEnabled(this));
@@ -196,13 +196,9 @@ public class SettingUIActivity extends BaseActivity {
                         SharedPreferencesUtil.putBoolean("ui_rotatory_enable", isChecked));
             }
             rotarySensitivityInputs.clear();
-            bindRotaryInput(R.id.rotary_sensitivity_list_input, RotaryScrollHelper.RotaryPage.LIST);
+            bindRotaryInput(R.id.rotary_sensitivity_detail_input, RotaryScrollHelper.RotaryPage.DETAIL);
             bindRotaryInput(R.id.rotary_sensitivity_comment_input, RotaryScrollHelper.RotaryPage.COMMENT);
-            bindRotaryInput(R.id.rotary_sensitivity_dynamic_input, RotaryScrollHelper.RotaryPage.DYNAMIC);
-            bindRotaryInput(R.id.rotary_sensitivity_opus_input, RotaryScrollHelper.RotaryPage.OPUS);
-            bindRotaryInput(R.id.rotary_sensitivity_video_input, RotaryScrollHelper.RotaryPage.VIDEO);
-            bindRotaryInput(R.id.rotary_sensitivity_audio_input, RotaryScrollHelper.RotaryPage.AUDIO);
-            bindRotaryInput(R.id.rotary_sensitivity_qookie_more_input, RotaryScrollHelper.RotaryPage.QOOKIE_MORE);
+            bindRotaryInput(R.id.rotary_sensitivity_general_input, RotaryScrollHelper.RotaryPage.GENERAL);
             //卡片外观微调（2026-12-05）：圆角 / 描边明显度 / 动画速度
             cardRadiusInput = findViewById(R.id.ui_card_radius_input);
             cardRadiusInput.setText(String.valueOf(

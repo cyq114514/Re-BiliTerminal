@@ -67,7 +67,7 @@ public class ImageViewerActivity extends BaseActivity {
                     step = Math.max(1.01f, Math.min(3f, step));
                     //图文/看图页灵敏度（默认 70%）：只缩放「档位增减量」
                     float sensitivity = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollMultiplier(
-                            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.OPUS);
+                            com.RobinNotBad.BiliClient.util.RotaryScrollHelper.RotaryPage.GENERAL);
                     float effectiveStep = Math.max(1.001f, 1f + (step - 1f) * sensitivity);
                     float next = pv.getScale() * (axis > 0 ? effectiveStep : 1f / effectiveStep);
                     next = Math.max(1f, Math.min(6.25f, next));

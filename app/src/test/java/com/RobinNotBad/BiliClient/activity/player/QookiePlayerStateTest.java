@@ -61,15 +61,15 @@ public class QookiePlayerStateTest {
         assertFalse(hud.onCrownScroll(1));
     }
 
-    @Test public void crownMoreKeepsOriginalSmoothScrollAtFortyPercent() {
+    @Test public void crownMoreKeepsOriginalSmoothScrollAtGeneralSensitivity() {
         hud.setMoreOpened(true);
-        //原版是连续跟手滚动（按轴值累加，不折算成整格、不丢爆发事件）；默认灵敏度 40% 只缩放轴值
+        //原版是连续跟手滚动（按轴值累加，不折算成整格、不丢爆发事件）；按「通用」档缩放轴值（默认 70%）
         assertTrue(hud.onCrownScroll(-1f));
-        assertEquals(0.4f, (float) getField(hud, "moreScroll"), 0.001f);
+        assertEquals(0.7f, (float) getField(hud, "moreScroll"), 0.001f);
         assertTrue(hud.onCrownScroll(-1f));
-        assertEquals(0.8f, (float) getField(hud, "moreScroll"), 0.001f);
+        assertEquals(1.4f, (float) getField(hud, "moreScroll"), 0.001f);
         assertTrue(hud.onCrownScroll(-0.5f));
-        assertEquals(1.0f, (float) getField(hud, "moreScroll"), 0.001f);
+        assertEquals(1.75f, (float) getField(hud, "moreScroll"), 0.001f);
     }
 
     @Test public void qualityDoesNotRequireRectangularButton() {
