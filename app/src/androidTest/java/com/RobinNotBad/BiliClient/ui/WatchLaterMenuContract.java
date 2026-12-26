@@ -65,7 +65,10 @@ import okio.Buffer;
 public final class WatchLaterMenuContract {
     private static final long A = 74072101L, B = A + 1, C = A + 2;
     private static final String FIRST = "离线回归甲：一段足够长的视频标题，检查高倍缩放下长按操作菜单的完整可见性";
-    private static final String SECOND = "离线回归乙", THIRD = "离线回归丙";
+    // Remaining-row labels must fit the one visible row band on the 360px
+    // square/round watches at 1.8x (only ~98px of content height remains);
+    // the long FIRST title above intentionally exercises wrapping and menus.
+    private static final String SECOND = "乙", THIRD = "丙";
     private static final String[] OPTIONS = {"播放这条", "从这条按列表连播", "视频详情", "移出稍后再看"};
     private static final String[] KEYS = {"dpi", "player", "ui_landscape", "ui_rotatory_enable",
             "ui_rotatory_sensitivity", ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE,
