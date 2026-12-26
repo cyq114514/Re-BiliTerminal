@@ -16,6 +16,7 @@ on:
       - 'app/src/main/res/layout/activity_hiwear_announcement.xml'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterFilterDrag.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/user/WatchLaterActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/api/WatchLaterApi.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/AdaptiveDialog.java'

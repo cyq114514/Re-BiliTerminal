@@ -810,7 +810,7 @@ public final class WatchLaterMenuContract {
             await(() -> active()==root,1500,"filter owner");
             final Rect[] found={null};
             final HorizontalScrollView[] strip={null};
-            final int[] coords=new int[4];
+            final int[] coords=new int[5];
             final boolean[] direction={false},canScroll={false};
             final String[] geometry={""};
             inst.runOnMainSync(() -> {
@@ -862,7 +862,7 @@ public final class WatchLaterMenuContract {
                 }
                 geometry[0]+=" path="+bestStart+","+bestY+"->"+bestEnd+","+bestY+" span="+bestSpan;
                 if(bestSpan<=slop+3)return;
-                coords[0]=bestStart;coords[1]=bestEnd;coords[2]=bestY;coords[3]=offset;
+                coords[0]=bestStart;coords[1]=bestEnd;coords[2]=bestY;coords[3]=offset;coords[4]=slop;
             });
             lastGeometry=geometry[0];
             if(found[0]!=null)return found[0];
@@ -881,7 +881,8 @@ public final class WatchLaterMenuContract {
                 pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;
                 for(int i=1;i<=5;i++){
                     SystemClock.sleep(35);
-                    pointer(down,MotionEvent.ACTION_MOVE,coords[0]+(coords[1]-coords[0])*i/5,coords[2]);
+                    pointer(down,MotionEvent.ACTION_MOVE,
+                            WatchLaterFilterDrag.coordinate(coords[0],coords[1],coords[4],i),coords[2]);
                 }
                 SystemClock.sleep(100);
                 await(() -> active()==root,700,"filter swipe owner before UP");
@@ -1014,7 +1015,9 @@ public final class WatchLaterMenuContract {
         if(!scroll.isAttachedToWindow()||!scroll.isShown()||scroll.getRootView()!=root)return false;
         Rect viewport=paddedViewport(scroll);
         for(int i=0;i<=5;i++){
-            int x=x0+(x1-x0)*i/5,y=y0+(y1-y0)*i/5;
+            // Validate the exact samples that the input injector will send.
+            int x=x0==x1?x0:WatchLaterFilterDrag.coordinate(x0,x1,slop,i);
+            int y=y0+(y1-y0)*i/5;
             if(!viewport.contains(x,y)||!inputPoint(root,x,y,slop)
                     ||pointCoveredBySnackbar(root,x,y)||!belongsTo(scroll,topmostAt(root,x,y)))return false;
         }
