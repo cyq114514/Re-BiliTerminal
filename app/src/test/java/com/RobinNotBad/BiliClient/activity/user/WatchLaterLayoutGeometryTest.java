@@ -18,6 +18,29 @@ public class WatchLaterLayoutGeometryTest {
         assertEquals(.48f,WatchLaterLayoutGeometry.coverFraction(240,16,50,43f,90),.001f);
     }
 
+    @Test public void measuredLongestFilterLabelNeedsARealChord() {
+        // Old heuristic used 3 * a line height even when the actual label
+        // and padding were wider. A 210px label cannot fit the old top band.
+        assertNull(WatchLaterLayoutGeometry.filterBand(0,30,240,60,8,8,225,
+                0,0,240,240,120,120,119,true));
+        assertNull(WatchLaterLayoutGeometry.filterBand(0,30,240,120,8,8,210,
+                0,0,240,240,120,120,119,true)); // width fits rectangular display, not a tall circle band
+        int[] shifted=WatchLaterLayoutGeometry.filterBand(0,5,240,32,8,8,180,
+                0,0,240,240,120,120,119,true);
+        assertNotNull(shifted);
+        assertTrue(shifted[2]>5);
+        assertTrue(240-shifted[0]-shifted[1]>=180);
+        int[] wrapped=WatchLaterLayoutGeometry.filterBand(0,30,240,64,8,8,130,
+                0,0,240,240,120,120,119,true);
+        assertNotNull(wrapped);
+        assertTrue(240-wrapped[0]-wrapped[1]>=130);
+        // No lower safe band exists when the fixed heading occupies too much.
+        assertNull(WatchLaterLayoutGeometry.filterBand(0,200,240,50,8,8,110,
+                0,0,240,240,120,120,119,true));
+        assertArrayEquals(new int[]{8,8,30},WatchLaterLayoutGeometry.filterBand(0,30,240,50,8,8,180,
+                0,0,240,240,120,120,119,false));
+    }
+
     @Test public void roundEmptyStateUsesActualSafeChordNotOnlyHeight() {
         // The original native round high-zoom message spans the lower circle,
         // although its line height alone is less than the measured parent.

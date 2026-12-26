@@ -17,6 +17,42 @@ final class WatchLaterLayoutGeometry {
                 width - gap - desired) / width);
     }
 
+    /** Insets and closest non-overlapping top for a measured full filter row.
+     * The complete widest cell (glyphs AND padding) must fit the real chord.
+     * The original top is preferred; a lower safe band is used only if needed. */
+    static int[] filterBand(int x,int y,int rowWidth,int rowHeight,int left,int right,int widest,
+                            int windowLeft,int windowTop,int windowRight,int windowBottom,
+                            int cx,int cy,int radius,boolean round) {
+        if(rowWidth<=0||rowHeight<=0||widest<=0||rowWidth-left-right<widest)return null;
+        int top=Math.max(y,windowTop);
+        int bottom=windowBottom;
+        int minLeft=Math.max(left,windowLeft-x);
+        int minRight=Math.max(right,x+rowWidth-windowRight);
+        if(rowWidth-minLeft-minRight<widest)return null;
+        if(round){
+            // The chord must overlap this *actual* rectangular row by at least
+            // widest; at the circle center its available bounds are maximal.
+            int availableLeft=x+minLeft,availableRight=x+rowWidth-minRight;
+            int labelCenter=Math.max(availableLeft+widest/2,
+                    Math.min(availableRight-(widest+1)/2,cx));
+            int dx=Math.max(Math.abs(labelCenter-widest/2-cx),
+                    Math.abs(labelCenter+(widest+1)/2-cx));
+            if(dx>=radius)return null;
+            int dy=(int)Math.floor(Math.sqrt((double)radius*radius-(double)dx*dx));
+            top=Math.max(top,cy-dy);
+            bottom=Math.min(bottom,cy+dy);
+        }
+        if(top+rowHeight>bottom)return null;
+        if(round){
+            int dy=Math.max(Math.abs(top-cy),Math.abs(top+rowHeight-cy));
+            if(dy>=radius)return null;
+            int half=(int)Math.floor(Math.sqrt((double)radius*radius-(double)dy*dy));
+            minLeft=Math.max(minLeft,cx-half-x);
+            minRight=Math.max(minRight,x+rowWidth-cx-half);
+        }
+        return rowWidth-minLeft-minRight>=widest?new int[]{minLeft,minRight,top}:null;
+    }
+
     /** Return a safe Y or -1 when the actual measured text box cannot fit. */
     static int emptyTop(int frameTop,int frameBottom,int centerX,int width,int height,
                         int circleX,int circleY,int radius,boolean round) {

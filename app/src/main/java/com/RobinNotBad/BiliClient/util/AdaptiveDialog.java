@@ -412,6 +412,9 @@ public final class AdaptiveDialog {
                     maxHeight = Math.min(maxHeight, safe);
                 }
             }
+            // show() applies the custom font after the ordinary window sizing.
+            // This opt-in uses the identical final font *before* its real label measurement.
+            if (watchConfirmation) com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(root);
             View content = listMode ? listView : scrollView;
             ViewGroup.LayoutParams lp = content.getLayoutParams();
             int contentMarginTop = lp instanceof ViewGroup.MarginLayoutParams
@@ -422,12 +425,35 @@ public final class AdaptiveDialog {
             content.setVisibility(View.GONE);
             root.measure(exactly(maxWidth), unspecified());
             int chromeHeight = root.getMeasuredHeight();
+            int confirmationSlop=watchConfirmation?android.view.ViewConfiguration.get(context).getScaledTouchSlop():0;
             if (watchConfirmation && (roundActions
                     || !confirmationButtonsFit()
-                    || maxHeight - chromeHeight - contentMarginTop < Math.ceil(messageView.getPaint().getFontSpacing()))) {
+                    || maxHeight - chromeHeight - contentMarginTop < Math.max(physicalDp(metrics,48),
+                    Math.ceil(messageView.getPaint().getFontSpacing())) + 2*confirmationSlop)) {
                 fitConfirmationButtons(metrics, maxWidth);
                 root.measure(exactly(maxWidth), unspecified());
                 chromeHeight = root.getMeasuredHeight();
+                int fullRow = (int)Math.ceil(messageView.getPaint().getFontSpacing());
+                for (int i=0;i<buttonBar.getChildCount();i++)
+                    fullRow = Math.max(fullRow, buttonBar.getChildAt(i).getMeasuredHeight());
+                // A fixed vertical group may leave only a pixel of message or
+                // touch-scroll space. Keep the original button objects, order and
+                // listeners, but scroll the *entire* group with the message.
+                if (maxHeight - chromeHeight - contentMarginTop < fullRow + 2*confirmationSlop) {
+                    ViewGroup parent=(ViewGroup)buttonBar.getParent();
+                    ViewGroup body=(ViewGroup)messageView.getParent();
+                    parent.removeView(buttonBar);
+                    LinearLayout.LayoutParams moved=new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+                    moved.topMargin=physicalDp(metrics,2);
+                    body.addView(buttonBar,moved);
+                    content.setVisibility(contentVisibility);
+                    root.measure(exactly(maxWidth),unspecified());
+                    arrangeConfirmationButtons(metrics,buttonBar.getMeasuredWidth());
+                    content.setVisibility(View.GONE);
+                    root.measure(exactly(maxWidth),unspecified());
+                    chromeHeight=root.getMeasuredHeight();
+                }
             }
 
             // 240px 表盘放大后，不只要看见一行，还需要空间读完换行的选项。
@@ -574,7 +600,11 @@ public final class AdaptiveDialog {
             barParams.topMargin=gap;
             buttonBar.setLayoutParams(barParams);
             root.measure(exactly(maxWidth),unspecified());
-            int width=buttonBar.getMeasuredWidth();
+            arrangeConfirmationButtons(real,buttonBar.getMeasuredWidth());
+        }
+
+        private void arrangeConfirmationButtons(DisplayMetrics real,int width) {
+            int gap=physicalDp(real,2);
             int floor=physicalDp(real,48);
             int[] needs=new int[buttonBar.getChildCount()];
             int total=0;
@@ -587,8 +617,9 @@ public final class AdaptiveDialog {
                 button.setMinimumHeight(floor);
                 button.setAllCaps(false);
                 button.setEllipsize(null);
-                needs[i]=(int)Math.ceil(android.text.Layout.getDesiredWidth(
-                        displayedButtonText(button),button.getPaint()))+2*gap;
+                needs[i]=Math.max(floor,(int)Math.ceil(android.text.Layout.getDesiredWidth(
+                        displayedButtonText(button),button.getPaint()))
+                        +button.getCompoundPaddingLeft()+button.getCompoundPaddingRight());
                 total+=needs[i];
             }
             boolean horizontal=total<=width;
@@ -596,13 +627,16 @@ public final class AdaptiveDialog {
             for(int i=0;i<needs.length;i++){
                 MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);
                 button.setSingleLine(horizontal);
+                button.setHorizontallyScrolling(horizontal);
                 button.setEllipsize(null);
                 if(!horizontal)button.setMaxLines(Integer.MAX_VALUE);
-                int available=Math.max(1,(horizontal?needs[i]:width)-2*gap);
+                int available=Math.max(1,(horizontal?needs[i]:width)
+                        -button.getCompoundPaddingLeft()-button.getCompoundPaddingRight());
                 android.text.StaticLayout glyphs=new android.text.StaticLayout(
                         displayedButtonText(button),button.getPaint(),available,
                         android.text.Layout.Alignment.ALIGN_CENTER,1f,0f,false);
-                int height=Math.max(floor,glyphs.getHeight()+2*gap);
+                int height=Math.max(floor,glyphs.getHeight()+button.getCompoundPaddingTop()
+                        +button.getCompoundPaddingBottom()+2*gap);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         horizontal?needs[i]:ViewGroup.LayoutParams.MATCH_PARENT,height,horizontal?1f:0f);
                 button.setLayoutParams(lp);

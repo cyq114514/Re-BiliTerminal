@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 import android.widget.HorizontalScrollView;
+import android.widget.ScrollView;
 
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -379,9 +380,9 @@ public final class WatchLaterMenuContract {
         require(deletes.get() == 0, "play removed item");
         stage("ordinary");
         View confirm = confirm(menu,A);
-        readable(confirm, "移除", false); readable(confirm,cancelText,false);
+        readable(confirm, cancelText,true); readable(confirm,"移除",true);
         proof(confirm, "confirm", "移除", cancelText);
-        tap(confirm, readable(confirm, cancelText, false));
+        tap(confirm, readable(confirm, cancelText, true));
         await(() -> active() == menu, 5000, "cancel must reveal same original menu");
         require(deletes.get() == 0 && listReady(3), "cancel unexpectedly deleted row");
         menuProof(menu,"cancelled");
@@ -389,7 +390,7 @@ public final class WatchLaterMenuContract {
         // Do the original valid code -500 failure and valid code 0 success first.
         // This means an old-product negative can actually reach the user's stale-menu bug.
         confirm = confirm(menu,A);
-        tap(confirm, readable(confirm, "移除", false));
+        tap(confirm, readable(confirm, "移除", true));
         await(() -> deletes.get() == 1 && messages.deleteFailed.get() == 1 && active() == menu, 5500, "failure must retain exact original menu");
         require(listReady(3) && reads.get() == initialReads, "failed deletion changed list or reloaded");
         menuProof(menu,"failed");
@@ -398,7 +399,7 @@ public final class WatchLaterMenuContract {
         readFailure.set("server");
         confirm = confirm(menu,A);
         final View removalConfirm = confirm;
-        tap(confirm, readable(confirm, "移除", false));
+        tap(confirm, readable(confirm, "移除", true));
         await(() -> deletes.get() == 2 && reads.get() >= initialReads+1 && listReady(2) && active() == host
                 && !attached(menu) && !attached(removalConfirm),
                 7500, "successful remove must retire exact owning menu and refresh list");
@@ -429,7 +430,7 @@ public final class WatchLaterMenuContract {
             deleteMode=mode;
             int expectedDelete=deletes.get()+1, expectedFailure=messages.deleteFailed.get()+1;
             confirm=confirm(secondMenu,B);
-            tap(confirm, readable(confirm,"移除",false));
+            tap(confirm, readable(confirm,"移除",true));
             await(() -> deletes.get()==expectedDelete && messages.deleteFailed.get()==expectedFailure
                     && active()==secondMenu,5500,"invalid delete must keep same owning menu: "+mode);
             require(listReady(2) && reads.get()==reread && rowExists(B) && rowExists(C), "invalid delete mutated list");
@@ -439,7 +440,7 @@ public final class WatchLaterMenuContract {
         deleteMode="success";
         blocked = new CountDownLatch(1); release = new CountDownLatch(1);
         confirm = confirm(secondMenu,B);
-        tap(confirm, readable(confirm, "移除", false));
+        tap(confirm, readable(confirm, "移除", true));
         require(blocked.await(4, TimeUnit.SECONDS), "second real delete did not start");
         await(() -> active() == secondMenu, 4500, "second confirmation must close");
         back(secondMenu);
@@ -468,7 +469,7 @@ public final class WatchLaterMenuContract {
         View lastMenu = openRow(C);
         confirm = confirm(lastMenu,C);
         final View lastConfirm = confirm;
-        tap(confirm, readable(confirm, "移除", false));
+        tap(confirm, readable(confirm, "移除", true));
         await(() -> reads.get() == reread+2 && filter.equals(lastFilter)
                 && listReady(0) && active() == host && !attached(lastMenu) && !attached(lastConfirm),
                 7500, "legitimate code0 empty list");
@@ -536,17 +537,24 @@ public final class WatchLaterMenuContract {
         final Throwable[] error={null};
         inst.runOnMainSync(() -> {
             try {
-                RecyclerView.Adapter<?> a=activity.recyclerView.getAdapter();
-                Field f=a.getClass().getDeclaredField("videoCardList");f.setAccessible(true);
-                List<?> cards=(List<?>)f.get(a);
-                for(int i=0;i<cards.size();i++)if(((com.RobinNotBad.BiliClient.model.VideoCard)cards.get(i)).aid==aid){
-                    require(position[0]<0,"duplicate actual adapter owner");position[0]=i;
-                }
+                position[0]=rowPositionOnMain(aid);
             } catch(Exception|Error failure){error[0]=failure;}
         });
         if(error[0]!=null)throw new AssertionError(error[0]);
         require(position[0]>=0,"missing actual adapter row: "+aid);
         return position[0];
+    }
+
+    private int rowPositionOnMain(long aid) throws Exception {
+        RecyclerView.Adapter<?> a=activity.recyclerView.getAdapter();
+        Field f=a.getClass().getDeclaredField("videoCardList");f.setAccessible(true);
+        List<?> cards=(List<?>)f.get(a);
+        int position=-1;
+        for(int i=0;i<cards.size();i++)if(((com.RobinNotBad.BiliClient.model.VideoCard)cards.get(i)).aid==aid){
+            require(position<0,"duplicate actual adapter owner");
+            position=i;
+        }
+        return position;
     }
 
     private View openRow(long aid) throws Exception {
@@ -558,7 +566,8 @@ public final class WatchLaterMenuContract {
         View host = activity.getWindow().getDecorView();
         String text = title(aid);
         Rect target = null;
-        int position = actualRowPosition(aid);
+        View targetRow=null;
+        int targetPosition=-1;
         for (int i = 0; i < 24; i++) {
             // Resample the actual row AFTER the known transient snackbar has
             // naturally disappeared. If it already fits, no scroll is required.
@@ -568,7 +577,9 @@ public final class WatchLaterMenuContract {
                 return active()==host && gone[0];
             },15000,"known status snackbar covers actual card");
             ScrollWitness witness=settledScroll(host,activity.recyclerView);
+            int position=actualRowPosition(aid);
             final Rect[] point = new Rect[1];
+            final View[] measuredRow={null};
             final boolean[] forward={position>=witness.pos};
             final int[] desired={0};
             inst.runOnMainSync(() -> {
@@ -582,6 +593,7 @@ public final class WatchLaterMenuContract {
                     int[] hit=safeRowPoint(host,row,slop);
                     if(hit!=null) {
                         point[0]=new Rect(hit[0],hit[1],hit[0]+1,hit[1]+1);
+                        measuredRow[0]=row;
                         return;
                     }
                     int[] xy=new int[2];row.getLocationOnScreen(xy);
@@ -594,7 +606,12 @@ public final class WatchLaterMenuContract {
                 }
             });
             if (point[0] != null && !point[0].isEmpty() && safePoint(point[0].centerX(), point[0].centerY())) {
-                target = point[0]; break;
+                // Prove the actual adapter aid and exact holder still own this
+                // target after the settled geometry sample, before any DOWN.
+                if(rowOwnsPoint(host,aid,position,measuredRow[0],point[0].centerX(),point[0].centerY())){
+                    target=point[0];targetRow=measuredRow[0];targetPosition=position;break;
+                }
+                continue;
             }
             require(forward[0]?witness.canDown:witness.canUp,
                     "actual row not reachable after settled unobscured viewport: "+aid+" "+witness.receipt());
@@ -602,7 +619,8 @@ public final class WatchLaterMenuContract {
         }
         require(target != null, "actual card unreachable by physical scroll: " + aid);
         int x = target.centerX(), y = target.centerY();
-        require(active()==host,"long press owner changed before DOWN");
+        require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
+                "long press exact adapter/holder/target changed before DOWN");
         long down = SystemClock.uptimeMillis();
         boolean pending=false;
         try {
@@ -627,6 +645,27 @@ public final class WatchLaterMenuContract {
             throw failure;
         }
         inst.waitForIdleSync();
+    }
+
+    private boolean rowOwnsPoint(View host,long aid,int position,View row,int x,int y) throws Exception {
+        final boolean[] owned={false};
+        final Throwable[] error={null};
+        inst.runOnMainSync(() -> {
+            try{
+                RecyclerView list=activity.recyclerView;
+                int slop=ViewConfiguration.get(host.getContext()).getScaledTouchSlop();
+                owned[0]=row!=null&&row.isAttachedToWindow()&&row.getParent()==list
+                        &&list.getRootView()==host&&list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE
+                        &&!list.isComputingLayout()&&!list.hasPendingAdapterUpdates()
+                        &&rowPositionOnMain(aid)==position
+                        &&list.getChildAdapterPosition(row)==position&&findText(row,title(aid))!=null
+                        &&row.isLongClickable()&&visible(row).contains(x,y)&&visible(list).contains(x,y)
+                        &&inputPoint(host,x,y,slop)&&!pointCoveredBySnackbar(host,x,y)
+                        &&belongsTo(row,topmostAt(host,x,y));
+            }catch(Exception|Error failure){error[0]=failure;}
+        });
+        if(error[0]!=null)throw new AssertionError(error[0]);
+        return active()==host&&owned[0];
     }
 
     private View awaitDialog(View previous, boolean list) throws Exception {
@@ -739,7 +778,7 @@ public final class WatchLaterMenuContract {
                     parent=(View)parent.getParent();
                 if(!(parent instanceof HorizontalScrollView))return;
                 strip[0]=(HorizontalScrollView)parent;
-                Rect bounds=visible(parent);
+                Rect bounds=paddedViewport(parent);
                 int[] xy=new int[2];v.getLocationOnScreen(xy);
                 int delta=xy[0]+v.getWidth()/2-bounds.centerX();
                 direction[0]=delta>=0;
@@ -752,7 +791,7 @@ public final class WatchLaterMenuContract {
                 if(right-left<=slop+3)return;
                 int distance=Math.min(right-left,Math.max(slop+3,Math.abs(delta)+slop));
                 int start=direction[0]?right:left,end=start+(direction[0]?-distance:distance);
-                if(!belongsTo(strip[0],topmostAt(root,start,y)))return;
+                if(!scrollPathOwned(root,strip[0],start,y,end,y,slop))return;
                 coords[0]=start;coords[1]=end;coords[2]=y;coords[3]=strip[0].getScrollX();
             });
             if(found[0]!=null)return found[0];
@@ -760,7 +799,12 @@ public final class WatchLaterMenuContract {
                     "full actual filter label unreachable: "+label);
             long down=SystemClock.uptimeMillis();boolean pending=false;
             try{
-                require(active()==root,"filter swipe owner");
+                final boolean[] same={false};
+                inst.runOnMainSync(()->same[0]=strip[0].getScrollX()==coords[3]
+                        &&strip[0].canScrollHorizontally(direction[0]?1:-1)
+                        &&scrollPathOwned(root,strip[0],coords[0],coords[2],coords[1],coords[2],
+                        ViewConfiguration.get(strip[0].getContext()).getScaledTouchSlop()));
+                require(active()==root&&same[0],"filter swipe exact owner, geometry and before offset");
                 pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;
                 for(int i=1;i<=5;i++){
                     SystemClock.sleep(35);
@@ -777,8 +821,8 @@ public final class WatchLaterMenuContract {
             inst.waitForIdleSync();
             await(() -> {
                 boolean[] moved={false};
-                inst.runOnMainSync(()->moved[0]=direction[0]?strip[0].getScrollX()>coords[3]
-                        :strip[0].getScrollX()<coords[3]);
+                inst.runOnMainSync(()->moved[0]=strip[0].isAttachedToWindow()&&strip[0].getRootView()==root
+                        &&(direction[0]?strip[0].getScrollX()>coords[3]:strip[0].getScrollX()<coords[3]));
                 return active()==root && moved[0];
             },2000,"actual horizontal filter swipe did not move");
         }
@@ -797,9 +841,10 @@ public final class WatchLaterMenuContract {
                 TextView v = findText(root, label);
                 if (v != null) readable[0] = fullText(v);
                 if (!scrolling) return;
-                viewport[0] = root.findViewById(R.id.dialog_list);
-                if (viewport[0] == null) viewport[0] = root.findViewById(R.id.recyclerView);
-                if (viewport[0] != null) {
+                viewport[0]=root.findViewById(R.id.dialog_list);
+                if(viewport[0]==null||!viewport[0].isShown())viewport[0]=root.findViewById(R.id.dialog_scroll);
+                if(viewport[0]==null||!viewport[0].isShown())viewport[0]=root.findViewById(R.id.recyclerView);
+                if(viewport[0]!=null&&viewport[0].isShown()) {
                     canDown[0] = viewport[0].canScrollVertically(1);
                     canUp[0] = viewport[0].canScrollVertically(-1);
                     if (v != null) {
@@ -816,7 +861,9 @@ public final class WatchLaterMenuContract {
             if (forward && !canDown[0]) forward = false;
             else if (!forward && !canUp[0]) forward = true;
             if ((forward && !canDown[0]) || (!forward && !canUp[0])) break;
-            scroll(root, viewport[0], forward, Math.abs(delta[0]));
+            if(viewport[0] instanceof ScrollView)
+                scrollConfirmation(root,(ScrollView)viewport[0],forward,Math.abs(delta[0]));
+            else scroll(root, viewport[0], forward, Math.abs(delta[0]));
         }
         throw new AssertionError("whole actual glyph layout/circle/touch target unreachable: " + label);
     }
@@ -829,8 +876,9 @@ public final class WatchLaterMenuContract {
         // is not proof that every line of text is actually within the viewport.
         for (View ancestor = v; ancestor.getParent() instanceof View; ) {
             ancestor = (View)ancestor.getParent();
-            if (ancestor.getId() == R.id.dialog_list || ancestor.getId() == R.id.dialog_scroll) {
-                if (!clip.intersect(visible(ancestor))) return null;
+            if (ancestor instanceof RecyclerView || ancestor instanceof ScrollView
+                    || ancestor instanceof HorizontalScrollView) {
+                if (!clip.intersect(paddedViewport(ancestor))) return null;
             }
         }
         if (l == null || clip.isEmpty() || !v.isShown() || !v.isEnabled() || l.getLineCount() == 0) return null;
@@ -871,6 +919,30 @@ public final class WatchLaterMenuContract {
         if (!r.intersect(0,0,physical.widthPixels,physical.heightPixels)) r.setEmpty();
         return r;
     }
+    private Rect paddedViewport(View view){
+        Rect clip=visible(view);
+        if(view instanceof ViewGroup&&((ViewGroup)view).getClipToPadding()){
+            int[] xy=new int[2];view.getLocationOnScreen(xy);
+            Rect inner=new Rect(xy[0]+view.getPaddingLeft(),xy[1]+view.getPaddingTop(),
+                    xy[0]+view.getWidth()-view.getPaddingRight(),xy[1]+view.getHeight()-view.getPaddingBottom());
+            if(!clip.intersect(inner))clip.setEmpty();
+        }
+        return clip;
+    }
+
+    /** Every injected point is proved inside the owned padded scroll viewport
+     * and the physical input-safe circle, not just inside an accessibility rect. */
+    private boolean scrollPathOwned(View root,View scroll,int x0,int y0,int x1,int y1,int slop){
+        if(!scroll.isAttachedToWindow()||!scroll.isShown()||scroll.getRootView()!=root)return false;
+        Rect viewport=paddedViewport(scroll);
+        for(int i=0;i<=5;i++){
+            int x=x0+(x1-x0)*i/5,y=y0+(y1-y0)*i/5;
+            if(!viewport.contains(x,y)||!inputPoint(root,x,y,slop)
+                    ||pointCoveredBySnackbar(root,x,y)||!belongsTo(scroll,topmostAt(root,x,y)))return false;
+        }
+        return true;
+    }
+
     /** Find any actually visible Snackbar, even if an older same-id view is attached first. */
     private static boolean effectivelyVisible(View view) {
         if (!view.isShown()) return false;
@@ -1115,6 +1187,52 @@ public final class WatchLaterMenuContract {
         }
         throw new AssertionError(failure);
     }
+    private void scrollConfirmation(View root,ScrollView scroll,boolean forward,int desired) throws Exception {
+        int[] stroke={0,0,0,0};boolean[] ok={false};
+        inst.runOnMainSync(()->{
+            require(scroll.getId()==R.id.dialog_scroll&&scroll.getRootView()==root,
+                    "not the actual confirmation body scroll");
+            Rect clip=paddedViewport(scroll);
+            int slop=ViewConfiguration.get(scroll.getContext()).getScaledTouchSlop();
+            if(!clip.intersect(inputInterior(root,slop)))return;
+            int x=clip.centerX(),top=clip.top+1,bottom=clip.bottom-2;
+            while(top<bottom&&!inputPoint(root,x,top,slop))top++;
+            while(bottom>top&&!inputPoint(root,x,bottom,slop))bottom--;
+            if(bottom-top<=slop+3||!scroll.canScrollVertically(forward?1:-1))return;
+            int distance=Math.min(bottom-top,Math.max(slop+3,desired+slop));
+            int start=forward?bottom:top,end=start+(forward?-distance:distance);
+            if(!scrollPathOwned(root,scroll,x,start,x,end,slop))return;
+            stroke[0]=x;stroke[1]=start;stroke[2]=end;stroke[3]=scroll.getScrollY();
+            ok[0]=true;
+        });
+        require(ok[0]&&active()==root,"actual confirmation scroll owner/viewport unavailable");
+        int x=stroke[0],start=stroke[1],end=stroke[2];
+        final boolean[] fresh={false};
+        inst.runOnMainSync(()->fresh[0]=scroll.getScrollY()==stroke[3]
+                &&scroll.canScrollVertically(forward?1:-1)&&scrollPathOwned(root,scroll,x,start,x,end,
+                ViewConfiguration.get(scroll.getContext()).getScaledTouchSlop()));
+        require(fresh[0]&&active()==root,"confirmation scroll geometry changed before DOWN");
+        long down=SystemClock.uptimeMillis();boolean pending=false;
+        try{
+            pointer(down,MotionEvent.ACTION_DOWN,x,start);pending=true;
+            for(int i=1;i<=5;i++){SystemClock.sleep(35);pointer(down,MotionEvent.ACTION_MOVE,x,start+(end-start)*i/5);}
+            SystemClock.sleep(100);
+            await(()->active()==root,700,"confirmation scroll owner before UP");
+            pointer(down,MotionEvent.ACTION_UP,x,end);pending=false;
+        }catch(Exception|Error failure){
+            if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,end);}
+            catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
+            throw failure;
+        }
+        inst.waitForIdleSync();
+        await(()->{
+            boolean[] moved={false};
+            inst.runOnMainSync(()->moved[0]=scroll.isAttachedToWindow()&&scroll.getRootView()==root
+                    &&(forward?scroll.getScrollY()>stroke[3]:scroll.getScrollY()<stroke[3]));
+            return active()==root&&moved[0];
+        },2000,"actual confirmation touch scroll did not move");
+    }
+
     private void crown(View root, RecyclerView list) throws Exception {
         ScrollWitness before=settledScroll(root,list);
         if(!before.canDown && !before.canUp){
@@ -1183,8 +1301,9 @@ public final class WatchLaterMenuContract {
                 Rect viewport=visible(text);
                 for(View ancestor=text;ancestor.getParent() instanceof View;){
                     ancestor=(View)ancestor.getParent();
-                    if(ancestor instanceof RecyclerView || ancestor.getId()==R.id.dialog_scroll){
-                        if(!viewport.intersect(visible(ancestor)))return;
+                    if(ancestor instanceof RecyclerView||ancestor instanceof ScrollView
+                            ||ancestor instanceof HorizontalScrollView){
+                        if(!viewport.intersect(paddedViewport(ancestor)))return;
                     }
                 }
                 result[i]=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(activity,owner,text,viewport);

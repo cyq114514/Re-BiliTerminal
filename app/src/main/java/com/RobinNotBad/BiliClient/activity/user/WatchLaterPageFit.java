@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.activity.user;
 import android.app.Activity;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.text.Layout;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -19,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.ui.theme.UiFontApplier;
 
 /** Layout corrections scoped to Watch Later, never to the shared list/card adapter. */
 final class WatchLaterPageFit {
@@ -71,8 +73,10 @@ final class WatchLaterPageFit {
         // and forth when compacting the filter increases the viewport.
         filters.removeOnLayoutChangeListener(initialLayout);
         if(empty.getParent() instanceof View)((View)empty.getParent()).removeOnLayoutChangeListener(initialLayout);
+        // Match the page's opted-in native text before deriving any width from Paint.
+        UiFontApplier.apply(filters);
         int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
-        int largestLine = 0, totalText = 0;
+        int largestLine = 0;
         boolean horizontal = false;
         for (int i = 0; i < filters.getChildCount(); i++) {
             View view = filters.getChildAt(i);
@@ -80,7 +84,6 @@ final class WatchLaterPageFit {
             TextView label = (TextView) view;
             largestLine = Math.max(largestLine, (int) Math.ceil(label.getPaint().getFontSpacing()));
             int need = (int) Math.ceil(Layout.getDesiredWidth(label.getText(), label.getPaint()));
-            totalText += Math.max(px(36),need+2*px(6));
             if (need > label.getWidth() - label.getCompoundPaddingLeft()
                     - label.getCompoundPaddingRight()) horizontal = true;
         }
@@ -98,59 +101,147 @@ final class WatchLaterPageFit {
                 label.setPadding(label.getPaddingLeft(), px(2), label.getPaddingRight(), px(2));
             }
         }
-        int left=filters.getPaddingLeft(),right=filters.getPaddingRight();
-        if(ScreenProfile.isRoundScreen(activity)||ScreenProfile.isRoundUi(activity)){
-            int[] xy=new int[2];filters.getLocationOnScreen(xy);
-            int radius=RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1;
-            int cy=physical.heightPixels/2,cx=physical.widthPixels/2;
-            int dy=Math.max(Math.abs(xy[1]-cy),Math.abs(xy[1]+filters.getHeight()-cy));
-            if(dy<radius){
-                int half=(int)Math.floor(Math.sqrt((double)radius*radius-(double)dy*dy));
-                int safeLeft=Math.max(left,cx-half-xy[0]);
-                int safeRight=Math.max(right,xy[0]+filters.getWidth()-cx-half);
-                // A too-short old layout must not shrink the new horizontal strip
-                // below one actual translated label. Keep the existing inset and
-                // let the text be moved to the safe center instead in that case.
-                if(filters.getWidth()-safeLeft-safeRight>=Math.ceil(largestLine*3)){
-                    left=safeLeft;right=safeRight;
-                }
-            }
-            horizontal|=totalText>filters.getWidth()-left-right;
-        }
-        if(!horizontal)filters.setPadding(left,filters.getPaddingTop(),right,filters.getPaddingBottom());
-        if (horizontal) {
-            // Same filters/callbacks, but no marquee-truncated hit areas: expose
-            // complete labels through a horizontal gesture instead.
-            ViewGroup parent = (ViewGroup) filters.getParent();
-            int index = parent.indexOfChild(filters);
-            ViewGroup.LayoutParams outer = filters.getLayoutParams();
-            parent.removeViewAt(index);
-            HorizontalScrollView strip = new HorizontalScrollView(activity);
-            strip.setHorizontalScrollBarEnabled(false);
-            strip.setFillViewport(true);
-            strip.setClipToPadding(true);
-            strip.setPadding(left,0,right,0);
-            filters.setPadding(0,filters.getPaddingTop(),0,filters.getPaddingBottom());
-            parent.addView(strip, index, outer);
-            filters.setLayoutParams(new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            for (int i = 0; i < filters.getChildCount(); i++) {
-                View view = filters.getChildAt(i);
-                if (!(view instanceof TextView)) continue;
-                TextView label = (TextView) view;
-                label.setSingleLine(true);
-                label.setEllipsize(null);
-                label.setMinWidth(px(36));
-                label.setPadding(px(6), label.getPaddingTop(), px(6), label.getPaddingBottom());
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) label.getLayoutParams();
-                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                lp.weight = 0;
-                label.setLayoutParams(lp);
-            }
-            strip.addView(filters);
-        }
+        fitFilters(horizontal);
         fitRows();
         if (empty.isShown()) fitEmpty();
+    }
+
+    private static final class FilterBand {
+        final int left,right,top,cap;
+        FilterBand(int left,int right,int top,int cap) {
+            this.left=left;this.right=right;this.top=top;this.cap=cap;
+        }
+    }
+
+    private void fitFilters(boolean horizontal) {
+        int left=filters.getPaddingLeft(),right=filters.getPaddingRight();
+        int[] xy=new int[2];filters.getLocationOnScreen(xy);
+        Rect window=new Rect();filters.getWindowVisibleDisplayFrame(window);
+        if(!window.intersect(0,0,physical.widthPixels,physical.heightPixels))return;
+        boolean round=ScreenProfile.isRoundScreen(activity)||ScreenProfile.isRoundUi(activity);
+        int widest=0,count=0,oldHeight=filters.getPaddingTop()+filters.getPaddingBottom();
+        int oldChildHeight=0;
+        for(int i=0;i<filters.getChildCount();i++){
+            View view=filters.getChildAt(i);
+            if(!(view instanceof TextView)||view.getVisibility()!=View.VISIBLE)continue;
+            TextView label=(TextView)view;
+            count++;
+            // The longest *actual* rendered label including its own padding
+            // determines whether an equal-width or scrolled cell can fit.
+            widest=Math.max(widest,naturalLabelWidth(label));
+            label.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1,label.getWidth()),View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            oldChildHeight=Math.max(oldChildHeight,label.getMeasuredHeight());
+        }
+        if(count==0)return;
+        oldHeight+=oldChildHeight;
+        int[] originalBand=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),
+                oldHeight,left,right,widest*count,window.left,window.top,window.right,window.bottom,
+                physical.widthPixels/2,physical.heightPixels/2,
+                RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1,round);
+        if(!horizontal&&originalBand!=null&&originalBand[2]==xy[1]){
+            filters.setPadding(originalBand[0],filters.getPaddingTop(),originalBand[1],filters.getPaddingBottom());
+            return;
+        }
+
+        // Measure the eventual scrolled row, rather than the old weighted
+        // marquee cells. Find the largest per-label width whose actual wrapped
+        // height and full glyph/padding rectangle fit the safe physical band.
+        for(int i=0;i<filters.getChildCount();i++){
+            View view=filters.getChildAt(i);
+            if(!(view instanceof TextView))continue;
+            TextView label=(TextView)view;
+            label.setSingleLine(false);
+            label.setHorizontallyScrolling(false);
+            label.setMaxLines(Integer.MAX_VALUE);
+            label.setEllipsize(null);
+            label.setMinWidth(px(36));
+            label.setMinimumWidth(px(36));
+            label.setPadding(px(6),label.getPaddingTop(),px(6),label.getPaddingBottom());
+        }
+        widest=0;
+        for(int i=0;i<filters.getChildCount();i++){
+            View view=filters.getChildAt(i);
+            if(view instanceof TextView&&view.getVisibility()==View.VISIBLE)
+                widest=Math.max(widest,naturalLabelWidth((TextView)view));
+        }
+        int maxCap=Math.min(widest,filters.getWidth()-left-right);
+        int minCap=px(36),step=px(4);
+        for(int i=0;i<filters.getChildCount();i++){
+            View view=filters.getChildAt(i);
+            if(!(view instanceof TextView)||view.getVisibility()!=View.VISIBLE)continue;
+            TextView label=(TextView)view;
+            String glyphs=label.getText().toString();
+            int padding=label.getCompoundPaddingLeft()+label.getCompoundPaddingRight();
+            for(int j=0;j<glyphs.length();){
+                int next=j+Character.charCount(glyphs.codePointAt(j));
+                minCap=Math.max(minCap,padding+(int)Math.ceil(label.getPaint().measureText(glyphs,j,next)));
+                j=next;
+            }
+        }
+        FilterBand best=null;
+        for(int cap=maxCap;cap>=minCap;cap=Math.max(minCap,cap-step)){
+            int tallest=0,required=0;
+            for(int i=0;i<filters.getChildCount();i++){
+                View view=filters.getChildAt(i);
+                if(!(view instanceof TextView)||view.getVisibility()!=View.VISIBLE)continue;
+                TextView label=(TextView)view;
+                int width=Math.min(cap,naturalLabelWidth(label));
+                label.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                tallest=Math.max(tallest,label.getMeasuredHeight());
+                required=Math.max(required,width);
+            }
+            int height=tallest+filters.getPaddingTop()+filters.getPaddingBottom();
+            int[] safe=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),height,
+                    left,right,required,window.left,window.top,window.right,window.bottom,
+                    physical.widthPixels/2,physical.heightPixels/2,
+                    RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1,round);
+            if(safe!=null){
+                FilterBand band=new FilterBand(safe[0],safe[1],safe[2],cap);
+                // Keep the filter at its existing Y if at all possible. A
+                // smaller real wrapping width is preferable to displacing the
+                // list below; only move into a lower safe band if necessary.
+                if(best==null||band.top<best.top)best=band;
+                if(band.top==xy[1])break;
+            }
+            if(cap==minCap)break;
+        }
+        if(best==null){
+            // A physical display which cannot contain even one actual touch row
+            // is not assumed safe. Keep the widest available bounded, wrapped
+            // labels; the real fixture must not report a passing clipped band.
+            best=new FilterBand(left,right,xy[1],Math.max(1,maxCap));
+        }
+
+        ViewGroup parent=(ViewGroup)filters.getParent();
+        int index=parent.indexOfChild(filters);
+        ViewGroup.LayoutParams outer=filters.getLayoutParams();
+        parent.removeViewAt(index);
+        HorizontalScrollView strip=new HorizontalScrollView(activity);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.setFillViewport(true);
+        strip.setClipToPadding(true);
+        strip.setPadding(best.left,Math.max(0,best.top-xy[1]),best.right,0);
+        filters.setPadding(0,filters.getPaddingTop(),0,filters.getPaddingBottom());
+        parent.addView(strip,index,outer);
+        filters.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        for(int i=0;i<filters.getChildCount();i++){
+            View view=filters.getChildAt(i);
+            if(!(view instanceof TextView))continue;
+            TextView label=(TextView)view;
+            LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)label.getLayoutParams();
+            lp.width=Math.min(best.cap,naturalLabelWidth(label));
+            lp.weight=0;
+            label.setLayoutParams(lp);
+        }
+        strip.addView(filters);
+    }
+
+    private int naturalLabelWidth(TextView label){
+        return Math.max(px(36),(int)Math.ceil(Layout.getDesiredWidth(label.getText(),label.getPaint()))
+                +label.getCompoundPaddingLeft()+label.getCompoundPaddingRight());
     }
 
     private void fitRows() {
@@ -183,10 +274,29 @@ final class WatchLaterPageFit {
         // Only give some cover width to a title that needs it. Keep the cover
         // ratio, duration badge, metadata, original title line cap and row owner.
         ViewGroup.MarginLayoutParams titleLp = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
-        if (titleLp.leftMargin != px(4)) { titleLp.leftMargin = px(4); title.setLayoutParams(titleLp); }
-        boolean marginChanged=lp.rightMargin != px(4);
-        if (marginChanged) lp.rightMargin = px(4);
-        int gap = Math.max(0, titleLp.leftMargin) + Math.max(0, lp.rightMargin);
+        boolean rtl=Build.VERSION.SDK_INT>=17 && constraint.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL;
+        int targetGap=px(4);
+        boolean titleChanged,marginChanged;
+        if(Build.VERSION.SDK_INT>=17){
+            titleChanged=titleLp.getMarginStart()!=targetGap
+                    ||(rtl?titleLp.rightMargin:titleLp.leftMargin)!=targetGap;
+            marginChanged=lp.getMarginEnd()!=targetGap
+                    ||(rtl?lp.leftMargin:lp.rightMargin)!=targetGap;
+            if(titleChanged)titleLp.setMarginStart(targetGap);
+            if(marginChanged)lp.setMarginEnd(targetGap);
+            // The XML uses relative margins; measure the same resolved sides
+            // ConstraintLayout will actually use, including an RTL locale.
+            titleLp.resolveLayoutDirection(constraint.getLayoutDirection());
+            lp.resolveLayoutDirection(constraint.getLayoutDirection());
+        }else{
+            titleChanged=titleLp.leftMargin!=targetGap;
+            marginChanged=lp.rightMargin!=targetGap;
+            if(titleChanged)titleLp.leftMargin=targetGap;
+            if(marginChanged)lp.rightMargin=targetGap;
+        }
+        if(titleChanged)title.setLayoutParams(titleLp);
+        int gap=Math.max(0,rtl?titleLp.rightMargin:titleLp.leftMargin)
+                +Math.max(0,rtl?lp.leftMargin:lp.rightMargin);
         int text = (int) Math.ceil(Layout.getDesiredWidth(title.getText(), title.getPaint()));
         int minCover = px(36);
         if (duration != null && duration.getVisibility() == View.VISIBLE) {
