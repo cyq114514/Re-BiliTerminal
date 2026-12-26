@@ -390,9 +390,11 @@ public final class WatchLaterMenuContract {
         deleteMode = "success";
         readFailure.set("server");
         confirm = confirm(menu,A);
+        final View removalConfirm = confirm;
         tap(confirm, readable(confirm, "移除", false));
         await(() -> deletes.get() == 2 && reads.get() >= initialReads+1 && listReady(2) && active() == host
-                && !attached(menu), 7500, "successful remove must retire exact owning menu and refresh list");
+                && !attached(menu) && !attached(removalConfirm),
+                7500, "successful remove must retire exact owning menu and refresh list");
         requireRemaining(initialReads+1,filter,"server");
         readable(host,SECOND,true);
         proof(host,"success",SECOND);
@@ -458,9 +460,11 @@ public final class WatchLaterMenuContract {
         await(() -> active() == host && !attached(finalMenu), 4500, "next menu Back");
         View lastMenu = openRow(C);
         confirm = confirm(lastMenu,C);
+        final View lastConfirm = confirm;
         tap(confirm, readable(confirm, "移除", false));
         await(() -> reads.get() == reread+2 && filter.equals(lastFilter)
-                && listReady(0) && active() == host && !attached(lastMenu), 7500, "legitimate code0 empty list");
+                && listReady(0) && active() == host && !attached(lastMenu) && !attached(lastConfirm),
+                7500, "legitimate code0 empty list");
         final boolean[] empty = new boolean[1];
         inst.runOnMainSync(() -> empty[0] = activity.emptyView.isShown()
                 && "稍后再看是空的~".contentEquals(activity.emptyView.getText()));
@@ -792,6 +796,38 @@ public final class WatchLaterMenuContract {
         }
         return null;
     }
+    private View topmostAt(View view, int x, int y) {
+        if (!view.isShown()) return null;
+        Rect bounds = visible(view);
+        if (bounds.isEmpty() || !bounds.contains(x, y)) return null;
+        if (!(view instanceof ViewGroup)) return view;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            View child = group.getChildAt(i);
+            if (!child.isShown()) continue;
+            Rect boundsChild = visible(child);
+            if (boundsChild.isEmpty() || !boundsChild.contains(x, y)) continue;
+            View hit = topmostAt(child, x, y);
+            if (hit != null) return hit;
+        }
+        return view;
+    }
+    private boolean belongsToList(View list, View view) {
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
+            if (v == list) return true;
+        return false;
+    }
+    private String hitChain(View root, View list, int x, int y) {
+        View hit = topmostAt(root, x, y);
+        if (hit == null) return "none";
+        StringBuilder out = new StringBuilder(hit.getClass().getSimpleName()).append('#').append(hit.getId());
+        for (View v = hit; v != null && v != root; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            View parent = v.getParent() instanceof View ? (View) v.getParent() : null;
+            if (parent == null) break;
+            out.append(" < ").append(parent.getClass().getSimpleName()).append('#').append(parent.getId());
+        }
+        return out.append(belongsToList(list, hit) ? " [in-list]" : " [blocker]").toString();
+    }
     private boolean safeRect(Rect r) {
         return !round || RoundGeometry.maxCornerDepth(r, physical.widthPixels/2, physical.heightPixels/2,
                 RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1) <= 0f;
@@ -879,21 +915,26 @@ public final class WatchLaterMenuContract {
                 if(!candidate.intersect(inputInterior(root,slop[0])))candidate.setEmpty();
                 vis[0]=candidate;
                 int x=candidate.centerX(), top=candidate.top+1, bottom=candidate.bottom-2;
-                while(top<bottom && !inputPoint(root,x,top,slop[0]))top++;
-                while(bottom>top && !inputPoint(root,x,bottom,slop[0]))bottom--;
+                while(top<bottom && !(inputPoint(root,x,top,slop[0])
+                        && belongsToList(list,topmostAt(root,x,top))))top++;
+                while(bottom>top && !(inputPoint(root,x,bottom,slop[0])
+                        && belongsToList(list,topmostAt(root,x,bottom))))bottom--;
                 safe[0]=x;safe[1]=top;safe[2]=bottom;
             });
             Rect r=vis[0]; int x=safe[0],top=safe[1],bottom=safe[2],span=bottom-top;
             require(!r.isEmpty() && span>slop[0]+3,"menu scroll viewport clipped to "+r+" actualSlop="+slop[0]);
-            int distance=Math.min(span,Math.max(slop[0]+3,desired>0?desired+slop[0]:r.height()/2));
+            int base=Math.min(span,Math.max(slop[0]+3,desired>0?desired+slop[0]:r.height()/2));
+            int distance=attempt==0?base:attempt==1?Math.min(span,Math.max(base,span/2))
+                    :Math.min(span,Math.max(base,span-2));
             int start,end;
             if(forward){
-                // First try the full bottom-to-top stroke, then strokes that start
-                // away from any transient bottom overlay.
-                start=attempt==0?bottom:attempt==1?Math.min(bottom,top+distance):(top+distance+bottom)/2;
+                // First try the requested stroke, then alternate starting points
+                // and finally a full-height stroke so a small pointer movement
+                // cannot be swallowed by the list's own touch slop.
+                start=attempt==0?bottom:attempt==1?Math.min(bottom,top+distance):bottom;
                 end=start-distance;
             }else{
-                start=attempt==0?top:attempt==1?Math.max(top,bottom-distance):(top+bottom-distance)/2;
+                start=attempt==0?top:attempt==1?Math.max(top,bottom-distance):top;
                 end=start+distance;
             }
             int direction=forward?-1:1;
@@ -921,11 +962,18 @@ public final class WatchLaterMenuContract {
                 return;
             }
             final boolean[] snackVisible={false};
-            inst.runOnMainSync(() -> snackVisible[0]=visibleSnackbar(root)!=null);
+            final String[] hit={""}, listState={""};
+            inst.runOnMainSync(() -> {
+                snackVisible[0]=visibleSnackbar(root)!=null;
+                hit[0]=hitChain(root,list,x,start);
+                listState[0]=list.getScrollState()+" range="+list.computeVerticalScrollRange()
+                        +" extent="+list.computeVerticalScrollExtent()+" offset="+list.computeVerticalScrollOffset()
+                        +" canDown="+list.canScrollVertically(1)+" canUp="+list.canScrollVertically(-1);
+            });
             failure="actual directed touch did not move list: "+before.receipt()+" -> "+after.receipt()
                     +" attempt="+(attempt+1)+" forward="+forward+" snack="+snackVisible[0]
                     +" x="+x+" start="+start+" end="+end+" slop="+slop[0]+" span="+distance
-                    +" list="+r+" top="+top+" bottom="+bottom;
+                    +" list="+r+" top="+top+" bottom="+bottom+" hit="+hit[0]+" state="+listState[0];
             SystemClock.sleep(150);
         }
         throw new AssertionError(failure);
