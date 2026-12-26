@@ -54,6 +54,7 @@ import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.KuwoApi;
 import com.RobinNotBad.BiliClient.model.KuwoSong;
 import com.RobinNotBad.BiliClient.util.KuwoDownloadDialogs;
+import com.RobinNotBad.BiliClient.util.KuwoDownloadManager;
 import com.RobinNotBad.BiliClient.util.KuwoFavoriteDialogs;
 import com.RobinNotBad.BiliClient.util.KuwoFavoriteStore;
 import com.RobinNotBad.BiliClient.util.KaraokeLyric;
@@ -475,11 +476,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             btnSleepTimer.setOnClickListener(v -> showSleepTimerDialog());
         }
 
-        //长按标题：缓存当前这首音频（与「更多 → 缓存音频」同一入口）
+        //长按标题：把当前这首（仅本地缓存条目）导出成带标签的 mp3
         if (title != null) {
             title.setOnLongClickListener(v -> {
                 if (!playActionsAllowed()) return false;
-                cacheCurrentAudio();
+                exportCurrentMp3();
                 return true;
             });
         }
@@ -715,12 +716,33 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 MsgUtil.showMsg("当前歌曲已在本地");
                 return;
             }
-            KuwoSong song = KuwoApi.toKuwoSong(item);
+            final KuwoSong song = KuwoApi.toKuwoSong(item);
             if (song == null || song.id <= 0) {
                 MsgUtil.showMsg("当前歌曲信息不完整，无法缓存");
                 return;
             }
-            KuwoDownloadDialogs.chooseCacheQuality(this, song);
+            if (kuwoCacheCheckPending) return;
+            kuwoCacheCheckPending = true;
+            // 查已完成下载索引要读磁盘 JSON，放后台线程，避免主线程 IO；已下载则不重复下载。
+            com.RobinNotBad.BiliClient.util.CenterThreadPool.run(() -> {
+                boolean already = false;
+                try {
+                    for (KuwoDownloadManager.DownloadedSong saved : KuwoDownloadManager.list(this)) {
+                        if (saved != null && saved.id == song.id) { already = true; break; }
+                    }
+                } catch (Throwable ignored) {
+                }
+                final boolean hit = already;
+                handler.post(() -> {
+                    kuwoCacheCheckPending = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (hit) {
+                        MsgUtil.showMsg("该歌曲已下载到本地");
+                        return;
+                    }
+                    KuwoDownloadDialogs.chooseCacheQuality(this, song);
+                });
+            });
             return;
         }
         if ("audio".equals(item.type)) {
@@ -736,6 +758,37 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             return;
         }
         MsgUtil.showMsg("当前歌曲不支持缓存音频");
+    }
+
+    private boolean kuwoCacheCheckPending;
+
+    /** 原「导出 MP3」能力：把本地已缓存的 audio.m4a 目录导出成带标签的 mp3（与缓存音频入口并存）。 */
+    private void exportCurrentMp3() {
+        VideoCard item = AudioQueue.get().current();
+        if (item == null) return;
+        if (!com.RobinNotBad.BiliClient.util.audio.AudioExportManager.isAvailable()) {
+            MsgUtil.showMsg("当前设备不支持 mp3 导出（缺少编码库）");
+            return;
+        }
+        if (item.localPath == null || item.localPath.isEmpty()) {
+            MsgUtil.showMsg("只有已缓存的歌曲可以导出 mp3");
+            return;
+        }
+        java.io.File dir = new java.io.File(item.localPath).getParentFile();
+        if (dir == null) {
+            MsgUtil.showMsg("缓存目录不可用");
+            return;
+        }
+        final String upName = item.upName == null ? "" : item.upName;
+        MsgUtil.showMsg("正在导出 mp3…");
+        com.RobinNotBad.BiliClient.util.CenterThreadPool.run(() -> {
+            com.RobinNotBad.BiliClient.util.audio.AudioExportManager.Result result =
+                    com.RobinNotBad.BiliClient.util.audio.AudioExportManager.export(
+                            dir, item.title, upName, null);
+            MsgUtil.showMsg(result.ok
+                    ? "导出完成\n" + result.output.getAbsolutePath()
+                    : result.message);
+        });
     }
 
     /** 音效入口摘要：均衡器预设 · 响度 N%；全默认时显示「音效」。 */
@@ -1998,6 +2051,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundPage(0);
             showSleepTimerDialog();
         }));
+        items.add(new RoundMorePage.Item("ab_loop", R.drawable.icon_round_more_ab, "A-B 复读", () -> {
+            setRoundPage(0);
+            AudioPlayerService.cycleAbLoop();
+        }));
         items.add(new RoundMorePage.Item("lock_screen", R.drawable.icon_round_more_lock, "锁屏模式", () -> {
             setRoundPage(0);
             enterLockScreen();
@@ -2005,6 +2062,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         items.add(new RoundMorePage.Item("cache_audio", R.drawable.icon_round_more_export, "缓存音频", () -> {
             setRoundPage(0);
             cacheCurrentAudio();
+        }));
+        items.add(new RoundMorePage.Item("export_mp3", R.drawable.icon_round_more_export, "导出 MP3", () -> {
+            setRoundPage(0);
+            exportCurrentMp3();
         }));
         items.add(new RoundMorePage.Item("stop_exit", R.drawable.icon_round_more_stop, "停止并退出", () -> {
             AudioPlayerService.stopService(this);
@@ -2071,7 +2132,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                     if (which < 0 || which >= keys.size()) return;
                     String chosen = keys.get(which);
                     KuwoApi.setPreferredQuality(chosen);
-                    MsgUtil.showMsg("音质已切换为「" + KuwoApi.qualityLabel(chosen) + "」");
+                    if (KuwoApi.isEncryptedQualityKey(chosen)) {
+                        MsgUtil.showMsg("已选「" + KuwoApi.qualityLabel(chosen) + "」，起播前需先下载并解密无损音频");
+                    } else {
+                        MsgUtil.showMsg("音质已切换为「" + KuwoApi.qualityLabel(chosen) + "」");
+                    }
                     AudioPlayerService.reloadCurrent(this, AudioPlayerService.getPositionMs());
                     refreshRoundMoreMenu();
                 })
