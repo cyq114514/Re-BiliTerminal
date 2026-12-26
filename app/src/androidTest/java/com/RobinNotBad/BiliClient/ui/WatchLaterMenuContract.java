@@ -536,11 +536,12 @@ public final class WatchLaterMenuContract {
         View host = activity.getWindow().getDecorView();
         String text = title(aid);
         Rect target = null;
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < 24; i++) {
             await(() -> active()==host,1500,"watch-later activity lost actual focus");
             final Rect[] point = new Rect[1];
             final boolean[] snackCovers=new boolean[1];
             final boolean[] forward={true};
+            final boolean useFallback=i>=12;
             inst.runOnMainSync(() -> {
                 TextView label = findText(activity.recyclerView, text);
                 if (label != null) {
@@ -548,10 +549,22 @@ public final class WatchLaterMenuContract {
                     while (row.getParent() instanceof View && row.getParent() != activity.recyclerView)
                         row = (View)row.getParent();
                     if (row.getParent() == activity.recyclerView && row.isLongClickable()) {
+                        Rect card=visible(row);
                         int slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
-                        int[] safePoint=safeRowPoint(host,row,slop);
-                        if(safePoint!=null) {
-                            point[0]=new Rect(safePoint[0],safePoint[1],safePoint[0]+1,safePoint[1]+1);
+                        if(card.intersect(inputInterior(host,slop))
+                                && inputPoint(host,card.centerX(),card.centerY(),slop)) {
+                            View snack=visibleSnackbar(host);
+                            if(snack!=null&&snack.getParent() instanceof View
+                                    && visible((View)snack.getParent()).contains(card.centerX(),card.centerY()))snackCovers[0]=true;
+                            else point[0]=card;
+                        } else if(useFallback) {
+                            int[] safePoint=safeRowPoint(host,row,slop);
+                            if(safePoint!=null)
+                                point[0]=new Rect(safePoint[0],safePoint[1],safePoint[0]+1,safePoint[1]+1);
+                            else {
+                                int[] xy=new int[2];row.getLocationOnScreen(xy);
+                                forward[0]=xy[1]+row.getHeight()/2>visible(activity.recyclerView).centerY();
+                            }
                         } else {
                             int[] xy=new int[2];row.getLocationOnScreen(xy);
                             forward[0]=xy[1]+row.getHeight()/2>visible(activity.recyclerView).centerY();
