@@ -30,6 +30,11 @@ public class DebugWarningPolicyTest {
 
     @Test public void buttonAndMessageMustShareExactWindowAndExactLabels() {
         String msg = DebugWarningPolicy.WARNING_MESSAGE;
+        assertTrue(DebugWarningPolicy.isActiveRootOwned(42, 1, 1));
+        assertTrue("list lag absent entry falls back to active root semantics", DebugWarningPolicy.isActiveRootOwned(42, -1, 1));
+        assertFalse("system window listed for same id must reject", DebugWarningPolicy.isActiveRootOwned(42, 3, 1));
+        assertFalse("input method window listed for same id must reject", DebugWarningPolicy.isActiveRootOwned(42, 2, 1));
+        assertFalse("invalid root window id must reject", DebugWarningPolicy.isActiveRootOwned(-1, -1, 1));
         assertTrue(DebugWarningPolicy.isExactDialogButton(
                 42, 42, 42, 42, msg, "OK", null, "OK", true, true));
         assertTrue(DebugWarningPolicy.isExactDialogButton(
