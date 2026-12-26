@@ -71,6 +71,15 @@ public final class MusicDeviceAcceptance {
     }
     private static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
 
+    // Keep API28-only type references out of the Dalvik/Android 5 shared entry point.
+    @androidx.annotation.RequiresApi(28)
+    private static final class WarningProbe28 {
+        static Object run(Instrumentation inst){return Api28MusicWarningProbe.run(inst);}
+        static void verify(Instrumentation inst,Object receipt,FixturePage target,boolean prefsPreserved){
+            ((Api28MusicWarningProbe.Receipt)receipt).verifySubject(inst,target,prefsPreserved);
+        }
+    }
+
     public static String run(Instrumentation inst,Bundle args) throws Exception {
         int api=Build.VERSION.SDK_INT;String shape=args.getString("musicFixture");
         check(api==Integer.parseInt(args.getString("expectedSdk")),"wrong API");
@@ -84,6 +93,22 @@ public final class MusicDeviceAcceptance {
         check(track.size()>0 && track.size()<4*1024*1024
                 && track.size()==Long.parseLong(args.getString("fixtureBytes")),
                 "invalid or truncated fixture, bytes="+track.size());
+        Object probe=null;boolean probePrefsPreserved=true;
+        if(api==28&&round){
+            SharedPreferences probePrefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
+            java.util.Map<String,?> probePrior=probePrefs.getAll();
+            check(probePrefs.getBoolean("crash_report_notice_v2",false)&&!CrashReportUtil.isEnabled()
+                    &&!probePrefs.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE,true)
+                    &&SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid,0L)==0
+                    &&SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies,"").isEmpty(),
+                    "API28 probe requires pre-launch anonymous/offline fixture");
+            check(opened==null||opened.isDestroyed(),"previous AU fixture still active");
+            opened=null;
+            // No product page, network mock, media or preference mutation is used by this probe.
+            probe=WarningProbe28.run(inst);
+            probePrefsPreserved=opened==null&&probePrior.equals(probePrefs.getAll());
+            check(probe!=null&&probePrefsPreserved,"API28 probe affected original fixture state");
+        }
         MockWebServer origin=new MockWebServer();opened=null;remaps.set(0);
         AtomicInteger first=new AtomicInteger(),second=new AtomicInteger(),leaks=new AtomicInteger();
         AtomicInteger songApi=new AtomicInteger(),streamApi=new AtomicInteger(),lyricApi=new AtomicInteger();
@@ -178,6 +203,7 @@ public final class MusicDeviceAcceptance {
             check(clock>=300,"real audio clock did not advance:"+observations);
             check(songApi.get()>0 && streamApi.get()>0 && lyricApi.get()>0,"did not exercise AU API");
             check(first.get()>0 && second.get()>0 && remaps.get()==2 && leaks.get()==0,"AU recovery/anonymous media headers");
+            if(api==28&&round)WarningProbe28.verify(inst,probe,opened,probePrefsPreserved);
             inst.runOnMainSync(()->{
                 FixturePage a=opened; check(a!=null && !a.isFinishing(),"music page not reached");
                 if(round){
