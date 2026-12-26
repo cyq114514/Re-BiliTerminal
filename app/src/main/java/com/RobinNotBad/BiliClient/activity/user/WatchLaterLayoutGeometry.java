@@ -17,6 +17,14 @@ final class WatchLaterLayoutGeometry {
                 width - gap - desired) / width);
     }
 
+    // On square displays only, reclaim decoration before adding a scroll
+    // container for a row that already fits at the measured label widths.
+    static int squareInset(int width, int content, int minimum, int preferred) {
+        int spare = width - content;
+        if (spare < 2 * minimum) return preferred;
+        return Math.min(preferred, spare / 2);
+    }
+
     /** Insets and closest non-overlapping top for a measured full filter row.
      * The complete widest cell (glyphs AND padding) must fit the real chord.
      * The original top is preferred; a lower safe band is used only if needed. */

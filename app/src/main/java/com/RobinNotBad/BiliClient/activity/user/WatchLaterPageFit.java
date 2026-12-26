@@ -212,8 +212,10 @@ final class WatchLaterPageFit {
             // If every measured label fits together, keep the original native
             // LinearLayout, just allocate real label widths instead of equally
             // sized marquee cells; there is no reason to add a scroll owner.
+            int wholeLeft=round?left:WatchLaterLayoutGeometry.squareInset(filters.getWidth(),totalWidth,px(2),left);
+            int wholeRight=round?right:WatchLaterLayoutGeometry.squareInset(filters.getWidth(),totalWidth,px(2),right);
             int[] whole=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),height,
-                    left,right,totalWidth,window.left,window.top,window.right,window.bottom,
+                    wholeLeft,wholeRight,totalWidth,window.left,window.top,window.right,window.bottom,
                     physical.widthPixels/2,physical.heightPixels/2,visualRadius,round);
             if(whole!=null){
                 FilterBand band=new FilterBand(whole[0],whole[1],whole[2],cap,height,false);

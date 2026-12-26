@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class WatchLaterLayoutGeometryTest {
+    @Test public void kitkatSquareKeepsAllThreeMeasuredLabelsVisible() {
+        int inset=WatchLaterLayoutGeometry.squareInset(240,230,4,11);
+        assertEquals(5,inset);
+        assertArrayEquals(new int[]{5,5,44},WatchLaterLayoutGeometry.filterBand(
+                0,44,240,73,inset,inset,230,0,0,240,240,120,120,119,false));
+        assertEquals(11,WatchLaterLayoutGeometry.squareInset(240,200,4,11));
+        assertEquals(11,WatchLaterLayoutGeometry.squareInset(240,233,4,11));
+    }
+
     @Test public void measuredSmallViewportNeedsMoreSpaceWithoutChangingNormalPage() {
         assertTrue(WatchLaterLayoutGeometry.needsCompactBand(127,29,55));
         assertFalse(WatchLaterLayoutGeometry.needsCompactBand(200,29,55));
