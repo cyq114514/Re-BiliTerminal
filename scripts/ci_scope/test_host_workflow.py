@@ -30,6 +30,32 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(self.validate(WORKFLOW, src), 0)
         self.assertNotEqual(self.validate(".github/workflows/ordinary.yml", src), 0)
 
+    def test_plan_only_runs_for_verified_event(self):
+        import yaml
+        spec = yaml.load((REPO / WORKFLOW).read_text(), Loader=yaml.BaseLoader)
+        identity, job = (spec["jobs"][k] for k in ("identity", "scope"))
+        self.assertEqual(identity["outputs"]["status"], "${{ steps.subject.outputs.status }}")
+        self.assertEqual(job["needs"], "identity")
+        self.assertEqual(job["if"], "needs.identity.outputs.status == 'MATCH'")
+        for j in (identity, job):
+            self.assertEqual(j["steps"][0]["with"]["ref"], "${{ github.sha }}")
+            self.assertNotIn("continue-on-error", j)
+            self.assertTrue(all("continue-on-error" not in step for step in j["steps"]))
+        self.assertNotIn("status == 'SUPERSEDED'", job["if"])
+
+    def test_watch_preflight_concurrency_is_per_actual_ref(self):
+        import yaml
+        lane = yaml.load((REPO / ".github/workflows/watch-acceptance.yml").read_text(), Loader=yaml.BaseLoader)
+        group = lane["concurrency"]["group"]
+        self.assertEqual(group, "watch-acceptance-${{ github.ref }}")
+        # Same textual branch name across two repositories or a PR/push pair no
+        # longer conflicts; repeated synchronize of the very same PR still does.
+        refs = ["refs/pull/10/merge", "refs/pull/20/merge", "refs/heads/audit/watch-acceptance-e95b651"]
+        self.assertEqual(len({group.replace("${{ github.ref }}", ref) for ref in refs}), 3)
+        self.assertEqual(lane["concurrency"]["cancel-in-progress"], "true")
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", lane["jobs"]["build"]["if"])
+        self.assertEqual(lane["jobs"]["device"]["needs"], "build")
+
     def test_reject_mislabeled_host_workflow(self):
         src = (REPO / WORKFLOW).read_text()
         for old, new in (("contents: read", "contents: write"),

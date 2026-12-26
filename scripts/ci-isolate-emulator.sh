@@ -25,9 +25,14 @@ if ! root_msg=$(timeout 15 "${device[@]}" root 2>&1); then
         echo "::error::adb root failed; refusing to install/launch" >&2
         exit 1
     fi
+    # Preserve a sanitized first-attempt reason even if the one retry succeeds.
+    echo "::notice::ADB_ROOT_TRANSPORT_CLOSED attempt=1 max_attempts=2; no application installed or tested" >&2
     sleep 1
     timeout 30 "${device[@]}" wait-for-device
-    timeout 15 "${device[@]}" root
+    if ! timeout 15 "${device[@]}" root >/dev/null 2>&1; then
+        echo "::error::ADB_ROOT_RETRY_FAILED attempt=2 max_attempts=2; refusing to install/launch" >&2
+        exit 1
+    fi
 fi
 timeout 30 "${device[@]}" wait-for-device
 "${device[@]}" shell id | grep -q 'uid=0('

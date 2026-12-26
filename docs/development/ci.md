@@ -261,3 +261,9 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 1. 首次真实 PR 后确认 PR 触发链路与 `paths-ignore`（本次只验证了 main push）。
 2. 视需要补 P2 纯逻辑测试与增量 lint（见 `testing.md` §7）。
 3. 满足 `ci.md` §4 的接入条件后再评估 Emulator nightly；真机回归仍按模块清单执行。
+
+
+### Legacy 失败回执（不是 PASS 或重跑许可）
+
+`Legacy resource and Vinland compatibility` 的设备 job 在已检出的候选上失败时，尽可能随原始产物保存 `legacy-evidence/triage.json`。它只记录经过校验的 SHA、run/attempt、API、固定阶段及分类，不收集远端响应、私密路径或额外系统日志。交接、下载、SDK/AVD、隔离和安装阶段未开始设备断言，记 **NOT_RUN**。设备断言开始后的错误（含截图、超时和清理）一律 **UNVERIFIED**，不可仅凭阶段名判为产品/夹具问题：需结合原始断言、截图和同一候选复核。取消、checkout/runner 强制结束或上传故障可能没有回执；缺失不是通过。不依靠异常文本猜测外部服务错误。
+首次 ADB root 遇到已知启动期 transport closed 时，现有一次性重试保留脱敏的首错标记；其他错误不重试。无产品断言、安装、UI 测试或工作流因此自动重跑。任何诊断均不影响失败退出码。

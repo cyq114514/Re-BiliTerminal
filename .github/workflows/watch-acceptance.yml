@@ -9,7 +9,9 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: watch-acceptance-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # A fork may reuse a head branch name. Keep each PR merge event and branch
+  # push separate; a skipped foreign PR must never cancel another subject.
+  group: watch-acceptance-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

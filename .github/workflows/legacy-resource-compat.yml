@@ -115,16 +115,29 @@ jobs:
       # missing/invalid producer outputs before the download step, then select
       # only the immutable uploaded ID in the default current run (no token).
       - name: Validate successful pair producer outputs before download
+        id: producer
         run: python3 -B scripts/legacy-resources/evidence.py producer
       - uses: actions/download-artifact@v4
+        id: fetch_pair
         with:
           artifact-ids: ${{ needs.pair.outputs.artifact_id }}
           merge-multiple: true
           path: pair
       - name: Check pair, start fresh isolated AVD, exercise actual screens
+        id: exercise
         env:
           API: ${{ matrix.api }}
+          CI_PHASE_FILE: ${{ runner.temp }}/legacy-device-phase
         run: bash scripts/legacy-resources/device.sh
+      - name: Record first failing stage without replaying tests
+        if: failure() && !cancelled() && (steps.producer.outcome == 'failure' || steps.fetch_pair.outcome == 'failure' || steps.exercise.outcome == 'failure')
+        env:
+          API: ${{ matrix.api }}
+          PRODUCER: ${{ steps.producer.outcome }}
+          FETCH: ${{ steps.fetch_pair.outcome }}
+          EXERCISE: ${{ steps.exercise.outcome }}
+          CI_PHASE_FILE: ${{ runner.temp }}/legacy-device-phase
+        run: python3 -B scripts/legacy-resources/triage.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
