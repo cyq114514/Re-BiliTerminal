@@ -39,7 +39,14 @@ public final class RoundGeometry {
     public static int verticalInsetForWidth(int screenW, int screenH, int width) {
         int h = maxHeightForWidth(screenW, screenH, width);
         if (h <= 0) return radius(screenW, screenH);
-        return Math.max(0, radius(screenW, screenH) - h / 2);
+        // The safe band is centred on the physical screen. On a tall rectangular
+        // phone used with the forced-round preview the circle is centred too, so
+        // the top/bottom inset must include the letterbox above/below the circle.
+        // Round UP the half-difference: for a square watch this keeps the exact
+        // previous radius - h/2 value (no regression for odd-height bands), while
+        // never placing a corner just outside the circle due to integer flooring.
+        // For a square round watch screenH == 2 * radius and this is unchanged.
+        return Math.max(0, (screenH - h + 1) / 2);
     }
 
     /**

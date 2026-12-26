@@ -107,6 +107,16 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 `scripts/check-tests.sh` 已把其中可自动检查的部分变成 `checks` job 的硬失败项。
 
+### 3.2 KitKat 启动基础设施的一次自动重试
+
+`indexed-dash-compat.yml` 的 API19 AU/CORE 分片由 `scripts/dash-core-qa/kitkat-os-retry.py` 执行。
+只有当前分片产物里存在逐字节匹配的 `OS_INFRA_FAILURE: android.process.acore` 标记时
+（AOSP KitKat ContactsProvider 的 PhotoStore 目录创建竞态，发生在 APK 安装之前），
+才把失败分片归档到 `dash-core-qa-device/kitkat-os-retry/<shard>-attempt1`，并在同一步内
+对同一端口换一个全新 guest（`-wipe-data`）重试恰好一次。第二次仍失败、没有该标记或
+标记内容不符时按原失败结束；最终门禁仍要求 AU/CORE 都 success。该例外只覆盖这个
+环境崩溃，不适用于业务断言失败，也不允许 `continue-on-error` 或扩大重试次数。
+
 ## 4. 多屏幕 UI 冒烟（已接入）
 
 `ui-smoke` 已接入云端 AVD：圆屏手表 / 小屏手机 / 标准手机 / 方屏手表，真实运行

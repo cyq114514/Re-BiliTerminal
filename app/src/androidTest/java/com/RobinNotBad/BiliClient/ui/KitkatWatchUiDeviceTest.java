@@ -21,11 +21,13 @@ import android.graphics.drawable.Drawable;
  */
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
+    private String hiwearScale;
     private boolean legacyResources;
     private boolean menuGlyphs;
     private boolean notifications;
     private String playerMoreScale;
     private boolean commentPaging;
+    private boolean rotarySensitivity;
     private Bundle settingsArgs;
     private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
@@ -34,6 +36,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private String offlineFeedShape;
 
     @Override public void onCreate(Bundle args) {
+        if (args != null && "hiwear-manual".equals(args.getString("suite"))) hiwearScale = args.getString("scale");
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
         boolean settings = args != null && "settings".equals(args.getString("suite"));
         boolean codename = args != null && "codename".equals(args.getString("suite"));
@@ -49,7 +52,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         notifications = args != null && "notifications".equals(args.getString("suite"));
         if (args != null && "player-more-sort".equals(args.getString("suite"))) playerMoreScale = args.getString("scale");
         commentPaging = args != null && "comment-paging".equals(args.getString("suite"));
-        if (playerMoreScale != null || commentPaging || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
+        if (hiwearScale != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -58,6 +62,23 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         }
         start();
     }
+    // Test-only passive observation of the real targeted Activity pause. Never
+    // call a lifecycle method ourselves or intercept the normal Instrumentation.
+    interface PauseObservation {
+        void beforePause(Activity activity);
+        void afterPause(Activity activity);
+    }
+    private volatile PauseObservation rotaryPauseObservation;
+    void setRotaryPauseObservation(PauseObservation observation) {
+        rotaryPauseObservation = observation;
+    }
+    @Override public void callActivityOnPause(Activity activity) {
+        PauseObservation observation = rotaryPauseObservation;
+        if (observation != null) observation.beforePause(activity);
+        try { super.callActivityOnPause(activity); }
+        finally { if (observation != null) observation.afterPause(activity); }
+    }
+
     @Override public boolean onException(Object obj, Throwable e) {
         if (pullArgs != null) KitkatPullRefreshAcceptance.recordCrash(e);
         return super.onException(obj, e);
@@ -66,6 +87,24 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (hiwearScale != null) {
+                LegacyResourcesAcceptance.seed(this);
+                if (!"100".equals(hiwearScale) && !"180".equals(hiwearScale))
+                    throw new IllegalArgumentException("unexpected announcement scale");
+                float scale = Integer.parseInt(hiwearScale)/100f;
+                HiwearManualAnnouncementContract.run(this, scale, "square");
+                HiwearManualAnnouncementContract.run(this, scale, "round");
+                result.putString("stream", "PASS hiwear manual SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (rotarySensitivity) {
+                LegacyResourcesAcceptance.seed(this);
+                new LegacyRotarySensitivityAcceptance(this).run();
+                result.putString("stream", "PASS rotary sensitivity SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (playerMoreScale != null) {
                 LegacyResourcesAcceptance.seed(this);
                 if (!"100".equals(playerMoreScale) && !"180".equals(playerMoreScale))

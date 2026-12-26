@@ -10,7 +10,7 @@ case ${API:?} in
 esac
 mkdir legacy-evidence
 trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
-python3 -B scripts/legacy-resources/evidence.py verify pair
+python3 -B scripts/legacy-resources/evidence.py verify pair legacy-evidence/handoff.json
 cp pair/subject.json legacy-evidence/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/legacy-resource-avd"
@@ -49,6 +49,25 @@ has_menu_shot() {
     listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
         [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
 }
+# Actual API28 test-only key refresh diagnostics use the same private test-app directory.
+# Keep raw bytes as text; absence, remote stderr/false zero or unexpected content
+# cannot be a successful diagnostic. Failure cleanup may copy a partial trace.
+copy_ime_refresh_trace() {
+    local tier=$1 mode=$2 file tmp
+    [[ $API == 28 && $tier =~ ^(detail|comment|general)$ && $mode =~ ^(done|cancel)$ ]] || return 2
+    [[ $mode == done || $tier == detail ]] || return 2
+    file="rotary-legacy-$tier-ime-refresh-$mode.txt"
+    tmp="legacy-evidence/$file.tmp"
+    if ! timeout 12 adb shell run-as "$app" cat "files/rotary-sensitivity/$file" </dev/null 2>/dev/null | tr -d '\r' >"$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
+    if ! grep -Fxq "ROTARY_IME_REFRESH schema=1 fixture=$app.test tier=$tier mode=$mode" "$tmp" \
+            || [[ $(wc -c < "$tmp") -gt 16384 ]]; then
+        rm -f "$tmp"; return 1
+    fi
+    mv "$tmp" "legacy-evidence/$file"
+}
+
 # Names are fixed test-owned output paths. Keep the original status on failure.
 qookie_shots() {
     for width in 240 320; do
@@ -108,12 +127,41 @@ cleanup() {
             fi
         done
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        for tier in detail comment general; do
+            for suffix in '' -label -reopened -unreachable -label-unreachable -reopened-unreachable -ime-done -ime-cancel -ime-unavailable -cancel-editor -cancel-editor-unreachable; do
+                local rotary="rotary-legacy-$tier$suffix.png"
+                if has_menu_shot "$rotary" rotary-sensitivity; then
+                    copy_menu_shot "$rotary" rotary-sensitivity || printf 'Rotary diagnostic could not be copied: %s\n' "$rotary" >&2
+                fi
+            done
+        done
+    fi
+    if (( rc != 0 )) && [[ $API == 28 && -n ${app:-} ]]; then
+        local trace_spec
+        for trace_spec in detail:cancel detail:done comment:done general:done; do
+            local trace_tier=${trace_spec%:*} trace_mode=${trace_spec#*:}
+            local trace_file="rotary-legacy-$trace_tier-ime-refresh-$trace_mode.txt"
+            if [[ ! -s "legacy-evidence/$trace_file" ]]; then
+                copy_ime_refresh_trace "$trace_tier" "$trace_mode" || :
+            fi
+        done
+    fi
+
+    if (( wear_ime_pending )); then
+        # Keep the first suite failure even if restoring the disposable IME fails.
+        if ! python3 -B scripts/legacy-resources/wear_ime.py restore legacy-evidence/wear-ime-route.json; then
+            printf "Disposable IME restore failed\n" >&2
+            (( rc != 0 )) || rc=1
+        fi
+    fi
     kill -TERM "$pid" 2>/dev/null || :
     for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     kill -KILL "$pid" 2>/dev/null || :
     wait "$pid" 2>/dev/null || :
     exit "$rc"
 }
+wear_ime_pending=0
 trap cleanup EXIT
 start=$SECONDS
 until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1; do
@@ -149,10 +197,27 @@ run_suite() {
         if (( API >= 21 )); then adb shell input keyevent 224; fi
         adb shell input keyevent 82
     fi
-    timeout -k 5 130 adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    local budget=130
+    if [[ $suite == hiwear-manual ]]; then budget=360; fi
+    # The rotary suite now independently verifies nine genuine screenshot pairs
+    # (label/editor per tier and three reopened values). Preserve all other budgets.
+    if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
+    timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+run_suite hiwear-manual 100
+run_suite hiwear-manual 180
+for scale in 100 180; do
+    for shape in square round; do
+        for stage in entry before loaded bottom; do
+            copy_menu_shot "hiwear-$shape-$scale-$stage-first.png" hiwear-manual
+            copy_menu_shot "hiwear-$shape-$scale-$stage.png" hiwear-manual
+        done
+        python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
+            "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
+    done
+done
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
 for width in 240 320; do
@@ -188,8 +253,46 @@ for scale in 100 180; do
         copy_menu_shot "codename-$scale-$page.png" settings-acceptance
     done
 done
-# All original lanes and screenshots are now sealed. Only the new 1.8x menu
-# fixture starts with clean data to avoid leaking UI scale or account state.
+# Separate disposable 1.8x rotary settings fixture on the existing AVD.
+adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+if [[ $API == 28 ]]; then
+    wear_ime_pending=1
+    python3 -B scripts/legacy-resources/wear_ime.py prepare legacy-evidence/wear-ime-route.json
+fi
+run_suite rotary-sensitivity 180
+if [[ $API == 28 ]]; then
+    # Keep EXIT's one guarded restoration armed until the normal restoration
+    # verifies the actual original IME inventory. A failed normal attempt stays red.
+    python3 -B scripts/legacy-resources/wear_ime.py restore legacy-evidence/wear-ime-route.json
+    wear_ime_pending=0
+fi
+for tier in detail comment general; do
+    for suffix in '' -label -reopened; do
+        copy_menu_shot "rotary-legacy-$tier$suffix.png" rotary-sensitivity
+    done
+    if [[ $API == 28 ]]; then
+        copy_menu_shot "rotary-legacy-$tier-ime-done.png" rotary-sensitivity
+        if [[ $tier == detail ]]; then
+            copy_menu_shot "rotary-legacy-detail-ime-cancel.png" rotary-sensitivity
+            copy_menu_shot "rotary-legacy-detail-cancel-editor.png" rotary-sensitivity
+        fi
+    fi
+done
+python3 -B scripts/legacy-resources/evidence.py rotary-screenshots legacy-evidence/rotary-sensitivity-180.txt "$API" legacy-evidence
+if [[ $API == 28 ]]; then
+    for trace_spec in detail:cancel detail:done comment:done general:done; do
+        trace_tier=${trace_spec%:*}; trace_mode=${trace_spec#*:}
+        copy_ime_refresh_trace "$trace_tier" "$trace_mode"
+        python3 -B scripts/legacy-resources/wear_ime.py verify-refresh \
+            "legacy-evidence/rotary-legacy-$trace_tier-ime-refresh-$trace_mode.txt"
+    done
+fi
+
+printf 'API %s: three-tier rotary settings actual label/editor and reopened compositor glyph pairs; physical Back, lifecycle, preference and disk proof.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
+if [[ $API == 28 ]]; then
+    printf 'API 28 rotary numeric proof used the real androidTest-only InputMethodService in the actual Wear emulator; stock handwriting route NOT_RUN and original handwriting inventory restored.\n' >>"$GITHUB_STEP_SUMMARY"
+fi
+# Preserve the original clean-data boundary for the menu/notification suites.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite menu-glyphs 180
 for shape in square round; do
