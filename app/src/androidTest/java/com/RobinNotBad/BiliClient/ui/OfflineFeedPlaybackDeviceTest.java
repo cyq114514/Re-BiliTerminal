@@ -226,7 +226,7 @@ public class OfflineFeedPlaybackDeviceTest {
             });
             receipt(inst,"OFFLINE_PREPARE_RETIRE player=null pending=null source=null");
             final LocalListActivity cover = blocker;
-            OfflineFeedDeviceEvidence.main(cover::finish);
+            OfflineFeedDeviceEvidence.finishBlocker(inst, cover, playing);
             blocker = null;
             assertTrue("retry did not reopen same repaired local source", await(inst, 12000, () ->
                     item(playing) != null && "bad".equals(item(playing).title)));
@@ -1245,7 +1245,7 @@ public class OfflineFeedPlaybackDeviceTest {
                     && !Boolean.TRUE.equals(field(fragment(a),"localForeground"))));
             drainRetirement();
             assertEquals("active retired source still open",-1,previousSource.get().readAt(0,new byte[1],0,1));
-        } finally { OfflineFeedDeviceEvidence.main(blocker::finish); }
+        } finally { OfflineFeedDeviceEvidence.finishBlocker(inst, blocker, a); }
         assertTrue("restored prepared player has wrong pause intent or position",await(inst,16000,() ->
                 pausedReady(a) && Math.abs(nativePosition(a)-pausedPosition.get())<=1500));
         java.util.concurrent.atomic.AtomicLong restored=new java.util.concurrent.atomic.AtomicLong();
