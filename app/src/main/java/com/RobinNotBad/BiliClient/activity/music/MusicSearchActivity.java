@@ -41,8 +41,6 @@ public class MusicSearchActivity extends BaseActivity {
 
     /** 输入停顿多久后才请求搜索建议 */
     private static final long SUGGEST_DELAY_MS = 300L;
-    /** 输入停止多久后自动发起搜索（无需再手动点按钮/放大镜） */
-    private static final long AUTO_SEARCH_DELAY_MS = 900L;
 
     private EditText keywordInput;
     private RotaryRecyclerView recyclerView;
@@ -57,17 +55,7 @@ public class MusicSearchActivity extends BaseActivity {
     private boolean showingSuggestions = false;
     private int suggestGeneration = 0;
     private boolean destroyed = false;
-    private boolean resumed = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable autoSearchRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!resumed || destroyed || isFinishing() || isDestroyed()) return;
-            String keyword = currentKeyword();
-            if (keyword.isEmpty()) return;
-            submitSearch(keyword);
-        }
-    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -154,16 +142,13 @@ public class MusicSearchActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        resumed = true;
-        // 从搜索结果页返回时刷新一次历史（刚搜过的词已在最前）；不在这里重排自动搜索，避免返回即又跳走
+        // 从搜索结果页返回时刷新一次历史（刚搜过的词已在最前）
         history = MusicSearchHistory.load(this);
         if (!showingSuggestions && currentKeyword().isEmpty()) showIdleList();
     }
 
     @Override
     protected void onPause() {
-        resumed = false;
-        handler.removeCallbacks(autoSearchRunnable);
         super.onPause();
     }
 
@@ -202,9 +187,8 @@ public class MusicSearchActivity extends BaseActivity {
             showIdleList();
             return;
         }
+        // 仅刷新搜索建议；不自动发起搜索，由回车/搜索键/放大镜/点击历史或建议触发
         handler.postDelayed(() -> fetchSuggestions(keyword, generation), SUGGEST_DELAY_MS);
-        // 停止输入约 0.9 秒后自动搜索；继续打字会不断重置计时，不会打断输入过程
-        handler.postDelayed(autoSearchRunnable, AUTO_SEARCH_DELAY_MS);
     }
 
     /** 空输入：同一列表里先展示历史分组（如有），再展示酷我热搜分组。 */
@@ -295,8 +279,6 @@ public class MusicSearchActivity extends BaseActivity {
 
     private void submitSearch(String raw) {
         final String keyword = raw == null ? "" : raw.trim();
-        // 任何手动/自动触发都先取消待执行的自动搜索，杜绝重复跳转两次
-        handler.removeCallbacks(autoSearchRunnable);
         if (keyword.isEmpty()) {
             MsgUtil.showMsg("请输入搜索关键词");
             return;
