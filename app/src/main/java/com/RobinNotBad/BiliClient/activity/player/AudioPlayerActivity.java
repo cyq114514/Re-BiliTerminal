@@ -36,6 +36,8 @@ import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import androidx.core.os.HandlerCompat;
+
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
@@ -1221,8 +1223,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
     private void syncKaraokeTicker() {
         if (shouldRunKaraokeTicker()) {
-            //已在队列中的节拍不重复移除重排，保持 100ms 节拍相位稳定
-            if (!handler.hasCallbacks(karaokeTicker)) handler.postDelayed(karaokeTicker, KARAOKE_TICK_MS);
+            //已在队列中的节拍不重复移除重排，保持 100ms 节拍相位稳定；
+            //Handler.hasCallbacks 是 API 29 才进入公开 SDK 的方法，minSdk 19 必须走 androidx 兼容层
+            if (!HandlerCompat.hasCallbacks(handler, karaokeTicker)) {
+                handler.postDelayed(karaokeTicker, KARAOKE_TICK_MS);
+            }
         } else {
             handler.removeCallbacks(karaokeTicker);
         }
