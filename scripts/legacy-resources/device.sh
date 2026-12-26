@@ -140,6 +140,17 @@ cleanup() {
             fi
         done
     fi
+    if (( rc != 0 )) && [[ -n ${app:-} && -n ${watch_prefix:-} ]]; then
+        for stage in opened crown option0 option1 option2 option3 cancel confirm cancelled failed success malformed reread http-failed missing-failed null-failed deferred repeated failure; do
+            for suffix in "-first" ""; do
+                local shot="$watch_prefix-$stage$suffix.png"
+                if [[ ! -s "legacy-evidence/$shot" ]] && has_menu_shot "$shot" watch-later-menu; then
+                    copy_menu_shot "$shot" watch-later-menu ||
+                        printf 'Watch Later diagnostic PNG could not be copied: %s\n' "$shot" >&2
+                fi
+            done
+        done
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         for tier in detail comment general; do
             for suffix in '' -label -reopened -unreachable -label-unreachable -reopened-unreachable -ime-done -ime-cancel -ime-unavailable -cancel-editor -cancel-editor-unreachable; do
@@ -203,6 +214,8 @@ for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
 run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
+    # The suite and scale are fixed host inputs, not guest/exception text.
+    printf "Legacy device API=%s suite=%s scale=%s\n" "$API" "$suite" "$scale"
     if (( API == 28 )); then
         # Match the proven settings runner; never send MENU to the foreground Wear shell.
         adb shell input keyevent 224
@@ -215,6 +228,7 @@ run_suite() {
     fi
     local budget=130
     if [[ $suite == hiwear-manual ]]; then budget=360; fi
+    if [[ $suite == watch-later-* ]]; then budget=180; fi
     # The rotary suite now independently verifies nine genuine screenshot pairs
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
@@ -225,7 +239,14 @@ run_suite() {
             | tr -d '\r' | grep -Ex 'child=[0-9]+,[0-9]+ range=[0-9]+ y=-?[0-9]+ forward=(true|false) identity=(true|false) viewport=(-?[0-9]+ ){4}ink=(-?[0-9]+ ){4}drags=(-?[0-9]+,-?[0-9]+;){1,97}' \
             | tee legacy-evidence/bottom-square-100.txt || printf 'Bottom geometry unavailable.\n'
     fi
-    python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
+    local proof_rc=0
+    python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale" || proof_rc=$?
+    if (( proof_rc != 0 )); then
+        # Print only fixed test filenames and numeric locations, never guest
+        # payloads or exception text. These are hints, not runner evidence.
+        grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
+    fi
+    return "$proof_rc"
 }
 phase device-exercise
 run_suite legacy-resources 100
@@ -381,5 +402,35 @@ python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" notificatio
 # New independent guest read/parse suite; prior notification/visual receipts remain intact.
 adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
 run_suite comment-paging 100
+# Exercise the actual long-press card and two real dialog layers at all scales.
+# API19 uses the real 240px square AVD; round profiles here are explicit app
+# round-layout previews on these older square AVDs, NOT physical Wear circles.
+for shape in square round; do
+    for scale in 180 150 100; do
+        for mode in options removal; do
+            adb shell pm clear "$app" | tr -d '\r' | grep -Fx Success
+            suite="watch-later-$mode-$shape"
+            watch_prefix="watch-later-$shape-$scale-$mode"
+            run_suite "$suite" "$scale"
+            out="legacy-evidence/$suite-$scale.txt"
+            if [[ $mode == options ]]; then
+                copy_menu_shot "$watch_prefix-opened.png" watch-later-menu
+                if grep -Fq "WATCH_LATER_CROWN $watch_prefix overflow=1 " "$out"; then
+                    copy_menu_shot "$watch_prefix-crown.png" watch-later-menu
+                fi
+                stages=(option0 option1 option2 option3 cancel)
+            else
+                stages=(confirm cancelled failed success malformed reread http-failed missing-failed null-failed deferred repeated)
+            fi
+            for stage in "${stages[@]}"; do
+                copy_menu_shot "$watch_prefix-$stage-first.png" watch-later-menu
+                copy_menu_shot "$watch_prefix-$stage.png" watch-later-menu
+            done
+            python3 -B scripts/legacy-resources/evidence.py watch-images "$out" "$API" "$suite" "$scale" legacy-evidence
+            watch_prefix=
+        done
+    done
+done
+printf 'API %s: Watch Later real card/menu/confirm/cancel/failure/success/repeated with original PNG; square AVD + logical-round preview, 1.0/1.5/1.8x.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
 printf 'API %s: optional legacy comment pagination actual request/parse/refusal contract (offline synthetic).\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 printf 'API %s: Search resources, unread bubble and palette; Qookie HUD/thumb/actual seek and wheel/fan geometry; About → Vinland → back at 1.0× and 1.8×; distinct menu glyphs; active OS notification records across opt-in/session/DND/ABA/renewal/logout. Debug emulator, not physical or Release.\n' "$API" >>"$GITHUB_STEP_SUMMARY"

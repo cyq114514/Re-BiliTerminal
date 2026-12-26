@@ -332,6 +332,16 @@ fi
 
 stage "pull screenshots / reports / logcat"
 SHOT_TMP="$REPORT/.shots-tmp"
+# Only the new Watch Later gate relies on SHA-bound originals. Clear any
+# stale files with its synthetic names; leave every other screenshot untouched.
+WATCH_LATER_EVIDENCE_EXIT=0
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    find "$REPORT/screenshots" -maxdepth 1 -type f -name 'watch-later-*.png' -delete
+    if [[ -d "$SHOT_TMP" ]]; then
+        find "$SHOT_TMP" -type f -name 'watch-later-*.png' -delete
+    fi
+    rm -f "$REPORT/watch-later-evidence.json"
+fi
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
@@ -378,6 +388,14 @@ else
         "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || true
 fi
 adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
+# Watch Later's method statuses and private original PNGs are mandatory on
+# the four hosted standard lanes, including the before/after negative fixture.
+# If ordinary instrumentation failed, retain that original result's priority.
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    stage "verify Watch Later exact method/frame evidence"
+    python3 -B scripts/ui/verify-watch-later-standard.py "$REPORT" "$PKG" \
+        > "$REPORT/watch-later-evidence-run.txt" 2>&1 || WATCH_LATER_EVIDENCE_EXIT=$?
+fi
 adb logcat -d -v threadtime > "$REPORT/logcat/all-threadtime.txt" 2>/dev/null || true
 adb logcat -d -b crash -v threadtime > "$REPORT/logcat/crash-buffer.txt" 2>/dev/null || true
 adb shell dumpsys activity activities > "$REPORT/dumpsys-activities.txt" 2>/dev/null || true
@@ -400,6 +418,15 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+if (( REPORT_EXIT != 0 || WATCH_LATER_EVIDENCE_EXIT != 0 )); then
+    # Only known fixture source filenames and line numbers from the original
+    # execution; no user/device text, no replay, and no change to exit status.
+    grep -Eo '(WatchLaterMenuContract|UiSmokeTest|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$REPORT/instrumentation.txt" | sort -u | head -20 || :
+fi
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    printf '\n- Watch Later original screenshot integrity: exit %s; see watch-later-evidence.json and watch-later-evidence-run.txt.\n' \
+        "$WATCH_LATER_EVIDENCE_EXIT" >> "$REPORT/job-summary.md"
+fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
 fi
@@ -425,7 +452,9 @@ if [[ "$REPORT_EXIT" == 0 && "${GITHUB_ACTIONS:-}" == true &&
 fi
 
 case "$REPORT_EXIT" in
-    0) stage "RESULT=PASS" ;;
+    0) if (( WATCH_LATER_EVIDENCE_EXIT != 0 )); then
+           stage "RESULT=FAILED（稍后再看原始截图证据未通过）"
+       else stage "RESULT=PASS"; fi ;;
     1) stage "RESULT=FAILED（存在失败用例）" ;;
     *) stage "RESULT=INFRA_FAILED（仪器化未完成或专项未执行）" ;;
 esac
@@ -461,4 +490,5 @@ if (( HIWEAR_CAPTURE_EXIT != 0 )); then exit "$HIWEAR_CAPTURE_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
 if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
 if (( OFFLINE_PATH_EXIT != 0 )); then exit "$OFFLINE_PATH_EXIT"; fi
-exit "$FIXTURE_EXIT"
+if (( FIXTURE_EXIT != 0 )); then exit "$FIXTURE_EXIT"; fi
+exit "$WATCH_LATER_EVIDENCE_EXIT"

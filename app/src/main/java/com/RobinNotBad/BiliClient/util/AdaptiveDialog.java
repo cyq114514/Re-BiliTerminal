@@ -90,6 +90,8 @@ public final class AdaptiveDialog {
         private String[] items;
         private boolean plainItems;
         private boolean compactControlTitle;
+        private boolean fitWatchActions;
+        private boolean fitWatchConfirmation;
         private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
@@ -153,6 +155,22 @@ public final class AdaptiveDialog {
         /** Only opt in for a custom touch control which needs a real viewport even at very high zoom. */
         Builder allowScrollingControlTitle(boolean allow) {
             this.compactControlTitle = allow;
+            return this;
+        }
+
+        /**
+         * Opt in for an item-owned action menu on a watch. In a constrained window
+         * the title and its one cancel action belong to the same scrollable list.
+         * Other setItems callers keep their existing layout and action semantics.
+         */
+        public Builder fitWatchActions() {
+            fitWatchActions = true;
+            return this;
+        }
+
+        /** Watch Later removal only: preserve translated button labels and full touch areas. */
+        public Builder fitWatchConfirmation() {
+            fitWatchConfirmation = true;
             return this;
         }
 
@@ -377,6 +395,26 @@ public final class AdaptiveDialog {
             if (maxWidth <= 0 || maxHeight <= 0) return;
 
             boolean listMode = items != null && items.length > 0;
+            boolean watchActions = fitWatchActions && listMode && plainItems && buttons.size() == 1
+                    && buttons.get(0).which == DialogInterface.BUTTON_NEGATIVE;
+            boolean watchConfirmation = fitWatchConfirmation && !listMode && buttons.size() == 2
+                    && message != null && message.length() > 0;
+            boolean roundActions = (watchActions || watchConfirmation) && (ScreenProfile.isRoundScreen(context)
+                    || ScreenProfile.isRoundUi(context));
+            if (roundActions) {
+                // Use the physical safe square, including a little rounding room.
+                // A 92%-wide, 86%-tall rectangle cannot fit inside a circular screen.
+                int diameter = Math.min(metrics.widthPixels, metrics.heightPixels);
+                int safe = diameter - 2 * (RoundGeometry.inscribedInsetPx(diameter)
+                        + (watchConfirmation ? physicalDp(metrics, 2) : dp(2)));
+                if (safe > 0) {
+                    maxWidth = Math.min(maxWidth, safe);
+                    maxHeight = Math.min(maxHeight, safe);
+                }
+            }
+            // show() applies the custom font after the ordinary window sizing.
+            // This opt-in uses the identical final font *before* its real label measurement.
+            if (watchConfirmation) com.RobinNotBad.BiliClient.ui.theme.UiFontApplier.apply(root);
             View content = listMode ? listView : scrollView;
             ViewGroup.LayoutParams lp = content.getLayoutParams();
             int contentMarginTop = lp instanceof ViewGroup.MarginLayoutParams
@@ -387,15 +425,46 @@ public final class AdaptiveDialog {
             content.setVisibility(View.GONE);
             root.measure(exactly(maxWidth), unspecified());
             int chromeHeight = root.getMeasuredHeight();
+            int confirmationSlop=watchConfirmation?android.view.ViewConfiguration.get(context).getScaledTouchSlop():0;
+            if (watchConfirmation && (roundActions
+                    || !confirmationButtonsFit()
+                    || maxHeight - chromeHeight - contentMarginTop < Math.max(physicalDp(metrics,48),
+                    Math.ceil(messageView.getPaint().getFontSpacing())) + 2*confirmationSlop)) {
+                fitConfirmationButtons(metrics, maxWidth);
+                root.measure(exactly(maxWidth), unspecified());
+                chromeHeight = root.getMeasuredHeight();
+                int fullRow = (int)Math.ceil(messageView.getPaint().getFontSpacing());
+                for (int i=0;i<buttonBar.getChildCount();i++)
+                    fullRow = Math.max(fullRow, buttonBar.getChildAt(i).getMeasuredHeight());
+                // A fixed vertical group may leave only a pixel of message or
+                // touch-scroll space. Keep the original button objects, order and
+                // listeners, but scroll the *entire* group with the message.
+                if (maxHeight - chromeHeight - contentMarginTop < fullRow + 2*confirmationSlop) {
+                    ViewGroup parent=(ViewGroup)buttonBar.getParent();
+                    ViewGroup body=(ViewGroup)messageView.getParent();
+                    parent.removeView(buttonBar);
+                    LinearLayout.LayoutParams moved=new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+                    moved.topMargin=physicalDp(metrics,2);
+                    body.addView(buttonBar,moved);
+                    content.setVisibility(contentVisibility);
+                    root.measure(exactly(maxWidth),unspecified());
+                    arrangeConfirmationButtons(metrics,buttonBar.getMeasuredWidth());
+                    content.setVisibility(View.GONE);
+                    root.measure(exactly(maxWidth),unspecified());
+                    chromeHeight=root.getMeasuredHeight();
+                }
+            }
 
             // 240px 表盘放大后，不只要看见一行，还需要空间读完换行的选项。
             // 小窗的单选标题纳入同一个 RecyclerView（不是套第二层滚动）；
             // 借用固定标题的高度，收起装饰留白，但保留常驻取消/关闭按钮。
             int initialSpace = maxHeight - chromeHeight - contentMarginTop;
             boolean compactChoice = listMode && !plainItems && initialSpace < dp(68);
+            boolean compactActions = watchActions && (roundActions || initialSpace < dp(68));
             boolean compactControl = compactControlTitle && !listMode && customContainer.getChildCount() > 0
                     && (message == null || message.length() == 0) && initialSpace < dp(68);
-            if (compactChoice || compactControl) {
+            if (compactChoice || compactControl || compactActions) {
                 int gap = dp(2);
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
@@ -407,7 +476,17 @@ public final class AdaptiveDialog {
                     card.setCardElevation(0f);
                     card.setMaxCardElevation(0f);
                 }
-                if (compactChoice) {
+                if (compactActions) {
+                    ButtonSpec cancel = buttons.get(0);
+                    // Moving the existing cancel action into the list buys one full
+                    // row's height. It is still an actual button and Back still works.
+                    buttonBar.setVisibility(View.GONE);
+                    choiceAdapter.useCompactActions(titleView.getVisibility() == View.VISIBLE ? title : null,
+                            cancel.text, () -> {
+                                if (cancel.listener != null) cancel.listener.onClick(dialog, cancel.which);
+                                dialog.dismiss();
+                            });
+                } else if (compactChoice) {
                     choiceAdapter.useCompactRows(titleView.getVisibility() == View.VISIBLE ? title : null);
                 } else {
                     // Keep the heading but let it scroll rather than squeeze a slider down to one pixel.
@@ -418,7 +497,7 @@ public final class AdaptiveDialog {
                 root.measure(exactly(maxWidth), unspecified());
                 chromeHeight = root.getMeasuredHeight();
             // 消息和普通动作列表继续使用原本的小屏策略，不改变其他弹窗。
-            } else if (contentVisibility != View.GONE && initialSpace < dp(44)) {
+            } else if (!watchConfirmation && contentVisibility != View.GONE && initialSpace < dp(44)) {
                 int gap = dp(4);
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
@@ -472,6 +551,102 @@ public final class AdaptiveDialog {
             }
         }
 
+        private static int physicalDp(DisplayMetrics real, int dp) {
+            return Math.max(1, Math.round(real.density * dp));
+        }
+
+        private static CharSequence displayedButtonText(TextView button) {
+            return button.getTransformationMethod() == null ? button.getText()
+                    : button.getTransformationMethod().getTransformation(button.getText(), button);
+        }
+
+        private boolean confirmationButtonsFit() {
+            for (int i=0; i<buttonBar.getChildCount(); i++) {
+                TextView button=(TextView)buttonBar.getChildAt(i);
+                int needed=(int)Math.ceil(android.text.Layout.getDesiredWidth(
+                        displayedButtonText(button),button.getPaint()));
+                if (needed>button.getMeasuredWidth()-button.getCompoundPaddingLeft()-button.getCompoundPaddingRight()
+                        || Math.ceil(button.getPaint().getFontSpacing()) > button.getMeasuredHeight()
+                        -button.getCompoundPaddingTop()-button.getCompoundPaddingBottom()) return false;
+            }
+            return true;
+        }
+
+        /** Keep both real actions visible, without shortening translations or reducing type.
+         * Measure the actual labels before choosing a horizontal/vertical button arrangement.
+         * Only this opted-in confirmation may move its title into the existing scroll content. */
+        private void fitConfirmationButtons(DisplayMetrics real,int maxWidth) {
+            int gap=physicalDp(real,2);
+            root.setPadding(gap,gap,gap,gap);
+            ViewGroup column=(ViewGroup)titleView.getParent();
+            column.setPadding(physicalDp(real,4),gap,physicalDp(real,4),gap);
+            if(Build.VERSION.SDK_INT<21) {
+                MaterialCardView card=root.findViewById(R.id.dialog_card);
+                card.setCardElevation(0f);
+                card.setMaxCardElevation(0f);
+            }
+
+            // The full message includes the selected title. Its own scroll area
+            // also owns the confirmation heading when vertical space is limited.
+            ViewGroup body=(ViewGroup)messageView.getParent();
+            if (titleView.getParent()==column && titleView.getVisibility()==View.VISIBLE) {
+                column.removeView(titleView);
+                titleView.setMaxLines(Integer.MAX_VALUE);
+                titleView.setEllipsize(null);
+                body.addView(titleView,0,new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            ViewGroup.MarginLayoutParams barParams=(ViewGroup.MarginLayoutParams)buttonBar.getLayoutParams();
+            barParams.topMargin=gap;
+            buttonBar.setLayoutParams(barParams);
+            root.measure(exactly(maxWidth),unspecified());
+            arrangeConfirmationButtons(real,buttonBar.getMeasuredWidth());
+        }
+
+        private void arrangeConfirmationButtons(DisplayMetrics real,int width) {
+            int gap=physicalDp(real,2);
+            int floor=physicalDp(real,48);
+            int[] needs=new int[buttonBar.getChildCount()];
+            int total=0;
+            for(int i=0;i<needs.length;i++){
+                MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);
+                button.setPadding(gap,0,gap,0);
+                button.setMinWidth(0);
+                button.setMinimumWidth(0);
+                button.setMinHeight(floor);
+                button.setMinimumHeight(floor);
+                button.setAllCaps(false);
+                button.setEllipsize(null);
+                needs[i]=Math.max(floor,(int)Math.ceil(android.text.Layout.getDesiredWidth(
+                        displayedButtonText(button),button.getPaint()))
+                        +button.getCompoundPaddingLeft()+button.getCompoundPaddingRight());
+                total+=needs[i];
+            }
+            // On a narrow round confirmation, keep both hit targets on
+            // the center line instead of pushing Remove into the lower corner.
+            // Preserve the fixed two-button row on wider or rectangular screens.
+            boolean round=ScreenProfile.isRoundScreen(context)||ScreenProfile.isRoundUi(context);
+            boolean horizontal=total<=width && !(round && width<5*floor);
+            buttonBar.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            for(int i=0;i<needs.length;i++){
+                MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);
+                button.setSingleLine(horizontal);
+                button.setHorizontallyScrolling(horizontal);
+                button.setEllipsize(null);
+                if(!horizontal)button.setMaxLines(Integer.MAX_VALUE);
+                int available=Math.max(1,(horizontal?needs[i]:width)
+                        -button.getCompoundPaddingLeft()-button.getCompoundPaddingRight());
+                android.text.StaticLayout glyphs=new android.text.StaticLayout(
+                        displayedButtonText(button),button.getPaint(),available,
+                        android.text.Layout.Alignment.ALIGN_CENTER,1f,0f,false);
+                int height=Math.max(floor,glyphs.getHeight()+button.getCompoundPaddingTop()
+                        +button.getCompoundPaddingBottom()+2*gap);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        horizontal?needs[i]:ViewGroup.LayoutParams.MATCH_PARENT,height,horizontal?1f:0f);
+                button.setLayoutParams(lp);
+            }
+        }
+
         private int dp(int value) {
             return (int) (value * context.getResources().getDisplayMetrics().density + 0.5f);
         }
@@ -503,6 +678,7 @@ public final class AdaptiveDialog {
 
         private static final int TYPE_CHOICE = 0;
         private static final int TYPE_HEADING = 1;
+        private static final int TYPE_FOOTER = 2;
 
         private final String[] items;
         private final boolean showRadio;
@@ -510,6 +686,8 @@ public final class AdaptiveDialog {
         private int checked;
         private boolean compactRows;
         private CharSequence scrollingTitle;
+        private CharSequence scrollingCancel;
+        private Runnable cancelClick;
 
         ChoiceAdapter(String[] items, int checked, boolean showRadio, AdapterPick pick) {
             this.items = items;
@@ -524,13 +702,21 @@ public final class AdaptiveDialog {
             scrollingTitle = heading;
         }
 
+        void useCompactActions(@Nullable CharSequence heading, CharSequence cancel, Runnable onCancel) {
+            useCompactRows(heading);
+            scrollingCancel = cancel;
+            cancelClick = onCancel;
+        }
+
         private int headerCount() {
             return scrollingTitle == null ? 0 : 1;
         }
 
         @Override
         public int getItemViewType(int position) {
-            return position < headerCount() ? TYPE_HEADING : TYPE_CHOICE;
+            if (position < headerCount()) return TYPE_HEADING;
+            if (scrollingCancel != null && position == headerCount() + items.length) return TYPE_FOOTER;
+            return TYPE_CHOICE;
         }
 
         @NonNull
@@ -538,7 +724,23 @@ public final class AdaptiveDialog {
         public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             LayoutInflater inflater = LayoutInflater.from(parent.getContext());
             if (viewType == TYPE_HEADING) {
-                return new HeadingHolder(inflater.inflate(R.layout.item_dialog_choice_heading, parent, false));
+                HeadingHolder heading = new HeadingHolder(inflater.inflate(R.layout.item_dialog_choice_heading, parent, false));
+                if (scrollingCancel != null) {
+                    // Match the ordinary video menu title's two-line ellipsis.
+                    heading.text.setMaxLines(2);
+                    heading.text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                }
+                return heading;
+            }
+            if (viewType == TYPE_FOOTER) {
+                MaterialButton button = (MaterialButton) inflater.inflate(R.layout.button_dialog_text, parent, false);
+                ThemeApplier.apply(button);
+                int min = Math.round(48 * parent.getResources().getDisplayMetrics().density);
+                button.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        Math.max(min, button.getMinHeight())));
+                button.setText(scrollingCancel);
+                button.setOnClickListener(v -> cancelClick.run());
+                return new RecyclerView.ViewHolder(button) {};
             }
             Holder holder = new Holder(inflater.inflate(R.layout.item_dialog_choice, parent, false));
             if (compactRows) {
@@ -559,6 +761,7 @@ public final class AdaptiveDialog {
                 ((HeadingHolder) viewHolder).text.setText(scrollingTitle);
                 return;
             }
+            if (getItemViewType(position) == TYPE_FOOTER) return;
             Holder holder = (Holder) viewHolder;
             int choice = position - headerCount();
             holder.text.setText(items[choice]);
@@ -587,7 +790,7 @@ public final class AdaptiveDialog {
 
         @Override
         public int getItemCount() {
-            return items.length + headerCount();
+            return items.length + headerCount() + (scrollingCancel == null ? 0 : 1);
         }
 
         static final class HeadingHolder extends RecyclerView.ViewHolder {
