@@ -154,25 +154,24 @@ public final class Api28DebugWarning {
                     if (params == null) return false;
                     Context ctx = root.getContext();
                     if (ctx == null || ctx.getPackageName() == null) return false;
-                    Object windowToken = root.getWindowToken();
-                    boolean hasWindowToken = windowToken != null;
-                    boolean sameWindowToken = hasWindowToken
-                            && params.token != null && params.token == windowToken;
+                    Object rootToken = root.getWindowToken();
+                    boolean hasViewWindowToken = rootToken != null;
+                    boolean hasApplicationWindowToken = params.token != null;
                     if (!DebugWarningPolicy.isOwnedInProcessApplicationWindow(
                             params.type, WindowManager.LayoutParams.TYPE_APPLICATION,
                             root.isAttachedToWindow(), root.hasWindowFocus(), root.isShown(),
-                            hasWindowToken, sameWindowToken,
-                            ctx.getPackageName(), target.getPackageName())) return false;
+                            hasApplicationWindowToken, hasViewWindowToken,
+                            params.packageName, ctx.getPackageName(), target.getPackageName())) return false;
                     View message = findExactTextView(root, DebugWarningPolicy.WARNING_MESSAGE);
                     if (message == null) return false;
                     String okLabel = target.getString(android.R.string.ok);
                     View button = findOkButton(root, okLabel);
                     if (button == null) return false;
-                    // 消息/按钮必须与顶层窗口及 params 共用同一 window token，且按钮身份/文案精确匹配
+                    // 消息/按钮必须与顶层窗口共用同一个 view window token，且按钮身份/文案精确匹配
                     Object messageToken = message.getWindowToken();
                     Object buttonToken = button.getWindowToken();
-                    boolean sameNodeToken = messageToken != null && buttonToken != null
-                            && messageToken == windowToken && buttonToken == windowToken;
+                    boolean sameNodeToken = hasViewWindowToken
+                            && messageToken == rootToken && buttonToken == rootToken;
                     CharSequence messageChars = message instanceof TextView
                             ? ((TextView) message).getText() : null;
                     CharSequence buttonChars = button instanceof TextView

@@ -34,8 +34,10 @@ public class Api28DebugWarningSourceTest {
         String src = readSource();
         assertTrue("must validate real LayoutParams application window type via policy",
                 src.contains("isOwnedInProcessApplicationWindow("));
-        assertTrue("must compare params token with root window token",
-                src.contains("params.token != null && params.token == windowToken"));
+        assertTrue("must require a non-null application window token on LayoutParams",
+                src.contains("boolean hasApplicationWindowToken = params.token != null"));
+        assertTrue("must require root/message/button to share the same view window token",
+                src.contains("messageToken == rootToken && buttonToken == rootToken"));
         assertTrue("must validate message/button token and exact identity via policy",
                 src.contains("isExactInProcessDialog("));
         assertFalse("old weak root-only policy must be gone",

@@ -31,41 +31,47 @@ public class DebugWarningPolicyTest {
     @Test public void inProcessRootWindowRequiresRealApplicationTypeTokenAndFocus() {
         // android.view.WindowManager.LayoutParams.TYPE_APPLICATION == 2
         assertTrue(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                2, 2, true, true, true, true, true, PKG, PKG));
+                2, 2, true, true, true, true, true, PKG, PKG, PKG));
         assertFalse("unknown window type must be rejected",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        0, 2, true, true, true, true, true, PKG, PKG));
+                        0, 2, true, true, true, true, true, PKG, PKG, PKG));
         assertFalse("base application/activity window type must not match dialog app type",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        1, 2, true, true, true, true, true, PKG, PKG));
+                        1, 2, true, true, true, true, true, PKG, PKG, PKG));
         assertFalse("system/input-method window type must be rejected",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        3, 2, true, true, true, true, true, PKG, PKG));
+                        3, 2, true, true, true, true, true, PKG, PKG, PKG));
         assertFalse("unfocused window must not be clicked",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, true, false, true, true, true, PKG, PKG));
+                        2, 2, true, false, true, true, true, PKG, PKG, PKG));
         assertFalse("detached window must not be clicked",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, false, true, true, true, true, PKG, PKG));
+                        2, 2, false, true, true, true, true, PKG, PKG, PKG));
         assertFalse("hidden window must not be clicked",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, true, true, false, true, true, PKG, PKG));
-        assertFalse("missing window token must be rejected",
+                        2, 2, true, true, false, true, true, PKG, PKG, PKG));
+        assertFalse("missing application window token must be rejected",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, true, true, true, false, false, PKG, PKG));
-        assertFalse("different window token must be rejected",
+                        2, 2, true, true, true, false, true, PKG, PKG, PKG));
+        assertFalse("missing view window token must be rejected",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, true, true, true, true, false, PKG, PKG));
-        assertFalse("other package must not be clicked",
+                        2, 2, true, true, true, true, false, PKG, PKG, PKG));
+        assertFalse("params package must match target package",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, 2, true, true, true, true, true, "android", PKG));
+                        2, 2, true, true, true, true, true, "android", PKG, PKG));
+        assertFalse("null params package must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, true, true, true, null, PKG, PKG));
+        assertFalse("other root package must not be clicked",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, true, true, true, PKG, "android", PKG));
         assertFalse(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                2, 2, true, true, true, true, true, null, PKG));
+                2, 2, true, true, true, true, true, PKG, null, PKG));
         assertFalse(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                2, 2, true, true, true, true, true, PKG, "wrong"));
+                2, 2, true, true, true, true, true, PKG, PKG, "wrong"));
         assertFalse("missing expected type must be rejected",
                 DebugWarningPolicy.isOwnedInProcessApplicationWindow(
-                        2, -1, true, true, true, true, true, PKG, PKG));
+                        2, -1, true, true, true, true, true, PKG, PKG, PKG));
     }
 
     @Test public void inProcessDialogRequiresSameTokenShownViewsAndExactIdentity() {

@@ -31,19 +31,23 @@ public final class DebugWarningPolicy {
 
     /**
      * In-process top-level window ownership: the real WindowManager.LayoutParams must declare the
-     * expected application window type, the root must carry the same non-null window token as its
-     * params, belong to the target package, be attached, shown, and hold input focus.
+     * expected application window type, belong to the target package and carry a non-null
+     * application window token; the root must also be attached to a real view window token, shown,
+     * and hold input focus.
      */
     public static boolean isOwnedInProcessApplicationWindow(int windowType, int expectedWindowType,
                                                             boolean attached, boolean focused,
-                                                            boolean shown, boolean hasWindowToken,
-                                                            boolean sameWindowToken,
+                                                            boolean shown,
+                                                            boolean hasApplicationWindowToken,
+                                                            boolean hasViewWindowToken,
+                                                            CharSequence windowPackage,
                                                             CharSequence rootPackage,
                                                             String expectedPackage) {
         return expectedPackage != null && !expectedPackage.isEmpty()
                 && expectedWindowType >= 0 && windowType == expectedWindowType
                 && attached && focused && shown
-                && hasWindowToken && sameWindowToken
+                && hasApplicationWindowToken && hasViewWindowToken
+                && windowPackage != null && expectedPackage.contentEquals(windowPackage)
                 && rootPackage != null && expectedPackage.contentEquals(rootPackage);
     }
 
