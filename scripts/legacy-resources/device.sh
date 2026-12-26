@@ -228,8 +228,11 @@ run_suite hiwear-manual 180
 for scale in 100 180; do
     for shape in square round; do
         for stage in entry before loaded bottom; do
-            copy_menu_shot "hiwear-$shape-$scale-$stage-first.png" hiwear-manual
-            copy_menu_shot "hiwear-$shape-$scale-$stage.png" hiwear-manual
+            for suffix in -first ""; do
+                # One shared deadline per original file, including any second read.
+                timeout 12 python3 -B scripts/legacy-resources/evidence_transfer.py "$app" "$API" "$shape" "$scale" \
+                    "$stage$suffix" </dev/null
+            done
         done
         python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"

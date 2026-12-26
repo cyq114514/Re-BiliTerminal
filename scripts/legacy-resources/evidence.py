@@ -617,6 +617,10 @@ def verify_result(text, api, suite, scale):
                           for page in ("about", "page", "page-bottom")], "missing or stale rendered screens")
 
 
+class CorruptChunk(ValueError):
+    """PNG envelope present but an internal length or CRC is invalid."""
+
+
 def screenshot(encoded):
     data = base64.b64decode(encoded, validate=True)
     check(data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and
@@ -631,9 +635,9 @@ def screenshot(encoded):
         size = int.from_bytes(data[offset:offset + 4], "big")
         tag = data[offset + 4:offset + 8]
         end = offset + 8 + size
-        check(end + 4 <= len(data) and
-              zlib.crc32(data[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
-              "truncated/corrupt PNG chunk")
+        if (end + 4 > len(data) or
+                zlib.crc32(data[offset + 4:end]) != int.from_bytes(data[end:end + 4], "big")):
+            raise CorruptChunk("truncated/corrupt PNG chunk")
         if offset == 8:
             check(tag == b"IHDR" and size == 13, "invalid PNG header")
         elif tag == b"IHDR":

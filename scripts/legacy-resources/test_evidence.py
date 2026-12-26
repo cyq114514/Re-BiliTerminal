@@ -179,13 +179,66 @@ class LegacyEvidence(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_result(bad,api,"hiwear-manual",scale)
 
+    @staticmethod
+    def png(color):
+        import struct,zlib
+        def chunk(kind,value):
+            return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
+        return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
+                +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+
+    def test_hiwear_transfer(self):
+        import base64
+        import hashlib
+        import subprocess
+        from unittest.mock import patch
+        from evidence_transfer import transfer
+
+        original = self.png((1, 2, 3))
+        damaged = original[:-13] + bytes([original[-13] ^ 1]) + original[-12:]
+        digest = hashlib.sha256(original).hexdigest()
+        bad_digest = hashlib.sha256(damaged).hexdigest()
+        encode = base64.b64encode
+        bad, good = encode(damaged), encode(original)
+        wrong = encode(self.png((7, 8, 9)))
+        for expected, replies, calls, success in (
+                (digest, [good], 1, True),
+                (digest, [bad, good], 2, True),
+                (digest, [bad, bad, good], 2, False),
+                (bad_digest, [bad, good], 1, False),
+                (digest, [wrong, good], 1, False),
+                (digest, [bad, wrong], 2, False),
+                (digest, [b"", good], 1, False),
+                (digest, [b"cat: error", good], 1, False),
+                (digest, [subprocess.CalledProcessError(1, "adb"), good], 1, False)):
+            with self.subTest(expected=expected, calls=calls), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                body = "".join("INSTRUMENTATION_STATUS: stream=" + record + "\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                               for shape in ("square", "round")
+                               for record in self.hiwear_shape_records(shape, "100"))
+                (folder / "hiwear-manual-100.txt").write_text(
+                    body.replace("5"*64, expected, 1) + self.transcript("hiwear-manual", "21", "100"))
+                target = folder / "hiwear-square-100-entry.png"
+                args = folder, "app", "21", "square", "100", "entry"
+                with patch("subprocess.check_output", side_effect=replies) as read:
+                    if success:
+                        transfer(*args)
+                        self.assertEqual(target.read_bytes(), original)
+                    else:
+                        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                            transfer(*args)
+                        self.assertFalse(target.exists())
+                    self.assertEqual(read.call_count, calls)
+                    for call in read.call_args_list:
+                        self.assertEqual(call.args[0], ["adb", "shell", "run-as", "app", "cat",
+                                                        f"files/hiwear-manual/{target.name}.b64"])
+                    if calls == 2:
+                        record = json.loads((folder / f"{target.name}.read-1.json").read_text())
+                        self.assertEqual(record["received"], bad_digest)
+
     def test_hiwear_actual_png_digest_and_dimension_binding(self):
-        import hashlib,struct,zlib
-        def png(color):
-            def chunk(kind,value):
-                return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
-            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
-                    +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+        import hashlib
+        png = self.png
         with tempfile.TemporaryDirectory() as directory:
             folder=Path(directory);hashes=[]
             for j,stage in enumerate(("entry","before","loaded","bottom")):
