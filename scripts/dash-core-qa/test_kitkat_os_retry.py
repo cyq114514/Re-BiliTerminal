@@ -1,6 +1,8 @@
 """Offline contract: only the exact KitKat OS crash retries, once, on a fresh guest."""
 import importlib.util
 import json
+import subprocess
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -281,6 +283,87 @@ class KitKatOsRetryTest(unittest.TestCase):
         self.assertEqual((code, restarts), (1, []))
         self.assertTrue(old.is_dir())
 
+    def test_loopback_ownership_probe_does_not_clear_an_occupied_port(self):
+        for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+            with self.subTest(address=address):
+                with socket.socket(family, socket.SOCK_STREAM) as old:
+                    old.bind((address, 0))
+                    old.listen()
+                    port = old.getsockname()[1]
+                    self.assertEqual(retry._loopback_port(port), "busy")
+                    self.assertEqual(retry._loopback_port(port), "busy")
+                self.assertEqual(retry._loopback_port(port), "free")
+
+    def test_shutdown_refuses_busy_locks_live_or_unverifiable_transport_and_late_proof(self):
+        # Each case runs the real restart entry through its full 120s budget
+        # using a monotonic test clock; none may launch or remove live locks.
+        for name, state, locked, expect in [
+                ("held-lock", "empty", True, "adb=absent, avd-locks=1"),
+                ("live", "device", False, "adb=device, avd-locks=0"),
+                ("offline", "offline", False, "adb=offline, avd-locks=0"),
+                ("other", "foreign", False, "adb=unexpected-inventory, avd-locks=0"),
+                ("adb-failure", "error", False, "adb=query-error, avd-locks=0"),
+                ("malformed", "bad", False, "adb=unknown, avd-locks=0"),
+                ("query-timeout", "timeout", False, "adb=query-timeout, avd-locks=0"),
+                ("kill-timeout", "device", False, "emu-kill=timeout, adb=device"),
+                ("late", "late", False, "adb=absent, avd-locks=0"),
+                ("console-port", "empty", False, "console-port=busy, adb-port=free"),
+                ("adb-port", "empty", False, "console-port=free, adb-port=busy"),
+                ("port-query", "empty", False, "console-port=unknown"),
+                ("missing-avd", "empty", False, "adb=absent, avd-locks=unknown")]:
+            with self.subTest(name=name):
+                case = self.root / name
+                emulator = case / "emulator/emulator"
+                emulator.parent.mkdir(parents=True)
+                emulator.touch()
+                avd = case / "dash_au19.avd"
+                if name != "missing-avd":
+                    avd.mkdir()
+                if locked:
+                    (avd / "hardware-qemu.ini.lock").touch()
+                env = dict(self.env, ANDROID_SDK_ROOT=str(case), ANDROID_AVD_HOME=str(case),
+                           KITKAT_RETRY_EMULATOR_OPTIONS="-no-window")
+                now = [0.0]
+
+                def sleep(seconds):
+                    now[0] += seconds
+
+                def run(cmd, **kwargs):
+                    timeout = kwargs["timeout"]
+                    self.assertGreater(timeout, 0)
+                    self.assertLessEqual(timeout, 120 - now[0])
+                    if cmd[-2:] == ["emu", "kill"]:
+                        if name == "kill-timeout":
+                            sleep(timeout)
+                            raise subprocess.TimeoutExpired(cmd, timeout)
+                        return subprocess.CompletedProcess(cmd, 0)
+                    self.assertEqual(cmd, ["adb", "devices"])
+                    if state == "timeout":
+                        sleep(timeout)
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    if state == "late":
+                        # Simulate a delayed host scheduling the caller after the deadline.
+                        sleep(120)
+                    rows = {"device": "emulator-5554\tdevice\n", "offline": "emulator-5554\toffline\n",
+                            "foreign": "emulator-5556\tdevice\n"}.get(state, "")
+                    out = "unknown" if state == "bad" else "List of devices attached\n" + rows + "\n"
+                    return subprocess.CompletedProcess(cmd, 1 if state == "error" else 0, out)
+
+                def ports(port):
+                    if name == "port-query":
+                        return "unknown"
+                    busy = 5554 if name == "console-port" else 5555 if name == "adb-port" else None
+                    return "busy" if port == busy else "free"
+
+                launch = mock.Mock()
+                with self.assertRaises(RuntimeError) as caught:
+                    retry.restart_emulator(env, "au", case, run=run, popen=launch,
+                                           sleep=sleep, monotonic=lambda: now[0], port_state=ports)
+                self.assertIn(expect, str(caught.exception))
+                self.assertEqual(now[0], 120)
+                launch.assert_not_called()
+                self.assertEqual((avd / "hardware-qemu.ini.lock").exists(), locked)
+
     def test_fresh_guest_reuses_the_same_serial_port_and_avd_with_wipe_data(self):
         sdk = self.root / "sdk"
         (sdk / "emulator").mkdir(parents=True)
@@ -296,8 +379,15 @@ class KitKatOsRetryTest(unittest.TestCase):
                 "-no-window -gpu swiftshader_indirect -noaudio -no-snapshot"
             ),
         }
+        (self.root / "avd" / "dash_core19.avd").mkdir(parents=True)
         calls = []
         launches = []
+        transport_states = iter(("emulator-5556\tdevice\n", "emulator-5556\toffline\n", "", ""))
+        port_samples = []
+        def ports(port):
+            port_samples.append(port)
+            # Transport disappeared on sample 3; old guest still owns console.
+            return "busy" if len(port_samples) == 5 else "free"
 
         class Result:
             def __init__(self, code, out=""):
@@ -308,8 +398,8 @@ class KitKatOsRetryTest(unittest.TestCase):
             calls.append(command)
             if command[-2:] == ["emu", "kill"]:
                 return Result(0)
-            if command[-1] == "get-state":
-                return Result(1)
+            if command == ["adb", "devices"]:
+                return Result(0, "List of devices attached\n" + next(transport_states) + "\n")
             if command[-2:] == ["getprop", "sys.boot_completed"]:
                 return Result(0, "1\n")
             return Result(0)
@@ -330,7 +420,9 @@ class KitKatOsRetryTest(unittest.TestCase):
             popen=popen,
             sleep=lambda seconds: None,
             monotonic=lambda: 0,
+            port_state=ports,
         )
+        self.assertEqual(port_samples, [5556, 5557] * 4)
         self.assertEqual(
             launches[0][0],
             [

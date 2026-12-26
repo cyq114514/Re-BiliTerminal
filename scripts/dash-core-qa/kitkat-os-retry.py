@@ -15,11 +15,13 @@ failure. The evidence guard stays strict:
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -129,14 +131,53 @@ def _adb(serial: str, *args: str) -> list[str]:
     return ["adb", "-s", serial, *args]
 
 
-def _avd_locks(env: dict[str, str], avd: str) -> tuple[Path, ...]:
+def _avd_lock_count(env: dict[str, str], avd: str) -> int | None:
     avd_home = env.get("ANDROID_AVD_HOME")
     if not avd_home:
         avd_home = str(Path(env.get("HOME", ".")) / ".android" / "avd")
     directory = Path(avd_home) / (avd + ".avd")
-    if not directory.is_dir():
-        return ()
-    return tuple(directory.glob("*.lock"))
+    # Missing/unreadable AVD is not proof that all locks cleared.
+    try:
+        return sum(entry.name.endswith(".lock") for entry in directory.iterdir())
+    except OSError:
+        return None
+
+
+def _transport_state(run, env: dict[str, str], serial: str, timeout: float) -> str:
+    # get-state also errors on ambiguous/failed adb calls. Only a successful
+    # empty inventory of this isolated runner proves the transport is gone.
+    try:
+        result = run(["adb", "devices"], env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "query-timeout"
+    if result.returncode != 0:
+        return "query-error"
+    lines = result.stdout.splitlines()
+    if not lines or lines[0] != "List of devices attached":
+        return "unknown"
+    rows = [row for row in lines[1:] if row]
+    if not rows:
+        return "absent"
+    if len(rows) == 1:
+        fields = rows[0].split()
+        if len(fields) == 2 and fields[0] == serial:
+            return fields[1] if fields[1] in {"device", "offline", "unauthorized"} else "present"
+    return "unexpected-inventory"
+
+
+def _loopback_port(port: int) -> str:
+    # Never contact the guest or listen. A successful exclusive bind proves
+    # that the console/adb port can be reused, even if adb dropped its row
+    # before the emulator process stopped. Ignore only unavailable IPv6.
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                probe.bind((address, port))
+        except OSError as err:
+            if family == socket.AF_INET6 and err.errno in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+                continue
+            return "busy" if err.errno == errno.EADDRINUSE else "unknown"
+    return "free"
 
 
 def restart_emulator(
@@ -148,6 +189,7 @@ def restart_emulator(
     popen=subprocess.Popen,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    port_state=_loopback_port,
 ) -> None:
     serial = env.get("ANDROID_SERIAL", "")
     match = SERIAL.fullmatch(serial)
@@ -167,26 +209,28 @@ def restart_emulator(
 
     # Stop the failed guest and wait for both adb and the AVD locks to clear.
     # Never start a second instance while the old one still owns the AVD.
-    run(
-        _adb(serial, "emu", "kill"),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
     deadline = monotonic() + 120
-    while monotonic() < deadline:
-        state = run(
-            _adb(serial, "get-state"),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        stopped = state.returncode != 0 or state.stdout.strip() != "device"
-        if stopped and not _avd_locks(env, avd):
+    try:
+        kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=20).returncode
+    except subprocess.TimeoutExpired:
+        kill = "timeout"
+    transport, locks = "not-queried", None
+    console = data = "not-queried"
+    while (remaining := deadline - monotonic()) > 0:
+        transport = _transport_state(run, env, serial, min(5, remaining))
+        locks = _avd_lock_count(env, avd)
+        console, data = port_state(int(port)), port_state(int(port) + 1)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
             break
-        sleep(1)
-    else:
-        raise RuntimeError("KitKat guest did not stop; refusing to launch a second one")
+        if transport == "absent" and locks == 0 and console == data == "free":
+            break
+        sleep(min(1, remaining))
+    if remaining <= 0:
+        raise RuntimeError("KitKat guest shutdown timeout; refusing to launch a second one "
+                           "(emu-kill=%s, adb=%s, avd-locks=%s, console-port=%s, adb-port=%s)"
+                           % (kill, transport, "unknown" if locks is None else locks, console, data))
     sleep(2)
 
     log_path = root / "kitkat-os-retry" / (shard + "-attempt2-emulator.log")
