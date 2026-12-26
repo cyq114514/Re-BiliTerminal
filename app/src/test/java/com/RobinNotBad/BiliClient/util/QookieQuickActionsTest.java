@@ -19,7 +19,8 @@ public class QookieQuickActionsTest {
             assertTrue(a, QookieQuickActions.isValid(a));
         for (String key : QookieQuickActions.PAGE_KEYS)
             assertTrue(QookieQuickActions.isValid(QookieQuickActions.PAGE_PREFIX + key));
-        assertEquals(5 + 17, QookieQuickActions.ALL_ACTIONS.size());
+        assertEquals(5 + 18, QookieQuickActions.ALL_ACTIONS.size());
+        assertTrue(QookieQuickActions.isValid("page:music"));
     }
 
     @Test
