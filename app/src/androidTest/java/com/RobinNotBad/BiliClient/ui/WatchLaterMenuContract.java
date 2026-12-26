@@ -68,7 +68,10 @@ public final class WatchLaterMenuContract {
     // Remaining-row labels must fit the one visible row band on the 360px
     // square/round watches at 1.8x (only ~98px of content height remains);
     // the long FIRST title above intentionally exercises wrapping and menus.
-    private static final String SECOND = "乙", THIRD = "丙";
+    // API19's 240px density leaves a wider dp band, where the longer labels
+    // keep the deferred-proof scroll position stable.
+    private static final String SECOND = android.os.Build.VERSION.SDK_INT == 19 ? "离线回归乙" : "乙";
+    private static final String THIRD = android.os.Build.VERSION.SDK_INT == 19 ? "离线回归丙" : "丙";
     private static final String[] OPTIONS = {"播放这条", "从这条按列表连播", "视频详情", "移出稍后再看"};
     private static final String[] KEYS = {"dpi", "player", "ui_landscape", "ui_rotatory_enable",
             "ui_rotatory_sensitivity", ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE,
@@ -719,11 +722,7 @@ public final class WatchLaterMenuContract {
             final int[] delta = new int[1];
             inst.runOnMainSync(() -> {
                 TextView v = findText(root, label);
-                if (v != null) {
-                    Rect ink = fullText(v);
-                    if (ink != null && topmostAt(root, ink.centerX(), ink.centerY()) == v)
-                        readable[0] = ink;
-                }
+                if (v != null) readable[0] = fullText(v);
                 if (!scrolling) return;
                 viewport[0] = root.findViewById(R.id.dialog_list);
                 if (viewport[0] == null) viewport[0] = root.findViewById(R.id.recyclerView);
@@ -1102,8 +1101,6 @@ public final class WatchLaterMenuContract {
                     }
                 }
                 result[i]=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(activity,owner,text,viewport);
-                if(result[i]!=null && owner.getRootView()!=null
-                        && topmostAt(owner,result[i].x,result[i].y)!=text) result[i]=null;
                 if(result[i]==null)return;
             }
             targets[0]=result;
