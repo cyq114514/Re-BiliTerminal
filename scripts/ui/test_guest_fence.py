@@ -198,5 +198,40 @@ class GuestFenceTest(unittest.TestCase):
         self.assertEqual(self.qookie.read_text().count(FENCE), 1)
 
 
+class RecommendationDensityTest(unittest.TestCase):
+    def test_real_guest_setup_uses_effective_density(self):
+        source = (ROOT / "scripts/ui/recommend-cards.sh").read_text()
+        command = source[source.index("effective_density()"):source.index("if ((api>=23))")]
+        fake_adb = r"""
+            set -euo pipefail
+            a() {
+                if [[ "$*" == 'shell wm density 160' ]]; then
+                    echo write >> calls
+                elif [[ "$*" == 'shell wm density' ]]; then
+                    if [[ -f calls ]]; then echo "$after"; else echo "$before"; fi
+                else
+                    exit 9
+                fi
+            }
+        """
+        native = "Physical density: 160"
+        wrong = native + "\nOverride density: 320"
+        fixed = "Physical density: 320\nOverride density: 160"
+        warning = "WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix."
+        for before, after, ok, writes in (
+                (native, "", True, 0), (fixed, "", True, 0),
+                (warning + "\r\n" + native, "", True, 0),
+                (wrong, fixed, True, 1), (wrong, wrong, False, 1),
+                (wrong + "\nOverride density: 160", "", False, 0),
+                ("", "", False, 0), ("unexpected\n" + native, "", False, 0),
+                ("Physical density: 1600", native, True, 1), ("Physical density: 320", "", False, 1)):
+            with self.subTest(before=before, after=after), tempfile.TemporaryDirectory() as d:
+                run = subprocess.run(["bash", "-c", fake_adb + command], cwd=d, capture_output=True,
+                                     env=dict(os.environ, before=before, after=after), timeout=5)
+                self.assertEqual(run.returncode == 0, ok, run.stderr)
+                calls = Path(d) / "calls"
+                self.assertEqual(calls.read_text().splitlines() if calls.exists() else [], ["write"] * writes)
+
+
 if __name__ == '__main__':
     unittest.main()

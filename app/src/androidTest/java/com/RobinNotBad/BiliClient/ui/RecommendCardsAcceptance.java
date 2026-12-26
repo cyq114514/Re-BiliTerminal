@@ -312,7 +312,34 @@ final class RecommendCardsAcceptance {
         } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
     }
 
+    // No window text, screenshots or interaction with unknown KitKat windows.
+    // A process-name match is only a diagnostic hint, never a dismissal policy.
+    private String kitkatFocusEvidence() {
+        AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return "root=absent";
+        try {
+            if (!root.refresh()) return "root=stale";
+            int id = root.getWindowId();
+            String owner = String.valueOf(root.getPackageName());
+            if (!"android".equals(owner))
+                return "root=" + (target.getPackageName().equals(owner) ? "app" : "other");
+            boolean acoreMention = false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("android.process.acore")) {
+                try {
+                    acoreMention |= id >= 0 && node.getWindowId() == id && node.isVisibleToUser()
+                            && "android".equals(String.valueOf(node.getPackageName()));
+                } finally { node.recycle(); }
+            }
+            return "root=android frame=" + "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()))
+                    + " rootVisible=" + root.isVisibleToUser() + " acoreMention=" + acoreMention;
+        } finally { root.recycle(); }
+    }
+
     private String focusEvidence(Activity owner, int scale) {
+        if (Build.VERSION.SDK_INT == 19) {
+            try { return kitkatFocusEvidence(); }
+            catch (RuntimeException unavailable) { return "root=unavailable"; }
+        }
         if (Build.VERSION.SDK_INT != 30) return activeWindow();
         StringBuilder report = new StringBuilder();
         try {
@@ -574,11 +601,16 @@ final class RecommendCardsAcceptance {
             if (settings == null) throw new AssertionError("settings launch timed out: " + focusEvidence(feed, scale));
             stage("settings launched, mode=" + mode);
             long focusDeadline = SystemClock.elapsedRealtime() + 45000;
-            boolean[] interactive = {false};
+            boolean[] interactive = {false}, state = new boolean[3];
             boolean selectedTask = false;
             do {
-                ui(() -> interactive[0] = settings.hasWindowFocus() && settings.recyclerView != null
-                        && settings.recyclerView.isLaidOut() && settings.recyclerView.getLayoutManager() != null);
+                ui(() -> {
+                    RecyclerView recycler = settings.recyclerView;
+                    state[0] = settings.hasWindowFocus();
+                    state[1] = recycler != null && recycler.isLaidOut();
+                    state[2] = recycler != null && recycler.getLayoutManager() != null;
+                    interactive[0] = state[0] && state[1] && state[2];
+                });
                 if (!interactive[0]) {
                     acknowledgeRoundIntro();
                     if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
@@ -586,7 +618,8 @@ final class RecommendCardsAcceptance {
                 }
             } while (!interactive[0] && SystemClock.elapsedRealtime() < focusDeadline);
             if (!interactive[0]) throw new AssertionError("settings is not interactive; destroyed="
-                    + settings.isDestroyed() + " " + focusEvidence(settings, scale));
+                    + settings.isDestroyed() + " focus=" + state[0] + " laidOut=" + state[1]
+                    + " manager=" + state[2] + " " + focusEvidence(settings, scale));
             RecyclerView list = settings.recyclerView;
             ui(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
             i.waitForIdleSync();
