@@ -686,7 +686,36 @@ def verify_rotary_receipts(lines, terminal, api):
           "extra or orphan rotary status envelope")
 
 
-def terminal_diagnostic(lines):
+def watch_failure_fields(lines, result, suite):
+    """Only data captured by the failing fixture, never its raw assertion or exception text."""
+    if not re.fullmatch(r"watch-later-removal-(square|round)", suite):
+        return ""
+    index = lines.index(result)
+    if index + 2 >= len(lines) or lines[-1:] != ["INSTRUMENTATION_CODE: 0"]:
+        return ""
+    marker = lines[index + 1]
+    if sum(line.startswith(("WL_CONFIRM", "WL_FILTER")) for line in lines) != 1:
+        return ""
+    number, flag = r"[0-9]{1,5}", r"(?:true|false)"
+    pair, counts = f"{number},{number}", f"{number},{number},{number}"
+    if result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: actual horizontal filter swipe did not move: "):
+        method = "readableFilter"
+        pattern = (rf"WL_FILTER slop={number} screen={pair} round={flag} strip={pair} child=(?:-1|{number}) "
+                   rf"pad={pair} offset={pair} range={number} y={number} sentX=(?:{number},){{6}}{number} "
+                   rf"active={flag} attached={flag} sameRoot={flag} focus={flag} verticalAncestor={flag}")
+    elif result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: failure must retain exact original menu; "):
+        method = "awaitConfirmation"
+        pattern = (rf"WL_CONFIRM xy={pair} before={counts} after={counts} final={counts} "
+                   rf"owner=(?:confirm|menu|other) attached={flag},{flag}")
+    else:
+        return ""
+    if not re.fullmatch(r"\s*at com\.RobinNotBad\.BiliClient\.ui\.WatchLaterMenuContract\."+method
+                        +r"\(WatchLaterMenuContract\.java:[1-9][0-9]{0,4}\)", lines[index + 2]):
+        return ""
+    return (" " + marker) if re.fullmatch(pattern, marker) else ""
+
+
+def terminal_diagnostic(lines, suite=""):
     # The runner includes stack traces in stream=FAIL. Never echo its message,
     # arguments, window titles, package names outside the fixture, or arbitrary text.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -712,7 +741,7 @@ def terminal_diagnostic(lines):
                           r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
         if flags:
             details = " " + flags[0][1:-1]
-    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
 
 
 def verify_result(text, api, suite, scale):
@@ -728,7 +757,7 @@ def verify_result(text, api, suite, scale):
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
-                         + terminal_diagnostic(lines))
+                         + terminal_diagnostic(lines, suite))
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")

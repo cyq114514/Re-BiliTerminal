@@ -5,10 +5,34 @@ import json
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images,
                       verify_rotary_screenshots, canonical_subject, producer_outputs, producer_binding,
-                      verify_pair, verify_hiwear_files)
+                      verify_pair, verify_hiwear_files, terminal_diagnostic)
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_watch_failure_fields_are_bounded_diagnostics_not_passes(self):
+        examples = [
+            ("actual horizontal filter swipe did not move: ", "readableFilter",
+             "WL_FILTER slop=15 screen=240,240 round=false strip=218,46 child=240 pad=8,8 "
+             "offset=0,0 range=38 y=45 sentX=210,194,192,190,188,186,186 active=true attached=true "
+             "sameRoot=true focus=true verticalAncestor=false"),
+            ("failure must retain exact original menu; ", "awaitConfirmation",
+             "WL_CONFIRM xy=105,157 before=0,1,0 after=0,1,0 final=0,1,0 owner=confirm attached=true,true")]
+        for reason, method, marker in examples:
+            # The source result may contain arbitrary user-like payloads. Never echo it.
+            first = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: " + reason + "SECRET https://private.invalid"
+            frame = "    at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract." + method + "(WatchLaterMenuContract.java:931)"
+            lines = [first, marker, frame, "INSTRUMENTATION_CODE: 0"]
+            suite = "watch-later-removal-round"
+            self.assertIn(marker, terminal_diagnostic(lines, suite))
+            self.assertNotIn("SECRET", terminal_diagnostic(lines, suite))
+            with self.assertRaises(ValueError):
+                verify_result("\n".join(lines), "28", suite, "180")
+            for invalid in ([first, marker + " EXTRA", frame, lines[-1]], [first, marker, "fake", lines[-1]],
+                            [first, marker, frame, marker, lines[-1]], lines+[first], lines[:-1],
+                            [first, marker.replace("=0,", "=123456,"), frame, lines[-1]]):
+                self.assertNotIn(" WL_", terminal_diagnostic(invalid, suite))
+            self.assertNotIn(" WL_", terminal_diagnostic(lines, "legacy-resources"))
+
     @staticmethod
     def qookie_receipts():
         # Literal independent case ordering and representative measurements, not

@@ -94,7 +94,7 @@ public final class WatchLaterMenuContract {
     private final AtomicReference<String> observedReadFailure = new AtomicReference<>("");
     private volatile CountDownLatch blocked, release;
     private volatile String lastFilter = "";
-    private String lastConfirmationTouch="not yet issued";
+    private String lastConfirmationTouch="not yet issued", lastConfirmSample="";
     private final MessageWitness messages = new MessageWitness();
     public static final class MessageWitness {
         final AtomicInteger playFailed = new AtomicInteger(), deleteFailed = new AtomicInteger();
@@ -869,6 +869,7 @@ public final class WatchLaterMenuContract {
             require(strip[0]!=null && coords[0]!=coords[1] && canScroll[0],
                     "full actual filter label unreachable: "+label+" "+lastGeometry);
             long down=SystemClock.uptimeMillis();boolean pending=false;
+            StringBuilder sentX=new StringBuilder();
             try{
                 final boolean[] same={false};
                 inst.runOnMainSync(()->{
@@ -878,15 +879,15 @@ public final class WatchLaterMenuContract {
                             ViewConfiguration.get(strip[0].getContext()).getScaledTouchSlop());
                 });
                 require(active()==root&&same[0],"filter swipe exact owner, geometry and before offset: "+lastGeometry);
-                pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;
+                pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;sentX.append(coords[0]);
                 for(int i=1;i<=5;i++){
                     SystemClock.sleep(35);
-                    pointer(down,MotionEvent.ACTION_MOVE,
-                            WatchLaterFilterDrag.coordinate(coords[0],coords[1],coords[4],i),coords[2]);
+                    int x=WatchLaterFilterDrag.coordinate(coords[0],coords[1],coords[4],i);
+                    pointer(down,MotionEvent.ACTION_MOVE,x,coords[2]);sentX.append(',').append(x);
                 }
                 SystemClock.sleep(100);
                 await(() -> active()==root,700,"filter swipe owner before UP");
-                pointer(down,MotionEvent.ACTION_UP,coords[1],coords[2]);pending=false;
+                pointer(down,MotionEvent.ACTION_UP,coords[1],coords[2]);pending=false;sentX.append(',').append(coords[1]);
             }catch(Exception|Error failure){
                 if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,coords[1],coords[2]);}
                 catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
@@ -897,7 +898,26 @@ public final class WatchLaterMenuContract {
             final boolean[] moved={false};
             inst.runOnMainSync(()->moved[0]=strip[0].isAttachedToWindow()&&strip[0].getRootView()==root
                     &&(direction[0]?strip[0].getScrollX()>coords[3]:strip[0].getScrollX()<coords[3]));
-            require(active()==root&&moved[0],"actual horizontal filter swipe did not move: "+lastGeometry);
+            boolean ownerActive=active()==root;
+            if(!ownerActive||!moved[0]){
+                // Fixed numeric/state fields only. Sent input is not proof of the receiving view.
+                String[] geometryAtFailure={""};
+                inst.runOnMainSync(()->{
+                    HorizontalScrollView h=strip[0];
+                    boolean verticalAncestor=false;
+                    for(android.view.ViewParent a=h.getParent();a!=null;a=a.getParent())
+                        if(a instanceof android.widget.ScrollView){verticalAncestor=true;break;}
+                    geometryAtFailure[0]=" slop="+coords[4]+" screen="+physical.widthPixels+","+physical.heightPixels
+                            +" round="+round+" strip="+h.getWidth()+","+h.getHeight()
+                            +" child="+(h.getChildCount()==1?h.getChildAt(0).getMeasuredWidth():-1)
+                            +" pad="+h.getPaddingLeft()+","+h.getPaddingRight()+" offset="+coords[3]+","+h.getScrollX()
+                            +" range="+measuredHorizontalRange(h)+" y="+coords[2]+" sentX="+sentX
+                            +" active="+ownerActive+" attached="+h.isAttachedToWindow()+" sameRoot="+(h.getRootView()==root)
+                            +" focus="+root.hasWindowFocus()+" verticalAncestor="+verticalAncestor;
+                });
+                throw new AssertionError("actual horizontal filter swipe did not move: "+lastGeometry
+                        +"\nWL_FILTER"+geometryAtFailure[0]);
+            }
         }
         throw new AssertionError("full actual filter label unreachable: "+label+" "+lastGeometry);
     }
@@ -1398,6 +1418,7 @@ public final class WatchLaterMenuContract {
      * negative button twice before issuing ONE touch. Do not retry a failed
      * destructive action or assume a layout text node received the click. */
     private void tapConfirmation(View owner,String label) throws Exception{
+        lastConfirmSample="";
         lastConfirmationTouch="no gesture issued for owner="+System.identityHashCode(owner)+" label="+label;
         try{readable(owner,label,true);}
         catch(AssertionError failure){
@@ -1429,6 +1450,7 @@ public final class WatchLaterMenuContract {
         ConfirmationTapWitness fresh=confirmationTapWitness(owner,label);
         require(active()==owner&&stable.same(fresh),"confirmation button changed immediately before DOWN: "+confirmationGeometry(owner,label));
         int x=stable.glyph.centerX(),y=stable.glyph.centerY();
+        String beforeCounts=deletes.get()+","+reads.get()+","+messages.deleteFailed.get();
         lastConfirmationTouch=confirmationGeometry(owner,label)+" score="+quality[0]+" contrast="+quality[1]
                 +" before deletes="+deletes.get()+" reads="+reads.get()+" failures="+messages.deleteFailed.get();
         long down=SystemClock.uptimeMillis();boolean pending=false;
@@ -1454,6 +1476,7 @@ public final class WatchLaterMenuContract {
             throw failure;
         }
         inst.waitForIdleSync();
+        lastConfirmSample=" xy="+x+","+y+" before="+beforeCounts+" after="+deletes.get()+","+reads.get()+","+messages.deleteFailed.get();
         lastConfirmationTouch+=" after single DOWN/UP deletes="+deletes.get()+" reads="+reads.get()
                 +" failures="+messages.deleteFailed.get()+" active="+System.identityHashCode(active());
     }
@@ -1461,13 +1484,15 @@ public final class WatchLaterMenuContract {
     private void awaitConfirmation(Condition condition,long timeout,String reason,View confirm,View menu) throws Exception{
         try{await(condition,timeout,reason);}
         catch(AssertionError failure){
-            String state;
+            String state,sample="";
             try{View actual=active();state="active="+System.identityHashCode(actual)
                     +" confirm="+System.identityHashCode(confirm)+" confirmAttached="+attached(confirm)
                     +" menu="+System.identityHashCode(menu)+" menuAttached="+attached(menu)
-                    +" deletes="+deletes.get()+" reads="+reads.get()+" failures="+messages.deleteFailed.get();}
+                    +" deletes="+deletes.get()+" reads="+reads.get()+" failures="+messages.deleteFailed.get();
+                if(!lastConfirmSample.isEmpty())sample="\nWL_CONFIRM"+lastConfirmSample+" final="+deletes.get()+","+reads.get()+","+messages.deleteFailed.get()
+                        +" owner="+(actual==confirm?"confirm":actual==menu?"menu":"other")+" attached="+attached(confirm)+","+attached(menu);}
             catch(Exception|Error diagnostic){state="owner state unavailable: "+diagnostic.getClass().getSimpleName();}
-            throw new AssertionError(reason+"; "+state+"; "+lastConfirmationTouch,failure);
+            throw new AssertionError(reason+"; "+state+"; "+lastConfirmationTouch+sample,failure);
         }
     }
 
