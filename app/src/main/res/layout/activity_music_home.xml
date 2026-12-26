@@ -22,7 +22,7 @@
             android:lines="1"
             android:text="音乐"
             android:textStyle="bold"
-            app:drawableStartCompat="@drawable/arrow_back" />
+            app:drawableStartCompat="@drawable/arrow_down" />
 
         <!--补齐顶栏时钟：setRound 的圆屏重排依赖 timeText，缺失会在圆屏模式下每次进页报错（E-01）-->
         <com.RobinNotBad.BiliClient.ui.widget.TextClock
