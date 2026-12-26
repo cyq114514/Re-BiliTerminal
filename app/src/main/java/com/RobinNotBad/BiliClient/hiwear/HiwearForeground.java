@@ -154,6 +154,19 @@ public final class HiwearForeground {
         }
         saveInternal(owner,attachment.id,attachment.href(),attachment.name,attachment.bytes,attachment.mime,attachment,sink,listener);
     }
+    public void profile(Result listener) {
+        detach();
+        HiwearSessions.Handle owner=sessions.active();
+        if (!owner.signedIn()) { listener.done(false,"请先登录 HiWear",null,null); return; }
+        long token=++generation;
+        observer=listener;
+        HiwearCallSlot slot=request=new HiwearCallSlot();
+        enqueue(()->{
+            try { finishAccount(token,owner,true,true,api.publicProfile(owner,slot)); }
+            catch(IOException ignored) { finishAccount(token,owner,true,false,"资料查询失败"); }
+        },()->deliver(token,false,"HiWear 正忙，请稍后重试",null,null));
+    }
+
     public static final class Reaction {
         final HiwearSessions.Handle owner;
         final long post;

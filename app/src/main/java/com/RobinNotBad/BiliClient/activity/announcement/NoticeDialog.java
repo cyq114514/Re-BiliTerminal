@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.Window;
 import android.widget.LinearLayout;
@@ -15,7 +14,6 @@ import com.google.android.material.button.MaterialButton;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity;
 import com.RobinNotBad.BiliClient.hiwear.HiwearForeground;
-import com.RobinNotBad.BiliClient.hiwear.HiwearPrivateStore;
 import com.RobinNotBad.BiliClient.hiwear.NoticeLinks;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView;
@@ -31,9 +29,8 @@ final class NoticeDialog extends Dialog {
     private final RotaryScrollView scroll;
     private final TextView detail, status;
     private final MaterialButton reaction, cancel, close;
-    private final ScaleGestureDetector pinch;
-    private float scale = 1;
-    private boolean multi, busy;
+    private final AnnouncementTextZoom zoom;
+    private boolean busy;
     private long generation;
     private HiwearForeground foreground;
     private HiwearForeground.Reaction state;
@@ -61,13 +58,18 @@ final class NoticeDialog extends Dialog {
         setContentView(scroll);
         scroll.requestFocus();
         detail = text(item.displayTitle()+"\n论坛作者："+item.authorName+"\n"+item.toDetailText());
-        button("放大正文", () -> zoom(scale + .2f));
-        button("缩小正文", () -> zoom(scale - .2f));
-        button("恢复字号", () -> zoom(1));
+        zoom = new AnnouncementTextZoom(detail);
+        button("放大正文", zoom::zoomIn);
+        button("缩小正文", zoom::zoomOut);
+        button("恢复字号", zoom::reset);
         button("查看原文（外部浏览器）", this::original);
         if (HiwearAccountActivity.canOpenNotice(item))
             button("查看公告附件", () -> host.startActivity(HiwearAccountActivity.openNotice(host,item)));
         button("HiWear 账号与已保存附件", () -> host.startActivity(HiwearAccountActivity.open(host)));
+        button("按我的 HiWear 用户名查询公开资料", () -> start("正在查询…", () ->
+                foreground.profile((ok,message,providers,file) -> {
+                    if (live()) finishAction(message);
+                })));
         reaction = button("查询我的点赞状态 · "+item.likeCount, this::react);
         if (!HiwearAccountActivity.canOpenNotice(item)) reaction.setVisibility(View.GONE);
         for (String url : item.downloadLinks)
@@ -76,13 +78,6 @@ final class NoticeDialog extends Dialog {
         cancel = button("取消操作", () -> stop("已取消，请重新确认状态"));
         cancel.setVisibility(View.GONE);
         close = button("关闭公告", this::dismiss);
-        pinch = new ScaleGestureDetector(host, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector detector) {
-                zoom(scale * detector.getScaleFactor());
-                return true;
-            }
-        });
-        pinch.setQuickScaleEnabled(false);
     }
 
     private TextView text(String value) {
@@ -106,11 +101,6 @@ final class NoticeDialog extends Dialog {
         return b;
     }
 
-    private void zoom(float value) {
-        scale = Math.max(.8f, Math.min(2f, value));
-        detail.setTextSize(12 * scale);
-    }
-
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)
                 && scroll.dispatchGenericMotionEvent(event)) return true;
@@ -118,16 +108,15 @@ final class NoticeDialog extends Dialog {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) multi = false;
-        pinch.onTouchEvent(event);
-        if (!multi && event.getPointerCount() > 1) {
-            multi = true;
+        boolean takingOver = !zoom.isConsuming() && event.getPointerCount() > 1;
+        boolean consumed = zoom.onTouchEvent(event);
+        if (takingOver && consumed) {
             MotionEvent end = MotionEvent.obtain(event);
             end.setAction(MotionEvent.ACTION_CANCEL);
             super.dispatchTouchEvent(end);
             end.recycle();
         }
-        return multi || super.dispatchTouchEvent(event);
+        return consumed || super.dispatchTouchEvent(event);
     }
 
     private boolean live() {
@@ -188,7 +177,7 @@ final class NoticeDialog extends Dialog {
         long token = ++generation;
         CenterThreadPool.run(() -> {
             HiwearForeground opened = null;
-            try { opened = HiwearPrivateStore.foreground(host.getApplicationContext()); }
+            try { opened = HiwearAccountActivity.openActions(host.getApplicationContext()); }
             catch (RuntimeException ignored) {}
             HiwearForeground ready = opened;
             CenterThreadPool.runOnUiThread(() -> {

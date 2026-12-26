@@ -70,6 +70,17 @@ public class NoticeSecurityTest {
         }
     }
 
+    @Test public void publicProfileDoesNotTrustAnotherUsername() throws Exception {
+        HiwearSessions.Handle owner=login();
+        OkHttpClient fixture=new OkHttpClient.Builder().addInterceptor(chain->{
+            assertNull(chain.request().header("Cookie"));
+            return HiwearTransferTest.res(chain.request(),200,"application/json",
+                    "{\"result\":true,\"username\":\"other\"}".getBytes(StandardCharsets.UTF_8),null);
+        }).build();
+        try { new HiwearAccountClient(fixture).publicProfile(owner,new HiwearCallSlot()); fail(); }
+        catch(IOException expected) {}
+    }
+
     @Test public void onlyExplicitConfirmedReactionsAndNoReplayAcrossAccounts() throws Exception {
         HiwearSessions.Handle owner=login();
         List<String> methods=new ArrayList<>();

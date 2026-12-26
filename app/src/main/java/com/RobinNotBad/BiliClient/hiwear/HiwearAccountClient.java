@@ -83,6 +83,27 @@ final class HiwearAccountClient {
         catch (JSONException | IOException failed) { throw new IOException("已退出本机；服务端退出未确认"); }
     }
 
+    /** Q100 #264 getUserInfo is public. No session or server-provided image URL is needed. */
+    String publicProfile(HiwearSessions.Handle owner, HiwearCallSlot slot) throws IOException {
+        String name=owner.displayName();
+        if (name.isEmpty() || slot.cancelled()) throw new IOException();
+        try {
+            JSONObject data=post(CookieJar.NO_COOKIES,"getUserInfo",new JSONObject().put("username",name),slot);
+            if (!owner.signedIn() || slot.cancelled() || !Boolean.TRUE.equals(data.opt("result"))
+                    || !name.equals(data.opt("username"))) throw new IOException();
+            String title=data.optString("displayText","");
+            StringBuilder profile=new StringBuilder(name);
+            if (!title.isEmpty() && title.length()<=80 && !title.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+                profile.append("\n").append(title);
+            int posts=data.optInt("postCount",-1), points=data.optInt("trophyPoints",-1);
+            if (posts>=0) profile.append("\n帖子：").append(posts);
+            if (points>=0) profile.append("\n积分：").append(points);
+            if (data.opt("isOnline") instanceof Boolean)
+                profile.append(data.optBoolean("isOnline") ? "\n在线" : "\n离线");
+            return profile.toString();
+        } catch (JSONException error) { throw new IOException(); }
+    }
+
     // Q100 #264: likePost toggles. Recheck the exact signed-in floor before writing once.
     HiwearForeground.Reaction reaction(HiwearSessions.Handle owner, HiwearAttachmentCatalog.Notice n,
                                       HiwearForeground.Reaction previous, HiwearCallSlot slot) throws IOException {

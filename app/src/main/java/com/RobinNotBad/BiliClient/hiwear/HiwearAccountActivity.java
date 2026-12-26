@@ -65,6 +65,12 @@ public final class HiwearAccountActivity extends BaseActivity {
         testFactory=fixture;
     }
 
+    /** Same isolated test-only factory for the explicit detail actions. Worker thread only. */
+    public static HiwearForeground openActions(Context app) {
+        TestFactory fixture=BuildConfig.DEBUG && app.getPackageName().endsWith(".test") ? testFactory : null;
+        return fixture==null ? HiwearPrivateStore.foreground(app) : fixture.open(app);
+    }
+
     public static Intent open(Context context) {return new Intent(context,HiwearAccountActivity.class);}
     public static boolean canOpenNotice(HiwearAnnouncement item) {
         try{HiwearAttachmentCatalog.Notice.from(item);return true;}catch(IllegalArgumentException bad){return false;}

@@ -1,7 +1,9 @@
 package com.RobinNotBad.BiliClient.activity.announcement;
 
 import android.os.Bundle;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import android.widget.TextView;
 import android.widget.LinearLayout;
 import com.google.android.material.button.MaterialButton;
@@ -88,6 +90,38 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         toggle.setText(prefs.getBoolean("enabled",false) ? "关闭首页自动检查与弹窗" :
                 (prefs.getInt("failures",0)>=NoticePolicy.LIMIT ? "连续失败，已暂停 · 重新开启" :
                         "开启首页自动检查与弹窗（当前关闭）"));
+    }
+
+    // Q100 #264 left swipe. Leave the quick panel and multi-touch gestures to their owners.
+    private float downX, downY;
+    private boolean tracking, consumed;
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+            consumed = false;
+            tracking = !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false);
+        }
+        if (consumed) return true;
+        if (event.getPointerCount() > 1) tracking = false;
+        if (tracking && action == MotionEvent.ACTION_MOVE) {
+            float density = getResources().getDisplayMetrics().density;
+            float dy = Math.abs(event.getY()-downY);
+            if (dy > 24*density) tracking = false;
+            else if (downX-event.getX() > Math.min(72*density,getResources().getDisplayMetrics().widthPixels*.45f)
+                    && downX-event.getX() > dy*1.5f) {
+                consumed = true;
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+                startActivity(HiwearAccountActivity.open(this));
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     @Override protected void onStart() {
