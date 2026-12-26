@@ -411,6 +411,8 @@ public final class HiwearAccountUiContract {
             if(fixtureIme==null)visual.assignSyntheticAfterWearHide(page,editor[0],scrollId(page),entryViewport,inputWindow,text);
             // API30 fixture must preserve the real InputConnection result after hide;
             // no direct assignment can refill its lost input.
+        }else if(Build.VERSION.SDK_INT==19){
+            visual.awaitKitkatEditorLayout(page,editor[0],scrollId(page),entryViewport,inputWindow);
         }else SystemClock.sleep(120);
         main(()->requireFixtureValue(id,text,"after-editor"));
     }

@@ -871,6 +871,26 @@ public final class HiwearAccountVisualEvidence {
                     (!full||(a.hasWindowFocus()&&expected.equals(now)));
         });return valid[0];
     }
+    /** KitKat can finish resizing or panning after hideSoftInputFromWindow
+     * returns. Wait for the original frame and scroll to settle before reveal. */
+    public void awaitKitkatEditorLayout(Activity a,EditText edit,int scrollId,Rect expected,int window){
+        long deadline=SystemClock.uptimeMillis()+6000,stableSince=0;
+        int previous=Integer.MIN_VALUE;
+        int initial=consents(a);
+        while(SystemClock.uptimeMillis()<deadline){
+            require(consents(a)==initial,"editor layout changed consent");
+            if(ownedWindow(a)==window && sameEditor(a,edit,window,expected,true)){
+                int[] offset={0};
+                main(()->offset[0]=((ScrollView)a.findViewById(scrollId)).getScrollY());
+                if(offset[0]!=previous){
+                    previous=offset[0];
+                    stableSince=SystemClock.uptimeMillis();
+                }else if(SystemClock.uptimeMillis()-stableSince>=500)return;
+            }else previous=Integer.MIN_VALUE;
+            SystemClock.sleep(70);
+        }
+        throw new AssertionError("KitKat editor window and scroll did not settle");
+    }
     private static final class HideRequest {
         final java.util.concurrent.atomic.AtomicInteger result=new java.util.concurrent.atomic.AtomicInteger(-1);
         boolean submitted;
