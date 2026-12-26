@@ -114,7 +114,9 @@ def hidden(call):
     return {"false": True, "true": False}.get(next(iter(values))) if len(values)==1 else None
 
 FIXTURES={FIXTURE,ROTARY}
-REGISTRATION_LIMIT=3
+# Allow a second stable read when registration first appears at sample three.
+# The 12-second deadline and all identity checks still apply.
+REGISTRATION_LIMIT=6
 
 def baseline_inventory(prior,require_registered=True):
     validate_snapshot(prior)

@@ -97,6 +97,16 @@ class ImeHostTest(unittest.TestCase):
             self.assertEqual(state["original"],diag["attempts"][-1]["inventory"])
             self.assertEqual(guest.writes,[])
 
+    def test_third_sample_registration_still_needs_a_second_matching_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h.time,"sleep",return_value=None):
+            path=Path(tmp)/"route.json"
+            guest=RegistrationGuest([[],[],[],h.FIXTURES,h.FIXTURES,h.FIXTURES])
+            h.prepare(path,guest)
+            diag=json.loads((path.parent/"hiwear-ime-registration.json").read_text())
+            self.assertEqual(len(diag["attempts"]),4)
+            self.assertEqual(diag["attempts"][2]["inventory"],diag["attempts"][3]["inventory"])
+            self.assertEqual(guest.writes,[])
+
     def test_missing_never_ready_wrong_metadata_and_stock_change_remain_red(self):
         cases=[RegistrationGuest([[]]),RegistrationGuest([[],h.FIXTURES,[]]),
                RegistrationGuest([[]],metadata="No services found"),
