@@ -7,6 +7,7 @@ import android.os.Build;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Button;
@@ -56,16 +57,22 @@ public final class Api28DebugWarning {
         // 仍严格校验目标包名、root/message/button 三者 windowId 完全一致、原文案与 OK 标签；
         // 若 getWindows() 返回了同 id 窗口，额外要求它是 Application 窗口。
         AccessibilityNodeInfo activeRoot = null;
+        boolean activeRootPresent = false;
+        int activeRootWindowId = -1;
         try {
             activeRoot = ui.getRootInActiveWindow();
-            if (activeRoot != null
-                    && DebugWarningPolicy.isActiveRootOwned(activeRoot.getWindowId(),
-                    listedTypeForWindow(windows, activeRoot.getWindowId()),
-                    AccessibilityWindowInfo.TYPE_APPLICATION)
-                    && tryClickOk(activeRoot, target, activeRoot.getWindowId())) {
-                return true;
+            if (activeRoot != null) {
+                activeRootPresent = true;
+                activeRootWindowId = activeRoot.getWindowId();
+                if (DebugWarningPolicy.isActiveRootOwned(activeRootWindowId,
+                        listedTypeForWindow(windows, activeRootWindowId),
+                        AccessibilityWindowInfo.TYPE_APPLICATION)
+                        && tryClickOk(activeRoot, target, activeRootWindowId)) {
+                    return true;
+                }
             }
         } catch (RuntimeException ignored) {
+            // 任何异常都只走严格兜底；activeRoot 已在进入时记录诊断值，不在 recycle 后访问节点
         } finally {
             if (activeRoot != null) activeRoot.recycle();
         }
@@ -92,14 +99,14 @@ public final class Api28DebugWarning {
                 }
             }
         }
-        logDiagnosticOnce(windows, activeRoot, target);
+        logDiagnosticOnce(windows, activeRootPresent, activeRootWindowId, target);
         return false;
     }
 
     // ==================== 进程内窗口树严格匹配（主路径） ====================
 
     private interface RootVisitor {
-        boolean visit(View root) throws Exception;
+        boolean visit(View root, WindowManager.LayoutParams params) throws Exception;
     }
 
     private static boolean walkInProcessRoots(RootVisitor visitor) {
@@ -109,11 +116,28 @@ public final class Api28DebugWarning {
             Object wmg = getInstance.invoke(null);
             Field viewsField = wmgClass.getDeclaredField("mViews");
             viewsField.setAccessible(true);
-            Object raw = viewsField.get(wmg);
-            if (!(raw instanceof List)) return false;
-            List<?> snapshot = new ArrayList<>((List<?>) raw);
-            for (Object item : snapshot) {
-                if (item instanceof View && visitor.visit((View) item)) return true;
+            Object rawViews = viewsField.get(wmg);
+            if (!(rawViews instanceof List)) return false;
+            List<?> snapshot = new ArrayList<>((List<?>) rawViews);
+            List<?> params = null;
+            try {
+                Field paramsField = wmgClass.getDeclaredField("mParams");
+                paramsField.setAccessible(true);
+                Object rawParams = paramsField.get(wmg);
+                if (rawParams instanceof List) params = new ArrayList<>((List<?>) rawParams);
+            } catch (Throwable ignored) {
+                // 取不到真实窗口参数就拒绝该窗口，不把未知归属当成应用窗口
+                params = null;
+            }
+            for (int i = 0; i < snapshot.size(); i++) {
+                Object item = snapshot.get(i);
+                if (!(item instanceof View)) continue;
+                WindowManager.LayoutParams lp = null;
+                if (params != null && i < params.size()
+                        && params.get(i) instanceof WindowManager.LayoutParams) {
+                    lp = (WindowManager.LayoutParams) params.get(i);
+                }
+                if (visitor.visit((View) item, lp)) return true;
             }
         } catch (Throwable ignored) {
             // ROM 隐藏 API 受限时回落无障碍路径，不影响后续严格校验
@@ -125,18 +149,43 @@ public final class Api28DebugWarning {
         final boolean[] clicked = {false};
         runner.runOnMainSync(() -> {
             try {
-                clicked[0] = walkInProcessRoots(root -> {
+                clicked[0] = walkInProcessRoots((root, params) -> {
+                    // 必须拿到真实 LayoutParams：未知窗口类型（如系统弹窗/输入法）一律拒绝
+                    if (params == null) return false;
                     Context ctx = root.getContext();
                     if (ctx == null || ctx.getPackageName() == null) return false;
-                    if (!DebugWarningPolicy.isOwnedRootWindow(
-                            ctx.getPackageName().toString(), target.getPackageName(),
-                            root.isAttachedToWindow(), root.hasWindowFocus())) return false;
-                    if (!root.isShown()) return false;
+                    Object windowToken = root.getWindowToken();
+                    boolean hasWindowToken = windowToken != null;
+                    boolean sameWindowToken = hasWindowToken
+                            && params.token != null && params.token == windowToken;
+                    if (!DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                            params.type, WindowManager.LayoutParams.TYPE_APPLICATION,
+                            root.isAttachedToWindow(), root.hasWindowFocus(), root.isShown(),
+                            hasWindowToken, sameWindowToken,
+                            ctx.getPackageName(), target.getPackageName())) return false;
                     View message = findExactTextView(root, DebugWarningPolicy.WARNING_MESSAGE);
                     if (message == null) return false;
-                    View button = findOkButton(root, target.getString(android.R.string.ok));
+                    String okLabel = target.getString(android.R.string.ok);
+                    View button = findOkButton(root, okLabel);
                     if (button == null) return false;
-                    // 命中同一顶层窗口内的精确文案与可用 OK 按钮，且该窗口正持有输入焦点
+                    // 消息/按钮必须与顶层窗口及 params 共用同一 window token，且按钮身份/文案精确匹配
+                    Object messageToken = message.getWindowToken();
+                    Object buttonToken = button.getWindowToken();
+                    boolean sameNodeToken = messageToken != null && buttonToken != null
+                            && messageToken == windowToken && buttonToken == windowToken;
+                    CharSequence messageChars = message instanceof TextView
+                            ? ((TextView) message).getText() : null;
+                    CharSequence buttonChars = button instanceof TextView
+                            ? ((TextView) button).getText() : null;
+                    CharSequence desc = button.getContentDescription();
+                    if (!DebugWarningPolicy.isExactInProcessDialog(
+                            sameNodeToken, message.isShown(), button.isShown(),
+                            button.getId() == android.R.id.button1,
+                            button.isEnabled(), button.isClickable(),
+                            messageChars == null ? null : messageChars.toString(),
+                            buttonChars == null ? null : buttonChars.toString(),
+                            desc == null ? null : desc.toString(), okLabel)) return false;
+                    // 命中同一应用顶层窗口内同一 token 的精确文案与可用 OK 按钮
                     return button.performClick();
                 });
             } catch (Throwable ignored) {
@@ -258,11 +307,13 @@ public final class Api28DebugWarning {
 
     /** One concise diagnostic line per process only if no strict match was found (AU-QA tag scraped by CI). */
     private static void logDiagnosticOnce(List<AccessibilityWindowInfo> windows,
-                                          AccessibilityNodeInfo activeRoot, Context target) {
+                                          boolean activeRootPresent, int activeRootWindowId,
+                                          Context target) {
         if (!DIAG_LOGGED.compareAndSet(false, true)) return;
         StringBuilder sb = new StringBuilder("API28_DIAG no strict match pkg=")
                 .append(target.getPackageName())
-                .append(" activeRoot=").append(activeRoot != null ? activeRoot.getWindowId() : "null")
+                .append(" activeRoot=")
+                .append(activeRootPresent ? String.valueOf(activeRootWindowId) : "null")
                 .append(" windows=").append(windows == null ? "null" : windows.size());
         if (windows != null) {
             for (int i = 0; i < windows.size() && i < 8; i++) {

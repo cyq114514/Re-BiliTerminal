@@ -28,19 +28,86 @@ public class DebugWarningPolicyTest {
                 1, 1, true, true, -1, -1, PKG, PKG));
     }
 
-    @Test public void inProcessRootWindowRequiresTargetPackageAttachedAndFocused() {
-        assertTrue(DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, true, true));
-        assertFalse("unfocused window must not be clicked", DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, true, false));
-        assertFalse("detached window must not be clicked", DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, false, true));
-        assertFalse("other package must not be clicked", DebugWarningPolicy.isOwnedRootWindow("android", PKG, true, true));
-        assertFalse(DebugWarningPolicy.isOwnedRootWindow(null, PKG, true, true));
-        assertFalse(DebugWarningPolicy.isOwnedRootWindow(PKG, "wrong", true, true));
+    @Test public void inProcessRootWindowRequiresRealApplicationTypeTokenAndFocus() {
+        // android.view.WindowManager.LayoutParams.TYPE_APPLICATION == 2
+        assertTrue(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                2, 2, true, true, true, true, true, PKG, PKG));
+        assertFalse("unknown window type must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        0, 2, true, true, true, true, true, PKG, PKG));
+        assertFalse("base application/activity window type must not match dialog app type",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        1, 2, true, true, true, true, true, PKG, PKG));
+        assertFalse("system/input-method window type must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        3, 2, true, true, true, true, true, PKG, PKG));
+        assertFalse("unfocused window must not be clicked",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, false, true, true, true, PKG, PKG));
+        assertFalse("detached window must not be clicked",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, false, true, true, true, true, PKG, PKG));
+        assertFalse("hidden window must not be clicked",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, false, true, true, PKG, PKG));
+        assertFalse("missing window token must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, true, false, false, PKG, PKG));
+        assertFalse("different window token must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, true, true, false, PKG, PKG));
+        assertFalse("other package must not be clicked",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, 2, true, true, true, true, true, "android", PKG));
+        assertFalse(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                2, 2, true, true, true, true, true, null, PKG));
+        assertFalse(DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                2, 2, true, true, true, true, true, PKG, "wrong"));
+        assertFalse("missing expected type must be rejected",
+                DebugWarningPolicy.isOwnedInProcessApplicationWindow(
+                        2, -1, true, true, true, true, true, PKG, PKG));
+    }
+
+    @Test public void inProcessDialogRequiresSameTokenShownViewsAndExactIdentity() {
+        String msg = DebugWarningPolicy.WARNING_MESSAGE;
+        assertTrue(DebugWarningPolicy.isExactInProcessDialog(
+                true, true, true, true, true, true, msg, "OK", null, "OK"));
+        assertTrue(DebugWarningPolicy.isExactInProcessDialog(
+                true, true, true, true, true, true, msg, null, "ok", "OK"));
+        assertFalse("different window token must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        false, true, true, true, true, true, msg, "OK", null, "OK"));
+        assertFalse("hidden message must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, false, true, true, true, true, msg, "OK", null, "OK"));
+        assertFalse("hidden button must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, false, true, true, true, msg, "OK", null, "OK"));
+        assertFalse("wrong button id must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, true, false, true, true, msg, "OK", null, "OK"));
+        assertFalse("disabled button must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, true, true, false, true, msg, "OK", null, "OK"));
+        assertFalse("unclickable button must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, true, true, true, false, msg, "OK", null, "OK"));
+        assertFalse("inexact message must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, true, true, true, true,
+                        "Detected problems with API compatibility", "OK", null, "OK"));
+        assertFalse("wrong button label must reject",
+                DebugWarningPolicy.isExactInProcessDialog(
+                        true, true, true, true, true, true, msg, "Cancel", null, "OK"));
+        assertFalse(DebugWarningPolicy.isExactInProcessDialog(
+                true, true, true, true, true, true, msg, null, null, "OK"));
     }
 
     @Test public void buttonAndMessageMustShareExactWindowAndExactLabels() {
         String msg = DebugWarningPolicy.WARNING_MESSAGE;
         assertTrue(DebugWarningPolicy.isActiveRootOwned(42, 1, 1));
-        assertTrue("list lag absent entry falls back to active root semantics", DebugWarningPolicy.isActiveRootOwned(42, -1, 1));
+        assertFalse("unknown window type must be rejected, never treated as owned",
+                DebugWarningPolicy.isActiveRootOwned(42, -1, 1));
         assertFalse("system window listed for same id must reject", DebugWarningPolicy.isActiveRootOwned(42, 3, 1));
         assertFalse("input method window listed for same id must reject", DebugWarningPolicy.isActiveRootOwned(42, 2, 1));
         assertFalse("invalid root window id must reject", DebugWarningPolicy.isActiveRootOwned(-1, -1, 1));

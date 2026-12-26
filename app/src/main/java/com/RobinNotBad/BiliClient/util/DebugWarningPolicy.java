@@ -29,26 +29,56 @@ public final class DebugWarningPolicy {
                 && expectedPackage.contentEquals(rootPackage);
     }
 
-    /** In-process top-level window tree ownership: target package, attached, and this window holds input focus. */
-    public static boolean isOwnedRootWindow(String rootPackage, String expectedPackage,
-                                            boolean attached, boolean focused) {
+    /**
+     * In-process top-level window ownership: the real WindowManager.LayoutParams must declare the
+     * expected application window type, the root must carry the same non-null window token as its
+     * params, belong to the target package, be attached, shown, and hold input focus.
+     */
+    public static boolean isOwnedInProcessApplicationWindow(int windowType, int expectedWindowType,
+                                                            boolean attached, boolean focused,
+                                                            boolean shown, boolean hasWindowToken,
+                                                            boolean sameWindowToken,
+                                                            CharSequence rootPackage,
+                                                            String expectedPackage) {
         return expectedPackage != null && !expectedPackage.isEmpty()
-                && attached && focused
+                && expectedWindowType >= 0 && windowType == expectedWindowType
+                && attached && focused && shown
+                && hasWindowToken && sameWindowToken
                 && rootPackage != null && expectedPackage.contentEquals(rootPackage);
     }
 
     /**
-     * Active-window root already comes from the system's active window. If getWindows() lists that
-     * window id, it must be a normal application window; a missing list entry (accessibility cache
-     * lag on API 28) is not evidence of a non-application owner because the active-root query and
-     * exact target-package checks already passed.
+     * In-process dialog identity: message and OK button must live on the same window token as the
+     * owned root, the button must be the exact AOSP button1 id, both views shown, and the exact
+     * warning text plus OK label must match.
+     */
+    public static boolean isExactInProcessDialog(boolean sameWindowToken, boolean messageShown,
+                                                 boolean buttonShown, boolean buttonIdOk,
+                                                 boolean enabled, boolean clickable,
+                                                 String messageText, String buttonText,
+                                                 String buttonContentDescription,
+                                                 String expectedOkLabel) {
+        if (!sameWindowToken || !messageShown || !buttonShown || !buttonIdOk) return false;
+        if (!WARNING_MESSAGE.equals(messageText)) return false;
+        if (expectedOkLabel == null || expectedOkLabel.isEmpty()) return false;
+        boolean label = expectedOkLabel.equalsIgnoreCase(buttonText)
+                || expectedOkLabel.equalsIgnoreCase(buttonContentDescription);
+        return label && enabled && clickable;
+    }
+
+    /**
+     * Active-window root already comes from the system's active window. It is accepted only when
+     * getWindows() explicitly lists that id as an application window; unknown/missing list entries
+     * (-1) are rejected instead of being treated as owned.
      *
      * @param listedWindowType matching window type from getWindows(), or -1 when absent from the list
      */
     public static boolean isActiveRootOwned(int rootWindowId, int listedWindowType,
                                             int expectedApplicationType) {
-        if (rootWindowId < 0) return false;
-        return listedWindowType < 0 || listedWindowType == expectedApplicationType;
+        return rootWindowId >= 0
+                && expectedApplicationType >= 0
+                && listedWindowType >= 0
+                && listedWindowType == expectedApplicationType;
     }
 
     /** Root, message node and OK button must all live in the exact same window and match exact AOSP strings. */
