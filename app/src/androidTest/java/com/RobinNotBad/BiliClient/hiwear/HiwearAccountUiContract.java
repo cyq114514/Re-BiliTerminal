@@ -72,6 +72,19 @@ public final class HiwearAccountUiContract {
     private ExecutorService worker;
     private File privateRoot,downloadRoot;
     private Uri exportFixture;
+    private TestImeRoute fixtureIme;
+    interface TestImeRoute {
+        void activate()throws Exception;
+        void restore()throws Exception;
+        void commit(Activity page,EditText field,int owner,String expected)throws Exception;
+        boolean complete();
+    }
+    @androidx.annotation.RequiresApi(30)
+    private static class Api30 {
+        static TestImeRoute prepare(Instrumentation runner,HiwearAccountVisualEvidence visual)throws Exception{
+            return HiwearFixtureImeRoute.prepare(runner,visual);
+        }
+    }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}
     private void exercise(float scale,String shape)throws Exception{
@@ -126,6 +139,9 @@ public final class HiwearAccountUiContract {
                         new HiwearAttachmentCatalog(fixture),downloadRoot,worker,new Handler(Looper.getMainLooper())::post);
             });
             if(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21)verifyLegacyExternalStorage();
+            visual.stage("sink-preflight");
+            HiwearSinkPreflight.verify(runner,visual);
+            visual.stage("baseline-density");
             baseline=densityProbe();
             require(baseline.metrics==(int)(physical*160*beforeScale)&&baseline.config==baseline.metrics,"actual baseline density");
             require(reads.get()==0 && opens.get()==0,"density witness does not access forum/account");
@@ -140,6 +156,10 @@ public final class HiwearAccountUiContract {
             require(opens.get()==0 && writes.get()==0 && queries.get()==0 && gets.get()==0,"public load no authenticated/attachment action");
             openAccount();
             waitFor(()->opens.get()==1 && text(page,R.id.hiwear_account_status).contains("未登录"));
+            if(Build.VERSION.SDK_INT==30&&HiwearAccountVisualEvidence.wearEditorWitness(page)){
+                visual.stage("fixture-ime-select");
+                fixtureIme=Api30.prepare(runner,visual);fixtureIme.activate();
+            }
             main(()->{
                 require(ScreenProfile.isRoundUi(page)=="round".equals(shape),"actual screen profile");
                 require(Math.abs(page.getResources().getDisplayMetrics().density-physical*scale)<=physical*scale*.025f,"actual scaled context");
@@ -232,6 +252,7 @@ public final class HiwearAccountUiContract {
             Throwable cleanup=null;
             cleanup=attempt(cleanup,()->{if(page!=null)finishPage(page);});
             cleanup=attempt(cleanup,()->{if(announcement!=null)finishPage(announcement);});
+            cleanup=attempt(cleanup,()->{if(fixtureIme!=null)fixtureIme.restore();});
             cleanup=attempt(cleanup,()->{if(monitor!=null)runner.removeMonitor(monitor);});
             cleanup=attempt(cleanup,()->waitFor(()->!anonymousBusy.get()));
             cleanup=attempt(cleanup,()->{
@@ -383,8 +404,11 @@ public final class HiwearAccountUiContract {
             // values were absent on submit; the precise erase instant is unknown.
             // Assign after genuine hidden-own-window/compositor proof to avoid
             // racing the IME's pending input lifecycle.
+            if(fixtureIme!=null)fixtureIme.commit(page,editor[0],inputWindow,text);
             visual.awaitWearEditorHidden(page,editor[0],scrollId(page),entryViewport,inputWindow);
-            visual.assignSyntheticAfterWearHide(page,editor[0],scrollId(page),entryViewport,inputWindow,text);
+            if(fixtureIme==null)visual.assignSyntheticAfterWearHide(page,editor[0],scrollId(page),entryViewport,inputWindow,text);
+            // API30 fixture must preserve the real InputConnection result after hide;
+            // no direct assignment can refill its lost input.
         }else SystemClock.sleep(120);
         main(()->requireFixtureValue(id,text,"after-editor"));
     }
@@ -599,7 +623,50 @@ public final class HiwearAccountUiContract {
                     "wrong action/type/category did not match synthetic export monitor");
         return filter;
     }
+    private void exportState(String stage){
+        try{
+            FutureTask<String> view=new FutureTask<>(()->{
+                StringBuilder value=new StringBuilder("state ").append(stage);
+                for(String name:new String[]{"visible","busy","selectedExport","selectedDestination","export"}){
+                    try{
+                        Field field=HiwearAccountActivity.class.getDeclaredField(name);field.setAccessible(true);
+                        Object v=page==null?null:field.get(page);
+                        value.append(' ').append(name).append('=');
+                        if("selectedDestination".equals(name)&&v instanceof Uri){
+                            String authority=((Uri)v).getEncodedAuthority();
+                            value.append((runner.getContext().getPackageName()+".hiwearfixture").equals(authority)?"fixture":
+                                    authority!=null&&authority.endsWith(PKG+".FileProvider")?"own":"other");
+                        }else value.append(v instanceof Boolean?v:v!=null);
+                    }catch(ReflectiveOperationException unavailable){value.append("unknown");}
+                }
+                if(page!=null)value.append(" focused=").append(page.hasWindowFocus());
+                return value.toString();
+            });
+            new Handler(Looper.getMainLooper()).post(view);
+            try{visual.exportDiagnostic(view.get(1,TimeUnit.SECONDS));}
+            catch(Exception unavailable){view.cancel(false);visual.exportDiagnostic("state "+stage+" unavailable");}
+            int lanes=0;java.util.TreeSet<String> stages=new java.util.TreeSet<>();
+            for(StackTraceElement[] stack:Thread.getAllStackTraces().values()){
+                boolean own=false;
+                for(StackTraceElement e:stack)if((e.getClassName().equals(HiwearForeground.class.getName())&&
+                        e.getMethodName().equals("exportCompleted"))||(e.getClassName().equals(HiwearAccountActivity.class.getName())&&
+                        e.getMethodName().contains("maybeExport")))own=true;
+                if(!own)continue;
+                lanes++;
+                for(StackTraceElement e:stack){
+                    String c=e.getClassName(),m=e.getMethodName();
+                    if(c.equals("android.os.BinderProxy")&&m.startsWith("transact"))stages.add("binder");
+                    if((c.equals("android.app.ActivityThread")||c.equals("android.content.ContentResolver"))&&m.startsWith("acquire"))stages.add("provider-acquire");
+                    if(c.equals("android.content.ContentResolver")&&m.startsWith("open"))stages.add("provider-open");
+                    if(c.equals("java.io.FileOutputStream")&&(m.startsWith("write")||m.equals("close")))stages.add("file-"+(m.equals("close")?"close":"write"));
+                    if(c.equals("java.lang.Object")&&m.equals("wait"))stages.add("wait");
+                }
+            }
+            visual.exportDiagnostic("worker "+stage+" ownedLanes="+lanes+" categories="+stages);
+        }catch(RuntimeException unavailable){visual.exportDiagnostic("state unavailable "+stage);}
+    }
     private void exportMonitorFailure(Instrumentation.ActivityMonitor monitor,Throwable original){
+        exportState("first-failure");
         visual.exportDiagnostic("monitor-first-failure hits="+monitor.getHits());
         diagnose(page,diagnosticTarget,original); // first error and state before cleanup
         if(monitor.getHits()==0&&page!=null){
@@ -644,6 +711,7 @@ public final class HiwearAccountUiContract {
             tap(page,()->findText(page,"另存为 · good.bin"));
             visual.stage("export-provider-monitor-result");waitFor(()->chooser.getHits()==1);
             visual.exportDiagnostic("provider monitor actual hits="+chooser.getHits());
+            exportState("result-monitor");
             waitFor(()->text(page,R.id.hiwear_account_status).contains("已另存文件"));
             try(java.io.InputStream in=context.getContentResolver().openInputStream(chosen)){
                 require(in!=null,"external fixture stream");
@@ -765,7 +833,9 @@ public final class HiwearAccountUiContract {
     }
     private void receipt()throws Exception{
         require(receipts.size()==8,"eight paired actual full-glyph evidence stages");
-        receipts.add("ACCOUNT_UI account-"+tag+" consent=true mfa=true cancelled=true replaced=true backup=true history=true exported=true sharedChooser=true restored=true width="+shotWidth+" height="+shotHeight);
+        if(fixtureIme!=null)require(fixtureIme.complete(),"eight real fixture IME commits and exact original route restored");
+        receipts.add("ACCOUNT_UI account-"+tag+" consent=true mfa=true cancelled=true replaced=true backup=true history=true exported=true sharedChooser=true restored=true width="+shotWidth+" height="+shotHeight+
+                (fixtureIme==null?"":" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN"));
         try(FileOutputStream out=new FileOutputStream(new File(context.getFilesDir(),"hiwear-account/hiwear-account-"+tag+".txt"))){
             for(String line:receipts){
                 out.write((line+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));

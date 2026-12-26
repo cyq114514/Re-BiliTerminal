@@ -5,7 +5,8 @@
         <!-- Test-APK-only loopback document sink. Its Binder gate permits only this
              instrumentation target, signed by the same certificate, and fixture UUID leaves. -->
         <provider android:name="com.RobinNotBad.BiliClient.hiwear.HiwearFixtureDocuments"
-            android:authorities="${applicationId}.hiwearfixture" android:exported="true" />
+            android:authorities="${applicationId}.hiwearfixture" android:exported="true"
+            android:process=":hiwear_fixture_sink" />
         <service
             android:name="com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
             android:exported="true"
@@ -17,6 +18,14 @@
             <meta-data
                 android:name="android.view.im"
                 android:resource="@xml/rotary_fixture_ime" />
+        </service>
+        <!-- API30 disposable Wear synthetic account route, separate from API28 rotary. -->
+        <service android:name="com.RobinNotBad.BiliClient.hiwear.HiwearFixtureImeService"
+            android:enabled="@bool/hiwear_fixture_ime_enabled"
+            android:exported="true" android:label="HiWear CI test input"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/hiwear_fixture_ime" />
         </service>
     </application>
 </manifest>

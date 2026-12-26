@@ -1,0 +1,200 @@
+"""Exact baseline/fatal-exit guard for the separate API30 HiWear CI IME.
+
+The device contract normally selects and restores per test. This host guard
+does not select anything. A hard instrumentation failure may bypass finally;
+only recover the exact verified prior settings on this same disposable AVD.
+Even successful fallback is RED, never a replacement for real test evidence.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "legacy-resources"))
+from wear_ime import adb, package, require, snapshot, validate_snapshot
+
+TARGET = "com.RobinNotBad.BiliClient.re.test"
+TEST = TARGET + ".test"
+FIXTURE = TEST + "/com.RobinNotBad.BiliClient.hiwear.HiwearFixtureImeService"
+ROTARY = TEST + "/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+STOCK = {"com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
+         "com.google.android.apps.handwriting.ime"}
+
+MAX_BASELINE=32768
+BASELINE_KEYS={"schema","route","binding","original","originalHidden","state","observed","observedHidden","restored","restoredHidden"}
+
+def guest(call=adb):
+    serial=call("get-serialno")
+    pinned=os.environ.get("HIWEAR_IME_PIN")
+    profile=os.environ.get("UI_DEVICE_ID")
+    sha=os.environ.get("GITHUB_SHA","")
+    run=os.environ.get("GITHUB_RUN_ID","")
+    attempt=os.environ.get("GITHUB_RUN_ATTEMPT","")
+    workflow=os.environ.get("GITHUB_WORKFLOW_REF","")
+    avd=os.environ.get("UI_AVD")
+    expected={"round-watch":("wearos_small_round","1"),"square-watch":("wearos_square","0")}
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_REPOSITORY")=="cyq114514/Re-BiliTerminal"
+            and os.environ.get("UI_API") == "30" and profile in expected
+            and os.environ.get("UI_TARGET")=="android-wear" and os.environ.get("UI_ARCH")=="x86"
+            and (os.environ.get("UI_PROFILE"),os.environ.get("UI_ROUND"))==expected[profile]
+            and avd==profile and workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
+            and bool(workflow.partition("@")[2])
+            and os.environ.get("UI_PKG", TARGET) == TARGET
+            and serial in {"emulator-5554", "emulator-5556"} and pinned==serial
+            and os.environ.get("ANDROID_SERIAL")==serial
+            and re.fullmatch(r"[0-9a-f]{40}",sha) and sha!="0"*40 and re.fullmatch(r"[1-9][0-9]{0,19}",run)
+            and re.fullmatch(r"[1-9][0-9]{0,9}",attempt)
+            and call("shell", "getprop", "ro.build.version.sdk") == "30"
+            and "watch" in call("shell","getprop","ro.build.characteristics").split(",")
+            and call("emu","avd","name").splitlines()==[avd,"OK"]
+            and (call("shell", "getprop", "ro.kernel.qemu") == "1" or
+                 call("shell", "getprop", "ro.boot.qemu") == "1"),
+            "HiWear fixture IME host guard requires exact pinned hosted run/API30 Wear AVD")
+    return {"serial":serial,"api":"30","profile":profile,"avd":avd,"deviceProfile":expected[profile][0],
+            "nativeRound":expected[profile][1],"workflow":workflow,"sha":sha,"run":run,"attempt":attempt}
+
+def unique_object(pairs):
+    obj={}
+    for key,value in pairs:
+        require(key not in obj,"duplicate baseline JSON key")
+        obj[key]=value
+    return obj
+
+def ordinary_parent(path):
+    require(path.is_absolute() and path.parent.is_dir() and path.parent==path.parent.resolve(),
+            "baseline path must have an ordinary canonical parent")
+
+def owned_regular(info):
+    return (stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1
+            and 0<info.st_size<=MAX_BASELINE)
+
+def reject_json_constant(value):
+    raise ValueError("non-finite baseline JSON constant")
+
+def read_baseline(path):
+    ordinary_parent(path)
+    before=path.lstat()
+    require(owned_regular(before),"ordinary owned bounded baseline required")
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,"rb") as stream:
+        info=os.fstat(stream.fileno())
+        require(owned_regular(info) and (before.st_dev,before.st_ino)==(info.st_dev,info.st_ino),
+                "ordinary exact baseline file required")
+        raw=stream.read(MAX_BASELINE+1)
+        require(len(raw)==info.st_size and len(raw)<=MAX_BASELINE,"baseline file changed/oversize")
+    return json.loads(raw.decode("utf-8"),object_pairs_hook=unique_object,parse_constant=reject_json_constant)
+
+def write_state(path,state,initial=False):
+    ordinary_parent(path)
+    data=(json.dumps(state,sort_keys=True,indent=2)+"\n").encode("utf-8")
+    require(0<len(data)<=MAX_BASELINE,"baseline diagnostic bound")
+    if initial:
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+        with os.fdopen(fd,"wb") as out:out.write(data)
+        return
+    # Never follow a symlink or replace an unverified nonregular target.
+    info=path.lstat()
+    require(owned_regular(info),"ordinary baseline for atomic update")
+    fd,name=tempfile.mkstemp(prefix=".hiwear-ime-state-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as out:out.write(data)
+        os.replace(name,path)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+
+def hidden(call):
+    values = set(re.findall(r"(?<![A-Za-z0-9_])mInputShown=(true|false)(?![A-Za-z0-9_])",
+                            call("shell", "dumpsys", "input_method")))
+    return {"false": True, "true": False}.get(next(iter(values))) if len(values)==1 else None
+
+def baseline_valid(prior):
+    validate_snapshot(prior)
+    require(FIXTURE in prior["installed"] and package(prior["default"]) in STOCK
+            and prior["default"] in prior["enabled"] and prior["test_packages"] == sorted([TARGET,TEST])
+            and TEST not in prior["system_packages"]
+            and all(c in (FIXTURE,ROTARY) or package(c) in prior["system_packages"] for c in prior["installed"]),
+            "unexpected original stock/fixture IME service inventory")
+
+def enabled_entries(state):
+    return {entry.split(";",1)[0]:entry for entry in state["enabled_setting"].split(":")}
+
+def allowed(prior,now):
+    baseline_valid(prior);validate_snapshot(now)
+    old=enabled_entries(prior);current=enabled_entries(now)
+    return (now["installed"]==prior["installed"] and now["system_packages"]==prior["system_packages"]
+            and now["test_packages"]==prior["test_packages"]
+            and set(prior["enabled"]) <= set(now["enabled"]) <= set(prior["enabled"])|{FIXTURE}
+            and now["default"] in (prior["default"],FIXTURE)
+            and all(current.get(c)==entry for c,entry in old.items() if c!=FIXTURE))
+
+def prepare(path,call=adb):
+    binding=guest(call)
+    prior=snapshot(call)
+    state={"schema":2,"route":"hosted-wear-30","binding":binding,"original":prior,"originalHidden":hidden(call),
+           "state":"baseline","observed":None,"observedHidden":None,"restored":None,"restoredHidden":None}
+    require(binding==guest(call),"actual original AVD/run identity changed during baseline")
+    write_state(path,state,initial=True)
+    baseline_valid(prior)
+    require(state["originalHidden"] is True,"actual original disposable IME show state is not proven hidden")
+    print("HiWear fixture IME host baseline verified (no selection/mutation)")
+
+def finish(path,instrumentation_exit,call=adb):
+    binding=guest(call)
+    state=read_baseline(path)
+    require(type(state) is dict and set(state)==BASELINE_KEYS and type(state["schema"]) is int and state["schema"]==2
+            and state["route"]=="hosted-wear-30" and state["binding"]==binding and state["state"]=="baseline"
+            and state["originalHidden"] is True and all(state[k] is None for k in
+                ("observed","observedHidden","restored","restoredHidden")),
+            "invalid or stale/cross-device exact fixture host baseline")
+    prior=state["original"];baseline_valid(prior)
+    def same_guest():
+        require(binding==guest(call),"pinned AVD/run identity changed; no unrelated mutation or acceptance")
+    def mutate(*args):
+        same_guest();call(*args)
+    now=snapshot(call);shown=hidden(call);same_guest()
+    state.update(observed=now,observedHidden=shown,instrumentationExit=instrumentation_exit,state="observed")
+    write_state(path,state)
+    if now==prior:
+        require(shown is True,"IME settings restored but actual original hidden state unknown/changed")
+        same_guest()
+        state.update(state="verified",restored=now,restoredHidden=shown);write_state(path,state)
+        print("HiWear fixture IME actual host baseline unchanged/restored")
+        return 0
+    require(allowed(prior,now),"unexpected foreign IME state; refusing unrelated writes")
+    state["state"]="recovering";write_state(path,state)
+    if now["default"]!=prior["default"]:
+        mutate("shell","ime","set",shlex.quote(prior["default"]))
+    if FIXTURE not in prior["enabled"] and FIXTURE in now["enabled"]:
+        mutate("shell","ime","disable",shlex.quote(FIXTURE))
+    same_guest();after=snapshot(call)
+    require(allowed(prior,after) and after["enabled"]==prior["enabled"] and after["default"]==prior["default"],
+            "cleanup did not restore exact prior IME inventory/selection")
+    if after["subtype"]!=prior["subtype"]:
+        args=("delete","secure","selected_input_method_subtype") if prior["subtype"]=="null" else (
+            "put","secure","selected_input_method_subtype",prior["subtype"])
+        mutate("shell","settings",*args)
+    same_guest();after=snapshot(call);after_hidden=hidden(call);same_guest()
+    state.update(state="fallback-red",restored=after,restoredHidden=after_hidden)
+    write_state(path,state)
+    require(after==prior and after_hidden is True,"fallback actual original settings/show state not exact")
+    print("HiWear fixture IME host fallback restored state; original lane remains RED")
+    return 2
+
+def main(argv):
+    require(len(argv) in (2,3),"expected prepare FILE or finish FILE INSTRUMENT_EXIT")
+    action,path=argv[0],Path(argv[1])
+    if action=="prepare" and len(argv)==2:
+        prepare(path);return 0
+    require(action=="finish" and len(argv)==3 and re.fullmatch(r"[0-9]{1,3}",argv[2]),"invalid host cleanup arguments")
+    return finish(path,int(argv[2]))
+
+if __name__=="__main__":
+    try:sys.exit(main(sys.argv[1:]))
+    except Exception:
+        print("HiWear fixture IME host guard failed closed; see bounded baseline artifact",file=sys.stderr)
+        sys.exit(2)

@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -979,7 +980,77 @@ public final class HiwearAccountVisualEvidence {
     static boolean movedAsRequested(int before,int after,int wanted){
         return wanted>0?after>before:wanted<0&&after<before;
     }
+    /** The AOSP API19/21 ScrollView real clamp/touch range subtracts the
+     * padded inner height. Its inherited scrollbar predicate may instead use
+     * the full viewport and incorrectly report no remaining scroll. */
+    static int legacyPaddedRemaining(int height,int topPad,int bottomPad,int childHeight,
+                                    int childTop,int childBottom,int y,int wanted){
+        if(height<=0||topPad<0||bottomPad<0||childHeight<=0||childTop!=topPad||
+                (long)childTop+childHeight!=childBottom||wanted==0||y<0)return -1;
+        long inner=(long)height-topPad-bottomPad;
+        if(inner<=0)return -1;
+        long range=Math.max(0,(long)childHeight-inner);
+        if(y>range||range>Integer.MAX_VALUE)return -1;
+        return wanted>0?(int)(range-y):y;
+    }
+    static boolean legacyPaddedFallback(boolean nativeDirection,boolean eligible,int remaining,int slop){
+        return !nativeDirection&&eligible&&slop>=0&&remaining>slop;
+    }
+    static int paddedStrokeIntent(int wanted,int remaining){
+        if(wanted==0||remaining<=0)return 0;
+        return (wanted>0?1:-1)*(int)Math.min(Math.abs((long)wanted),(long)remaining);
+    }
     // END HIWEAR PHYSICAL STROKE
+    private static final class ScrollRangeWitness {
+        final View scroll,child;
+        final int y,slop,remaining,max;
+        final boolean nativeDirection,fallback;
+        final String geometry;
+        ScrollRangeWitness(View scroll,View child,int y,int slop,int remaining,int max,
+                           boolean nativeDirection,boolean fallback,String geometry){
+            this.scroll=scroll;this.child=child;this.y=y;this.slop=slop;this.remaining=remaining;this.max=max;
+            this.nativeDirection=nativeDirection;this.fallback=fallback;this.geometry=geometry;
+        }
+        boolean allowed(){return nativeDirection||fallback;}
+        boolean sameBefore(ScrollRangeWitness next){
+            if(next==null||scroll!=next.scroll||y!=next.y||slop!=next.slop||
+                    nativeDirection!=next.nativeDirection||fallback!=next.fallback||!next.allowed())return false;
+            return !fallback||(child==next.child&&remaining==next.remaining&&max==next.max&&geometry.equals(next.geometry));
+        }
+    }
+    /** Read actual attached one-child legacy account ScrollView; no scrollTo,
+     * resources guess or newer/global product path. */
+    private ScrollRangeWitness scrollRangeWitness(Activity a,int scrollId,int wanted){
+        View view=a.findViewById(scrollId);
+        if(view==null||!view.isAttachedToWindow())return null;
+        int slop=android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop(),y=view.getScrollY();
+        boolean nativeDirection=view.canScrollVertically(wanted>0?1:-1);
+        boolean eligible=(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21)&&scrollId==R.id.hiwear_account_scroll&&
+                view.getClass()==com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView.class;
+        View child=null;int remaining=-1,max=-1;String geometry="native";
+        if(eligible){
+            ScrollView scroll=(ScrollView)view;
+            if(scroll.getChildCount()==1){
+                child=scroll.getChildAt(0);
+                ViewGroup.LayoutParams params=child.getLayoutParams();
+                boolean noMargins=params instanceof ViewGroup.MarginLayoutParams&&
+                   ((ViewGroup.MarginLayoutParams)params).topMargin==0&&((ViewGroup.MarginLayoutParams)params).bottomMargin==0;
+                boolean simple=child.isAttachedToWindow()&&child.getParent()==scroll&&child.isShown()&&
+                    noMargins&&child.getHeight()==child.getMeasuredHeight()&&scroll.getHeight()==scroll.getMeasuredHeight()&&
+                    child.getScaleY()==1f&&child.getRotation()==0f&&child.getTranslationY()==0f&&
+                    scroll.getScaleY()==1f&&scroll.getRotation()==0f;
+                int height=scroll.getHeight(),top=scroll.getPaddingTop(),bottom=scroll.getPaddingBottom();
+                if(simple){
+                    remaining=legacyPaddedRemaining(height,top,bottom,child.getHeight(),child.getTop(),child.getBottom(),y,wanted);
+                    max=legacyPaddedRemaining(height,top,bottom,child.getHeight(),child.getTop(),child.getBottom(),0,1);
+                }
+                geometry="childH="+child.getHeight()+" childTop="+child.getTop()+" childBottom="+child.getBottom()+
+                    " parentH="+height+" pad="+top+","+bottom+" simple="+simple+" remaining="+remaining+" range="+max;
+            }else geometry="legacy child count="+scroll.getChildCount();
+        }
+        return new ScrollRangeWitness(view,child,y,slop,remaining,max,nativeDirection,
+                    legacyPaddedFallback(nativeDirection,eligible,remaining,slop),geometry);
+    }
     private void physicalScroll(Activity a,int scrollId,int wanted){
         int owner=awaitOwner(a);Rect area=viewport(a,scrollId);
         Surface[] actual={null};main(()->actual[0]=new Surface(a,scrollId));Surface surf=actual[0];
@@ -987,17 +1058,16 @@ public final class HiwearAccountVisualEvidence {
         int x=area.centerX(),lo=area.top+2,hi=area.bottom-3;
         while(lo<hi&&!surf.inside(x,lo))lo++;
         while(hi>lo&&!surf.inside(x,hi))hi--;
-        int[] slop={0},prior={0};boolean[] direction={false};View[] scrollOwner={null};
-        main(()->{View view=scrollOwner[0]=a.findViewById(scrollId);slop[0]=android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
-            prior[0]=view.getScrollY();direction[0]=view.canScrollVertically(wanted>0?1:-1);});
-        // Measure actual Android threshold and amount of ink shift, leaving useful
-        // post-interception movement within the same real physical viewport.
-        int[] stroke=measuredStroke(lo,hi,wanted,slop[0],direction[0]);
-        note("stroke wanted="+wanted+" area="+area.toShortString()+" x="+x+" safe="+lo+","+hi+
-                " slop="+slop[0]+" possible="+direction[0]+" priorY="+prior[0]);
+        ScrollRangeWitness[] first={null};main(()->first[0]=scrollRangeWitness(a,scrollId,wanted));
+        ScrollRangeWitness range=first[0];require(range!=null,"attached actual scroller for safe stroke");
+        int intended=range.fallback?paddedStrokeIntent(wanted,range.remaining):wanted;
+        int[] stroke=measuredStroke(lo,hi,intended,range.slop,range.allowed());
+        note("stroke wanted="+wanted+" intended="+intended+" area="+area.toShortString()+" x="+x+" safe="+lo+","+hi+
+                " slop="+range.slop+" nativePossible="+range.nativeDirection+" paddedFallback="+range.fallback+
+                " possible="+range.allowed()+" priorY="+range.y+" "+range.geometry);
         require(ownedWindow(a)==owner,"same native window before safe scroll");
         require(stroke!=null,"physical safe stroke beyond actual touch slop");
-        int from=stroke[0],to=stroke[1];int[] points=strokeWaypoints(from,to,slop[0]);
+        int from=stroke[0],to=stroke[1];int[] points=strokeWaypoints(from,to,range.slop);
         require(points!=null,"actual stroke has post-interception MOVE distance");
         note("stroke plan from="+from+" to="+to+" moves="+java.util.Arrays.toString(points));
         require(surf.inside(x,from)&&surf.inside(x,to)&&area.contains(x,from)&&area.contains(x,to),"actual stroke endpoints");
@@ -1005,17 +1075,18 @@ public final class HiwearAccountVisualEvidence {
         awaitClearPointer(a,owner,strokePath);
         // Accessibility-window lookup may block; recapture the actual attached
         // viewport/region and scroll identity immediately before the DOWN event.
-        int[] consentBefore={-1};boolean[] fresh={false};
+        int[] consentBefore={-1};boolean[] fresh={false};ScrollRangeWitness[] remeasured={null};
+        if(range.fallback)require(ownedWindow(a)==owner,"same native old padded scroller before fresh measurement");
         main(()->{
-            View now=a.findViewById(scrollId);Surface current=new Surface(a,scrollId);
+            ScrollRangeWitness now=remeasured[0]=scrollRangeWitness(a,scrollId,wanted);Surface current=new Surface(a,scrollId);
             Rect currentGestures=OfflineFeedDeviceEvidence.gestureArea(a,scrollId);
-            fresh[0]=now==scrollOwner[0]&&now.isAttachedToWindow()&&a.hasWindowFocus()&&surf.same(current)&&
+            fresh[0]=range.sameBefore(now)&&a.hasWindowFocus()&&surf.same(current)&&
                     currentGestures.intersect(current.viewport)&&currentGestures.equals(area)&&
-                    current.inside(x,from)&&current.inside(x,to)&&currentGestures.contains(x,from)&&currentGestures.contains(x,to)&&
-                    android.view.ViewConfiguration.get(now.getContext()).getScaledTouchSlop()==slop[0]&&
-                    now.canScrollVertically(wanted>0?1:-1)&&now.getScrollY()==prior[0];
+                    current.inside(x,from)&&current.inside(x,to)&&currentGestures.contains(x,from)&&currentGestures.contains(x,to);
             consentBefore[0]=consentsOnMain(a);
         });
+        if(range.fallback)note("pre-DOWN old padded geometry same="+fresh[0]+" "+
+                (remeasured[0]==null?"no scroller":remeasured[0].geometry+" nativePossible="+remeasured[0].nativeDirection));
         require(fresh[0]&&clearPointerNow(a,owner,strokePath),"physical scroll geometry/owner/path changed before DOWN");
         long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,from);
         for(int y:points){SystemClock.sleep(24);event(down,MotionEvent.ACTION_MOVE,x,y);}
@@ -1023,11 +1094,14 @@ public final class HiwearAccountVisualEvidence {
         SystemClock.sleep(100);event(down,MotionEvent.ACTION_MOVE,x,to);
         SystemClock.sleep(40);event(down,MotionEvent.ACTION_UP,x,to);runner.waitForIdleSync();SystemClock.sleep(90);
         int[] after={0},consentAfter={-1};boolean[] sameScroll={false};
-        main(()->{View now=a.findViewById(scrollId);sameScroll[0]=now==scrollOwner[0]&&now.isAttachedToWindow();
-            if(now!=null)after[0]=now.getScrollY();consentAfter[0]=consentsOnMain(a);});
-        note("stroke afterY="+after[0]+" (before="+prior[0]+") consent="+consentBefore[0]+"->"+consentAfter[0]+" sameScroller="+sameScroll[0]);
+        main(()->{View now=a.findViewById(scrollId);sameScroll[0]=now==range.scroll&&now.isAttachedToWindow();
+            if(now!=null)after[0]=now.getScrollY();
+            if(range.fallback)sameScroll[0]&=now instanceof ScrollView&&((ScrollView)now).getChildCount()==1&&
+                ((ScrollView)now).getChildAt(0)==range.child&&after[0]>=0&&after[0]<=range.max;
+            consentAfter[0]=consentsOnMain(a);});
+        note("stroke afterY="+after[0]+" (before="+range.y+") consent="+consentBefore[0]+"->"+consentAfter[0]+" sameScroller="+sameScroll[0]);
         require(consentAfter[0]==consentBefore[0],"physical scroll changed explicit consent without a tap");
-        require(sameScroll[0]&&ownedWindow(a)==owner&&movedAsRequested(prior[0],after[0],wanted),
+        require(sameScroll[0]&&ownedWindow(a)==owner&&movedAsRequested(range.y,after[0],wanted),
                 "real swipe did not advance the same owned scroll in the requested direction");
 
     }

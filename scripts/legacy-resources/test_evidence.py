@@ -217,6 +217,21 @@ class LegacyEvidence(unittest.TestCase):
                 bad="\n".join(rows)+"\n"
             with self.assertRaises(ValueError):verify_result(bad,"19","hiwear-account","180")
 
+    def test_account_hosted_wear_requires_exact_test_ime_commit_and_restoration(self):
+        records=self.account_records("round","180")+self.account_records("square","100")
+        old=self.account_envelope(records,"standard")+self.standard_result()
+        self.assertEqual(len(account_raw(old,"standard",expected_native="0")),2)
+        with self.assertRaises(ValueError):account_raw(old,"standard",expected_native="0",expected_ime=True)
+        tail=" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN"
+        actual=self.account_envelope([r+tail if r.startswith("ACCOUNT_UI account-") else r for r in records],"standard")+self.standard_result()
+        self.assertEqual(len(account_raw(actual,"standard",expected_native="0",expected_ime=True)),2)
+        with self.assertRaises(ValueError):account_raw(actual,"standard",expected_native="0")
+        for bad in (actual.replace("fixtureImeCommits=8","fixtureImeCommits=7",1),
+                    actual.replace("imeRestored=true","imeRestored=false",1),
+                    actual.replace("stockHandwriting=NOT_RUN","stockHandwriting=PASS",1),
+                    actual.replace(tail,"",1),actual.replace(tail,tail+tail,1)):
+            with self.assertRaises(ValueError):account_raw(bad,"standard",expected_native="0",expected_ime=True)
+
     def test_account_native_mask_viewport_and_matrix_identity(self):
         # The old center-only gate accepted a rectangle whose top-right corner is clipped.
         center="point=120,110 ink=90,90,150,130"

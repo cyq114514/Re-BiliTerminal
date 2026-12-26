@@ -559,7 +559,7 @@ ACCOUNT_CHECKED=(0,0,1,1,-1,1,-1,-1)
 ACCOUNT_CONSENTS=(0,0,1,1,1,2,0,0)
 
 
-def account_frames(records,shape,scale,expected_native):
+def account_frames(records,shape,scale,expected_native,expected_ime=False):
     check(expected_native in ("0","1"),"unknown native account matrix profile")
     check(shape in ("square","round") and scale in ("100","180"),"unexpected account profile")
     check(len(records)==len(ACCOUNT_STAGES)+1,"missing/repeated account frame or summary")
@@ -594,7 +594,8 @@ def account_frames(records,shape,scale,expected_native):
                   "account glyph extents/point outside physical or selected circle")
         frames.append((stage,first,second,width,height,owner,window,(left,top,right,bottom)))
     summary=re.fullmatch(rf"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
-                         r"backup=true history=true exported=true sharedChooser=true restored=true width=([1-9][0-9]*) height=([1-9][0-9]*)",records[-1])
+                         r"backup=true history=true exported=true sharedChooser=true restored=true width=([1-9][0-9]*) height=([1-9][0-9]*)"+
+                         (r" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN" if expected_ime else ""),records[-1])
     check(summary is not None,"missing actual account completion/restore receipt")
     dims={(f[3],f[4]) for f in frames}
     check(dims=={(int(summary[1]),int(summary[2]))},"mixed account screenshot dimensions")
@@ -603,8 +604,8 @@ def account_frames(records,shape,scale,expected_native):
     return frames
 
 
-def account_raw(text,mode,scale=None,*,expected_native):
-    check(mode in ("legacy","standard"),"bad account receipt source")
+def account_raw(text,mode,scale=None,*,expected_native,expected_ime=False):
+    check(mode in ("legacy","standard") and (not expected_ime or mode=="standard"),"bad account receipt source")
     lines=[line for line in text.splitlines() if line.strip()]
     actual_results=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:")]
     terminals=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
@@ -647,7 +648,7 @@ def account_raw(text,mode,scale=None,*,expected_native):
         header=re.match(r"ACCOUNT_UI_FRAME account-(square|round)-(100|180) ",block[0])
         check(header is not None,"missing raw account shape identity")
         key=(header[1],header[2]);keys.append(key)
-        out[key]=(block,account_frames(block,*key,expected_native))
+        out[key]=(block,account_frames(block,*key,expected_native,expected_ime))
     expected=[("square",scale),("round",scale)] if mode=="legacy" else [("square","100"),("round","180")]
     check(keys==expected if mode=="legacy" else set(keys)==set(expected),"wrong/mixed raw account shapes")
     return out
@@ -705,8 +706,8 @@ def decoded_account_ink(data,width,height,ink):
           and sum(v<=high-10 for v in values)>=8,"blank/low-contrast actual account glyph pixels")
 
 
-def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native):
-    grouped=account_raw(raw.read_text(),mode,scale if mode=="legacy" else None,expected_native=expected_native)
+def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native,expected_ime=False):
+    grouped=account_raw(raw.read_text(),mode,scale if mode=="legacy" else None,expected_native=expected_native,expected_ime=expected_ime)
     records,frames=grouped[(shape,scale)]
     check(receipt.read_text().splitlines()==records,"account sidecar differs from exact raw instrumentation receipts")
     for stage,first,second,width,height,owner,window,ink in frames:
@@ -845,8 +846,10 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
         return
-    if len(argv) == 8 and argv[0] == "hiwear-account-frames":
-        verify_account_files(Path(argv[1]), Path(argv[2]), Path(argv[3]), argv[4], argv[5], argv[6], argv[7])
+    if len(argv) in (8,9) and argv[0] == "hiwear-account-frames":
+        route=argv[8] if len(argv)==9 else "none"
+        check(route in ("none","hosted-wear-30"),"unknown account input route")
+        verify_account_files(Path(argv[1]), Path(argv[2]), Path(argv[3]), argv[4], argv[5], argv[6], argv[7],route=="hosted-wear-30")
         return
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])

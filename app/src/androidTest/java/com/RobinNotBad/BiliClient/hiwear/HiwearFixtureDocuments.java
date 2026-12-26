@@ -16,7 +16,11 @@ import java.io.FileNotFoundException;
  * Exactly the instrumentation target, signed by the fixture certificate, can open UUID-only
  * temporary files in this provider's cache. No query/listing/paths/production declaration. */
 public final class HiwearFixtureDocuments extends ContentProvider {
-    public boolean onCreate(){return true;}
+    private static void diagnostic(String stage){
+        android.util.Log.i("HIWEAR-SINK","stage="+stage+" pid="+android.os.Process.myPid()+
+                " uid="+android.os.Process.myUid()+" caller="+Binder.getCallingUid());
+    }
+    public boolean onCreate(){diagnostic("create");return true;}
     private File selected(Uri u){
         Context c=getContext();int caller=Binder.getCallingUid();
         if(c==null || c.getPackageManager().checkSignatures(caller,android.os.Process.myUid())!=PackageManager.SIGNATURE_MATCH)
@@ -37,11 +41,20 @@ public final class HiwearFixtureDocuments extends ContentProvider {
     }
     @Override public ParcelFileDescriptor openFile(Uri u,String mode)throws FileNotFoundException{
         File f=selected(u);
-        if("r".equals(mode))return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+        if("r".equals(mode)){
+            diagnostic("read-start");
+            ParcelFileDescriptor opened=ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+            diagnostic("read-ready");return opened;
+        }
         if(!"w".equals(mode))throw new FileNotFoundException();
-        return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_CREATE|ParcelFileDescriptor.MODE_TRUNCATE|ParcelFileDescriptor.MODE_WRITE_ONLY);
+        diagnostic("write-start");
+        ParcelFileDescriptor opened=ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_CREATE|ParcelFileDescriptor.MODE_TRUNCATE|ParcelFileDescriptor.MODE_WRITE_ONLY);
+        diagnostic("write-ready");return opened;
     }
-    @Override public int delete(Uri u,String selection,String[] args){return selected(u).delete()?1:0;}
+    @Override public int delete(Uri u,String selection,String[] args){
+        File f=selected(u);diagnostic("delete-start");
+        boolean deleted=f.delete();diagnostic(deleted?"delete-complete":"delete-missing");return deleted?1:0;
+    }
     @Override public String getType(Uri u){selected(u);return "application/octet-stream";}
     @Override public Cursor query(Uri u,String[] p,String s,String[] a,String o){throw new UnsupportedOperationException();}
     @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}

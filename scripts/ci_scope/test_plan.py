@@ -62,25 +62,39 @@ class ScopeTests(unittest.TestCase):
             git(root, "clone", "--depth=2", "-b", "candidate", remote.as_uri(), str(clone))
             self.assertNotEqual(subprocess.run(["git", "-C", str(clone), "cat-file", "-e", old],
                                                capture_output=True).returncode, 0)
-            def preflight(event_base):
-                env = dict(os.environ, BASE_SHA=event_base, HEAD_SHA=head, GITHUB_SHA=merge,
-                           SUBJECT_OUTPUT=str(root / "subject.json"), GITHUB_STEP_SUMMARY=str(root / "summary"))
+            def preflight(event_base, event_head=head, event_merge=merge):
+                output = root / "outputs"
+                output.write_text("")
+                env = dict(os.environ, BASE_SHA=event_base, HEAD_SHA=event_head, GITHUB_SHA=event_merge,
+                           GITHUB_OUTPUT=str(output), SUBJECT_OUTPUT=str(root / "subject.json"),
+                           GITHUB_STEP_SUMMARY=str(root / "summary"))
                 run = subprocess.run([sys.executable, "-B", str(Path(plan.__file__).resolve()), "--check-subject"],
                                      cwd=clone, env=env, capture_output=True)
-                return run.returncode, json.loads((root / "subject.json").read_text())
+                data = json.loads((root / "subject.json").read_text())
+                self.assertEqual(output.read_text(), "status=" + data["status"] + "\n")
+                self.assertIs(data["merge_authorized"], False)
+                self.assertEqual(data["checks"], "NOT_RUN")
+                return run.returncode, data
             rc, result = preflight(old)
-            self.assertNotEqual(rc, 0)
+            self.assertEqual(rc, 0)
             self.assertEqual((result["status"], result["event_base"], result["actual_base"], result["observed_main"]),
-                             ("STALE", old, base, base))
-            self.assertIn("no candidate checks executed", (root / "summary").read_text())
-            self.assertEqual(preflight(base)[0], 0)
+                             ("SUPERSEDED", old, base, base))
+            self.assertIn("NOT_RUN", (root / "summary").read_text())
+            self.assertEqual(preflight(base)[1]["status"], "MATCH")
             git(remote, "switch", "-q", "main")
             git(remote, "commit", "--allow-empty", "-qm", "advance main again")
-            rc, result = preflight(base)
-            self.assertNotEqual(rc, 0)
-            self.assertEqual((result["status"], result["reason"]), ("STALE", "main-moved-after-candidate"))
+            # Frozen event exactly matches, regardless of when the runner picked it up.
+            self.assertEqual(preflight(base)[1]["status"], "MATCH")
+            # Wrong checkout, head, unrelated (but real) object, or malformed pair is NEVER stale.
+            for triple in [(base, head, "1"*40), (base, old, merge), (head, base, merge),
+                           (base, base, merge), ("1"*40, head, merge), ("bad", head, merge)]:
+                with self.subTest(triple=triple):
+                    rc, result = preflight(*triple)
+                    self.assertNotEqual(rc, 0)
+                    self.assertEqual(result["status"], "UNVERIFIABLE")
             git(clone, "remote", "remove", "origin")
-            rc, result = preflight(base)
+            self.assertEqual(preflight(base)[1]["status"], "MATCH")
+            rc, result = preflight(old)
             self.assertNotEqual(rc, 0)
             self.assertEqual(result["status"], "UNVERIFIABLE")
 

@@ -192,6 +192,20 @@ TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2Li
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
 TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest HiwearAccountDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
+# Separate API30 test-only IME, never selected on real devices or the API28 rotary lane.
+HIWEAR_WEAR_IME=none
+HIWEAR_IME_SERIAL=
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      "$UI_API" == 30 && ( "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == round-watch ) &&
+      "$PKG" == com.RobinNotBad.BiliClient.re.test &&
+      "$(adb get-serialno | tr -d '\r')" =~ ^emulator-555[46]$ &&
+      "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]; then
+    HIWEAR_IME_SERIAL="$(adb get-serialno | tr -d '\r')"
+    [[ "$HIWEAR_IME_SERIAL" =~ ^emulator-555[46]$ && "${ANDROID_SERIAL:-$HIWEAR_IME_SERIAL}" == "$HIWEAR_IME_SERIAL" ]]
+    export ANDROID_SERIAL="$HIWEAR_IME_SERIAL"
+    TEST_ARGS+=(-e hiwearFixtureIme hosted-wear-30)
+    HIWEAR_WEAR_IME=hosted-wear-30
+fi
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
@@ -318,12 +332,20 @@ if printf '%s\n' "${TEST_CLASSES[@]}" | grep -Fxq OfflineFeedPlaybackDeviceTest;
 else
     adb logcat -c || true
 fi
+HIWEAR_IME_HOST_EXIT=0
+if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
+    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
+fi
 set +e
 timeout 1200 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?
+if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
+    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT"
+    HIWEAR_IME_HOST_EXIT=$?
+fi
 set -e
 stage "instrumentation exit=$INSTRUMENT_EXIT"
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
@@ -338,7 +360,7 @@ rm -rf "$SHOT_TMP"
 # Classified existing exporter errors from the isolated synthetic run, no raw payload.
 timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
     python3 -B scripts/legacy-resources/hiwear_backup_diag.py > "$REPORT/hiwear-backup-error-category.txt" || :
-HIWEAR_CAPTURE_EXIT=0
+HIWEAR_CAPTURE_EXIT=$HIWEAR_IME_HOST_EXIT
 mkdir -p "$REPORT/hiwear-manual"
 for shape_scale in square-100 round-180; do
     shape=${shape_scale%-*}; scale=${shape_scale#*-}
@@ -392,7 +414,7 @@ for shape_scale in square-100 round-180; do
     done
     account_receipt="$REPORT/hiwear-manual/hiwear-account-$shape_scale.txt"
     adb exec-out run-as "$PKG" cat "files/hiwear-account/hiwear-account-$shape_scale.txt" > "$account_receipt" || HIWEAR_CAPTURE_EXIT=2
-    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$REPORT/instrumentation.txt" "$shape" "$scale" standard "$UI_ROUND" || HIWEAR_CAPTURE_EXIT=2
+    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$REPORT/instrumentation.txt" "$shape" "$scale" standard "$UI_ROUND" "$HIWEAR_WEAR_IME" || HIWEAR_CAPTURE_EXIT=2
 done
 WATCH_VISUAL_CAPTURE_EXIT=0
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then

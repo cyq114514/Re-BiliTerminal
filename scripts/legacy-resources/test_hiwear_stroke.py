@@ -35,6 +35,23 @@ class HiwearPhysicalStrokeTest(unittest.TestCase):
             need(strokeWaypoints(200,167,29)==null);
             need(strokeWaypoints(167,230,29)[1]==197);
 
+            int oldRemaining=legacyPaddedRemaining(762,196,234,547,196,743,0,276);
+            need(oldRemaining==215&&legacyPaddedFallback(false,true,oldRemaining,8));
+            need(paddedStrokeIntent(276,oldRemaining)==215);
+            int[] fallback=measuredStroke(162,638,paddedStrokeIntent(276,oldRemaining),8,true);
+            need(fallback!=null&&fallback[0]-fallback[1]==224);
+            need(movedAsRequested(0,215,276)&&!movedAsRequested(0,0,276));
+            need(legacyPaddedRemaining(762,196,234,547,196,743,215,1)==0);
+            need(legacyPaddedRemaining(762,196,234,547,196,743,215,-1)==215);
+            need(!legacyPaddedFallback(false,true,8,8)&&!legacyPaddedFallback(false,true,0,8));
+            need(!legacyPaddedFallback(false,false,215,8)&&!legacyPaddedFallback(true,true,215,8));
+            need(legacyPaddedRemaining(762,196,234,332,196,528,0,1)==0);
+            need(legacyPaddedRemaining(762,196,234,547,195,742,0,1)==-1);
+            need(legacyPaddedRemaining(762,196,234,547,196,750,0,1)==-1);
+            need(legacyPaddedRemaining(762,196,234,547,196,743,216,1)==-1);
+            need(legacyPaddedRemaining(762,400,400,547,400,947,0,1)==-1);
+            need(paddedStrokeIntent(Integer.MIN_VALUE,215)==-215);
+
             for(int want:new int[]{Integer.MIN_VALUE,-80,-1,1,80,Integer.MAX_VALUE}){
               int[] s=measuredStroke(20,210,want,12,true);
               need(s!=null && s[0]>=20 && s[0]<=210 && s[1]>=20 && s[1]<=210);
