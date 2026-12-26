@@ -162,6 +162,7 @@ public class MenuActivity extends BaseActivity {
     public static final Map<String, Pair<String, Class<? extends InstanceActivity>>> btnNames = new LinkedHashMap<>() {{
         put("recommend", new Pair<>("推荐", RecommendActivity.class));
         put("bangumi", new Pair<>("番剧", BangumiActivity.class));
+        put("music", new Pair<>("音乐", com.RobinNotBad.BiliClient.activity.music.MusicHomeActivity.class));
         put("movie", new Pair<>("电影", com.RobinNotBad.BiliClient.activity.video.MovieActivity.class));
         put("short_video", new Pair<>("短视频", ShortVideoPlayerActivity.class));
         put("popular", new Pair<>("热门", PopularActivity.class));
@@ -715,6 +716,8 @@ public class MenuActivity extends BaseActivity {
                 return R.drawable.icon_home;
             case "bangumi":
                 return R.drawable.icon_bangumi;
+            case "music":
+                return R.drawable.icon_menu_music;
             case "movie":
                 return R.drawable.icon_menu_media_film;
             case "short_video":

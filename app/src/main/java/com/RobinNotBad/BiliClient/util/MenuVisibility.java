@@ -18,7 +18,7 @@ public final class MenuVisibility {
     private static final List<String> LAUNCH_KEYS = Collections.unmodifiableList(Arrays.asList(
             LAUNCH_FOLLOW_ORDER, "recommend", "bangumi", "short_video", "popular", "hotsearch",
             "precious", "ranking", "live", "timeline", "search", "dynamic", "myspace", "message",
-            "local", "settings", LAUNCH_MENU, "movie", "follow_videos"));
+            "local", "settings", LAUNCH_MENU, "movie", "follow_videos", "music"));
 
     private MenuVisibility() {}
 

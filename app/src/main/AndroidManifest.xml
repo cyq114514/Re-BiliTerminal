@@ -762,6 +762,11 @@
             android:label="热搜"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.music.MusicHomeActivity"
+            android:exported="false"
+            android:label="音乐"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.music.MusicPlayerActivity"
             android:exported="false"
             android:label="正在播放"

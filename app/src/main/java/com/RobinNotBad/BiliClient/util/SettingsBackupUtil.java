@@ -327,7 +327,7 @@ public final class SettingsBackupUtil {
             "force_high_quality_options", "home_long_press_menu", "image_no_load_onscroll",
             "image_request_jpg", "last_wbi_time", "launch_page", "like_one_triple", "link_enable",
             "live_by_guest", "list_edge_fade", "list_edge_motion", "list_edge_scale",
-            "load_transition", "marquee_enable", "menu_bangumi", "menu_movie", "menu_follow_videos",
+            "load_transition", "marquee_enable", "menu_bangumi", "menu_movie", "menu_follow_videos", "menu_music",
             "menu_dynamic", "menu_myspace", "menu_message", "menu_show_hidden_entries",
             "menu_grid_columns", "menu_hotsearch", "menu_live", "menu_popular", "menu_precious",
             "menu_ranking", "menu_short_video", "menu_sort", "menu_timeline",
