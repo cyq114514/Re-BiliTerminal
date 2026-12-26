@@ -4,6 +4,8 @@ on:
   push:
     branches: [feature/animeko-playback-acceptance, feature/animeko-third-party-rewrite]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/animeko-playback-acceptance.yml'
       - 'scripts/animeko-qa/**'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/source/**'
@@ -12,6 +14,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/animeko-playback-acceptance.yml'
       - 'scripts/animeko-qa/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/source/**'

@@ -148,6 +148,7 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/ui/run-on-device.sh", False, "common runner", ALL),
             ("scripts/ui/make-report.py", False, "reporter", ALL),
             ("scripts/junit_evidence.py", False, "parser", ALL),
+            ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),
             ("scripts/ui/contracts-lookalike.json", False, "unrelated", PR),
         ]:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as repo:

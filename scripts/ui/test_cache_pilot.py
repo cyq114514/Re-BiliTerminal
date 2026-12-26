@@ -17,7 +17,7 @@ class CachePilotTests(unittest.TestCase):
                      "source/play/HlsDownloader.java", "activity/video/local/LocalCachePlayback.java",
                      "api/PlayerApi.java", "model/DownloadSection.java"):
             self.assertEqual("SELECTED", pilot.select([pilot.APP + path]))
-        for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh",
+        for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh", "scripts/ci_emulator/preflight.py",
                      "app/build.gradle", "app/src/main/AndroidManifest.xml", pilot.TEST + "service/DownloadCacheAcceptance.java",
                      pilot.TEST + "service/CacheRangeEvidence.java"):
             self.assertEqual("SELECTED", pilot.select([path]))
@@ -162,6 +162,46 @@ class CachePilotTests(unittest.TestCase):
             env["PROVENANCE_OUTCOME"]="failure"
             self.assertEqual(1, pilot.report(env, root/"report"))
             self.assertNotIn("verified_build",json.loads((root/"report/evidence.json").read_text()))
+
+    def test_preflight_cache_report_uses_only_exact_redacted_run_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+            preflight=root/"preflight";preflight.mkdir()
+            env=dict(BASE_SHA=sha,HEAD_SHA=sha,GITHUB_SHA=sha,GITHUB_RUN_ID="17",GITHUB_RUN_ATTEMPT="2",
+                     PILOT_APK_DIR=tmp,PILOT_TRACE=str(root/"trace"),PILOT_VERDICT=str(root/"verdict"),
+                     PILOT_PREFLIGHT_DIR=str(preflight),GITHUB_STEP_SUMMARY=str(root/"summary"),
+                     EMULATOR_OUTCOME="failure",PROVENANCE_OUTCOME="success")
+            for name in ("debug/app-debug.apk","androidTest/debug/app-debug-androidTest.apk"):
+                p=root/name;p.parent.mkdir(parents=True);p.write_bytes(b"fixture")
+            (root/"ci-debug-subject.json").write_text(json.dumps(pilot.build_subject(env,tmp)))
+            current={"schema":1,"preflight_only":True,"preflight":"FAILURE","device_checks":"NOT_RUN",
+                     "merge_authorized":False,"preflight_attempt":"1","sha":sha,"run":"17","run_attempt":"2",
+                     "serial":"emulator-5554","expected_api":"26","expected_abi":"x86","phase":"abi",
+                     "category":"DEVICE_IDENTITY","observed_api":"26","observed_abi":None,
+                     "retries":[],"rc":None}
+            receipt=preflight/"emulator-preflight-emulator-5554-attempt1.json"
+            def report(data):
+                receipt.write_text(json.dumps(data))
+                out=root/"report"
+                self.assertEqual(1,pilot.report(env,out))
+                raw=(out/"evidence.json").read_text()
+                self.assertNotIn("FORBIDDEN_MARKER",raw)
+                self.assertEqual(["evidence.json"],sorted(p.name for p in out.iterdir()))
+                return json.loads(raw)
+            good=report(current)
+            self.assertEqual(good["preflight_failure"],{"classification":"DEVICE_IDENTITY","phase":"abi",
+                             "device_checks":"NOT_RUN","automatic_test_retry":False})
+            self.assertIsNone(good["executed_methods"])
+            for bad in (dict(current,untrusted="FORBIDDEN_MARKER"),dict(current,observed_abi="x86"),
+                        dict(current,run="16"),dict(current,run_attempt="1"),
+                        dict(current,serial="emulator-5556"),dict(current,phase="bogus"),
+                        dict(current,preflight_attempt="2"),dict(current,expected_abi="arm64-v8a")):
+                self.assertNotIn("preflight_failure",report(bad))
+            (root/"verdict").write_text('{"nonempty":"device evidence"}')
+            self.assertNotIn("preflight_failure",report(current))
+            (root/"verdict").write_text("")
+            (root/"trace").write_text(json.dumps({"cache_protocol":["device-suite candidate:26"]})+"\n")
+            self.assertNotIn("preflight_failure",report(current))
 
     def test_upload_points_only_at_new_report_output(self):
         y = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()

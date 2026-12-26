@@ -4,38 +4,11 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 (( $# == 0 )) || [[ $# == 1 && $1 == dash-fixture ]]
-serial=$(adb get-serialno)
-[[ $serial =~ ^emulator-[0-9]+$ ]]
+# Shared preflight runs before any guest network state or APK installation.
+# stdout is just the validated serial; the fixed diagnostic receipt goes to stderr/artifact.
+serial=$(python3 -B "$(dirname "$0")/ci_emulator/preflight.py" "${1:-offline}")
+[[ $serial =~ ^emulator-[0-9]{4,5}$ ]]
 device=(adb -s "$serial")
-prop() { "${device[@]}" shell getprop "$1" | tr -d '\r'; }
-[[ $(prop ro.kernel.qemu) == 1 || $(prop ro.boot.qemu) == 1 ]]
-apps=$("${device[@]}" shell pm list packages | tr -d '\r')
-grep -Fxq package:android <<<"$apps"
-if grep -Eq '^package:com\.RobinNotBad\.BiliClient(\.|$)' <<<"$apps"; then
-  echo "::error::QA image is not clean; refusing to start the application" >&2
-  exit 1
-fi
-
-# Permission is used ONLY to add an egress fence in a fresh emulator. Never flush netd
-# chains, disable SELinux, change TLS trust or touch the host/physical device firewall.
-# A newly booted adbd can close the root transport. Retry only this error,
-# once on the pinned serial, before creating any firewall state.
-if ! root_msg=$(timeout 15 "${device[@]}" root 2>&1); then
-    if [[ $root_msg != 'adb: unable to connect for root: closed' ]]; then
-        echo "::error::adb root failed; refusing to install/launch" >&2
-        exit 1
-    fi
-    # Preserve a sanitized first-attempt reason even if the one retry succeeds.
-    echo "::notice::ADB_ROOT_TRANSPORT_CLOSED attempt=1 max_attempts=2; no application installed or tested" >&2
-    sleep 1
-    timeout 30 "${device[@]}" wait-for-device
-    if ! timeout 15 "${device[@]}" root >/dev/null 2>&1; then
-        echo "::error::ADB_ROOT_RETRY_FAILED attempt=2 max_attempts=2; refusing to install/launch" >&2
-        exit 1
-    fi
-fi
-timeout 30 "${device[@]}" wait-for-device
-"${device[@]}" shell id | grep -q 'uid=0('
 fixture_port=0
 [[ ${1:-} != dash-fixture ]] || fixture_port=18726
 # shell-v1 on API19 does not reliably propagate the remote exit code. Require a marker.

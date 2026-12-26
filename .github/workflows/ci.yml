@@ -224,6 +224,8 @@ jobs:
       UI_DEVICE_ID: ${{ matrix.id }}
       UI_LABEL: ${{ matrix.label }}
       UI_API: ${{ matrix.api }}
+      CI_EXPECTED_API: ${{ matrix.api }}
+      CI_EXPECTED_SERIAL: emulator-5554
       UI_TARGET: ${{ matrix.target }}
       UI_ARCH: ${{ matrix.arch }}
       UI_PROFILE: ${{ matrix.profile }}
@@ -263,26 +265,27 @@ jobs:
           arch: ${{ matrix.arch }}
           profile: ${{ matrix.profile }}
           avd-name: ${{ matrix.avd }}
+          emulator-port: 5554
           force-avd-creation: true
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -no-snapshot -camera-back none -camera-front none
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/run-on-device.sh
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh && bash scripts/ui/run-on-device.sh
 
       - name: 补写基础设施失败报告
         if: always()
         run: |
           mkdir -p ui-report
           if [ ! -f ui-report/status.json ]; then
-            printf '%s\n' '模拟器/设备未完成启动或测试未执行；见 Actions 日志与 ui-report 中的 stages/cold-start。' > ui-report/infra-failure.txt
+            printf '%s\n' '未取得完整设备报告；可能是预检、夹具、断言或证据失败。见脱敏 preflight 回执和原始 stages/cold-start。' > ui-report/infra-failure.txt
             python3 scripts/ui/make-report.py --report-dir ui-report --device-id "$UI_DEVICE_ID"               --label "$UI_LABEL" --api "$UI_API" --commit "$GITHUB_SHA"               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"               --instrumentation-exit 999 || true
           fi
           if [ -f ui-report/job-summary.md ]; then
             cat ui-report/job-summary.md >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "## UI 冒烟 · $UI_LABEL ($UI_DEVICE_ID) — INFRA_FAILED（无报告）" >> "$GITHUB_STEP_SUMMARY"
+            echo "## UI 冒烟 · $UI_LABEL ($UI_DEVICE_ID) — 未验证（无报告）" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 上传 UI 测试报告与截图（始终）
@@ -321,6 +324,7 @@ jobs:
         run: |
           echo "PILOT_VERDICT=$RUNNER_TEMP/cache-verdict.json" >> "$GITHUB_ENV"
           echo "PILOT_TRACE=$RUNNER_TEMP/cache-protocol.txt" >> "$GITHUB_ENV"
+          echo "PILOT_PREFLIGHT_DIR=$RUNNER_TEMP/cache-pilot-preflight" >> "$GITHUB_ENV"
           echo "PILOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
           test "$DECISION" = SELECTED
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
@@ -352,14 +356,14 @@ jobs:
           arch: x86
           profile: Nexus One
           avd-name: cache-pilot
+          emulator-port: 5554
           force-avd-creation: true
           emulator-boot-timeout: 720
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
           script: >-
-            test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 26 &&
-            test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86 &&
-            timeout 24m bash scripts/ui/run-long-cache-acceptance.sh "$RUNNER_TEMP/cache-fixtures" candidate cache-apk/debug/app-debug.apk cache-apk/androidTest/debug/app-debug-androidTest.apk >"$PILOT_VERDICT" 2>"$PILOT_TRACE"
+            export ANDROID_SERIAL=emulator-5554 &&
+            CI_EXPECTED_API=26 CI_EXPECTED_ABI=x86 CI_PREFLIGHT_DIR="$PILOT_PREFLIGHT_DIR" timeout 24m bash scripts/ui/run-long-cache-acceptance.sh "$RUNNER_TEMP/cache-fixtures" candidate cache-apk/debug/app-debug.apk cache-apk/androidTest/debug/app-debug-androidTest.apk >"$PILOT_VERDICT" 2>"$PILOT_TRACE"
       - name: Record measured evidence (no raw logs or media)
         id: report
         if: always()
