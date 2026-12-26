@@ -8,6 +8,7 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.Subtitle;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,6 +40,8 @@ public final class LyricProvider {
     public static class Line {
         public long timeMs;
         public String text = "";
+        /** 逐字时间片段（ELRC 来源才有；null 或空表示只有行级时间） */
+        public List<LrcParser.WordSpan> words;
     }
 
     public static class Lyrics {

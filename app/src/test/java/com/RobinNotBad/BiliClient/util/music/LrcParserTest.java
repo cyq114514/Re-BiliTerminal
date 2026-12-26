@@ -38,4 +38,25 @@ public class LrcParserTest {
         assertEquals(-1, LrcParser.findLine(null, 1000L));
         assertEquals("", LrcParser.lineAt(java.util.Collections.<LrcParser.Line>emptyList(), 1000L));
     }
+
+    @Test
+    public void parseElrcExtractsWordSpansAndIgnoresTrailingEndMarker() {
+        List<LrcParser.WordLine> lines = LrcParser.parseElrc(
+                "[ti:demo]\n[00:01.00]<00:01.000>故事 <00:01.400>的 <00:01.800>小黄花<00:03.000>\n"
+                        + "[00:05.000]普通行歌词");
+        org.junit.Assert.assertEquals(2, lines.size());
+        LrcParser.WordLine first = lines.get(0);
+        org.junit.Assert.assertEquals(1000L, first.timeMs);
+        org.junit.Assert.assertEquals("故事 的 小黄花", first.text);
+        org.junit.Assert.assertTrue(first.hasWordTiming);
+        org.junit.Assert.assertEquals(3, first.words.size());
+        // 最后一个 <00:03.000> 是结束标记，不生成空词；第三个词的结束时间正好取它
+        org.junit.Assert.assertEquals("小黄花", first.words.get(2).text);
+        org.junit.Assert.assertEquals(1800L, first.words.get(2).startMs);
+        org.junit.Assert.assertEquals(3000L, first.words.get(2).endMs);
+        LrcParser.WordLine second = lines.get(1);
+        org.junit.Assert.assertFalse(second.hasWordTiming);
+        org.junit.Assert.assertEquals("普通行歌词", second.text);
+        org.junit.Assert.assertTrue(second.words.isEmpty());
+    }
 }

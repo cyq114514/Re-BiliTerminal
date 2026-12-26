@@ -235,6 +235,9 @@ public class SharedPreferencesUtil {
     /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
+    /** 逐字歌词渲染（酷我歌曲有逐字时间轴时按字/词进度高亮），默认开启 */
+    public static final String AUDIO_LYRIC_WORD_BY_WORD = "audio_lyric_word_by_word";
+    public static final boolean AUDIO_LYRIC_WORD_BY_WORD_DEFAULT = true;
 
     // Separate round More menu orders, stored by stable action ID.
     public static final String PLAYER_AUDIO_MORE_ORDER = "player_audio_more_order";
