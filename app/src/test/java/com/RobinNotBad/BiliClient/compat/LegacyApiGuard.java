@@ -150,7 +150,9 @@ public final class LegacyApiGuard {
             new FrameworkRule("\\.checkSelfPermission\\s*\\(", ".checkSelfPermission(", 23,
                     "checkSelfPermission 是 API 23 方法"),
             new FrameworkRule("\\.requestPermissions\\s*\\(", ".requestPermissions(", 23,
-                    "requestPermissions 是 API 23 方法")
+                    "requestPermissions 是 API 23 方法"),
+            new FrameworkRule("(?<!HandlerCompat)\\.hasCallbacks\\s*\\(", ".hasCallbacks(", 29,
+                    "Handler.hasCallbacks 是 API 29 才进入公开 SDK 的方法（API19 只有隐藏实现），请改用 HandlerCompat.hasCallbacks 或布尔标记")
     );
 
     private static final Map<String, Integer> VERSION_CODES = new HashMap<>();
