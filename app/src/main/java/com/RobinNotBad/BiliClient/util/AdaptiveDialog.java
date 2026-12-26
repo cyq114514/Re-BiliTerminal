@@ -622,7 +622,11 @@ public final class AdaptiveDialog {
                         +button.getCompoundPaddingLeft()+button.getCompoundPaddingRight());
                 total+=needs[i];
             }
-            boolean horizontal=total<=width;
+            // On a narrow round confirmation, keep both hit targets on
+            // the center line instead of pushing Remove into the lower corner.
+            // Preserve the fixed two-button row on wider or rectangular screens.
+            boolean round=ScreenProfile.isRoundScreen(context)||ScreenProfile.isRoundUi(context);
+            boolean horizontal=total<=width && !(round && width<5*floor);
             buttonBar.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
             for(int i=0;i<needs.length;i++){
                 MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);

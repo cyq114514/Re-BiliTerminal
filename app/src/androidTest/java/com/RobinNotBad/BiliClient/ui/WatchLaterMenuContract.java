@@ -1469,6 +1469,9 @@ public final class WatchLaterMenuContract {
             pointer(down,MotionEvent.ACTION_DOWN,x,y);pending=true;
             SystemClock.sleep(55);
             await(()->active()==owner,700,"actual confirmation owner before UP");
+            final TextView observed=stable.button;
+            inst.runOnMainSync(()->lastConfirmationTouch+=" pressed="+observed.isPressed()
+                    +" focused="+observed.isFocused()+" touchMode="+observed.isInTouchMode());
             final boolean[] same={false};
             final TextView expected=stable.button;
             inst.runOnMainSync(()->same[0]=expected.isAttachedToWindow()&&expected.isClickable()&&expected.isEnabled()
