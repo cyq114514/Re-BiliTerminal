@@ -1,0 +1,129 @@
+package com.RobinNotBad.BiliClient.activity.announcement;
+
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+
+import java.lang.ref.WeakReference;
+
+/** Dedicated manual announcement page. It never loads or opens another page just on lifecycle events. */
+public final class HiwearAnnouncementActivity extends BaseActivity {
+    private TextView loadButton;
+    private TextView body;
+    // Main-thread ownership; old results cannot deliver to a newer load or hidden page.
+    private HiwearAnnouncementApi.Cancellation current;
+    private boolean visible;
+
+    // The page owns its round-edge padding (like the Vinland detail page); do not install a
+    // second layout listener that repeatedly rewrites those same insets.
+    @Override protected boolean applyScreenCenterInsets() { return false; }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        setContentView(R.layout.activity_hiwear_announcement);
+        setPageName("公告");
+        setTopbarExit();
+        ViewGroup scroll = findViewById(R.id.hiwear_announcement_scroll);
+        ScreenProfile.Profile profile = getScreenProfile();
+        if (profile != null && profile.roundUi)
+            scroll.setPadding(profile.contentInsetH, scroll.getPaddingTop(),
+                    profile.contentInsetH, scroll.getPaddingBottom());
+        allowRoundEdgeScroll(scroll);
+        // The padded ScrollView can be laid out before the header/content geometry is
+        // final on a forced-round phone; recompute explicitly after layout and request
+        // another pass so the first composition never loses the edge padding.
+        scroll.post(() -> {
+            if (profile == null || !profile.roundUi) return;
+            int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+            int inset = com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(
+                    profile.widthPx, profile.heightPx,
+                    Math.max(0, scroll.getWidth() - scroll.getPaddingLeft()
+                            - scroll.getPaddingRight() - 2 * side));
+            int[] location = new int[2];
+            scroll.getLocationOnScreen(location);
+            int height = scroll.getHeight();
+            int start = Math.max(0, inset - location[1]);
+            int end = Math.max(0, location[1] + height + inset - profile.heightPx);
+            if (start + end < height) {
+                if (scroll.getPaddingTop() != Math.max(scroll.getPaddingTop(), start)
+                        || scroll.getPaddingBottom() != Math.max(scroll.getPaddingBottom(), end)) {
+                    scroll.setPadding(scroll.getPaddingLeft(), Math.max(scroll.getPaddingTop(), start),
+                            scroll.getPaddingRight(), Math.max(scroll.getPaddingBottom(), end));
+                }
+            }
+            scroll.requestLayout();
+        });
+        loadButton = findViewById(R.id.hiwear_announcement_load);
+        body = findViewById(R.id.hiwear_announcement_body);
+        loadButton.setOnClickListener(v -> beginLoad());
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+    }
+
+    @Override protected void onStop() {
+        visible = false;
+        HiwearAnnouncementApi.Cancellation old = current;
+        current = null;
+        if (old != null) {
+            old.markCancelled();
+            // Closing a socket must not execute on the UI thread (including TLS close).
+            CenterThreadPool.run(old::cancelTransport);
+            loadButton.setEnabled(true);
+            loadButton.setText("加载公告");
+            body.setText("已停止加载，请点击按钮重试。");
+        }
+        super.onStop();
+    }
+
+    private void beginLoad() {
+        if (!visible || current != null || isFinishing() || isDestroyed()) return;
+        HiwearAnnouncementApi.Cancellation request = new HiwearAnnouncementApi.Cancellation();
+        current = request;
+        loadButton.setEnabled(false);
+        body.setText("正在加载公开公告…");
+        final WeakReference<HiwearAnnouncementActivity> host = new WeakReference<>(this);
+        CenterThreadPool.run(() -> fetchAndDeliver(host, request));
+    }
+
+    private static void fetchAndDeliver(WeakReference<HiwearAnnouncementActivity> host,
+                                        HiwearAnnouncementApi.Cancellation request) {
+        HiwearAnnouncementApi.Result result = null;
+        try {
+            result = HiwearAnnouncementApi.fetch(request);
+        } catch (Exception ignored) {
+            // No response content, addresses, or server exceptions in logs/UI.
+        }
+        final HiwearAnnouncementApi.Result response = result;
+        CenterThreadPool.runOnUiThread(() -> {
+            HiwearAnnouncementActivity page = host.get();
+            if (page == null || !page.visible || page.isFinishing() || page.isDestroyed()
+                    || page.current != request) return;
+            page.current = null;
+            page.loadButton.setEnabled(true);
+            page.loadButton.setText("刷新公告");
+            if (response == null) {
+                page.body.setText("公告加载失败。请检查网络后手动重试。");
+                return;
+            }
+            StringBuilder text = new StringBuilder();
+            if (response.limited) text.append("仅显示有限范围内的近期公告。\n\n");
+            if (response.announcements.isEmpty()) text.append("查阅范围内没有符合格式的公告。");
+            for (HiwearAnnouncement item : response.announcements) {
+                if (text.length() > 0) text.append("\n\n");
+                text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
+                        .append("\n").append(item.toDetailText());
+            }
+            page.body.setText(text);
+        });
+    }
+}
