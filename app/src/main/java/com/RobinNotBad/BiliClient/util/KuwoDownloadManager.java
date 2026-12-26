@@ -744,7 +744,20 @@ public final class KuwoDownloadManager {
             }
             saveIndex(index, all);
         }
-        if (!source.getAbsolutePath().equals(dest.getAbsolutePath())) source.delete();
+        if (!source.getAbsolutePath().equals(dest.getAbsolutePath())) {
+            source.delete();
+            // 离线歌词 sidecar 随音频一起迁移到新位置，不留在旧目录也不共用目录 lyrics.json
+            try {
+                File srcSide = new File(source.getAbsolutePath() + ".lyrics.json");
+                if (srcSide.exists()) {
+                    File dstSide = new File(dest.getAbsolutePath() + ".lyrics.json");
+                    if (dstSide.exists() || !srcSide.renameTo(dstSide)) {
+                        LyricProvider.deleteLocalSidecarForMedia(source.getAbsolutePath());
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         result.ok = true;
         result.file = dest;
         result.message = "已导出到 " + dest.getAbsolutePath();
@@ -764,6 +777,7 @@ public final class KuwoDownloadManager {
                 if (song.filePath != null && !song.filePath.isEmpty()) {
                     File file = new File(song.filePath);
                     if (file.exists()) file.delete();
+                    LyricProvider.deleteLocalSidecarForMedia(song.filePath);
                 }
                 iterator.remove();
                 removed = true;

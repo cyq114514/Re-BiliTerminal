@@ -378,9 +378,14 @@ public final class LyricProvider {
         return item.cid > 0 ? "c" + item.cid : "p" + (item.localPath == null ? "" : item.localPath);
     }
 
-    /** 与 media 文件同目录的 lyrics.json；非本地条目返回 null */
+    /**
+     * 本地歌词文件位置；非本地条目返回 null。
+     * B 站下载缓存是每条目独立文件夹，沿用目录 lyrics.json；酷我下载多首共目录（私有/公共 Music），
+     * 改用与音频文件一一对应的 {@code <文件名>.lyrics.json} sidecar，绝不共用目录歌词文件。
+     */
     private static File localFile(VideoCard item) {
         if (!hasLocalPath(item)) return null;
+        if ("kuwo".equals(item.audioSource)) return new File(item.localPath + ".lyrics.json");
         File folder = new File(item.localPath).getParentFile();
         return folder == null ? null : new File(folder, "lyrics.json");
     }
@@ -422,36 +427,58 @@ public final class LyricProvider {
      */
     public static Lyrics readLocal(VideoCard item) {
         File file = localFile(item);
-        if (file == null || !file.exists()) return null;
+        if (file == null || !file.exists() || item == null || item.localPath == null) return null;
+        boolean kuwo = "kuwo".equals(item.audioSource);
         try {
-            return parseJson(FileUtil.readString(file));
+            String raw = FileUtil.readString(file);
+            String mediaName = new File(item.localPath).getName();
+            return parseJson(raw, mediaName, kuwo);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    /** 把歌词写到缓存条目的文件夹（与 media 同级），供离线读取；已存在则不覆盖 */
+    /** 把歌词写到该曲目对应的歌词文件；已存在则不覆盖。酷我写按文件名隔离的 sidecar，并记录 media 文件名。 */
     public static void writeLocal(VideoCard item, Lyrics lyrics) {
         File file = localFile(item);
-        if (file != null && !file.exists()) writeJson(file, lyrics);
+        String mediaName = hasLocalPath(item) ? new File(item.localPath).getName() : null;
+        if (file != null && !file.exists()) writeJson(file, lyrics, mediaName);
     }
 
     public static void writeLocal(File folder, Lyrics lyrics) {
         if (folder == null) return;
         File file = new File(folder, "lyrics.json");
         if (file.exists()) return;   // 离线优先：已有的本地歌词不被后来的网络结果覆盖
-        writeJson(file, lyrics);
+        writeJson(file, lyrics, null);
+    }
+
+    /** 删除与酷我音频文件一一对应的歌词 sidecar（不碰目录级共享 lyrics.json）。 */
+    static void deleteLocalSidecarForMedia(String mediaPath) {
+        if (mediaPath == null || mediaPath.isEmpty()) return;
+        try {
+            File sidecar = new File(mediaPath + ".lyrics.json");
+            if (sidecar.exists()) sidecar.delete();
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void writeCache(Context context, long cid, Lyrics lyrics) {
         if (cid <= 0) return;   // 本地条目没有 cid，只写 lyrics.json
-        writeJson(cacheFile(context, cid), lyrics);
+        writeJson(cacheFile(context, cid), lyrics, null);
     }
 
     private static Lyrics parseJson(String raw) {
+        return parseJson(raw, null, false);
+    }
+
+    private static Lyrics parseJson(String raw, String expectedMediaName, boolean requireMediaTag) {
         if (raw == null || raw.isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(raw);
+            String storedMedia = root.optString("media", "");
+            if (requireMediaTag && storedMedia.isEmpty()) return null;
+            if (!storedMedia.isEmpty() && expectedMediaName != null
+                    && !storedMedia.equals(expectedMediaName)) return null;
             JSONArray array = root.optJSONArray("lines");
             if (array == null) return null;
             Lyrics lyrics = new Lyrics();
@@ -480,7 +507,7 @@ public final class LyricProvider {
         }
     }
 
-    private static synchronized void writeJson(File file, Lyrics lyrics) {
+    private static synchronized void writeJson(File file, Lyrics lyrics, String mediaName) {
         if (file == null || lyrics == null || lyrics.lines.isEmpty()) return;
         File temp = new File(file.getAbsolutePath() + ".tmp");
         try {
@@ -488,6 +515,7 @@ public final class LyricProvider {
             if (parent != null && !parent.exists()) parent.mkdirs();
             JSONObject root = new JSONObject();
             root.put("source", lyrics.source);
+            if (mediaName != null && !mediaName.isEmpty()) root.put("media", mediaName);
             JSONArray array = new JSONArray();
             for (Line line : lyrics.lines) {
                 JSONObject item = new JSONObject();

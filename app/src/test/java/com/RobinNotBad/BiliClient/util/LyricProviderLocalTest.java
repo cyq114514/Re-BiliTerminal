@@ -130,4 +130,53 @@ public class LyricProviderLocalTest {
         assertNull("行级歌词不应被补造逐字片段", read.lines.get(1).words);
         assertFalse("写完后不应残留 .tmp", new File(media.getParentFile(), "lyrics.json.tmp").exists());
     }
+
+    @Test
+    public void kuwoSongsSharingDirectoryHaveIsolatedSidecarsAndMediaTagGuard() throws Exception {
+        File dir = temp.newFolder("shared-kuwo");
+        File fileA = new File(dir, "songA.flac");
+        File fileB = new File(dir, "songB.flac");
+        assertTrue(fileA.createNewFile());
+        assertTrue(fileB.createNewFile());
+
+        VideoCard a = localItem(fileA);
+        a.audioSource = "kuwo";
+        VideoCard b = localItem(fileB);
+        b.audioSource = "kuwo";
+
+        LyricProvider.Lyrics la = sample("A歌词", 111L, "甲的歌词");
+        la.lines.get(0).words = new ArrayList<>();
+        la.lines.get(0).words.add(new LrcParser.WordSpan(111, 222, "甲"));
+        LyricProvider.Lyrics lb = sample("B歌词", 999L, "乙的歌词");
+
+        LyricProvider.writeLocal(a, la);
+        LyricProvider.writeLocal(b, lb);
+
+        // 不写共享目录 lyrics.json；每首各有自己的 sidecar
+        assertFalse(new File(dir, "lyrics.json").exists());
+        assertTrue(new File(dir, "songA.flac.lyrics.json").isFile());
+        assertTrue(new File(dir, "songB.flac.lyrics.json").isFile());
+
+        // 即便目录里另有其他来源写下的 lyrics.json，酷我曲目也不读它
+        LyricProvider.writeLocal(dir, sample("干扰源", 1L, "别的歌"));
+        assertTrue(new File(dir, "lyrics.json").isFile());
+
+        LyricProvider.Lyrics ra = LyricProvider.readLocal(a);
+        LyricProvider.Lyrics rb = LyricProvider.readLocal(b);
+        assertNotNull(ra);
+        assertNotNull(rb);
+        assertEquals("甲的歌词", ra.lines.get(0).text);
+        assertEquals("乙的歌词", rb.lines.get(0).text);
+        assertNotNull(ra.lines.get(0).words);
+        assertEquals("甲", ra.lines.get(0).words.get(0).text);
+
+        // 人为篡改/错拷 sidecar 内容导致内嵌 media 文件名不匹配时拒绝读取，不串到本曲
+        String rawB = com.RobinNotBad.BiliClient.util.FileUtil.readString(
+                new File(dir, "songB.flac.lyrics.json")).replace("\"media\":\"songB.flac\"", "\"media\":\"songA.flac\"");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(dir, "songB.flac.lyrics.json"))) {
+            out.write(rawB.getBytes("UTF-8"));
+        }
+        assertNull("media 标签与文件名不一致的 sidecar 必须拒绝", LyricProvider.readLocal(b));
+        assertEquals("甲的歌词", LyricProvider.readLocal(a).lines.get(0).text);
+    }
 }
