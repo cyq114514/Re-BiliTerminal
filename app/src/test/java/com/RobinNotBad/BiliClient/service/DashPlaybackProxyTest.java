@@ -58,6 +58,24 @@ public class DashPlaybackProxyTest {
         org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "http://upos-example.bilivideo.com/media"));
     }
 
+    @Test public void kuwoProxyReusesSharedGuardedClient() throws Exception {
+        okhttp3.OkHttpClient previous = org.robolectric.util.ReflectionHelpers.getStaticField(
+                com.RobinNotBad.BiliClient.api.KuwoApi.class, "sClient");
+        try {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                    com.RobinNotBad.BiliClient.api.KuwoApi.class, "sClient", null);
+            try (DashPlaybackProxy proxy = DashPlaybackProxy.kuwoSingleFile("https://cdn1.kuwo.cn/a.mp3")) {
+                java.lang.reflect.Field f = DashPlaybackProxy.class.getDeclaredField("client");
+                f.setAccessible(true);
+                org.junit.Assert.assertSame("Kuwo playback proxy must share the guarded Kuwo client",
+                        com.RobinNotBad.BiliClient.api.KuwoApi.httpClient(), f.get(proxy));
+            }
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(
+                    com.RobinNotBad.BiliClient.api.KuwoApi.class, "sClient", previous);
+        }
+    }
+
     @Test public void kuwoProxyUsesKuwoHeadersAndScopedSameDomainHttpsRedirects() throws Exception {
         try (DashPlaybackProxy proxy = DashPlaybackProxy.kuwoSingleFile("https://cdn1.kuwo.cn/test.mp3")) {
             okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://cdn1.kuwo.cn/test.mp3");

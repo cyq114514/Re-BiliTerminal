@@ -906,7 +906,7 @@ public class AudioPlayerService extends Service {
                 synchronized (queue) {
                     if (!destroyed && queue.generation() == owner) queue.unmarkExpanded(item.aid);
                 }
-                diag("多P 展开失败 aid=" + item.aid + " : " + e);
+                diag("多P 展开失败 aid=" + item.aid + " : " + errorCategory(e));
             }
         }).start();
     }
@@ -1097,7 +1097,7 @@ public class AudioPlayerService extends Service {
                                 diag("酷我加密音质解密完成 " + firstKey + " size=" + decrypted.length());
                             } catch (Exception encError) {
                                 if (cancelControl.isCancelled()) return;
-                                diag("酷我加密音质失败，回退明文: " + encError);
+                                diag("酷我加密音质失败，回退明文: " + errorCategory(encError));
                                 urls.addAll(KuwoApi.resolvePlayUrls(item.aid, kuwoPlainKeysOf(item), cancelControl));
                                 trackKind = "酷我";
                             }
@@ -1135,7 +1135,7 @@ public class AudioPlayerService extends Service {
                 } catch (Exception e) {
                     if (scope.isCancelled()) return;
                     diag((kuwo ? "酷我解析失败 " : "音频解析失败 ") + item.title
-                            + (kuwo ? " rid=" : " sid=") + item.aid + " : " + e);
+                            + (kuwo ? " rid=" : " sid=") + item.aid + " : " + errorCategory(e));
                     mainHandler.post(() -> {
                         if (!acceptResolvedTrack(scope, generation, queueGeneration, item,
                                 kuwo ? "kuwo-failure" : "au-failure")) return;
@@ -1193,7 +1193,7 @@ public class AudioPlayerService extends Service {
                 List<String> ordered = healthOrder(urls);
                 if (scope.isCancelled()) return;
                 diag("解析成功 cid=" + item.cid + " id=" + track.id
-                        + " 候选=" + urls.size() + " 首选=" + urlHost(ordered.get(0))
+                        + " 候选=" + urls.size() + " 首选=" + safeLogHost(ordered.get(0))
                         + " 解析耗时=" + cost + "ms");
                 mainHandler.post(() -> {
                     if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "video-success")) return;
@@ -1204,7 +1204,7 @@ public class AudioPlayerService extends Service {
                 });
             } catch (Exception e) {
                 if (scope.isCancelled()) return;
-                diag("解析失败 " + item.title + " aid=" + item.aid + " cid=" + item.cid + " : " + e);
+                diag("解析失败 " + item.title + " aid=" + item.aid + " cid=" + item.cid + " : " + errorCategory(e));
                 mainHandler.post(() -> {
                     if (!acceptResolvedTrack(scope, generation, queueGeneration, item, "video-failure")) return;
                     skipAfterFailure(skipped, "无法获取音源");
@@ -1362,7 +1362,7 @@ public class AudioPlayerService extends Service {
             diag("候选探活 1.5s 内无结论，按原顺序开播");
             return ordered;
         }
-        diag("候选探活 首选 host=" + urlHost(ordered.get(best))
+        diag("候选探活 首选 host=" + safeLogHost(ordered.get(best))
                 + "（原第 " + (best + 1) + " 个）");
         return moveToFront(ordered, best);
     }
@@ -1439,11 +1439,11 @@ public class AudioPlayerService extends Service {
             } catch (Throwable proxyFailure) {
                 proxy = null;
                 audioStreamProxy = null;
-                diag("音频代理启动失败: " + proxyFailure.getClass().getSimpleName());
+                diag("音频代理启动失败: " + errorCategory(proxyFailure));
             }
         }
         diag("prepareAndPlay local=" + local + " index=" + index + "/" + urls.size()
-                + " host=" + urlHost(source) + " src=" + urlTail(source));
+                + " host=" + safeLogHost(source));
         try {
             IjkMediaPlayer mp = IjkBackend.createPlayer();
             // Claim ownership before options, data source or prepare can throw.
@@ -1500,7 +1500,7 @@ public class AudioPlayerService extends Service {
                     positionSampleHoldUntilMs = 0L;
                 }
                 diag("onPrepared duration=" + durationMs + " local=" + local
-                        + " host=" + urlHost(source)
+                        + " host=" + safeLogHost(source)
                         + " 准备耗时=" + (System.currentTimeMillis() - prepareStartAt) + "ms");
                 //seek 触发的重试：起播后立刻回到用户拖到的位置，否则会从 0 开始放
                 if (resumeAfterSeekMs >= 0) {
@@ -1709,7 +1709,7 @@ public class AudioPlayerService extends Service {
                         watchedPlayer, player, !prepared && ownsTrack(owner, item))) return;
                 startupWatchdog = null;
                 diag("起播看门狗超时 " + watchdogMs + "ms 未 prepared local=" + local
-                        + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
+                        + " index=" + index + "/" + urls.size() + " host=" + safeLogHost(source));
                 if (fallbackKuwoLocalToPlain(item, owner, generation, local, "音频加载超时")) return;
                 if (!local && index + 1 < urls.size()) {
                     markUrlFailed(source);   //确认这条地址在限定时间内出不来数据，下次不再优先
@@ -1728,7 +1728,7 @@ public class AudioPlayerService extends Service {
         } catch (Throwable t) {
             // Detach failed instances even when falling back to buffering, without waiting on JNI.
             releasePlayer();
-            diag("创建播放器失败: " + t);
+            diag("创建播放器失败: " + errorCategory(t));
             if (!ownsTrack(owner, item)) return;
             if (!(t instanceof OutOfMemoryError)
                     && fallbackKuwoLocalToPlain(item, owner, generation, local, "无法打开音源")) return;
@@ -1804,7 +1804,7 @@ public class AudioPlayerService extends Service {
                 });
             } catch (Exception e) {
                 if (scope.isCancelled()) return;
-                diag("缓冲音频失败: " + e);
+                diag("缓冲音频失败: " + errorCategory(e));
                 mainHandler.post(() -> {
                     if (!acceptResolvedTrack(scope, generation, owner, item, "download-failure")) return;
                     skipAfterFailure(0, "缓冲失败");
@@ -1872,7 +1872,7 @@ public class AudioPlayerService extends Service {
                         AudioCacheProxy proxy = AudioCacheProxy.get(AudioPlayerService.this);
                         if (proxy != null && ownsTrack(owner, current)) proxy.prefetch(next.cid, ordered.get(0), scope);
                     } catch (Throwable t) {
-                        diag("预取落盘失败 cid=" + next.cid + " : " + t);
+                        diag("预取落盘失败 cid=" + next.cid + " : " + errorCategory(t));
                     }
                 }
                 //歌词也提前取好：切歌时直接命中本地缓存，界面不用等
@@ -1882,7 +1882,7 @@ public class AudioPlayerService extends Service {
                 } catch (Throwable ignored) {
                 }
             } catch (Exception e) {
-                if (!scope.isCancelled()) diag("预取下一首失败 cid=" + next.cid + " : " + e);
+                if (!scope.isCancelled()) diag("预取下一首失败 cid=" + next.cid + " : " + errorCategory(e));
             } finally {
                 mainHandler.post(() -> {
                     if (acceptResolvedTrack(scope, generation, owner, current, "prefetch-final")
@@ -1933,7 +1933,7 @@ public class AudioPlayerService extends Service {
                         attempts = 0;
                     } catch (Exception e) {
                         attempts++;
-                        diag("全量拉取失败 page=" + nextPage + " 第" + attempts + "次 : " + e);
+                        diag("全量拉取失败 page=" + nextPage + " 第" + attempts + "次 : " + errorCategory(e));
                         if (attempts >= 3) break;
                         try {
                             Thread.sleep(1500);
@@ -2254,7 +2254,7 @@ public class AudioPlayerService extends Service {
             proxy.setPlayingCid(cid);
             return proxy.localUrl(cid, source);
         } catch (Throwable t) {
-            diag("缓存代理不可用，回退直连: " + t);
+            diag("缓存代理不可用，回退直连: " + errorCategory(t));
             return null;
         }
     }
@@ -2579,7 +2579,7 @@ public class AudioPlayerService extends Service {
             progress.cover = item.cover;
             AudioProgressStore.save(progress);
         } catch (Throwable t) {
-            diag("保存听歌进度失败: " + t);
+            diag("保存听歌进度失败: " + errorCategory(t));
         }
     }
 
@@ -2641,20 +2641,45 @@ public class AudioPlayerService extends Service {
         }
     }
 
-    private static String urlTail(String url) {
+    /**
+     * 只记录脱敏后的安全主机名：不输出 userinfo、路径、查询串或签名参数；
+     * 主机名出现可疑字符时直接返回占位符，避免日志夹带原始 URL 片段。
+     */
+    private static String safeLogHost(String url) {
         if (url == null) return "null";
-        int start = Math.max(0, url.length() - 60);
-        return url.substring(start);
-    }
-
-    /** 只取主机名：候选地址失败时能一眼看出是哪个 CDN（PCDN 节点是失败常客） */
-    private static String urlHost(String url) {
         try {
             okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
-            return parsed != null && parsed.host() != null ? parsed.host() : "?";
+            if (parsed == null || parsed.host() == null) return "?";
+            String host = parsed.host();
+            if (host.isEmpty() || host.length() > 253) return "?";
+            for (int i = 0; i < host.length(); i++) {
+                char c = host.charAt(i);
+                boolean ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '.' || c == '-';
+                if (!ok) return "?";
+            }
+            return host;
         } catch (Throwable t) {
             return "?";
         }
+    }
+
+    /** 固定错误类别：只按异常类型归类，不拼接可能含签名 URL/跳转地址/响应体的异常 message。 */
+    private static String errorCategory(Throwable t) {
+        if (t == null) return "unknown";
+        if (t instanceof OutOfMemoryError) return "out_of_memory";
+        if (t instanceof java.net.SocketTimeoutException) return "timeout";
+        if (t instanceof java.net.UnknownHostException) return "unknown_host";
+        if (t instanceof java.net.ConnectException) return "connect";
+        if (t instanceof javax.net.ssl.SSLException) return "tls";
+        if (t instanceof java.io.FileNotFoundException) return "file_missing";
+        if (t instanceof java.io.IOException) return "io";
+        if (t instanceof org.json.JSONException) return "json";
+        if (t instanceof SecurityException) return "security";
+        if (t instanceof IllegalArgumentException) return "invalid_argument";
+        if (t instanceof IllegalStateException) return "illegal_state";
+        String name = t.getClass().getSimpleName();
+        return name.isEmpty() ? "error" : name;
     }
 
     private static String formatTime(int ms) {

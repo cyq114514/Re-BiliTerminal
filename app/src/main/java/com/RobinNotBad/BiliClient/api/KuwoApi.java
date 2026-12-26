@@ -14,6 +14,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -28,6 +31,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
+import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -109,6 +113,8 @@ public final class KuwoApi {
                 // 禁用 OkHttp 自动跳转：自动 followSslRedirects 会允许 https->http 降级，
                 // 也无法在跟跳前拦截跨域开放跳转与内网地址。统一由 executeSafeGet / 下载器手动逐跳校验。
                 current = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                        .proxy(Proxy.NO_PROXY)
+                        .dns(new PublicAddressDns())
                         .followRedirects(false)
                         .followSslRedirects(false)
                         .connectTimeout(10, TimeUnit.SECONDS)
@@ -210,93 +216,218 @@ public final class KuwoApi {
     // ==================== 下载/流媒体 URL 与重定向安全策略 ====================
 
     /**
-     * 校验公网 CDN 主机名：拒绝 localhost/单标签内网名、IPv6 字面量与常见私网/环回/链路本地/CGNAT/组播 IPv4。
-     * 纯字符串判断不做 DNS 查询，结果确定可用于 JVM 单测。
+     * 实际连接地址守卫：OkHttp 在建立连接前调用 {@link #lookup(String)}，对解析出的每个
+     * {@link InetAddress} 都要求是公网单播地址。即使域名看起来合法，只要 DNS 返回环回、
+     * 私网、链路本地、CGNAT、保留段或 IPv4 映射的非公网地址，也会在连接前被拒绝。
+     */
+    public static final class PublicAddressDns implements Dns {
+        private final Dns delegate;
+
+        public PublicAddressDns() {
+            this(Dns.SYSTEM);
+        }
+
+        PublicAddressDns(Dns delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public List<InetAddress> lookup(String hostname) throws UnknownHostException {
+            if (!isSafePublicCdnHost(hostname)) {
+                throw new UnknownHostException("untrusted host");
+            }
+            if (delegate == null) throw new UnknownHostException("no resolver");
+            List<InetAddress> addresses = delegate.lookup(hostname);
+            if (addresses == null || addresses.isEmpty()) {
+                throw new UnknownHostException("empty address list");
+            }
+            for (InetAddress address : addresses) {
+                if (!isPublicAddress(address)) {
+                    throw new UnknownHostException("non-public address blocked");
+                }
+            }
+            return addresses;
+        }
+    }
+
+    /** 仅允许公网单播地址；拒绝环回/私网/链路本地/CGNAT/组播/保留段/IPv4 映射内网地址。 */
+    static boolean isPublicAddress(InetAddress address) {
+        if (address == null) return false;
+        byte[] raw = address.getAddress();
+        if (raw == null || (raw.length != 4 && raw.length != 16)) return false;
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return false;
+        }
+        if (raw.length == 4) return isPublicIpv4(raw, 0);
+        // IPv4 映射 ::ffff:a.b.c.d / IPv4 兼容 ::a.b.c.d 按内嵌 IPv4 判断
+        boolean prefixZero = true;
+        for (int i = 0; i < 10; i++) {
+            if (raw[i] != 0) {
+                prefixZero = false;
+                break;
+            }
+        }
+        if (prefixZero && ((raw[10] == (byte) 0xff && raw[11] == (byte) 0xff)
+                || (raw[10] == 0 && raw[11] == 0))) {
+            return isPublicIpv4(raw, 12);
+        }
+        int first = raw[0] & 0xff;
+        int second = raw[1] & 0xff;
+        if ((first & 0xfe) == 0xfc) return false; // fc00::/7 unique local
+        if (first == 0x20 && second == 0x01
+                && (raw[2] & 0xff) == 0x0d && (raw[3] & 0xff) == 0xb8) return false; // 2001:db8::/32
+        if (first == 0x20 && second == 0x01 && raw[2] == 0 && raw[3] == 0) return false; // 2001::/32 Teredo
+        if (first == 0x20 && second == 0x02) return false; // 2002::/16 6to4
+        boolean discard = first == 0x01 && second == 0x00;
+        if (discard) {
+            for (int i = 2; i < 16; i++) {
+                if (raw[i] != 0) {
+                    discard = false;
+                    break;
+                }
+            }
+        }
+        return !discard; // 100::/64 discard-only
+    }
+
+    private static boolean isPublicIpv4(byte[] raw, int offset) {
+        int a = raw[offset] & 0xff;
+        int b = raw[offset + 1] & 0xff;
+        int c = raw[offset + 2] & 0xff;
+        if (a == 0 || a == 10 || a == 127 || a >= 224) return false; // 0/8, 10/8, loopback, multicast/reserved
+        if (a == 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64/10
+        if (a == 169 && b == 254) return false; // link-local
+        if (a == 172 && b >= 16 && b <= 31) return false; // private 172.16/12
+        if (a == 192 && b == 0 && (c == 0 || c == 2)) return false; // 192.0.0/24, TEST-NET-1
+        if (a == 192 && b == 88 && c == 99) return false; // 6to4 relay anycast
+        if (a == 192 && b == 168) return false; // private
+        if (a == 198 && (b == 18 || b == 19)) return false; // benchmark 198.18/15
+        if (a == 198 && b == 51 && c == 100) return false; // TEST-NET-2
+        if (a == 203 && b == 0 && c == 113) return false; // TEST-NET-3
+        return true;
+    }
+
+    /**
+     * 可信初始 origin / 跳转主机策略：只接受酷我自有注册域（{@code kuwo.cn} 及其子域）的合法 DNS 名称。
+     * 纯字符串判断不做 DNS 查询；拒绝 IP 字面量、数字/八进制/十六进制别名、userinfo、外域与仿冒后缀。
      */
     public static boolean isSafePublicCdnHost(String rawHost) {
         if (rawHost == null) return false;
         String host = rawHost.toLowerCase(Locale.US);
-        if (host.isEmpty() || host.indexOf(':') >= 0 || host.startsWith(".") || host.endsWith(".")
-                || host.contains("..")) return false;
-        if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".local")) return false;
-        if (host.indexOf('.') < 0) return false;
-        if (host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
-            String[] parts = host.split("\\.");
-            int[] octets = new int[4];
-            try {
-                for (int i = 0; i < 4; i++) {
-                    octets[i] = Integer.parseInt(parts[i]);
-                    if (octets[i] < 0 || octets[i] > 255) return false;
+        if (host.isEmpty() || host.length() > 253) return false;
+        if (host.startsWith(".") || host.endsWith(".") || host.contains("..")) return false;
+        if (!isKuwoDomain(host)) return false;
+        int labelStart = 0;
+        for (int i = 0; i <= host.length(); i++) {
+            char ch = i == host.length() ? '.' : host.charAt(i);
+            if (ch == '.') {
+                int len = i - labelStart;
+                if (len <= 0 || len > 63) return false;
+                char first = host.charAt(labelStart);
+                char last = host.charAt(i - 1);
+                if (!isAsciiAlnum(first) || !isAsciiAlnum(last)) return false;
+                boolean allDigits = true;
+                for (int j = labelStart; j < i; j++) {
+                    char c = host.charAt(j);
+                    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+                    if (c < '0' || c > '9') allDigits = false;
                 }
-            } catch (NumberFormatException e) {
-                return false;
+                if (allDigits) return false; // 纯数字标签/数字别名
+                labelStart = i + 1;
             }
-            int a = octets[0], b = octets[1];
-            if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
-            if (a == 172 && b >= 16 && b <= 31) return false;
-            if (a == 192 && (b == 168 || b == 0)) return false;
-            if (a == 169 && b == 254) return false;
-            if (a == 100 && b >= 64 && b <= 127) return false;
-            return true;
-        }
-        for (int i = 0; i < host.length(); i++) {
-            char c = host.charAt(i);
-            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
-            if (!ok) return false;
         }
         return true;
     }
 
-    /** 把接口返回的 http(s) 下载/流媒体直链规范为 https，并要求 443 与公网 CDN 主机。 */
+    private static boolean isAsciiAlnum(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    }
+
+    /** URL 原始文本只允许可见 ASCII，禁止反斜杠、空白与控制字符，避免解析器歧义绕过主机检查。 */
+    private static boolean isCleanUrlText(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '\\') return false;
+        }
+        return true;
+    }
+
+    /** authority（scheme:// 或 // 之后、路径/查询/片段之前）不得含 userinfo、百分号编码或反斜杠。 */
+    private static boolean hasSafeAuthority(String raw) {
+        int start = -1;
+        int scheme = raw.indexOf("://");
+        if (scheme >= 0) {
+            start = scheme + 3;
+        } else if (raw.startsWith("//")) {
+            start = 2;
+        } else {
+            return true; // 相对路径没有 authority
+        }
+        int end = raw.length();
+        for (int i = start; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                end = i;
+                break;
+            }
+        }
+        if (end <= start) return false;
+        for (int i = start; i < end; i++) {
+            char c = raw.charAt(i);
+            if (c == '@' || c == '%' || c == '\\') return false;
+        }
+        return true;
+    }
+
+    /** 把接口返回的 http(s) 流媒体直链规范为可信酷我域 https:443，拒绝 userinfo/别名/仿冒域/非标端口。 */
     public static HttpUrl safeStreamUrl(String raw) {
         if (raw == null) return null;
-        HttpUrl url = HttpUrl.parse(raw.trim());
+        String trimmed = raw.trim();
+        if (!isCleanUrlText(trimmed)) return null;
+        String lower = trimmed.toLowerCase(Locale.US);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null;
+        if (!hasSafeAuthority(trimmed)) return null;
+        HttpUrl url = HttpUrl.parse(trimmed);
         if (url == null) return null;
-        if (!url.isHttps()) url = url.newBuilder().scheme("https").build();
-        if (!url.isHttps() || url.port() != 443 || !isSafePublicCdnHost(url.host())) return null;
+        if (!url.username().isEmpty() || !url.password().isEmpty()) return null;
+        if ("http".equals(url.scheme())) {
+            if (url.port() != 80) return null;
+            url = url.newBuilder().scheme("https").port(443).build();
+        }
+        if (!url.isHttps() || url.port() != 443) return null;
+        if (!url.username().isEmpty() || !url.password().isEmpty()) return null;
+        if (!isSafePublicCdnHost(url.host())) return null;
         return url;
     }
 
     /**
-     * 下载/播放流重定向白名单：拒绝 http 降级、非 443 端口、内网/环回目标与跨域开放跳转。
-     * 允许：完全相同主机名、同在 kuwo.cn 域内的跳转、或同安全父域的子域（正确处理 co.uk/com.cn 等多段后缀）。
+     * 下载/播放流重定向策略：origin 必须是可信酷我域 https:443，目标必须是可信酷我域 https:443，
+     * 拒绝 http 降级、非 443 端口、userinfo、IP/数字别名、外域与跨注册域跳转。
      */
     public static HttpUrl safeStreamRedirect(HttpUrl origin, String location) {
         if (origin == null || location == null) return null;
-        if (!isSafePublicCdnHost(origin.host())) return null;
-        HttpUrl target = origin.resolve(location);
-        if (target == null || !target.isHttps() || target.port() != 443
-                || !isSafePublicCdnHost(target.host())) return null;
-        String from = origin.host().toLowerCase(Locale.US);
-        String to = target.host().toLowerCase(Locale.US);
-        if (to.equals(from)) return target;
-        if (isKuwoDomain(from) && isKuwoDomain(to)) return target;
-        String parent = parentDomainOf(from);
-        if (parent != null && (to.equals(parent) || to.endsWith("." + parent))) return target;
-        return null;
+        if (!isTrustedStreamOrigin(origin)) return null;
+        String loc = location.trim();
+        if (!isCleanUrlText(loc)) return null;
+        if (!hasSafeAuthority(loc)) return null;
+        HttpUrl target = origin.resolve(loc);
+        if (target == null || !target.isHttps() || target.port() != 443) return null;
+        if (!target.username().isEmpty() || !target.password().isEmpty()) return null;
+        if (!isSafePublicCdnHost(target.host())) return null;
+        return target;
+    }
+
+    private static boolean isTrustedStreamOrigin(HttpUrl origin) {
+        return origin != null && origin.isHttps() && origin.port() == 443
+                && origin.username().isEmpty() && origin.password().isEmpty()
+                && isSafePublicCdnHost(origin.host());
     }
 
     private static boolean isKuwoDomain(String host) {
         return host.equals("kuwo.cn") || host.endsWith(".kuwo.cn");
-    }
-
-    private static String parentDomainOf(String rawHost) {
-        if (rawHost == null || rawHost.indexOf(':') >= 0) return null;
-        String[] parts = rawHost.toLowerCase(Locale.US).split("\\.");
-        int n = parts.length;
-        if (n < 2) return null;
-        String suffix2 = parts[n - 2] + "." + parts[n - 1];
-        if (isMultiPartPublicSuffix(suffix2)) {
-            return n >= 3 ? parts[n - 3] + "." + suffix2 : null;
-        }
-        return suffix2;
-    }
-
-    private static boolean isMultiPartPublicSuffix(String suffix2) {
-        String[] multi = {"com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
-                "co.uk", "co.jp", "com.au", "co.kr", "com.br"};
-        for (String m : multi) if (m.equals(suffix2)) return true;
-        return false;
     }
 
     private static JSONObject getJson(String url, String userAgent, String referer)

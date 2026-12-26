@@ -50,11 +50,7 @@ public final class DashPlaybackProxy implements Closeable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector())
-            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
-            .build();
+    private final OkHttpClient client;
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -120,6 +116,12 @@ public final class DashPlaybackProxy implements Closeable {
         this.video = candidates(video, videos);
         this.kuwo = kuwo;
         this.anonymous = anonymous;
+        // 酷我播放代理与下载器共用同一个受保护客户端：禁用系统代理、严格 DNS 实际地址校验与同一套跳转策略
+        this.client = kuwo ? KuwoApi.httpClient() : NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false).followSslRedirects(false)
+                .dns(new NetWorkUtil.Inet4Selector())
+                .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
+                .build();
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
