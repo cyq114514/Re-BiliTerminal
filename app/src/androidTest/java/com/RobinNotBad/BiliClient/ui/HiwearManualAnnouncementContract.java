@@ -77,6 +77,10 @@ final class HiwearManualAnnouncementContract {
     private final java.util.ArrayDeque<String> backTrace=new java.util.ArrayDeque<>();
     private Activity diagnosticResumed;
     private boolean backAttempted,backDiagnosticRegistered;
+    // Six bits: about/page focused, about/page resumed, about/page finishing.
+    // -1 means no sample; the values are observations, never test evidence.
+    private int backBefore=-1, backAfter=-1, backFailure=-1;
+    private String backPhase="before-back";
     private final Application.ActivityLifecycleCallbacks backLifecycle=new Application.ActivityLifecycleCallbacks() {
         private void event(Activity a,String kind) {
             if(a==about||a==page)try{backNote("lifecycle "+kind+" "+activityState(a));}
@@ -282,6 +286,7 @@ final class HiwearManualAnnouncementContract {
             retire(page);
         } catch (Exception | AssertionError t) {
             failure=t;
+            if(!backAttempted)emitBoundedFailure(t);
             if(backAttempted)saveBackFailure(t);
             throw t;
         } finally {
@@ -360,7 +365,14 @@ final class HiwearManualAnnouncementContract {
 
     private void backObserve(String phase,boolean fullRegistry) {
         try{
+            if(!fullRegistry)backPhase=phase;
             onMain(()->{
+                int bits=(about!=null&&about.hasWindowFocus()?1:0)|(page!=null&&page.hasWindowFocus()?2:0)
+                        |(about!=null&&diagnosticResumed==about?4:0)|(page!=null&&diagnosticResumed==page?8:0)
+                        |(about!=null&&about.isFinishing()?16:0)|(page!=null&&page.isFinishing()?32:0);
+                if(phase.endsWith("before-single-system-back")){backBefore=bits;backAfter=-1;}
+                if(phase.endsWith("system-back-returned"))backAfter=bits;
+                if(fullRegistry)backFailure=bits;
                 backNote(phase+" resumed="+activityState(diagnosticResumed)+" original="+activityState(about)+
                         " page="+activityState(page)+" backDisabled="+context.getSharedPreferences("default",0).getBoolean("back_disable",false)+
                         " keyBindingEnabled="+context.getSharedPreferences("default",0).getBoolean(
@@ -377,10 +389,29 @@ final class HiwearManualAnnouncementContract {
         }catch(Throwable unavailable){backNote(phase+" observationUnavailable="+unavailable.getClass().getSimpleName());}
     }
 
+    private void emitBoundedFailure(Throwable t) {
+        // Emit fixed numeric diagnostics only. Never log a message, username,
+        // URL, window title or raw sidecar, nor send a successful test result.
+        try{
+            int line=0,caller=0;
+            for(StackTraceElement frame:t.getStackTrace()){
+                if(frame.getClassName().equals(HiwearManualAnnouncementContract.class.getName())){
+                    int n=frame.getLineNumber();
+                    if(n>0&&n<=4096){if(line==0)line=n;else{caller=n;break;}}
+                }
+            }
+            Bundle b=new Bundle();
+            b.putString("hiwear_boundary","v1 "+caseTag+" "+backPhase+" "+line+" "+caller+
+                    " "+backBefore+" "+backAfter+" "+backFailure);
+            runner.sendStatus(2,b); // IN_PROGRESS, never a test-finished/pass status
+        }catch(RuntimeException ignored){/* best-effort only, do not replace t */}
+    }
+
     private void saveBackFailure(Throwable failure) {
         // This is deliberately called BEFORE release/retire/restoration in finally.
         // No extra sleep, no additional Back or relaunch, no foreign window capture.
         backObserve("first-failure-before-cleanup",true);
+        emitBoundedFailure(failure);
         try{
             File dir=new File(context.getFilesDir(),"hiwear-manual");
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("back diagnostic dir");

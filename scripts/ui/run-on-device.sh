@@ -476,6 +476,9 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+if (( REPORT_EXIT != 0 || HIWEAR_CAPTURE_EXIT != 0 || INSTRUMENT_EXIT != 0 )); then
+    python3 -B scripts/legacy-resources/hiwear_boundary.py "$REPORT/instrumentation.txt" || :
+fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
 fi
