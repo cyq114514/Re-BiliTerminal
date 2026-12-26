@@ -29,6 +29,20 @@ public final class DebugWarningPolicy {
                 && expectedPackage.contentEquals(rootPackage);
     }
 
+    /**
+     * Active-window root already comes from the system's active window. If getWindows() lists that
+     * window id, it must be a normal application window; a missing list entry (accessibility cache
+     * lag on API 28) is not evidence of a non-application owner because the active-root query and
+     * exact target-package checks already passed.
+     *
+     * @param listedWindowType matching window type from getWindows(), or -1 when absent from the list
+     */
+    public static boolean isActiveRootOwned(int rootWindowId, int listedWindowType,
+                                            int expectedApplicationType) {
+        if (rootWindowId < 0) return false;
+        return listedWindowType < 0 || listedWindowType == expectedApplicationType;
+    }
+
     /** Root, message node and OK button must all live in the exact same window and match exact AOSP strings. */
     public static boolean isExactDialogButton(int windowId, int rootWindowId, int messageWindowId,
                                               int buttonWindowId, String messageText,
