@@ -15,7 +15,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
-import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
@@ -31,7 +31,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /** 搜索只读取本机快照。用户点击后才打开播放器。 */
-public final class MusicHomeActivity extends BaseActivity {
+public final class MusicHomeActivity extends InstanceActivity {
     private final List<Row> rows = new ArrayList<>();
     private final MusicAdapter adapter = new MusicAdapter();
     private SharedPreferences favorites;
@@ -40,7 +40,7 @@ public final class MusicHomeActivity extends BaseActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_music_home);
-        findViewById(R.id.top).setOnClickListener(v -> finish());
+        setMenuClick();
         favorites = getSharedPreferences("music_au_favorites", MODE_PRIVATE);
         RecyclerView recycler = findViewById(R.id.recycler);
         recycler.setLayoutManager(new CustomLinearManager(this));
