@@ -30,6 +30,19 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(self.validate(WORKFLOW, src), 0)
         self.assertNotEqual(self.validate(".github/workflows/ordinary.yml", src), 0)
 
+    def test_plan_only_runs_for_verified_event(self):
+        import yaml
+        spec = yaml.load((REPO / WORKFLOW).read_text(), Loader=yaml.BaseLoader)
+        identity, job = (spec["jobs"][k] for k in ("identity", "scope"))
+        self.assertEqual(identity["outputs"]["status"], "${{ steps.subject.outputs.status }}")
+        self.assertEqual(job["needs"], "identity")
+        self.assertEqual(job["if"], "needs.identity.outputs.status == 'MATCH'")
+        for j in (identity, job):
+            self.assertEqual(j["steps"][0]["with"]["ref"], "${{ github.sha }}")
+            self.assertNotIn("continue-on-error", j)
+            self.assertTrue(all("continue-on-error" not in step for step in j["steps"]))
+        self.assertNotIn("status == 'SUPERSEDED'", job["if"])
+
     def test_reject_mislabeled_host_workflow(self):
         src = (REPO / WORKFLOW).read_text()
         for old, new in (("contents: read", "contents: write"),
