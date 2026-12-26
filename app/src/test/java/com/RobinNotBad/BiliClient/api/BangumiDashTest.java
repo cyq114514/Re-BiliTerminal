@@ -164,6 +164,58 @@ public class BangumiDashTest {
         assertTrue(data.videoUrls.isEmpty());
     }
 
+    @Test public void fullEpisodeCheckPrecedesBothBackupSelectionAndLegacyFallback() throws Exception {
+        String backup = "https://cdn.example.org/same.mp4";
+        String file = "{quality:80,durl:[{backup_url:['" + backup + "']}]}";
+        // The second shape would have contacted v1 absent the explicit refusal gate.
+        for (String shape : new String[]{file, "{}"}) {
+            for (Object check : new Object[]{
+                    new JSONObject("{can_play:false}"), new JSONObject("{can_play:'true'}"),
+                    new JSONObject("{can_play:null}"), new JSONObject("{play_detail:'PLAY_PREVIEW'}"),
+                    new JSONObject("{play_detail:'PLAY_NONE'}"), new JSONObject("{play_detail:'UNKNOWN'}"),
+                    new JSONObject("{can_play:true,play_detail:'PLAY_WHOLE',limit_play_reason:'AREA_LIMIT'}"),
+                    new JSONObject("{limit_play_reason:123}"), false, JSONObject.NULL}) {
+                JSONObject response = v2(shape);
+                response.getJSONObject("result").put("play_check", check);
+                assertCacheRejectedWithoutFallback(response);
+            }
+            for (Object code : new Object[]{-10403, "bad", JSONObject.NULL}) {
+                JSONObject response = v2(shape);
+                response.getJSONObject("result").getJSONObject("video_info").put("code", code);
+                assertCacheRejectedWithoutFallback(response);
+            }
+        }
+        // Presence alone is not a denial; either positive field can be omitted.
+        for (String gate : new String[]{"{}", "{can_play:true}", "{play_detail:'PLAY_WHOLE'}",
+                "{can_play:true,play_detail:'PLAY_WHOLE',limit_play_reason:''}"}) {
+            JSONObject good = v2(file);
+            good.getJSONObject("result").put("play_check", new JSONObject(gate))
+                    .getJSONObject("video_info").put("code", 0);
+            PlayerData data = episode();
+            PlayerApi.getBangumiForDownload(data, url -> {
+                assertTrue(url.contains("/v2/"));
+                return good;
+            });
+            assertEquals(backup, data.videoUrl);
+            assertEquals(80, data.actualQn);
+        }
+    }
+
+    private static void assertCacheRejectedWithoutFallback(JSONObject response) {
+        PlayerData data = episode();
+        data.videoUrl = "https://example.org/stale.mp4";
+        data.videoUrls.add(data.videoUrl);
+        int[] count = {0};
+        assertThrows(org.json.JSONException.class, () -> PlayerApi.getBangumiForDownload(data, url -> {
+            assertTrue("a v2 refusal must not request v1", url.contains("/v2/"));
+            count[0]++;
+            return response;
+        }));
+        assertEquals(1, count[0]);
+        assertTrue(data.videoUrls.isEmpty());
+        assertEquals("", data.videoUrl);
+    }
+
     @Test public void selectsOnlyPlayableQualitiesAndKeepsEpisodeMetadata() throws Exception {
         PlayerData data = episode();
         PlayerApi.getBangumi(data, true, true, url -> {

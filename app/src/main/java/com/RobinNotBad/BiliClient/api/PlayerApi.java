@@ -838,6 +838,7 @@ public class PlayerApi {
             JSONObject info = result == null ? null : result.optJSONObject("video_info");
             if (response == null || !"0".equals(String.valueOf(response.opt("code")))
                     || result == null || (url.startsWith(PGC_PLAYURL_V2) && info == null)
+                    || !allowsFullCache(result)
                     || blockedCacheStream(result) || blockedCacheStream(info)
                     || blockedCacheStream(result.optJSONObject("arc"))) {
                 throw new JSONException("番剧缓存链接不可用");
@@ -846,8 +847,19 @@ public class PlayerApi {
         }, 0, false, true);
     }
 
+    /** Optional v2 gate: absent for older schemas; when present, require a full episode. */
+    private static boolean allowsFullCache(JSONObject result) {
+        if (!result.has("play_check")) return true;
+        JSONObject check = result.optJSONObject("play_check");
+        if (check == null) return false;
+        if (check.has("can_play") && !Boolean.TRUE.equals(check.opt("can_play"))) return false;
+        if (check.has("play_detail") && !"PLAY_WHOLE".equals(check.opt("play_detail"))) return false;
+        return check.isNull("limit_play_reason") || "".equals(check.opt("limit_play_reason"));
+    }
+
     private static boolean blockedCacheStream(JSONObject stream) {
         if (stream == null) return false;
+        if (stream.has("code") && !"0".equals(String.valueOf(stream.opt("code")))) return true;
         if (!stream.isNull("not_playable_reason")) return true;
         if (stream.has("allow_download")) {
             String value = String.valueOf(stream.opt("allow_download"));
