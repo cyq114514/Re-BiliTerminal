@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+# evidence.py imports its shared wear_ime helper as a sibling module; add that
+# directory before loading it from the scripts/ui parent.
+sys.path.insert(0, str(SCRIPT.parents[1] / "legacy-resources"))
 SPEC = importlib.util.spec_from_file_location("watch_later_legacy_evidence",
                                                SCRIPT.parents[1] / "legacy-resources" / "evidence.py")
 EVIDENCE = importlib.util.module_from_spec(SPEC)
