@@ -263,26 +263,27 @@ jobs:
           arch: ${{ matrix.arch }}
           profile: ${{ matrix.profile }}
           avd-name: ${{ matrix.avd }}
+          emulator-port: 5554
           force-avd-creation: true
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -no-snapshot -camera-back none -camera-front none
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/run-on-device.sh
+          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh && bash scripts/ui/run-on-device.sh
 
       - name: 补写基础设施失败报告
         if: always()
         run: |
           mkdir -p ui-report
           if [ ! -f ui-report/status.json ]; then
-            printf '%s\n' '模拟器/设备未完成启动或测试未执行；见 Actions 日志与 ui-report 中的 stages/cold-start。' > ui-report/infra-failure.txt
+            printf '%s\n' '未取得完整设备报告；可能是预检、夹具、断言或证据失败。见脱敏 preflight 回执和原始 stages/cold-start。' > ui-report/infra-failure.txt
             python3 scripts/ui/make-report.py --report-dir ui-report --device-id "$UI_DEVICE_ID"               --label "$UI_LABEL" --api "$UI_API" --commit "$GITHUB_SHA"               --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"               --instrumentation-exit 999 || true
           fi
           if [ -f ui-report/job-summary.md ]; then
             cat ui-report/job-summary.md >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "## UI 冒烟 · $UI_LABEL ($UI_DEVICE_ID) — INFRA_FAILED（无报告）" >> "$GITHUB_STEP_SUMMARY"
+            echo "## UI 冒烟 · $UI_LABEL ($UI_DEVICE_ID) — 未验证（无报告）" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 上传 UI 测试报告与截图（始终）

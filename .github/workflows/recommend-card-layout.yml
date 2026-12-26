@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/recommend-card-layout.yml'
       - 'scripts/ui/recommend-cards.sh'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/RecommendActivity.java'

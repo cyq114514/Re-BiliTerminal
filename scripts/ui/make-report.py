@@ -3,6 +3,7 @@
 import argparse
 import html
 import json
+import re
 import os
 import sys
 from collections import Counter
@@ -66,6 +67,31 @@ def main():
     else:
         result = "PASS"
 
+    # "INFRA_FAILED" is a historical reporter status for incomplete evidence,
+    # not a proven root cause. Keep it for consumers and attach an independent
+    # bounded classification; no report can authorize an automatic test retry.
+    classification = "COMPLETE" if result == "PASS" else (
+        "DEVICE_ASSERTION_OR_TEST_ERROR" if failures or errors or args.cold_start_failed
+        else "DEVICE_OR_EVIDENCE_UNVERIFIED")
+    execution = "EXECUTED" if result == "PASS" else "UNVERIFIED"
+    receipts = list(rd.glob("emulator-preflight-*-attempt1.json"))
+    if result != "PASS" and not parsed and len(receipts) == 1:
+        try:
+            with receipts[0].open("rb") as fp:
+                raw = fp.read(16385)
+            receipt = json.loads(raw) if len(raw) <= 16384 else {}
+            allowed = {"CANDIDATE_OR_CONFIGURATION", "DEVICE_IDENTITY", "DEVICE_NOT_CLEAN",
+                       "DEVICE_EVIDENCE_UNVERIFIED", "INFRASTRUCTURE_SETUP",
+                       "INFRASTRUCTURE_BOOT_UNVERIFIED", "INFRASTRUCTURE_TRANSPORT_UNVERIFIED",
+                       "INFRASTRUCTURE_TRANSPORT_CONFIRMED", "INFRASTRUCTURE_ISOLATION_UNVERIFIED"}
+            if (receipt.get("schema") == 1 and receipt.get("preflight") == "FAILURE"
+                    and receipt.get("device_checks") == "NOT_RUN" and receipt.get("merge_authorized") is False
+                    and receipt.get("sha") == args.commit and re.fullmatch(r"[0-9a-f]{40}", args.commit)
+                    and receipt.get("expected_api") == args.api
+                    and receipt.get("category") in allowed):
+                classification, execution = receipt["category"], "NOT_RUN"
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
     screenshots = sorted(p.name for p in (rd / "screenshots").glob("*.png")) if (rd / "screenshots").is_dir() else []
     diff_pages = frames.get("pages", []) if frames else []
     diff_missing = [p["page"] for p in diff_pages if p.get("status") == "BASELINE_MISSING"]
@@ -81,6 +107,9 @@ def main():
         "api": args.api,
         "result": result,
         "infra_reason": infra_reason,
+        "failure_classification": classification,
+        "device_execution": execution,
+        "automatic_test_retry": False,
         "tests": total,
         "failures": failures,
         "errors": errors,
@@ -156,6 +185,7 @@ code{{background:#222;padding:2px 4px}}
         for t in tests:
             if t["status"] == "FAIL":
                 md.append(f"- `{t['classname']}#{t['name']}`：{t['message']}")
+    md += ["", f"- 故障阶段分类：**{classification}**；设备执行：**{execution}**；不自动重跑。"]
     (rd / "job-summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"report: {result} {stats} screenshots={len(screenshots)}")
     if infra_reason:

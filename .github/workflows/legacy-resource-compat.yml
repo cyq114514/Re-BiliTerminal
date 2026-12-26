@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/legacy-resource-compat.yml'
       - 'scripts/legacy-resources/**'
       - 'scripts/ci-isolate-emulator.sh'

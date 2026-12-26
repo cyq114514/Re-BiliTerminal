@@ -64,8 +64,12 @@ class TriageTests(unittest.TestCase):
 if [[ $1 == get-serialno ]]; then echo emulator-5554; exit; fi
 shift 2
 case "$*" in
-  'shell getprop ro.kernel.qemu') echo 1 ;;
-  'shell pm list packages') echo package:android ;;
+  get-state) echo device ;;
+  get-serialno) echo emulator-5554 ;;
+  'shell getprop ro.kernel.qemu; echo REBILI_PREFLIGHT_EXIT=$?') echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+  'shell getprop sys.boot_completed; echo REBILI_PREFLIGHT_EXIT=$?') echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+  'shell getprop ro.build.version.sdk; echo REBILI_PREFLIGHT_EXIT=$?') echo 19; echo REBILI_PREFLIGHT_EXIT=0 ;;
+  'shell pm list packages; echo REBILI_PREFLIGHT_EXIT=$?') echo package:android; echo REBILI_PREFLIGHT_EXIT=0 ;;
   root) echo root >> "$TRACE"
      if [[ $MODE == transport && $(wc -l < "$TRACE") == 1 ]]; then
         echo 'adb: unable to connect for root: closed' >&2
@@ -80,7 +84,7 @@ esac
                 (root / "adb").write_text(stub)
                 (root / "adb").chmod(0o700)
                 env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
-                           PATH=tmp + os.pathsep + os.environ["PATH"], TRACE=str(root / "trace"), MODE=mode)
+                           PATH=tmp + os.pathsep + os.environ["PATH"], TRACE=str(root / "trace"), MODE=mode, CI_PREFLIGHT_DIR=tmp, ANDROID_SERIAL="emulator-5554")
                 run = subprocess.run(["bash", str(ROOT / "scripts/ci-isolate-emulator.sh")], env=env,
                                      capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(run.returncode, 0)

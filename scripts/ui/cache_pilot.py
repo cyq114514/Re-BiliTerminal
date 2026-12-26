@@ -39,7 +39,7 @@ def select(paths):
     for p in paths:
         if (p in PILOT_FILES or p in BUILD_FILES or p == TEST + "service/CacheRangeEvidence.java" or p.endswith((".gradle", ".gradle.kts")) or
                 p.startswith(("gradle/", "ijkplayer-java/", "app/libs/", "app/src/main/cpp/",
-                              "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/")) or
+                              "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/", "scripts/ci_emulator/")) or
                 (p.startswith(APP) and p[len(APP):].startswith(DEPS)) or
                 (p.startswith(TEST) and p[len(TEST):].startswith(TESTS))):
             return "SELECTED"

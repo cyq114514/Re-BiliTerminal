@@ -16,9 +16,17 @@ case "$*" in
     test "$2" = "${ANDROID_SERIAL:-emulator-5554}"
     shift 2
     case "$*" in
-      'shell getprop ro.kernel.qemu'|'shell getprop ro.boot.qemu') echo 1 ;;
-      'shell pm list packages') echo package:android
-        if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi ;;
+      get-state) echo device ;;
+      get-serialno) echo "${ANDROID_SERIAL:-emulator-5554}" ;;
+      'shell getprop ro.kernel.qemu; echo REBILI_PREFLIGHT_EXIT=$?'|'shell getprop ro.boot.qemu; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell getprop sys.boot_completed; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell getprop ro.build.version.sdk; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo "${UI_API:-19}"; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell pm list packages; echo REBILI_PREFLIGHT_EXIT=$?') echo package:android
+        if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi
+        echo REBILI_PREFLIGHT_EXIT=0 ;;
       root)
         case "$CASE" in
           transient|closed|denied|unprivileged)
@@ -31,9 +39,9 @@ case "$*" in
             fi ;;
         esac ;;
       wait-for-device) : ;;
-      'shell id')
-        if test "$CASE" = unprivileged; then echo 'uid=2000(shell)'; exit 0; fi
-        echo 'uid=0(root)' ;;
+      'shell id; echo REBILI_PREFLIGHT_EXIT=$?')
+        if test "$CASE" = unprivileged; then echo 'uid=2000(shell)'; else echo 'uid=0(root)'; fi
+        echo REBILI_PREFLIGHT_EXIT=0 ;;
       'shell umask 077;'*) echo REBILI_PRIVATE_DIR_OK ;;
       'push '*'/fence.sh') : ;;
       'shell /system/bin/sh '*'/fence.sh'*)
@@ -64,7 +72,7 @@ class GuestFenceTest(unittest.TestCase):
         self.bin.mkdir()
         # Keep adb/iptables out of PATH completely unless explicitly mocked. All host
         # filesystem writes are limited to the private test dir. No action credentials.
-        for name in ('bash', 'timeout', 'tr', 'grep', 'mktemp', 'sleep', 'cat', 'rm', 'echo'):
+        for name in ('python3', 'dirname', 'mkdir', 'bash', 'timeout', 'tr', 'grep', 'mktemp', 'sleep', 'cat', 'rm', 'echo'):
             (self.bin / name).symlink_to(shutil.which(name))
         self.adb = self.bin / 'adb'
         self.adb.write_text(GUEST)
@@ -87,7 +95,20 @@ class GuestFenceTest(unittest.TestCase):
 
     def run_cmd(self, cmd, case):
         self.calls.write_text('')
-        return subprocess.run(['/bin/bash', *cmd], cwd=ROOT, env=dict(self.env, CASE=case),
+        # Real runner receipts are write-once; don't mix fake workflow attempts.
+        directory = tempfile.mkdtemp(dir=self.base)
+        env = dict(self.env, CASE=case, CI_PREFLIGHT_DIR=directory)
+        # The Animeko script binds its own API and receipt dir. Run from a fresh
+        # fake workspace when invoking it, avoiding a fixed real artifact path.
+        cwd = ROOT
+        if cmd[0] == 'scripts/animeko-qa/run-device.sh':
+            env["UI_API"] = cmd[1]
+            cwd = Path(directory)
+            (cwd / "scripts").symlink_to(ROOT / "scripts")
+
+        if cmd[0] in ('scripts/ui/settings-acceptance.sh', 'scripts/ui/watch-video-picker.sh'):
+            env["UI_API"] = cmd[1]
+        return subprocess.run(['/bin/bash', *cmd], cwd=cwd, env=env,
                               text=True, capture_output=True, timeout=10)
 
     def test_root_disconnect_is_bounded_and_requires_verified_uid(self):
@@ -129,7 +150,7 @@ class GuestFenceTest(unittest.TestCase):
         self.adb.unlink()
         r = self.run_cmd(['scripts/ci-isolate-emulator.sh'], 'nomarker')
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('adb: command not found', r.stderr)
+        self.assertIn('INFRASTRUCTURE_SETUP', r.stderr)
         for args in (['18726'], ['10.0.2.2:18888'], ['dash-fixture', 'extra'], ['']):
             with self.subTest(args=args):
                 r = self.run_cmd(['scripts/ci-isolate-emulator.sh', *args], 'nomarker')

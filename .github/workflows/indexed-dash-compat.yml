@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/indexed-dash-compat.yml'
       - 'scripts/dash-core-qa/**'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/service/**'
@@ -100,7 +102,7 @@ jobs:
           force-avd-creation: true
           emulator-boot-timeout: 900
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+          script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
       - name: Android 5/9 fresh stock guest (all UGC, DASH and short-video cases)
         id: legacy-core
         if: ${{ !cancelled() && matrix.api != 19 && (steps.legacy-au.outcome == 'success' || steps.legacy-au.outcome == 'failure') }}
@@ -114,7 +116,7 @@ jobs:
           force-avd-creation: true
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5556 && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
+          script: export ANDROID_SERIAL=emulator-5556 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
       - name: Require both terminal Android 5/9 shards before exporting unified evidence
         if: ${{ !cancelled() && matrix.api != 19 }}
         env:
@@ -127,7 +129,7 @@ jobs:
       # and watch viewports with two new disposable guests on this SAME job/SDK/APK.
       # The KitKat guest can hit the AOSP ContactsProvider photo-dir boot race
       # (android.process.acore) before any APK is installed. The wrapper retries
-      # that exact OS_INFRA_FAILURE once on a fresh guest; every other failure
+      # only a confirmed pre-APK OS failure once on a fresh guest; any later failure
       # and the final AU/CORE gate stay terminal.
       - name: KitKat native watch guest (both AU shapes)
         id: kitkat-au

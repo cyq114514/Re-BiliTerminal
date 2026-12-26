@@ -59,6 +59,9 @@ python3 "$script/fixture.py" serve "$priv/media" --port 18726 --trace "$out/orig
 server=$!
 for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
 curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
+# Mark consumption of the pre-APK boundary even if the first install fails.
+# The retry wrapper must never replay this shard after this point.
+printf 'APK_INSTALL_STARTED\n' > "$out/apk-install-started.txt"
 adb install -r "$debug" | tr -d '\r' | grep -Fx Success
 adb install -r -t "$tests" | tr -d '\r' | grep -Fx Success
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"

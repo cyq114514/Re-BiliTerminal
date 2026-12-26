@@ -105,6 +105,20 @@ def main(stage, out, run=adb):
         evidence = {"avd":avd,"serial":serial,"geometry":g,"stage":stage}
         (out / ("kitkat-geometry-" + stage + ".json")).write_text(json.dumps(evidence) + "\n")
         check_geometry(g, shard == "core")
+        if stage.endswith("-boot") and (out / "kitkat-os-failed.txt").exists():
+            # Positive boot-only evidence before returning control to APK setup.
+            # Do not dismiss dialogs, query contacts data, install, or run any app.
+            packages = collect(run, "pm list packages", "packages").splitlines()
+            if ("package:android" not in packages or len(packages) != len(set(packages))
+                    or not all(re.fullmatch(r"package:[A-Za-z_][A-Za-z0-9_.]*", p) for p in packages)
+                    or any(p == "package:com.RobinNotBad.BiliClient"
+                           or p.startswith("package:com.RobinNotBad.BiliClient.") for p in packages)):
+                raise ValueError("API19 infrastructure crash without clean pre-APK inventory")
+            (out / "kitkat-preapk-os-failed.json").write_text(json.dumps({
+                "schema": 1, "serial": serial, "stage": stage, "avd": avd,
+                "inventory_clean": True, "device_checks": "NOT_RUN",
+            }) + "\n")
+            raise ValueError("API19 infrastructure crash during verified pre-APK boot")
     if stage.endswith("-end") and (out / "kitkat-os-failed.txt").exists():
         raise ValueError("API19 infrastructure crash; see scoped OS evidence")
 

@@ -3,6 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - 'app/src/main/java/**/MySpace*.java'
       - 'app/src/main/res/layout/activity_myspace*.xml'
       - 'app/src/androidTest/java/**/MySpaceGridAcceptance.java'

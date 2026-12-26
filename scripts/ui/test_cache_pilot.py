@@ -17,7 +17,7 @@ class CachePilotTests(unittest.TestCase):
                      "source/play/HlsDownloader.java", "activity/video/local/LocalCachePlayback.java",
                      "api/PlayerApi.java", "model/DownloadSection.java"):
             self.assertEqual("SELECTED", pilot.select([pilot.APP + path]))
-        for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh",
+        for path in (".github/workflows/ci.yml", "scripts/ui/cache-verdict.py", "scripts/ci-isolate-emulator.sh", "scripts/ci_emulator/preflight.py",
                      "app/build.gradle", "app/src/main/AndroidManifest.xml", pilot.TEST + "service/DownloadCacheAcceptance.java",
                      pilot.TEST + "service/CacheRangeEvidence.java"):
             self.assertEqual("SELECTED", pilot.select([path]))

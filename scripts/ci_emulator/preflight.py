@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Pre-install contract for a disposable GitHub-hosted Android guest.
+
+No APK, user/storage permissions, settings, network, or screen are modified.
+Only the existing root transition for the subsequent offline fence is permitted.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+SERIAL = re.compile(r"emulator-[0-9]{4,5}\Z")
+PACKAGE = re.compile(r"package:[A-Za-z_][A-Za-z0-9_.]*\Z")
+RELOC = re.compile(r"WARNING: linker: /?[A-Za-z0-9_./-]+ has text relocations\. This is wasting memory and is a security risk\. Please fix\.")
+EXIT_MARK = "REBILI_PREFLIGHT_EXIT="
+TRANSIENT = {
+    ("get-state", "error: device offline"): "ADB_OFFLINE",
+    ("root", "adb: unable to connect for root: closed"): "ADB_ROOT_TRANSPORT_CLOSED",
+}
+APP_PREFIX = "package:com.RobinNotBad.BiliClient"
+
+
+class Failure(Exception):
+    def __init__(self, category, phase, code=None):
+        self.category, self.phase, self.code = category, phase, code
+
+
+def lines(raw):
+    text = re.sub(r"\r{1,2}\n", "\n", raw.decode("ascii"))
+    if "\r" in text or any(ord(c) < 32 and c != "\n" for c in text):
+        raise ValueError("invalid terminal characters")
+    return text.rstrip("\n").split("\n")
+
+
+def scalar(raw):
+    data = lines(raw)
+    if len(data) != 1:
+        raise ValueError("ambiguous scalar")
+    return data[0]
+
+
+def guest_lines(raw):
+    # shell-v1 (API19) can return local success even on a failing guest command.
+    # Accept only the exact, terminal remote exit witness, never a substring.
+    result = lines(raw)
+    if (not result or result[-1] != EXIT_MARK + "0"
+            or any(x.startswith(EXIT_MARK) for x in result[:-1])):
+        raise ValueError("missing or conflicting remote success witness")
+    return [x for x in result[:-1] if not RELOC.fullmatch(x)]
+
+
+def expected_api(env):
+    known = {env[key] for key in ("CI_EXPECTED_API", "UI_API", "TEST_API", "API") if env.get(key)}
+    if len(known) > 1 or (known and not re.fullmatch(r"[1-9][0-9]", next(iter(known)))):
+        raise Failure("CANDIDATE_OR_CONFIGURATION", "expected-api")
+    return next(iter(known), None)
+
+
+def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
+    if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise Failure("DEVICE_IDENTITY", "runner")
+    if env.get("CI_PREFLIGHT_ATTEMPT", "1") not in ("1", "2"):
+        raise Failure("CANDIDATE_OR_CONFIGURATION", "attempt")
+    want_api = expected_api(env)
+    receipt["expected_api"] = want_api
+    receipt["observed_api"] = None
+    selection = env.get("ANDROID_SERIAL", "")
+    if selection and not SERIAL.fullmatch(selection):
+        raise Failure("DEVICE_IDENTITY", "serial")
+    receipt["serial"] = selection or None
+    receipt["retries"] = []
+    serial = selection
+
+    def adb(phase, *args, pinned=True, budget=10):
+        cmd = ["adb"]
+        if pinned:
+            cmd += ["-s", serial]
+        cmd += list(args)
+        try:
+            proc = run(cmd, env=env, capture_output=True, timeout=budget, check=False)
+        except subprocess.TimeoutExpired:
+            raise Failure("INFRASTRUCTURE_TRANSPORT_UNVERIFIED", phase, 124) from None
+        except OSError:
+            raise Failure("INFRASTRUCTURE_SETUP", phase) from None
+        if proc.returncode != 0:
+            raw = proc.stderr or proc.stdout
+            try:
+                signal = scalar(raw)
+            except (UnicodeError, ValueError):
+                signal = ""
+            # Only two exact, operation-bound, positively identified transients.
+            # One retry TOTAL across preflight, with the original safe signal kept.
+            reason = TRANSIENT.get((phase, signal))
+            if (reason is not None and not receipt["retries"] and pinned
+                    and env.get("CI_PREFLIGHT_ATTEMPT", "1") == "1"):
+                receipt["retries"].append({"attempt": 1, "phase": phase, "first_rc": proc.returncode,
+                                          "first_signal": signal, "reason": reason})
+                print(f"::notice::{reason} attempt=1 max_attempts=2; device checks NOT_RUN", file=sys.stderr)
+                sleep(1)
+                if phase == "root":
+                    adb("root-wait", "wait-for-device", budget=30)
+                try:
+                    second = run(cmd, env=env, capture_output=True, timeout=budget, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    receipt["retries"][-1]["second_rc"] = None
+                    raise Failure("INFRASTRUCTURE_TRANSPORT_CONFIRMED", phase) from None
+                receipt["retries"][-1]["second_rc"] = second.returncode
+                if second.returncode == 0:
+                    return second.stdout
+                print(f"::error::{reason} attempt=2 max_attempts=2; refusing to install/launch", file=sys.stderr)
+            raise Failure("INFRASTRUCTURE_TRANSPORT_CONFIRMED" if reason else
+                          "INFRASTRUCTURE_TRANSPORT_UNVERIFIED", phase, proc.returncode)
+        return proc.stdout
+
+    def single(phase, raw):
+        try:
+            return scalar(raw)
+        except (UnicodeError, ValueError):
+            raise Failure("DEVICE_IDENTITY", phase) from None
+
+    def guest(phase, command):
+        # All commands below are fixed constants; no guest input is interpolated.
+        raw = adb(phase, "shell", command + "; echo " + EXIT_MARK + "$?")
+        try:
+            return guest_lines(raw)
+        except (ValueError, UnicodeError):
+            raise Failure("DEVICE_EVIDENCE_UNVERIFIED", phase) from None
+
+    if not serial:
+        serial = single("serial", adb("serial", "get-serialno", pinned=False))
+    if not SERIAL.fullmatch(serial):
+        raise Failure("DEVICE_IDENTITY", "serial")
+    receipt["serial"] = serial
+    if single("get-state", adb("get-state", "get-state")) != "device":
+        raise Failure("INFRASTRUCTURE_TRANSPORT_UNVERIFIED", "get-state")
+    if single("serial", adb("serial", "get-serialno")) != serial:
+        raise Failure("DEVICE_IDENTITY", "serial")
+    if (guest("qemu", "getprop ro.kernel.qemu") != ["1"]
+            and guest("qemu", "getprop ro.boot.qemu") != ["1"]):
+        raise Failure("DEVICE_IDENTITY", "qemu")
+    boot = guest("boot", "getprop sys.boot_completed")
+    if boot != ["1"]:
+        raise Failure("INFRASTRUCTURE_BOOT_UNVERIFIED", "boot")
+    api = guest("sdk", "getprop ro.build.version.sdk")
+    if len(api) != 1 or not re.fullmatch(r"[1-9][0-9]", api[0]):
+        raise Failure("DEVICE_IDENTITY", "sdk")
+    receipt["observed_api"] = api[0]
+    if want_api and api != [want_api]:
+        raise Failure("DEVICE_IDENTITY", "sdk")
+    packages = guest("packages", "pm list packages")
+    if (not packages or not all(PACKAGE.fullmatch(x) for x in packages)
+            or len(packages) != len(set(packages)) or "package:android" not in packages):
+        raise Failure("DEVICE_EVIDENCE_UNVERIFIED", "packages")
+    if any(x == APP_PREFIX or x.startswith(APP_PREFIX + ".") for x in packages):
+        raise Failure("DEVICE_NOT_CLEAN", "packages")
+    # Root is already required by the existing dual-stack fence. Never do this
+    # on an unknown device or after an APK was installed.
+    adb("root", "root", budget=15)
+    adb("root-wait", "wait-for-device", budget=30)
+    if single("serial", adb("serial", "get-serialno")) != serial:
+        raise Failure("DEVICE_IDENTITY", "after-root")
+    if (guest("after-root-qemu", "getprop ro.kernel.qemu") != ["1"]
+            and guest("after-root-qemu", "getprop ro.boot.qemu") != ["1"]):
+        raise Failure("DEVICE_IDENTITY", "after-root-qemu")
+    if guest("after-root-sdk", "getprop ro.build.version.sdk") != api:
+        raise Failure("DEVICE_IDENTITY", "after-root-sdk")
+    uid = guest("root-id", "id")
+    if len(uid) != 1 or not re.match(r"uid=0\(root\)(?: |$)", uid[0]):
+        raise Failure("INFRASTRUCTURE_ISOLATION_UNVERIFIED", "root-id")
+    return serial
+
+
+def destination(env, receipt, mode):
+    serial = receipt.get("serial") or "unknown"
+    attempt = env.get("CI_PREFLIGHT_ATTEMPT", "1")
+    if attempt not in ("1", "2"):
+        raise Failure("CANDIDATE_OR_CONFIGURATION", "attempt")
+    stem = f"emulator-preflight-{serial}-attempt{attempt}.json"
+    if env.get("CI_PREFLIGHT_DIR"):
+        return Path(env["CI_PREFLIGHT_DIR"]) / stem
+    if mode == "dash-fixture":
+        return Path(env.get("DASH_REWRITE_OUTPUT", "dash-core-qa-device")) / stem
+    if env.get("UI_REPORT_DIR"):
+        return Path(env["UI_REPORT_DIR"]) / stem
+    if env.get("CI_PHASE_FILE") and Path("legacy-evidence").is_dir():
+        return Path("legacy-evidence") / stem
+    if env.get("RUNNER_TEMP"):
+        prefix = "short-result-" if env.get("TEST_API") else ""
+        return Path(env["RUNNER_TEMP"]) / (prefix + stem)
+    return None
+
+
+def main():
+    env = os.environ
+    receipt = {"schema": 1, "preflight_only": True, "device_checks": "NOT_RUN",
+               "merge_authorized": False, "retries": [], "serial": None,
+               "expected_api": None, "observed_api": None,
+               "preflight_attempt": env.get("CI_PREFLIGHT_ATTEMPT", "1")
+               if env.get("CI_PREFLIGHT_ATTEMPT", "1") in ("1", "2") else None}
+    for key, attr, pat in (("sha", "GITHUB_SHA", r"[0-9a-f]{40}"),
+                           ("run", "GITHUB_RUN_ID", r"[1-9][0-9]{0,19}"),
+                           ("run_attempt", "GITHUB_RUN_ATTEMPT", r"[1-9][0-9]{0,9}")):
+        value = env.get(attr, "")
+        receipt[key] = value if re.fullmatch(pat, value) else None
+    mode = sys.argv[1] if len(sys.argv) == 2 else "offline"
+    try:
+        if mode not in ("offline", "dash-fixture") or len(sys.argv) > 2:
+            raise Failure("CANDIDATE_OR_CONFIGURATION", "mode")
+        serial = preflight(env, receipt)
+        receipt.update(preflight="READY_FOR_FENCE", category="NONE", phase="complete", rc=0)
+    except Failure as err:
+        receipt.update(preflight="FAILURE", category=err.category, phase=err.phase, rc=err.code)
+        serial = None
+    # Never echo guest output, package names, filesystem paths, or tokens.
+    # The receipt is write-once per guest/shard/attempt; stale evidence fails.
+    if env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        try:
+            dest = destination(env, receipt, mode)
+            if dest:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with dest.open("x", encoding="utf-8") as fp:
+                    fp.write(json.dumps(receipt, indent=2) + "\n")
+        except (OSError, Failure):
+            print("::error::preflight receipt unavailable; refusing to install/launch", file=sys.stderr)
+            return 1
+    print("CI_EMULATOR_PREFLIGHT " + json.dumps(receipt, sort_keys=True), file=sys.stderr)
+    if not serial:
+        print("::error::emulator preflight failed; refusing to install/launch", file=sys.stderr)
+        return 1
+    print(serial)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

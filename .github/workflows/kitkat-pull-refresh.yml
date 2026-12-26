@@ -3,6 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ReSwipeRefreshLayout.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatPullRefreshAcceptance.java'
       - '.github/workflows/kitkat-pull-refresh.yml'

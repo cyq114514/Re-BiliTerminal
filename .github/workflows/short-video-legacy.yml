@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - 'app/src/main/java/**/shortvideo/ShortVideoFeedFragment.java'
       - 'app/src/main/java/**/shortvideo/ShortVideoStreamRequests.java'
       - 'app/src/main/java/**/api/ShortVideoFeedApi.java'

@@ -6,7 +6,7 @@ directory creation race during boot. Android crashes ``android.process.acore``
 before the APK is installed, so this is emulator infrastructure, not a product
 failure. The evidence guard stays strict:
 
-* only the exact marker written by ``kitkat-au-guest.py`` is retryable;
+* only a fresh, verified boot-only OS marker before APK installation is retryable;
 * the failed attempt stays in the uploaded artifact;
 * one fresh guest (``-wipe-data``) gets exactly one second attempt;
 * all other failures are terminal and the workflow's final AU/CORE gate stays.
@@ -15,6 +15,7 @@ failure. The evidence guard stays strict:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -34,10 +35,37 @@ def output_root(env: dict[str, str]) -> Path:
     return Path(env.get("DASH_REWRITE_OUTPUT", "dash-core-qa-device"))
 
 
-def marker_is_acore(attempt: Path) -> bool:
+def boot_acore_retryable(attempt: Path, shard: str, env: dict[str, str]) -> bool:
+    """No later product/fixture failure can be relabeled as a retryable boot failure."""
     try:
-        return (attempt / "kitkat-os-failed.txt").read_bytes() == MARKER
-    except (OSError, UnicodeError):
+        serial = "emulator-" + ("5554" if shard == "au" else "5556")
+        avd, stage = "dash_" + shard + "19", shard + "-boot"
+        if env.get("ANDROID_SERIAL") != serial or (attempt / "apk-install-started.txt").exists():
+            return False
+        if (attempt / "kitkat-os-failed.txt").read_bytes() != MARKER:
+            return False
+        proof = json.loads((attempt / "kitkat-preapk-os-failed.json").read_text())
+        if proof != {"schema":1, "serial":serial, "stage":stage, "avd":avd,
+                     "inventory_clean":True, "device_checks":"NOT_RUN"}:
+            return False
+        geo = json.loads((attempt / ("kitkat-geometry-" + stage + ".json")).read_text())
+        if geo != {"serial":serial, "avd":avd, "stage":stage, "geometry":[
+                {"Physical":"240x240" if shard=="au" else "320x640"}, {"Physical":"160"}]}:
+            return False
+        crash = json.loads((attempt / ("kitkat-os-" + stage + ".json")).read_text())
+        if not (crash.get("os_dialog") is True or crash.get("acore_crash") is True):
+            return False
+        meta = json.loads((attempt.parent / f"emulator-preflight-{serial}-attempt1.json").read_text())
+        # One retry across transport+boot, not one retry per different symptom.
+        return (meta.get("schema") == 1 and meta.get("preflight_attempt") == "1"
+                and meta.get("preflight") == "READY_FOR_FENCE" and meta.get("serial") == serial
+                and meta.get("expected_api") == meta.get("observed_api") == "19"
+                and meta.get("retries") == [] and meta.get("device_checks") == "NOT_RUN"
+                and meta.get("merge_authorized") is False
+                and meta.get("sha") == env.get("GITHUB_SHA")
+                and meta.get("run") == env.get("GITHUB_RUN_ID")
+                and meta.get("run_attempt") == env.get("GITHUB_RUN_ATTEMPT"))
+    except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
         return False
 
 
@@ -194,11 +222,16 @@ def retry_once(
     root: Path | None = None,
 ) -> int:
     base = root if root is not None else output_root(env)
-    result = run_attempt_fn(debug, tests, shard, env)
+    first_env = dict(env, CI_EXPECTED_API="19", CI_PREFLIGHT_ATTEMPT="1")
+    # The output of an earlier attempt must never authorize a new retry.
+    if (base / shard).exists():
+        print("[kitkat-os-retry] stale shard evidence; refusing to replay", flush=True)
+        return 1
+    result = run_attempt_fn(debug, tests, shard, first_env)
     if result == 0:
         return 0
     attempt = base / shard
-    if not marker_is_acore(attempt):
+    if not boot_acore_retryable(attempt, shard, first_env):
         return result
     archive = base / "kitkat-os-retry" / (shard + "-attempt1")
     if archive.exists():
@@ -220,7 +253,7 @@ def retry_once(
     except Exception as error:  # Keep the failed run, but never mask the reason.
         print("[kitkat-os-retry] %s: fresh guest unavailable: %s" % (shard, error), flush=True)
         return 1
-    return run_attempt_fn(debug, tests, shard, env)
+    return run_attempt_fn(debug, tests, shard, dict(env, CI_EXPECTED_API="19", CI_PREFLIGHT_ATTEMPT="2"))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,5 +1,6 @@
 """Offline contract: only the exact KitKat OS crash retries, once, on a fresh guest."""
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +19,20 @@ class KitKatOsRetryTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.env = {"DASH_REWRITE_OUTPUT": str(self.root)}
+        self.env = {"DASH_REWRITE_OUTPUT": str(self.root), "ANDROID_SERIAL":"emulator-5554"}
+
+    def boot_failure(self, out, retry_count=0):
+        (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+        serial, stage, avd="emulator-5554","au-boot","dash_au19"
+        def write(p,d):p.write_text(json.dumps(d))
+        write(out/"kitkat-preapk-os-failed.json",{"schema":1,"serial":serial,"stage":stage,
+              "avd":avd,"inventory_clean":True,"device_checks":"NOT_RUN"})
+        write(out/"kitkat-geometry-au-boot.json",{"serial":serial,"avd":avd,
+              "stage":stage,"geometry":[{"Physical":"240x240"},{"Physical":"160"}]})
+        write(out/"kitkat-os-au-boot.json",{"os_dialog":True,"acore_crash":False})
+        write(out.parent/"emulator-preflight-emulator-5554-attempt1.json",{
+              "schema":1,"preflight_attempt":"1","preflight":"READY_FOR_FENCE","serial":serial,"expected_api":"19","observed_api":"19",
+              "retries":[{"reason":"ADB_OFFLINE"}]*retry_count,"device_checks":"NOT_RUN","merge_authorized":False})
 
     def retry(self, attempt, restart=None):
         restarts = []
@@ -99,7 +113,7 @@ class KitKatOsRetryTest(unittest.TestCase):
                 root = self.root / ("case-%d" % index)
                 root.mkdir(parents=True, exist_ok=True)
                 self.root = root
-                self.env = {"DASH_REWRITE_OUTPUT": str(self.root)}
+                self.env = {"DASH_REWRITE_OUTPUT": str(self.root), "ANDROID_SERIAL":"emulator-5554"}
 
                 def attempt(debug, tests, shard, env, marker=marker):
                     (self.root / shard).mkdir()
@@ -118,7 +132,7 @@ class KitKatOsRetryTest(unittest.TestCase):
             out = self.root / shard
             out.mkdir()
             if len(calls) == 1:
-                (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+                self.boot_failure(out)
                 (out / "partial.txt").write_text("original failed evidence")
                 return 1
             (out / "fresh.txt").write_text("second guest")
@@ -148,7 +162,12 @@ class KitKatOsRetryTest(unittest.TestCase):
             calls.append(shard)
             out = self.root / shard
             out.mkdir()
-            (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
+            if len(calls)==1:
+                self.boot_failure(out)
+                self.assertEqual(env["CI_PREFLIGHT_ATTEMPT"],"1")
+            else:
+                self.assertEqual(env["CI_PREFLIGHT_ATTEMPT"],"2")
+                (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
             return 2 if len(calls) == 1 else 5
 
         def restart(env, shard, root):
@@ -168,6 +187,32 @@ class KitKatOsRetryTest(unittest.TestCase):
         self.assertTrue(
             (self.root / "kitkat-os-retry" / "au-attempt1" / "kitkat-os-failed.txt").is_file()
         )
+
+    def test_product_or_evidence_failure_cannot_retry_even_with_os_marker(self):
+        for condition in ("post-product","marker-only","transport-retried","wrong-window","wrong-geometry","missing-proof"):
+            with self.subTest(condition=condition), tempfile.TemporaryDirectory() as tmp:
+                self.root=Path(tmp)
+                self.env={"DASH_REWRITE_OUTPUT":tmp,"ANDROID_SERIAL":"emulator-5554"}
+                def attempt(debug,tests,shard,env):
+                    out=self.root/shard;out.mkdir()
+                    if condition=="marker-only":
+                        (out/"kitkat-os-failed.txt").write_bytes(retry.MARKER)
+                    else:
+                        self.boot_failure(out, retry_count=int(condition=="transport-retried"))
+                    if condition=="post-product":
+                        (out/"apk-install-started.txt").write_text("APK_INSTALL_STARTED\n")
+                        (out/"original-assertion.txt").write_text("product assertion failed")
+                    if condition=="wrong-window":
+                        (out/"kitkat-os-au-boot.json").write_text('{"os_dialog":false,"acore_crash":false}')
+                    if condition=="wrong-geometry":
+                        (out/"kitkat-geometry-au-boot.json").write_text("{}")
+                    if condition=="missing-proof":
+                        (out/"kitkat-preapk-os-failed.json").unlink()
+                    return 3
+                code,restarts=self.retry(attempt)
+                self.assertEqual((code,restarts),(3,[]))
+                self.assertTrue((self.root/"au"/"kitkat-os-failed.txt").is_file())
+                if condition=="post-product":self.assertTrue((self.root/"au"/"original-assertion.txt").is_file())
 
     def test_existing_archive_refuses_a_second_retry(self):
         old = self.root / "kitkat-os-retry" / "au-attempt1"
@@ -310,7 +355,7 @@ class KitKatOsRetryTest(unittest.TestCase):
         for shard, serial in (("au", "5554"), ("core", "5556")):
             self.assertIn(
                 "script: export ANDROID_SERIAL=emulator-" + serial
-                + " && bash scripts/ci-isolate-emulator.sh dash-fixture"
+                + " && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture"
                 + " && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }}"
                 + " dash-compat-apks/debug.apk dash-compat-apks/tests.apk " + shard + "\n",
                 wf,
