@@ -10,11 +10,11 @@ ci_error() {
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then printf '::error::%s\n' "$msg"; fi
 }
 # Pin the same clean guest for the fence and every later adb command.
-serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
-bash scripts/ci-isolate-emulator.sh
+serial=$(timeout 10 adb get-serialno); export ANDROID_SERIAL="$serial"
+mkdir -p third-qa-results
+CI_EXPECTED_API="$api" CI_PREFLIGHT_DIR=third-qa-results bash scripts/ci-isolate-emulator.sh
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
-mkdir -p third-qa-results
 adb install -r third-qa-apks/debug.apk | tr -d '\r' | grep -Fx Success
 adb install -r -t third-qa-apks/tests.apk | tr -d '\r' | grep -Fx Success
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"

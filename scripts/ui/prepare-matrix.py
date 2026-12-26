@@ -107,7 +107,7 @@ def needs_full_evidence_matrix(env):
         # This is scheduling only, never a verdict on an unidentified subject.
         print("UI evidence scope unverifiable; selecting all standard profiles")
         return True
-    return not paths or any(path in EVIDENCE_FILES or path.startswith("scripts/ui/contracts/")
+    return not paths or any(path in EVIDENCE_FILES or path.startswith(("scripts/ui/contracts/", "scripts/ci_emulator/"))
                             for path in paths)
 
 

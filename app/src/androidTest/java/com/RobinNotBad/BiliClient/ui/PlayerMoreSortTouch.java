@@ -620,6 +620,7 @@ public final class PlayerMoreSortTouch {
         final Activity activity; final View decor; final int id;
         final android.os.IBinder token;
         final Rect bounds;
+        SortRetirementPolicy.Navigation navigation;
         SortWindow(Activity a,int window){
             activity=a;decor=a.getWindow().getDecorView();id=window;token=decor.getWindowToken();bounds=visible(a,decor);
         }
@@ -636,6 +637,14 @@ public final class PlayerMoreSortTouch {
 
     public static void backFromSort(Instrumentation inst,Activity old,Activity returning,Pages pages) throws Exception {
         SortWindow prior=captureSortWindow(inst,old);
+        if(Build.VERSION.SDK_INT==29){
+            prior.navigation=InteractiveWindows21.captureNavigation(inst,old,prior.id);
+            boolean[] stillOwner={false};
+            inst.runOnMainSync(()->stillOwner[0]=old.getWindow().getDecorView()==prior.decor
+                    &&prior.decor.getWindowToken()==prior.token&&prior.decor.isAttachedToWindow()
+                    &&prior.decor.hasWindowFocus()&&pages.resumed.get()==old);
+            require(stillOwner[0]&&currentWindow(inst,old)==prior.id,"pre-Back navigation observation lost actual sort owner");
+        }
         inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);inst.waitForIdleSync();
         awaitSortRetired(inst,prior,returning,pages);
     }
@@ -648,53 +657,116 @@ public final class PlayerMoreSortTouch {
                 "unexpected retired sort window");
         StringBuilder detail=new StringBuilder();
         String[] previousStale={null};boolean[] rebound={false};
+        View[] previousHostDecor={null};android.os.IBinder[] previousHostToken={null};
+        Activity[] authorizedActivity={null};View[] authorizedDecor={null};
+        android.os.IBinder[] authorizedToken={null};int[] authorizedWindow={-1};
+        final boolean navRecovery=Build.VERSION.SDK_INT==29&&returning!=null&&old.navigation!=null;
+        final long deadline=SystemClock.uptimeMillis()+7000;
         try {
             await(()->{
                 Activity next=returning==null?pages.resumed.get():returning;
                 boolean correct=next!=null&&next!=old.activity&&pages.resumed.get()==next
                         &&(returning!=null||old.activity.getClass().equals(next.getClass()));
-                boolean[] state={false,false,false};
+                boolean[] state={false,false,false,false};
+                View[] hostDecor={null};android.os.IBinder[] hostToken={null};Activity[] seenResumed={null};
                 inst.runOnMainSync(()->{
+                    seenResumed[0]=pages.resumed.get();
                     state[0]=old.activity.isDestroyed();
                     state[1]=!old.decor.isAttachedToWindow()&&old.decor.getWindowToken()==null;
                     state[2]=correct&&next.getWindow().getDecorView()==old.decor&&old.decor.isAttachedToWindow()
                             &&old.decor.getWindowToken()!=null;
+                    if(navRecovery&&correct&&seenResumed[0]==next){
+                        View host=next.getWindow().getDecorView();
+                        hostDecor[0]=host;hostToken[0]=host.getWindowToken();
+                        state[3]=host!=old.decor&&host.isAttachedToWindow()&&host.hasWindowFocus()&&host.isShown()
+                                &&hostToken[0]!=null&&hostToken[0]!=old.token;
+                    }
                 });
                 int expected=correct?decorWindow(inst,next):-1;
                 String lifecycle="old="+old.id+" destroyed="+state[0]+" detached="+state[1]+" sameActualDecor="+state[2]
                         +" oldActivity="+System.identityHashCode(old.activity)+" nextActivity="+System.identityHashCode(next)
                         +" correctOwner="+correct+" nextId="+expected;
                 detail.setLength(0);detail.append(lifecycle);
-                if(!state[0]||!correct||expected<0)return false;
+                if(navRecovery&&rebound[0]&&SortRetirementPolicy.observedReplacement(authorizedActivity[0],
+                        authorizedDecor[0],authorizedToken[0],authorizedWindow[0],seenResumed[0],
+                        hostDecor[0],hostToken[0],expected))
+                    throw new AssertionError("authorized sort-return host replaced after observer rebind");
+                if(!state[0]||!correct||expected<0){if(navRecovery)previousStale[0]=null;return false;}
                 boolean reused=returning==null&&expected==old.id;
-                if(returning!=null&&(!state[1]||state[2]||expected==old.id))return false;
+                if(returning!=null&&(!state[1]||state[2]||expected==old.id)){if(navRecovery)previousStale[0]=null;return false;}
                 if(returning==null&&!state[1]&&!state[2])return false;
+                boolean exact29=navRecovery&&state[3]&&SortRetirementPolicy.defined(old.id)
+                        &&SortRetirementPolicy.defined(expected);
+                if(navRecovery&&!exact29){previousStale[0]=null;if(rebound[0])return false;}
+                if(navRecovery&&rebound[0]&&!SortRetirementPolicy.sameAuthorizedHost(authorizedActivity[0],
+                        authorizedDecor[0],authorizedToken[0],authorizedWindow[0],next,hostDecor[0],hostToken[0],expected))
+                    return false;
                 if(Build.VERSION.SDK_INT<21){
                     if(currentWindow(inst,next)!=expected)return false;
                     diagnostic(inst,"PLAYER_MORE_RETIRE "+lifecycle+" reused="+reused);
                     return true;
                 }
                 StringBuilder observation=new StringBuilder();String[] stale={null};
-                int visible=InteractiveWindows21.observe(inst,next,expected,reused?-1:old.id,observation,stale);
+                int visible=InteractiveWindows21.observe(inst,next,expected,reused?-1:old.id,observation,stale,
+                        exact29?old.navigation:null,navRecovery&&rebound[0]);
                 detail.append(' ').append(observation);
                 if(visible==expected){
+                    if(navRecovery&&rebound[0]){
+                        boolean[] stable={false};Activity[] postActivity={null};
+                        View[] postDecor={null};android.os.IBinder[] postToken={null};
+                        inst.runOnMainSync(()->{
+                            postActivity[0]=pages.resumed.get();postDecor[0]=next.getWindow().getDecorView();
+                            postToken[0]=postDecor[0].getWindowToken();
+                            stable[0]=postActivity[0]==next&&old.activity.isDestroyed()
+                                    &&!old.decor.isAttachedToWindow()&&old.decor.getWindowToken()==null
+                                    &&SortRetirementPolicy.sameAuthorizedHost(authorizedActivity[0],authorizedDecor[0],
+                                    authorizedToken[0],authorizedWindow[0],postActivity[0],postDecor[0],postToken[0],expected)
+                                    &&postDecor[0].isAttachedToWindow()&&postDecor[0].hasWindowFocus()&&postDecor[0].isShown();
+                        });
+                        int verifiedWindow=decorWindow(inst,next);
+                        if(SortRetirementPolicy.observedReplacement(authorizedActivity[0],authorizedDecor[0],
+                                authorizedToken[0],authorizedWindow[0],postActivity[0],postDecor[0],postToken[0],verifiedWindow))
+                            throw new AssertionError("authorized sort-return host replaced during final observer proof");
+                        if(!stable[0]||verifiedWindow!=authorizedWindow[0]||SystemClock.uptimeMillis()>=deadline)return false;
+                    }
                     diagnostic(inst,"PLAYER_MORE_RETIRE "+detail+" reused="+reused+" rebound="+rebound[0]);
                     return true;
                 }
                 // The ONLY rebinding case is an actual known independent destroyed/detached
                 // full-screen application window with no root, inactive/unfocused, above the
-                // exact current host; two identical observations, no other window. Never
-                // dismiss a window, accept invisible root or trust evidence with flags off.
-                if(!reused&&!rebound[0]&&Build.VERSION.SDK_INT==30&&state[1]&&stale[0]!=null&&stale[0].equals(previousStale[0])){
+                // exact current host; two identical observations. API30 retains its two-window
+                // rule; exact API29 additionally requires the SAME proven passive nav strip.
+                // Never dismiss a window, accept invisible root or trust evidence with flags off.
+                boolean refresh30=!reused&&!rebound[0]&&Build.VERSION.SDK_INT==30&&state[1]
+                        &&stale[0]!=null&&stale[0].equals(previousStale[0]);
+                boolean sameHost29=previousHostDecor[0]==hostDecor[0]&&previousHostToken[0]==hostToken[0];
+                boolean refresh29=exact29&&state[1]&&sameHost29&&SortRetirementPolicy.canRefresh(previousStale[0],stale[0],
+                        rebound[0],SystemClock.uptimeMillis(),deadline);
+                if(refresh30||refresh29){
                     boolean[] stillRetired={false};
                     inst.runOnMainSync(()->stillRetired[0]=old.activity.isDestroyed()&&!old.decor.isAttachedToWindow()
-                            &&old.decor.getWindowToken()==null&&old.bounds!=null&&old.bounds.equals(screen(next)));
-                    if(!stillRetired[0]||decorWindow(inst,next)!=expected)return false;
+                            &&old.decor.getWindowToken()==null&&old.bounds!=null&&old.bounds.equals(screen(next))
+                            &&(!refresh29||pages.resumed.get()==next&&next.getWindow().getDecorView()==hostDecor[0]
+                            &&hostDecor[0].getWindowToken()==hostToken[0]&&hostDecor[0].isAttachedToWindow()
+                            &&hostDecor[0].hasWindowFocus()&&hostDecor[0].isShown()));
+                    if(!stillRetired[0]||decorWindow(inst,next)!=expected){if(refresh29)previousStale[0]=null;return false;}
+                    if(refresh29&&SystemClock.uptimeMillis()>=deadline)return false;
                     diagnostic(inst,"PLAYER_MORE_STALE_KNOWN_WINDOW "+detail);
+                    if(refresh29){
+                        if(SystemClock.uptimeMillis()>=deadline)return false;
+                        // Freeze the exact host that authorizes the one rebind. A replacement
+                        // decor/token/window in the same Activity cannot satisfy its recovery.
+                        authorizedActivity[0]=next;authorizedDecor[0]=hostDecor[0];
+                        authorizedToken[0]=hostToken[0];authorizedWindow[0]=expected;
+                    }
                     InteractiveWindows21.refreshObserver(inst);
                     rebound[0]=true;
                     previousStale[0]=null;
-                }else previousStale[0]=stale[0];
+                }else{
+                    previousStale[0]=exact29||Build.VERSION.SDK_INT==30?stale[0]:null;
+                    if(exact29&&stale[0]!=null){previousHostDecor[0]=hostDecor[0];previousHostToken[0]=hostToken[0];}
+                    else{previousHostDecor[0]=null;previousHostToken[0]=null;}
+                }
                 return false;
             },7000,"known previous sort Activity/window did not fully retire");
         }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}
@@ -1005,7 +1077,88 @@ public final class PlayerMoreSortTouch {
             require(a.getServiceInfo()!=null&&a.getServiceInfo().flags==flags,"original observer flags not restored after known stale window");
         }
 
+        private static SortRetirementPolicy.Navigation navigation(Activity owner,android.view.accessibility.AccessibilityWindowInfo w){
+            android.util.DisplayMetrics m=new android.util.DisplayMetrics();
+            owner.getWindowManager().getDefaultDisplay().getRealMetrics(m);
+            Rect bounds=new Rect(),rootBounds=new Rect();w.getBoundsInScreen(bounds);
+            AccessibilityNodeInfo root=w.getRoot();
+            int rootId=-1;boolean system=false,freshVisible=false,inside=false;
+            if(root!=null)try{
+                freshVisible=root.refresh()&&root.isVisibleToUser();
+                rootId=root.getWindowId();
+                system=root.getPackageName()!=null&&"com.android.systemui".contentEquals(root.getPackageName());
+                root.getBoundsInScreen(rootBounds);inside=!rootBounds.isEmpty()&&bounds.contains(rootBounds);
+            }finally{root.recycle();}
+            return new SortRetirementPolicy.Navigation(Build.VERSION.SDK_INT,m.widthPixels,m.heightPixels,m.densityDpi,
+                    w.getId(),w.getType(),w.getLayer(),bounds.left,bounds.top,bounds.right,bounds.bottom,
+                    w.isActive(),w.isFocused(),w.isAccessibilityFocused(),rootId,system,freshVisible,inside);
+        }
+
+        // Capture the actual passive strip in the SAME pre-Back window cycle, not a hardcoded
+        // registry ID or a strip borrowed from a prior test. Unknown system roots fail closed.
+        static SortRetirementPolicy.Navigation captureNavigation(Instrumentation inst,Activity owner,int expected){
+            android.util.DisplayMetrics m=new android.util.DisplayMetrics();
+            owner.getWindowManager().getDefaultDisplay().getRealMetrics(m);
+            if(!SortRetirementPolicy.standard29(Build.VERSION.SDK_INT,m.widthPixels,m.heightPixels,m.densityDpi)
+                    ||!SortRetirementPolicy.defined(expected))return null;
+            android.app.UiAutomation a=inst.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=a.getServiceInfo();
+            if(info==null)return null;
+            int prior=info.flags,flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            List<android.view.accessibility.AccessibilityWindowInfo> windows=null;
+            try{
+                if((prior&flag)==0){info.flags=prior|flag;a.setServiceInfo(info);}
+                android.accessibilityservice.AccessibilityServiceInfo observed=a.getServiceInfo();
+                if(observed==null||(observed.flags&flag)==0)return null;
+                windows=a.getWindows();if(windows==null||windows.size()!=2)return null;
+                android.view.accessibility.AccessibilityWindowInfo app=null,strip=null;
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                    if(w.getId()==expected&&w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                            &&w.isActive()&&w.isFocused())app=w;
+                    else if(w.getId()!=expected&&w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM
+                            &&!w.isActive()&&!w.isFocused())strip=w;
+                }
+                if(app==null||strip==null)return null;
+                boolean exact=false;
+                AccessibilityNodeInfo root=app.getRoot();
+                if(root!=null)try{
+                    exact=root.refresh()&&root.isVisibleToUser()&&root.getWindowId()==expected
+                            &&root.getPackageName()!=null&&owner.getPackageName().contentEquals(root.getPackageName())
+                            &&decorWindow(inst,owner)==expected;
+                }finally{root.recycle();}
+                SortRetirementPolicy.Navigation nav=navigation(owner,strip);
+                if(SortRetirementPolicy.knownBefore(nav,expected,app.getLayer(),windows.size(),exact)){
+                    android.util.Log.i("AU-QA","PLAYER_MORE_API29_NAV_BASELINE owner="+expected+" "+nav.receipt());
+                    return nav;
+                }
+                android.util.Log.i("AU-QA","PLAYER_MORE_API29_NAV_UNVERIFIED owner="+expected+" "+nav.receipt());
+                return null;
+            }catch(RuntimeException unavailable){
+                android.util.Log.i("AU-QA","PLAYER_MORE_API29_NAV_UNVERIFIED observer unavailable");
+                return null;
+            }finally{
+                if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();
+                if((prior&flag)==0){info.flags=prior;a.setServiceInfo(info);}
+                require(a.getServiceInfo()!=null&&a.getServiceInfo().flags==prior,"navigation witness observer flags not restored");
+            }
+        }
+
+        private static SortRetirementPolicy.Navigation currentNavigation(Activity owner,
+                List<android.view.accessibility.AccessibilityWindowInfo> windows,int expected,int retiredId){
+            android.view.accessibility.AccessibilityWindowInfo strip=null;
+            for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(w.getId()==expected||w.getId()==retiredId)continue;
+                if(strip!=null||w.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM)return null;
+                strip=w;
+            }
+            return strip==null?null:navigation(owner,strip);
+        }
+
         static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale) {
+            return observe(inst,a,expected,retiredId,detail,stale,null,false);
+        }
+        static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale,
+                           SortRetirementPolicy.Navigation knownNav,boolean requireRecovered29) {
             android.app.UiAutomation automation=inst.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
             if(stale!=null)stale[0]=null;
@@ -1046,8 +1199,31 @@ public final class PlayerMoreSortTouch {
                         boolean visible=actual.isVisibleToUser();
                         proof+=" windowRoot="+actual.getWindowId()+" fresh="+fresh+" samePackage="+app+" rootVisible="+visible;
                         boolean exact=fresh&&app&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected;
-                        if(exact&&visible&&!oldPresent)witnessed=expected;
-                        if(exact&&stale!=null&&retired!=null&&windows.size()==2
+                        if(exact&&visible&&!oldPresent&&!requireRecovered29)witnessed=expected;
+                        if(exact&&visible&&knownNav!=null&&requireRecovered29&&!oldPresent){
+                            SortRetirementPolicy.Navigation nav=currentNavigation(a,windows,expected,retiredId);
+                            if(nav!=null)proof+=" "+nav.receipt();
+                            Rect hostBounds=new Rect();candidate.getBoundsInScreen(hostBounds);
+                            boolean fullBounds=hostBounds.equals(screen(a));
+                            proof+=" postRebindFullBounds="+fullBounds;
+                            if(SortRetirementPolicy.recovered29(knownNav,nav,retiredId,expected,candidate.getLayer(),
+                                    windows.size(),true,true,oldPresent,fullBounds))witnessed=expected;
+                        }
+                        if(exact&&visible&&knownNav!=null&&stale!=null&&retired!=null&&windows.size()==3){
+                            SortRetirementPolicy.Navigation nav=currentNavigation(a,windows,expected,retiredId);
+                            Rect hostBounds=new Rect(),oldBounds=new Rect();
+                            candidate.getBoundsInScreen(hostBounds);retired.getBoundsInScreen(oldBounds);
+                            AccessibilityNodeInfo oldRoot=retired.getRoot();
+                            boolean rootAbsent=oldRoot==null;if(oldRoot!=null)oldRoot.recycle();
+                            proof+=" retiredRootAbsent="+rootAbsent;
+                            if(nav!=null)proof+=" "+nav.receipt();
+                            boolean inactiveApp=retired.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                                    &&!retired.isActive()&&!retired.isFocused()&&!retired.isAccessibilityFocused();
+                            if(SortRetirementPolicy.stale29(knownNav,nav,retiredId,expected,retired.getLayer(),candidate.getLayer(),
+                                    windows.size(),true,true,inactiveApp,rootAbsent,hostBounds.equals(screen(a))&&oldBounds.equals(hostBounds)))
+                                stale[0]=proof;
+                        }
+                        if(exact&&knownNav==null&&stale!=null&&retired!=null&&windows.size()==2
                                 &&retired.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
                                 &&!retired.isActive()&&!retired.isFocused()&&retired.getLayer()>candidate.getLayer()){
                             Rect hostBounds=new Rect(),oldBounds=new Rect();

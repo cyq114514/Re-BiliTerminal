@@ -717,6 +717,35 @@ def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native,exp
             decoded_account_ink(data,width,height,ink)
 
 
+def terminal_diagnostic(lines):
+    # The runner includes stack traces in stream=FAIL. Never echo its message,
+    # arguments, window titles, package names outside the fixture, or arbitrary text.
+    results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
+    if len(results) != 1:
+        return "missing" if not results else "multiple"
+    if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
+        return "unexpected"
+    frames = []
+    for line in lines:
+        match = re.fullmatch(
+            r"\s*at com\.RobinNotBad\.BiliClient\.ui\.[\w.$<>]+\("
+            r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
+            r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
+            r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
+        if match:
+            frames.append(match[1] + ":" + match[2])
+            if len(frames) == 4:
+                break
+    details = ""
+    if any(frame.startswith("CodenameAcceptance:") for frame in frames):
+        flags = re.search(r",focus=(?:true|false),resumed=(?:true|false),destroyed=(?:true|false)"
+                          r",attached=(?:true|false),sameToken=(?:true|false),warningAck=(?:true|false)"
+                          r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
+        if flags:
+            details = " " + flags[0][1:-1]
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")),
@@ -726,7 +755,9 @@ def verify_result(text, api, suite, scale):
     # Framework instrumentation custom runner uses Activity.RESULT_OK == -1.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
-    check(results == ["INSTRUMENTATION_RESULT: stream=" + expected], "missing or ambiguous runner result")
+    if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
+        raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
+                         + terminal_diagnostic(lines))
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
@@ -786,6 +817,10 @@ def verify_result(text, api, suite, scale):
                           for page in ("about", "page", "page-bottom")], "missing or stale rendered screens")
 
 
+class CorruptChunk(ValueError):
+    """PNG envelope present but an internal length or CRC is invalid."""
+
+
 def screenshot(encoded):
     data = base64.b64decode(encoded, validate=True)
     check(data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and
@@ -800,9 +835,9 @@ def screenshot(encoded):
         size = int.from_bytes(data[offset:offset + 4], "big")
         tag = data[offset + 4:offset + 8]
         end = offset + 8 + size
-        check(end + 4 <= len(data) and
-              zlib.crc32(data[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
-              "truncated/corrupt PNG chunk")
+        if (end + 4 > len(data) or
+                zlib.crc32(data[offset + 4:end]) != int.from_bytes(data[end:end + 4], "big")):
+            raise CorruptChunk("truncated/corrupt PNG chunk")
         if offset == 8:
             check(tag == b"IHDR" and size == 13, "invalid PNG header")
         elif tag == b"IHDR":

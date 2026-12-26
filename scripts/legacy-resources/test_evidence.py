@@ -314,6 +314,31 @@ class LegacyEvidence(unittest.TestCase):
                        "touch=true crown=true density=160 owners=311,322,333 restored=true")
         return records
 
+    def test_runner_failure_identifies_stage_without_message_or_untrusted_frames(self):
+        result = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: secret\n"
+        frame = "\tat com.RobinNotBad.BiliClient.ui.Example.secret(HiwearManualAnnouncementContract.java:171)\n"
+        for raw, category in (("", "missing"), (result * 2, "multiple"),
+                              (result.replace("FAIL", "INVALID"), "unexpected"),
+                              (result + frame.replace("HiwearManualAnnouncementContract", "secret"),
+                               "runner-fail frames=unavailable"),
+                              (result + frame * 6, "runner-fail frames=" +
+                               ",".join(["HiwearManualAnnouncementContract:171"] * 4))):
+            with self.assertRaises(ValueError) as error:
+                verify_result(raw, "21", "hiwear-manual", "180")
+            self.assertEqual(str(error.exception),
+                             "missing or ambiguous runner result api=21 suite=hiwear-manual scale=180 " + category)
+
+    def test_codename_diagnostic_only_reports_known_flags_and_frames(self):
+        flags = ("focus=false,resumed=true,destroyed=false,attached=true,sameToken=true,"
+                 "warningAck=false,finishing=false,visibleRequired=false")
+        raw = ("INSTRUMENTATION_RESULT: stream=FAIL: secret," + flags + ",activePackage=secret\n"
+               " at com.RobinNotBad.BiliClient.ui.CodenameAcceptance.awaitView(CodenameAcceptance.java:230)\n")
+        for payload, detail in ((raw, " " + flags), (raw.replace("resumed=true", "resumed=secret"), "")):
+            with self.assertRaises(ValueError) as error:
+                verify_result(payload, "28", "codename", "180")
+            self.assertEqual(str(error.exception), "missing or ambiguous runner result api=28 suite=codename "
+                             "scale=180 runner-fail frames=CodenameAcceptance:230" + detail)
+
     def test_hiwear_manual_requires_both_real_shape_receipts(self):
         for api in ("19","21","28"):
             for scale in ("100","180"):
@@ -336,13 +361,75 @@ class LegacyEvidence(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_result(bad,api,"hiwear-manual",scale)
 
+    @staticmethod
+    def png(color):
+        import struct,zlib
+        def chunk(kind,value):
+            return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
+        return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
+                +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+
+    def test_hiwear_transfer(self):
+        import base64
+        import hashlib
+        import subprocess
+        from unittest.mock import patch
+        from evidence_transfer import transfer
+
+        original = self.png((1, 2, 3))
+        damaged = original[:-13] + bytes([original[-13] ^ 1]) + original[-12:]
+        digest = hashlib.sha256(original).hexdigest()
+        bad_digest = hashlib.sha256(damaged).hexdigest()
+        app = "com.RobinNotBad.BiliClient.re.test"
+        def encode(data):
+            return base64.b64encode(data) + b":HIWEAR_EXIT=0\n"
+        bad, good = encode(damaged), encode(original)
+        wrong = encode(self.png((7, 8, 9)))
+        for expected, replies, calls, success in (
+                (digest, [good], 1, True),
+                (digest, [good[:-1] + b"\r\n"], 1, True),
+                (digest, [good[:-1] + b"\r\r\n"], 1, True),
+                (digest, [base64.b64encode(original)], 1, False),
+                (digest, [bad[:-2] + b"1\n", good], 1, False),
+                (digest, [good + b":HIWEAR_EXIT=0\n"], 1, False),
+                (digest, [good[:30] + b"\r\n" + good[30:]], 1, False),
+                (digest, [bad, good[:-2] + b"1\n"], 2, False),
+                (digest, [bad, good], 2, True),
+                (digest, [bad, bad, good], 2, False),
+                (bad_digest, [bad, good], 1, False),
+                (digest, [wrong, good], 1, False),
+                (digest, [bad, wrong], 2, False),
+                (digest, [b"", good], 1, False),
+                (digest, [b"cat: error", good], 1, False),
+                (digest, [subprocess.CalledProcessError(1, "adb"), good], 1, False)):
+            with self.subTest(expected=expected, calls=calls), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                body = "".join("INSTRUMENTATION_STATUS: stream=" + record + "\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                               for shape in ("square", "round")
+                               for record in self.hiwear_shape_records(shape, "100"))
+                (folder / "hiwear-manual-100.txt").write_text(
+                    body.replace("5"*64, expected, 1) + self.transcript("hiwear-manual", "21", "100"))
+                target = folder / "hiwear-square-100-entry.png"
+                args = folder, app, "21", "square", "100", "entry"
+                with patch("subprocess.check_output", side_effect=replies) as read:
+                    if success:
+                        transfer(*args)
+                        self.assertEqual(target.read_bytes(), original)
+                    else:
+                        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                            transfer(*args)
+                        self.assertFalse(target.exists())
+                    self.assertEqual(read.call_count, calls)
+                    for call in read.call_args_list:
+                        self.assertEqual(call.args[0], ["adb", "shell",
+                            f"run-as {app} cat files/hiwear-manual/{target.name}.b64; echo :HIWEAR_EXIT=$?"])
+                    if calls == 2:
+                        record = json.loads((folder / f"{target.name}.read-1.json").read_text())
+                        self.assertEqual(record["received"], bad_digest)
+
     def test_hiwear_actual_png_digest_and_dimension_binding(self):
-        import hashlib,struct,zlib
-        def png(color):
-            def chunk(kind,value):
-                return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
-            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
-                    +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+        import hashlib
+        png = self.png
         with tempfile.TemporaryDirectory() as directory:
             folder=Path(directory);hashes=[]
             for j,stage in enumerate(("entry","before","loaded","bottom")):

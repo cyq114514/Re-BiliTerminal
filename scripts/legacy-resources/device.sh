@@ -175,6 +175,12 @@ cleanup() {
         timeout 20 adb shell "logcat -d -v brief 'HIWEAR-SINK:I' 'ActivityManager:E' '*:S'" |
             python3 -B scripts/legacy-resources/hiwear_sink_diag.py > legacy-evidence/hiwear-sink-diagnostics.txt || :
     fi
+    # Diagnostic only after the original API19 instrumented HUD failure, before
+    # disposing this exact guest. No raw log/window output, replay, or result change.
+    if (( rc != 0 )) && [[ $API == 19 && -n ${app:-} ]]; then
+        python3 -B scripts/legacy-resources/qookie-focus-diagnostic.py ||
+            printf 'Qookie focus diagnostic unavailable.\n' >&2
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         while IFS= read -r -u 3 shot; do
             if has_menu_shot "$shot" qookie-geometry; then
@@ -297,6 +303,12 @@ run_suite() {
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
     timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ $API == 21 && $suite == hiwear-manual && $scale == 100 ]]; then
+        # Numeric-only sidecar from this clean guest. Never interpreted as a test result.
+        timeout 5 adb shell run-as "$app" cat files/hiwear-manual/bottom-square-100.txt </dev/null 2>/dev/null \
+            | tr -d '\r' | grep -Ex 'child=[0-9]+,[0-9]+ range=[0-9]+ y=-?[0-9]+ forward=(true|false) identity=(true|false) viewport=(-?[0-9]+ ){4}ink=(-?[0-9]+ ){4}drags=(-?[0-9]+,-?[0-9]+;){1,97}' \
+            | tee legacy-evidence/bottom-square-100.txt || printf 'Bottom geometry unavailable.\n'
+    fi
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 phase device-exercise
@@ -328,8 +340,11 @@ done
 for scale in 100 180; do
     for shape in square round; do
         for stage in entry before loaded bottom; do
-            copy_menu_shot "hiwear-$shape-$scale-$stage-first.png" hiwear-manual
-            copy_menu_shot "hiwear-$shape-$scale-$stage.png" hiwear-manual
+            for suffix in -first ""; do
+                # One shared deadline per original file, including any second read.
+                timeout 12 python3 -B scripts/legacy-resources/evidence_transfer.py "$app" "$API" "$shape" "$scale" \
+                    "$stage$suffix" </dev/null
+            done
         done
         python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
