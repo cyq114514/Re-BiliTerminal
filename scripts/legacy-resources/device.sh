@@ -9,10 +9,14 @@ case ${API:?} in
   *) exit 2 ;;
 esac
 mkdir legacy-evidence
+# Fixed phase identifiers only; record before the command and leave normal failures intact.
+phase() { if [[ -n ${CI_PHASE_FILE:-} ]]; then printf '%s\n' "$1" >"$CI_PHASE_FILE"; fi; }
+phase pair-identity
 trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
 python3 -B scripts/legacy-resources/evidence.py verify pair legacy-evidence/handoff.json
 cp pair/subject.json legacy-evidence/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+phase host-setup
 export ANDROID_AVD_HOME="$RUNNER_TEMP/legacy-resource-avd"
 mkdir "$ANDROID_AVD_HOME"
 # No global policy changes: udev grants this disposable hosted runner KVM access.
@@ -20,7 +24,9 @@ echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sud
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 pkg="system-images;android-$API;$image;x86"
+phase sdk-image
 sdkmanager --install emulator "$pkg"
+phase avd-setup
 avdmanager create avd -n legacy-resources -k "$pkg" -d "$profile" <<<no
 args=()
 if [[ $API == 19 ]]; then
@@ -30,6 +36,7 @@ if [[ $API == 19 ]]; then
     args=(-skin 240x240 -dpi-device 160)
 fi
 export ANDROID_SERIAL=emulator-5554
+phase boot
 adb start-server
 emulator -avd legacy-resources -port 5554 -memory "$ram" -cores 2 -no-window -noaudio -no-boot-anim \
     -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none "${args[@]}" >"$RUNNER_TEMP/legacy-emulator.log" 2>&1 &
@@ -169,8 +176,10 @@ until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | 
 done
 [[ $(adb get-serialno) == "$ANDROID_SERIAL" && $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
 # Fails closed before either APK is installed; checks QEMU, empty target and both IP families.
+phase isolation
 bash scripts/ci-isolate-emulator.sh | tee legacy-evidence/isolation.txt
 grep -Fx "Verified clean offline emulator ($ANDROID_SERIAL); loopback fixture port: 0" legacy-evidence/isolation.txt
+phase guest-setup
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$key" 0; done
 adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000
@@ -183,6 +192,7 @@ fi
 adb shell input keyevent 82
 app=com.RobinNotBad.BiliClient.re.test
 runner="$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest"
+phase apk-install
 for apk in app-debug.apk app-debug-androidTest.apk; do adb install -t "pair/$apk" | tr -d '\r' | grep -Fx Success; done
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$runner (target=$app)"
 run_suite() {
@@ -205,6 +215,7 @@ run_suite() {
     timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
+phase device-exercise
 run_suite legacy-resources 100
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180

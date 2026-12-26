@@ -71,56 +71,73 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+def main_history():
+    """Positive first-parent evidence for base drift only. Never change/test another tree."""
+    remote = dict(timeout=20, stderr=subprocess.DEVNULL,
+                  env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    try:
+        # A common depth-2 PR checkout cannot see the event's old base. Only on
+        # mismatch, fetch a bounded main history with no tags/submodules or credentials.
+        subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules",
+                        "--depth=64", "origin", "refs/heads/main"], check=True, **remote)
+        chain = git("rev-list", "--first-parent", "--max-count=64", "FETCH_HEAD").decode("ascii").split()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return []
+    return chain if chain and all(SHA.fullmatch(x) for x in chain) else []
+
+
 def verify_subject(base, head, merge):
-    """Validate identity before opening any possibly absent event commit in a shallow clone."""
-    result = {"status": "UNVERIFIABLE", "reason": "invalid-event-sha",
-              "event_base": base if SHA.fullmatch(base) else None,
-              "event_head": head if SHA.fullmatch(head) else None,
-              "event_merge": merge if SHA.fullmatch(merge) else None}
-    if not all(SHA.fullmatch(s) for s in (base, head, merge)):
+    """Check the frozen PR event; it is never proof of current merge eligibility."""
+    fields = [base, head, merge]
+    result = {"schema_version": 2, "mode": "advisory", "checks": "NOT_RUN",
+              "merge_authorized": False, "status": "UNVERIFIABLE", "reason": "invalid-event-sha"}
+    for key, value in zip(("event_base", "event_head", "event_merge"), fields):
+        result[key] = value if SHA.fullmatch(value) else None
+    if (not all(result[key] for key in ("event_base", "event_head", "event_merge"))
+            or len(set(fields)) != 3 or "0" * 40 in fields):
         return result
     try:
-        tip = git("rev-parse", "--verify", "HEAD").decode().strip()
-        parents = git("rev-list", "--parents", "-n1", "HEAD").decode().split()
+        tip = git("rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        parents = git("rev-list", "--parents", "-n1", "HEAD").decode("ascii").split()
     except (OSError, subprocess.CalledProcessError, UnicodeError):
         result["reason"] = "missing-checkout"
         return result
-    if len(parents) != 3 or parents[0] != tip or not all(SHA.fullmatch(s) for s in parents):
+    if (len(parents) != 3 or parents[0] != tip or len(set(parents)) != 3
+            or not all(SHA.fullmatch(s) for s in parents)):
         result["reason"] = "missing-ordered-merge-parents"
         return result
     result.update(checkout_sha=tip, actual_base=parents[1], actual_head=parents[2])
-    try:
-        raw = subprocess.check_output(["git", "ls-remote", "--exit-code", "origin", "refs/heads/main"],
-                                      timeout=15, stderr=subprocess.DEVNULL,
-                                      env=dict(os.environ, GIT_TERMINAL_PROMPT="0")).decode().strip()
-        fields = raw.split()
-        live = fields[0] if len(fields) == 2 and fields[1] == "refs/heads/main" and SHA.fullmatch(fields[0]) else None
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        live = None
-    result["observed_main"] = live
-    if parents != [merge, base, head]:
-        result.update(status="STALE", reason="event-checkout-parent-mismatch")
-    elif live is None:
-        result["reason"] = "current-main-unavailable"
-    elif live != base:
-        result.update(status="STALE", reason="main-moved-after-candidate")
+    if tip != merge or parents[2] != head:
+        result["reason"] = "checkout-or-pr-head-mismatch"
+    elif parents[1] == base:
+        result.update(status="MATCH", reason="exact-frozen-event-subject")
     else:
-        result.update(status="MATCH", reason="same-base-head-and-checked-out-merge")
+        chain = main_history()
+        if chain:
+            result["observed_main"] = chain[0]
+        if base in chain and parents[1] in chain:
+            result.update(status="SUPERSEDED", reason="verified-base-drift")
+        else:
+            result["reason"] = "unproven-base-mismatch"
     return result
 
 
 def report_subject():
     result = verify_subject(os.environ.get("BASE_SHA", ""), os.environ.get("HEAD_SHA", ""),
                             os.environ.get("GITHUB_SHA", ""))
+    status = result["status"]
     Path(os.environ["SUBJECT_OUTPUT"]).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    if result["status"] != "MATCH":
-        # Only fixed keys/statuses and validated hex SHAs. No URLs, auth, paths or PR text.
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-            out.write("## Scope: " + result["status"] + " — no candidate checks executed\n\n")
-            out.write("\n".join(f"- {k}: `{v}`" for k, v in result.items()) + "\n")
-        print("::error::Scope " + result["status"] + ": " + result["reason"] +
-              "; see candidate identity summary. Do not reuse this result for merging.")
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        out.write("status=" + status + "\n")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+        out.write("## Frozen event identity: " + status + "\n\n")
+        out.write("This identity job executes no product checks. NOT_RUN; not merge evidence.\n\n")
+        out.write("\n".join(f"- {k}: `{v}`" for k, v in result.items()) + "\n")
+    if status == "UNVERIFIABLE":
+        print("::error::Scope identity unverifiable: " + result["reason"])
         return 1
+    if status == "SUPERSEDED":
+        print("::notice::Verified base drift; scope plan is NOT_RUN. Test a fresh event before merging.")
     return 0
 
 
