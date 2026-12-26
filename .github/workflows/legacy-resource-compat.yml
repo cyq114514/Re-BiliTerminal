@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/legacy-resource-compat.yml'
       - 'scripts/legacy-resources/**'
       - 'scripts/ci-isolate-emulator.sh'
@@ -127,6 +128,7 @@ jobs:
         id: exercise
         env:
           API: ${{ matrix.api }}
+          CI_EXPECTED_API: ${{ matrix.api }}
           CI_PHASE_FILE: ${{ runner.temp }}/legacy-device-phase
         run: bash scripts/legacy-resources/device.sh
       - name: Record first failing stage without replaying tests

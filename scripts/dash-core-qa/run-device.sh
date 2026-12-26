@@ -59,6 +59,9 @@ python3 "$script/fixture.py" serve "$priv/media" --port 18726 --trace "$out/orig
 server=$!
 for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
 curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
+# Mark consumption of the pre-APK boundary even if the first install fails.
+# The retry wrapper must never replay this shard after this point.
+printf 'APK_INSTALL_STARTED\n' > "$out/apk-install-started.txt"
 adb install -r "$debug" | tr -d '\r' | grep -Fx Success
 adb install -r -t "$tests" | tr -d '\r' | grep -Fx Success
 adb shell pm list instrumentation | tr -d '\r' | grep -Fx "instrumentation:$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest (target=$dp)"
@@ -149,6 +152,14 @@ for shape in square round; do
             || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
             au_failed=1
+            # The exact failed control's own diagnostic, if actually witnessed.
+            # Unlike normal animation frames this is failure-only, never required.
+            if python3 -B scripts/ui/focus_failure_evidence.py check au "$out/au-round-animation.txt"; then
+                adb shell run-as "$dp" cat files/au-animation-music-focus-timeout-failure.b64 </dev/null |
+                    tr -d '\r\n' | python3 -B scripts/ui/focus_failure_evidence.py copy au \
+                      "$out/au-round-animation.txt" "$out/au-animation-music-focus-timeout-failure.png" ||
+                    echo 'owned focus diagnostic transport unavailable'
+            fi
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do

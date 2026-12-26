@@ -45,6 +45,7 @@ final class CodenameAcceptance {
     private String prefix;
     private volatile boolean pageDestroyed;
     private boolean acknowledgedApiWarning;
+    private Activity resumed; // accessed only on the main thread
 
     CodenameAcceptance(Instrumentation runner) {
         this.runner = runner;
@@ -150,8 +151,8 @@ final class CodenameAcceptance {
                 new android.app.Application.ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle state) { }
             @Override public void onActivityStarted(Activity a) { }
-            @Override public void onActivityResumed(Activity a) { }
-            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivityResumed(Activity a) { resumed = a; }
+            @Override public void onActivityPaused(Activity a) { if (resumed == a) resumed = null; }
             @Override public void onActivityStopped(Activity a) { }
             @Override public void onActivitySaveInstanceState(Activity a, Bundle state) { }
             @Override public void onActivityDestroyed(Activity a) {
@@ -210,7 +211,12 @@ final class CodenameAcceptance {
             runner.runOnMainSync(new Runnable() {
                 @Override public void run() {
                     View card = activity.findViewById(id);
-                    details[0] = ",focus=" + activity.hasWindowFocus() + ",finishing=" + activity.isFinishing()
+                    View decor = activity.getWindow().getDecorView();
+                    details[0] = ",focus=" + activity.hasWindowFocus()
+                        + ",resumed=" + (activity == resumed) + ",destroyed=" + activity.isDestroyed()
+                        + ",attached=" + decor.isAttachedToWindow() + ",sameToken="
+                        + (card != null && card.getWindowToken() != null && card.getWindowToken() == decor.getWindowToken())
+                        + ",warningAck=" + acknowledgedApiWarning + ",finishing=" + activity.isFinishing()
                         + ",visibleRequired=" + requireVisible + ",decor="
                         + activity.getWindow().getDecorView().getWidth() + "x" + activity.getWindow().getDecorView().getHeight()
                         + (card == null ? ",view=missing" : ",view=" + card.getWidth() + "x" + card.getHeight()

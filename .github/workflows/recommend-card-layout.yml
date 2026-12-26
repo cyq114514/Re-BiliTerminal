@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/recommend-card-layout.yml'
       - 'scripts/ui/recommend-cards.sh'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/RecommendActivity.java'
@@ -44,6 +46,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
+          emulator-port: 5554
           target: ${{ matrix.target }}
           profile: ${{ matrix.profile }}
           arch: x86
@@ -51,7 +54,7 @@ jobs:
           avd-name: recommend-cards
           pre-emulator-launch-script: bash scripts/ui/recommend-cards.sh prepare
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
+          script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=${{ matrix.api }} CI_PREFLIGHT_DIR=recommend-evidence bash scripts/ci-isolate-emulator.sh && bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

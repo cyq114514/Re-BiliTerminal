@@ -1430,6 +1430,43 @@ public class DownloadService extends Service {
         }
     }
 
+    private static ContentValues officialTask(String type, long aid, long cid, int qn, String title,
+                                              String child, String cover, String downloadType,
+                                              String audioUrl) {
+        ContentValues row = new ContentValues(10);
+        row.put("type", type);
+        row.put("state", "none");
+        row.put("aid", aid);
+        row.put("cid", cid);
+        row.put("qn", qn);
+        row.put("title", title);
+        row.put("child", child);
+        row.put("cover", GlideUtil.url(cover));
+        row.put("download_type", downloadType);
+        row.put("audio_url", audioUrl);
+        return row;
+    }
+
+    private static boolean queued(SQLiteDatabase db, long aid, long cid) {
+        try (Cursor rows = db.rawQuery("select 1 from download where aid=? and cid=? limit 1",
+                new String[]{String.valueOf(aid), String.valueOf(cid)})) {
+            return rows.moveToFirst();
+        }
+    }
+
+    /** Single and bulk requests share this writer transaction. Never hold it across file I/O or startup. */
+    private static boolean enqueueOfficial(SQLiteDatabase db, ContentValues row) {
+        db.beginTransactionNonExclusive();
+        try {
+            boolean added = !queued(db, row.getAsLong("aid"), row.getAsLong("cid"));
+            if (added) db.insertOrThrow("download", null, row);
+            db.setTransactionSuccessful();
+            return added;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     /**
      * 番剧单集缓存入库：与 UGC 共用同一张表、同一个 worker、同一种 {@code type=video_single} 落盘，
      * 只在 {@code download_type} 上区分取流接口（pgc/player/web/v2/playurl）。
@@ -1441,27 +1478,21 @@ public class DownloadService extends Service {
     public static void startDownloadBangumi(String title, long aid, long cid, long epid,
                                             long seasonId, int seasonType, String cover, int qn) {
         CenterThreadPool.run(() -> {
-            Cursor cursor = null;
             try {
-                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-                cursor = database.rawQuery("select * from download where aid=? and cid=?",
-                        new String[]{String.valueOf(aid), String.valueOf(cid)});
-                if (cursor != null && cursor.getCount() > 0) {
+                SQLiteDatabase db = getDownloadDbHelper().getWritableDatabase();
+                ContentValues row = officialTask("video_single", aid, cid, qn, title, "", cover, "video_pgc", "");
+                row.put("epid", epid);
+                row.put("season_id", seasonId);
+                row.put("season_type", seasonType);
+                if (!enqueueOfficial(db, row)) {
                     MsgUtil.showMsg("该集已在下载队列中");
                     return;
                 }
-
-                database.execSQL(
-                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url,epid,season_id,season_type) values(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        new Object[]{"video_single", "none", aid, cid, qn, title, "", GlideUtil.url(cover),
-                                "video_pgc", "", epid, seasonId, seasonType});
 
                 MsgUtil.showMsg("已添加番剧缓存");
                 start(-1);
             } catch (Exception e) {
                 MsgUtil.err(e);
-            } finally {
-                if (cursor != null) cursor.close();
             }
         });
     }
@@ -1550,23 +1581,13 @@ public class DownloadService extends Service {
     public static void startDownload(String title, long aid, long cid, String cover, int qn, String downloadType,
                                      String audioUrl) {
         CenterThreadPool.run(() -> {
-            Cursor cursor = null;
             try {
-                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-
-                cursor = database.rawQuery("select * from download where aid=? and cid=?",
-                        new String[]{String.valueOf(aid), String.valueOf(cid)});
-                if (cursor != null && cursor.getCount() > 0) {
+                SQLiteDatabase db = getDownloadDbHelper().getWritableDatabase();
+                if (!enqueueOfficial(db, officialTask("video_single", aid, cid, qn,
+                        title, "", cover, downloadType, audioUrl))) {
                     MsgUtil.showMsg("该视频已在下载队列中");
                     return;
                 }
-                if (cursor != null)
-                    cursor.close();
-
-                database.execSQL(
-                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                        new Object[]{"video_single", "none", aid, cid, qn, title, "", GlideUtil.url(cover),
-                                downloadType, audioUrl});
 
                 String msg = "audio_only".equals(downloadType) ? "已添加音频下载" : "已添加下载";
                 MsgUtil.showMsg(msg);
@@ -1574,9 +1595,6 @@ public class DownloadService extends Service {
                 start(-1);
             } catch (Exception e) {
                 MsgUtil.err(e);
-            } finally {
-                if (cursor != null)
-                    cursor.close();
             }
         });
     }
@@ -1584,23 +1602,13 @@ public class DownloadService extends Service {
     public static void startDownload(String parent, String child, long aid, long cid, String cover, int qn,
                                      String downloadType, String audioUrl) {
         CenterThreadPool.run(() -> {
-            Cursor cursor = null;
             try {
-                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-
-                cursor = database.rawQuery("select * from download where aid=? and cid=?",
-                        new String[]{String.valueOf(aid), String.valueOf(cid)});
-                if (cursor != null && cursor.getCount() > 0) {
+                SQLiteDatabase db = getDownloadDbHelper().getWritableDatabase();
+                if (!enqueueOfficial(db, officialTask("video_multi", aid, cid, qn,
+                        parent, child, cover, downloadType, audioUrl))) {
                     MsgUtil.showMsg("该视频已在下载队列中");
                     return;
                 }
-                if (cursor != null)
-                    cursor.close();
-
-                database.execSQL(
-                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                        new Object[]{"video_multi", "none", aid, cid, qn, parent, child, GlideUtil.url(cover),
-                                downloadType, audioUrl});
 
                 String msg = "audio_only".equals(downloadType) ? "已添加音频下载" : "已添加下载";
                 MsgUtil.showMsg(msg);
@@ -1608,9 +1616,6 @@ public class DownloadService extends Service {
                 start(-1);
             } catch (Exception e) {
                 MsgUtil.err(e);
-            } finally {
-                if (cursor != null)
-                    cursor.close();
             }
         });
     }
@@ -1757,7 +1762,6 @@ public class DownloadService extends Service {
      */
     public static int startDownloadBatchSync(List<VideoCard> items, int qn, String downloadType, int maxAdd) {
         if (items == null || items.isEmpty()) return 0;
-        Cursor cursor = null;
         int added = 0;
         try {
             SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
@@ -1768,26 +1772,17 @@ public class DownloadService extends Service {
                 boolean auAudio = "audio_only".equals(downloadType) && "audio".equals(item.type)
                         && (item.audioSource == null || item.audioSource.isEmpty()) && item.cid <= 0;
                 if (item.cid <= 0 && !auAudio) continue;
-                cursor = database.rawQuery("select aid from download where aid=? and cid=?",
-                        new String[]{String.valueOf(item.aid), String.valueOf(item.cid)});
-                boolean exists = cursor != null && cursor.getCount() > 0;
-                if (cursor != null) {
-                    cursor.close();
-                    cursor = null;
-                }
-                if (exists) continue;
+                if (queued(database, item.aid, item.cid)) continue; // fast path before checking files
 
                 File path = DownloadDestination.media(FileUtil.getVideoDownloadPath(), item.title, null,
                         item.aid, item.cid, 0, "audio_only".equals(downloadType), "");
                 //本地已有同类型产物：不重复占空间（换清晰度重下请走单条下载）
                 if (new File(path, doneName).isFile() && !new File(path, ".DOWNLOADING").exists()) continue;
 
-                database.execSQL(
-                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                        new Object[]{"video_single", "none", item.aid, item.cid, qn, item.title, "",
-                                GlideUtil.url(item.cover), auAudio ? "au_audio" : downloadType, null});
-
-                added++;
+                if (enqueueOfficial(database, officialTask("video_single", item.aid, item.cid, qn,
+                        item.title, "", item.cover, auAudio ? "au_audio" : downloadType, null))) {
+                    added++;
+                }
             }
             if (added > 0) {
                 Logu.d("批量加入 " + added + " 条下载（" + downloadType + "）");
@@ -1795,8 +1790,6 @@ public class DownloadService extends Service {
             }
         } catch (Exception e) {
             Logu.e("批量加入下载失败: " + e);
-        } finally {
-            if (cursor != null) cursor.close();
         }
         return added;
     }
@@ -1816,7 +1809,6 @@ public class DownloadService extends Service {
                                                 long aid, String cover, int qn, String downloadType) {
         if (children == null || cids == null || children.isEmpty()) return;
         CenterThreadPool.run(() -> {
-            Cursor cursor = null;
             try {
                 SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
                 int added = 0;
@@ -1828,14 +1820,7 @@ public class DownloadService extends Service {
                         continue;
                     }
                     String child = children.get(i);
-                    cursor = database.rawQuery("select aid from download where aid=? and cid=?",
-                            new String[]{String.valueOf(aid), String.valueOf(cid)});
-                    boolean exists = cursor != null && cursor.getCount() > 0;
-                    if (cursor != null) {
-                        cursor.close();
-                        cursor = null;
-                    }
-                    if (exists) {
+                    if (queued(database, aid, cid)) {
                         skipped++;
                         continue;
                     }
@@ -1847,11 +1832,12 @@ public class DownloadService extends Service {
                         skipped++;
                         continue;
                     }
-                    database.execSQL(
-                            "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                            new Object[]{"video_multi", "none", aid, cid, qn, parent, child,
-                                    GlideUtil.url(cover), downloadType, ""});
-                    added++;
+                    if (enqueueOfficial(database, officialTask("video_multi", aid, cid, qn, parent,
+                            child, cover, downloadType, ""))) {
+                        added++;
+                    } else {
+                        skipped++;
+                    }
                 }
                 if (added > 0) {
                     Logu.d("分P批量加入 " + added + " 条，跳过 " + skipped + " 条");
@@ -1863,8 +1849,6 @@ public class DownloadService extends Service {
                 }
             } catch (Exception e) {
                 Logu.e("分P批量加入失败: " + e);
-            } finally {
-                if (cursor != null) cursor.close();
             }
         });
     }
