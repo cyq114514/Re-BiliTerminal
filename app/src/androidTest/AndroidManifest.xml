@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the separately installed androidTest APK declares this service. -->
+<!-- Only the separately installed androidTest APK declares these fixtures. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:testOnly="true">
+        <!-- Test-APK-only loopback document sink. Its Binder gate permits only this
+             instrumentation target, signed by the same certificate, and fixture UUID leaves. -->
+        <provider android:name="com.RobinNotBad.BiliClient.hiwear.HiwearFixtureDocuments"
+            android:authorities="${applicationId}.hiwearfixture" android:exported="true" />
         <service
             android:name="com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
             android:exported="true"

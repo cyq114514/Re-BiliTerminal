@@ -554,9 +554,170 @@ def verify_rotary_receipts(lines, terminal, api):
           "extra or orphan rotary status envelope")
 
 
+ACCOUNT_STAGES=("remember","trust","remember-on","provider","challenge","trust-on","history-file","history")
+ACCOUNT_CHECKED=(0,0,1,1,-1,1,-1,-1)
+
+
+def account_frames(records,shape,scale,expected_native):
+    check(expected_native in ("0","1"),"unknown native account matrix profile")
+    check(shape in ("square","round") and scale in ("100","180"),"unexpected account profile")
+    check(len(records)==len(ACCOUNT_STAGES)+1,"missing/repeated account frame or summary")
+    frames=[]
+    for row,stage,checked in zip(records,ACCOUNT_STAGES,ACCOUNT_CHECKED):
+        pattern=(rf"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha=([0-9a-f]{{64}}),([0-9a-f]{{64}})"
+                 r" px=([1-9][0-9]*)x([1-9][0-9]*) owner=(-?[1-9][0-9]*) window=([0-9]+)"
+                 r" native=([01]) logical=([01]) viewport=([0-9]+),([0-9]+),([0-9]+),([0-9]+) point=([0-9]+),([0-9]+)"
+                 r" ink=([0-9]+),([0-9]+),([0-9]+),([0-9]+)"
+                 r" q=([0-9]+),([0-9]+) contrast=([0-9]+),([0-9]+) checked=(-?\d+) scroll=([0-9]+)")
+        m=re.fullmatch(pattern,row)
+        check(m is not None,"invalid/out-of-order actual account glyph receipt")
+        first,second=m[1],m[2]
+        width,height,owner,window=map(int,m.groups()[2:6])
+        native,logical=m.groups()[6:8]
+        vl,vt,vr,vb,x,y,left,top,right,bottom=map(int,m.groups()[8:18])
+        q1,q2,c1,c2,state,scroll=map(int,m.groups()[18:])
+        check(0<=window<2147483647 and width<=2048 and height<=2048 and width*height<=3500000 and
+              0<=left<right<=width and 0<=top<bottom<=height and
+              8<=(right-left)*(bottom-top)<=200000 and
+              450<=q1<=1000 and 450<=q2<=1000 and 20<=c1<=255 and 20<=c2<=255
+              and state==checked,"account glyph geometry/correlation/control state invalid")
+        check(native==expected_native and logical==("1" if shape=="round" else "0"),
+              "observed native/selected account shapes differ from matrix")
+        check(0<=vl<=left<right<=vr<=width and 0<=vt<=top<bottom<=vb<=height and
+              left<=x<right and top<=y<bottom and x==(left+right)//2 and y==(top+bottom)//2,
+              "account glyph or evidence point outside attached viewport")
+        if native=="1" or logical=="1":
+            radius=min(width,height)//2-2
+            pts=((left,top),(right-1,top),(left,bottom-1),(right-1,bottom-1),(x,y))
+            check(radius>0 and all((px-width//2)**2+(py-height//2)**2<=radius**2 for px,py in pts),
+                  "account glyph extents/point outside physical or selected circle")
+        frames.append((stage,first,second,width,height,owner,window,(left,top,right,bottom)))
+    summary=re.fullmatch(rf"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
+                         r"backup=true history=true exported=true sharedChooser=true restored=true width=([1-9][0-9]*) height=([1-9][0-9]*)",records[-1])
+    check(summary is not None,"missing actual account completion/restore receipt")
+    dims={(f[3],f[4]) for f in frames}
+    check(dims=={(int(summary[1]),int(summary[2]))},"mixed account screenshot dimensions")
+    old={(f[5],f[6]) for f in frames[:6]};new={(f[5],f[6]) for f in frames[6:]}
+    check(len(old)==1 and len(new)==1 and next(iter(old))[0]!=next(iter(new))[0],"wrong account/reopened activity owner")
+    return frames
+
+
+def account_raw(text,mode,scale=None,*,expected_native):
+    check(mode in ("legacy","standard"),"bad account receipt source")
+    lines=[line for line in text.splitlines() if line.strip()]
+    actual_results=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:")]
+    terminals=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
+    check(bool(actual_results) and len(terminals)==1 and terminals[0]==len(lines)-1 and
+          lines[terminals[0]]=="INSTRUMENTATION_CODE: -1" and 0<actual_results[0]<terminals[0] and
+          all(i<terminals[0] for i in actual_results),"missing/reordered actual account result or terminal")
+    boundary=actual_results[0]
+    if mode=="legacy":
+        check(len(actual_results)==1 and re.fullmatch(r"INSTRUMENTATION_RESULT: stream=PASS hiwear account SDK (19|21|28)",lines[boundary]) is not None,
+              "missing actual legacy account result")
+    else:
+        # Actual AndroidJUnitRunner raw format observed in existing device runs.
+        # Its JUnit verdict remains separately checked by the existing CI report.
+        check(sum(lines[i]=="INSTRUMENTATION_RESULT: stream=" for i in actual_results)==1,
+              "missing actual AndroidJUnitRunner result stream")
+    records=[];pairs=[]
+    marker="INSTRUMENTATION_STATUS: stream="
+    code="INSTRUMENTATION_STATUS_CODE: "+("0" if mode=="legacy" else "2")
+    for i,line in enumerate(lines):
+        # Every known prefix, even truncated or malformed markers, must be accounted for.
+        # Nothing account-related may appear after the first actual final result.
+        if "ACCOUNT_UI" not in line:continue
+        check(i<boundary and i+1<boundary,"post-result/orphan account proof")
+        if mode=="legacy":
+            check(line.startswith(marker+"ACCOUNT_UI"),"orphan/malformed legacy account proof")
+            value=line[len(marker):]
+        else:
+            check(i>0 and lines[i-1]==marker and line.startswith("ACCOUNT_UI"),"orphan/malformed standard account proof")
+            value=line
+        check(value.startswith("ACCOUNT_UI_FRAME account-") or value.startswith("ACCOUNT_UI account-"),
+              "invalid/truncated account marker")
+        check(lines[i+1]==code,"invalid account progress status")
+        records.append(value);pairs.append(i+1)
+    check(len(records)==2*(len(ACCOUNT_STAGES)+1),"missing/duplicated raw account shape receipts")
+    if mode=="legacy":
+        check([i for i,line in enumerate(lines) if line==code]==pairs,"unexpected account fixture status")
+    blocks=[records[i:i+len(ACCOUNT_STAGES)+1] for i in (0,len(ACCOUNT_STAGES)+1)]
+    keys=[];out={}
+    for block in blocks:
+        header=re.match(r"ACCOUNT_UI_FRAME account-(square|round)-(100|180) ",block[0])
+        check(header is not None,"missing raw account shape identity")
+        key=(header[1],header[2]);keys.append(key)
+        out[key]=(block,account_frames(block,*key,expected_native))
+    expected=[("square",scale),("round",scale)] if mode=="legacy" else [("square","100"),("round","180")]
+    check(keys==expected if mode=="legacy" else set(keys)==set(expected),"wrong/mixed raw account shapes")
+    return out
+
+
+def decoded_account_ink(data,width,height,ink):
+    """Validate original native RGB/RGBA8 compositor PNG, CRC, exact bounded zlib,
+    scanline filters, opacity and real contrast in the asserted full-glyph rectangle."""
+    check(0<len(data)<=8*1024*1024 and screenshot(base64.b64encode(data))==data,"invalid account PNG")
+    check(struct.unpack(">II",data[16:24])==(width,height),"account PNG off-shape")
+    pos,channels,parts,ended,closed=8,None,[],False,False
+    while pos<len(data):
+        size,tag=struct.unpack(">I4s",data[pos:pos+8]);end=pos+size+12;chunk=data[pos+8:end-4]
+        if tag==b"IHDR":
+            w,h,depth,mode,comp,filt,interlace=struct.unpack(">IIBBBBB",chunk)
+            check(pos==8 and (w,h,depth,comp,filt,interlace)==(width,height,8,0,0,0) and mode in (2,6),"account PNG mode/geometry")
+            channels=3 if mode==2 else 4
+        elif tag==b"tRNS":raise ValueError("transparent account screen")
+        elif tag==b"IDAT":
+            check(channels is not None and not closed,"nonconsecutive account PNG pixels");parts.append(chunk)
+        elif tag==b"IEND":ended=True;check(end==len(data),"account PNG trailer")
+        else:
+            if parts:closed=True
+            check(bool(tag[0]&32),"unexpected critical account PNG chunk")
+        pos=end
+    check(ended and channels and parts,"account PNG missing data")
+    stride=width*channels;size=height*(stride+1)
+    try:
+        decoder=zlib.decompressobj();raw=decoder.decompress(b"".join(parts),size+1)
+    except zlib.error as exc:raise ValueError("invalid account compressed pixels") from exc
+    check(len(raw)==size and decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,"wrong account pixel stream")
+    prior=bytearray(stride);values=[]
+    left,top,right,bottom=ink
+    for y in range(height):
+        offset=y*(stride+1);mode=raw[offset];row=bytearray(raw[offset+1:offset+1+stride])
+        check(mode<=4,"unknown account scanline filter")
+        for i in range(stride):
+            a=row[i-channels] if i>=channels else 0;b=prior[i];c=prior[i-channels] if i>=channels else 0
+            if mode==1:pred=a
+            elif mode==2:pred=b
+            elif mode==3:pred=(a+b)//2
+            elif mode==4:
+                p=a+b-c;pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+                pred=a if pa<=pb and pa<=pc else b if pb<=pc else c
+            else:pred=0
+            row[i]=(row[i]+pred)&255
+        if channels==4:check(row[3::4].count(255)==width,"nonopaque account compositor frame")
+        if top<=y<bottom:
+            for x in range(left,right):
+                i=x*channels;values.append((row[i]+2*row[i+1]+row[i+2])//4)
+        prior=row
+    check(bool(values),"missing account glyph pixels")
+    low,high=min(values),max(values)
+    check(high-low>=20 and sum(v>=low+10 for v in values)>=8
+          and sum(v<=high-10 for v in values)>=8,"blank/low-contrast actual account glyph pixels")
+
+
+def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native):
+    grouped=account_raw(raw.read_text(),mode,scale if mode=="legacy" else None,expected_native=expected_native)
+    records,frames=grouped[(shape,scale)]
+    check(receipt.read_text().splitlines()==records,"account sidecar differs from exact raw instrumentation receipts")
+    for stage,first,second,width,height,owner,window,ink in frames:
+        for suffix,digest in (("-first",first),("",second)):
+            data=(folder/f"hiwear-account-{shape}-{scale}-{stage}{suffix}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==digest,"account screenshot digest mismatch")
+            decoded_account_ink(data,width,height,ink)
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -605,6 +766,12 @@ def verify_result(text, api, suite, scale):
                 stages.append(line[len(marker):])
         check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
               "missing, repeated or out-of-order comment pagination stages")
+    if suite=="hiwear-account":
+        grouped=account_raw(text,"legacy",scale,expected_native="0")  # pinned Nexus One / wearos_square legacy lanes
+        dims={(f[3],f[4]) for _,frames in grouped.values() for f in frames}
+        check(len(dims)==1 and (api!="19" or dims=={(240,240)}),"wrong account screenshot dimensions")
+    elif any("ACCOUNT_UI " in line or "ACCOUNT_UI_FRAME " in line for line in lines):
+        raise ValueError("unexpected account receipt in another suite")
     if suite == "hiwear-manual":
         hiwear_transcript(text, api, scale)
     elif any("HIWEAR_" in line for line in lines):
@@ -676,6 +843,9 @@ def verify_rotary_screenshots(raw, api, folder):
 def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
+        return
+    if len(argv) == 8 and argv[0] == "hiwear-account-frames":
+        verify_account_files(Path(argv[1]), Path(argv[2]), Path(argv[3]), argv[4], argv[5], argv[6], argv[7])
         return
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])

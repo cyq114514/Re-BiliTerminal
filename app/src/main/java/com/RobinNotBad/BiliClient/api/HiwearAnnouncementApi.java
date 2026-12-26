@@ -93,7 +93,7 @@ public final class HiwearAnnouncementApi {
         }
     }
 
-    static boolean isAllowedAuthor(String author) {
+    public static boolean isAllowedAuthor(String author) {
         if (author == null) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS)
             if (allowed.equals(author)) return true;

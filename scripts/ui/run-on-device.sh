@@ -190,7 +190,7 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest RotarySensitivityDeviceTest)
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
-TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest)
+TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest HiwearAccountDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
@@ -349,6 +349,16 @@ for shape_scale in square-100 round-180; do
         done
     done
     python3 -B scripts/legacy-resources/evidence.py hiwear-frames "$REPORT/screenshots" "$receipt" "$shape" "$scale" || HIWEAR_CAPTURE_EXIT=2
+    for stage in remember trust remember-on provider challenge trust-on history-file history; do
+        for suffix in -first ""; do
+            name="hiwear-account-$shape_scale-$stage$suffix.png"
+            adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" | \
+                python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/screenshots/$name" || HIWEAR_CAPTURE_EXIT=2
+        done
+    done
+    account_receipt="$REPORT/hiwear-manual/hiwear-account-$shape_scale.txt"
+    adb exec-out run-as "$PKG" cat "files/hiwear-account/hiwear-account-$shape_scale.txt" > "$account_receipt" || HIWEAR_CAPTURE_EXIT=2
+    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$REPORT/instrumentation.txt" "$shape" "$scale" standard "$UI_ROUND" || HIWEAR_CAPTURE_EXIT=2
 done
 WATCH_VISUAL_CAPTURE_EXIT=0
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then

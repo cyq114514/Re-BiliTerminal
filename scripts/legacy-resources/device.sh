@@ -197,7 +197,7 @@ run_suite() {
         if (( API >= 21 )); then adb shell input keyevent 224; fi
         adb shell input keyevent 82
     fi
-    local budget=130
+    local budget=${3:-130}
     if [[ $suite == hiwear-manual ]]; then budget=360; fi
     # The rotary suite now independently verifies nine genuine screenshot pairs
     # (label/editor per tier and three reopened values). Preserve all other budgets.
@@ -208,6 +208,26 @@ run_suite() {
 run_suite legacy-resources 100
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180
+# Existing settings backup API needs the app's existing legacy storage permission only in
+# this isolated test APK. Private download/SAF code requests no storage permission.
+if (( API >= 23 )); then
+    adb shell pm grant "$app" android.permission.READ_EXTERNAL_STORAGE
+    adb shell pm grant "$app" android.permission.WRITE_EXTERNAL_STORAGE
+fi
+run_suite hiwear-account 100 240
+run_suite hiwear-account 180 240
+for scale in 100 180; do
+    for shape in square round; do
+        for stage in remember trust remember-on provider challenge trust-on history-file history; do
+            for suffix in -first ""; do
+                copy_menu_shot "hiwear-account-$shape-$scale-$stage$suffix.png" hiwear-account
+            done
+        done
+        account_receipt="legacy-evidence/hiwear-account-$shape-$scale.txt"
+        timeout 12 adb shell run-as "$app" cat "files/hiwear-account/hiwear-account-$shape-$scale.txt" </dev/null | tr -d '\r' > "$account_receipt"
+        python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames legacy-evidence "$account_receipt" "legacy-evidence/hiwear-account-$scale.txt" "$shape" "$scale" legacy 0
+    done
+done
 for scale in 100 180; do
     for shape in square round; do
         for stage in entry before loaded bottom; do

@@ -22,6 +22,7 @@ import android.graphics.drawable.Drawable;
 public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean wheelOnly;
     private String hiwearScale;
+    private String hiwearAccountScale;
     private boolean legacyResources;
     private boolean menuGlyphs;
     private boolean notifications;
@@ -37,6 +38,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
 
     @Override public void onCreate(Bundle args) {
         if (args != null && "hiwear-manual".equals(args.getString("suite"))) hiwearScale = args.getString("scale");
+        if (args != null && "hiwear-account".equals(args.getString("suite"))) hiwearAccountScale = args.getString("scale");
         wheelOnly = args != null && "wheel".equals(args.getString("suite"));
         boolean settings = args != null && "settings".equals(args.getString("suite"));
         boolean codename = args != null && "codename".equals(args.getString("suite"));
@@ -53,7 +55,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (args != null && "player-more-sort".equals(args.getString("suite"))) playerMoreScale = args.getString("scale");
         commentPaging = args != null && "comment-paging".equals(args.getString("suite"));
         rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
-        if (hiwearScale != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        if (hiwearAccountScale != null || hiwearScale != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -87,6 +89,17 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (hiwearAccountScale != null) {
+                LegacyResourcesAcceptance.seed(this);
+                if (!"100".equals(hiwearAccountScale) && !"180".equals(hiwearAccountScale))
+                    throw new IllegalArgumentException("unexpected HiWear account scale");
+                float scale = Integer.parseInt(hiwearAccountScale)/100f;
+                com.RobinNotBad.BiliClient.hiwear.HiwearAccountUiContract.run(this, scale, "square");
+                com.RobinNotBad.BiliClient.hiwear.HiwearAccountUiContract.run(this, scale, "round");
+                result.putString("stream", "PASS hiwear account SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (hiwearScale != null) {
                 LegacyResourcesAcceptance.seed(this);
                 if (!"100".equals(hiwearScale) && !"180".equals(hiwearScale))

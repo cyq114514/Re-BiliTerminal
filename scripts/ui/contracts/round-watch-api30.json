@@ -3,6 +3,8 @@
   "required_methods": [
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale",
+    "com.RobinNotBad.BiliClient.ui.HiwearAccountDeviceTest#explicitAccountAttachmentSquareNormal",
+    "com.RobinNotBad.BiliClient.ui.HiwearAccountDeviceTest#explicitAccountAttachmentRoundHigh",
     "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
     "com.RobinNotBad.BiliClient.ui.RotarySensitivityDeviceTest#sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale",
     "com.RobinNotBad.BiliClient.activity.message.PrivateMsgHistoryGestureDeviceTest#insertionPreservesThePreviousFirstRowAndOffset",
