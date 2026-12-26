@@ -24,7 +24,7 @@ public class BangumiDashTest {
             + "backup_url:['https://example.org/other.m4s']}]}}";
 
     private static JSONObject v2(String info) throws org.json.JSONException {
-        return new JSONObject("{result:{video_info:" + info + ",play_view_business_info:{"
+        return new JSONObject("{code:0,result:{video_info:" + info + ",play_view_business_info:{"
                 + "episode_info:{ep_id:11,cid:22},user_status:{watch_progress:{current_watch_progress:23000}}}}}");
     }
 
@@ -73,7 +73,7 @@ public class BangumiDashTest {
         assertEquals(80, data.qn);
         assertThrows(PlayerApi.SegmentedDownload.class,
                 () -> PlayerApi.getBangumiForDownload(data, url -> url.contains("/v2/")
-                        ? v2("{}") : new JSONObject("{result:" + SEGMENTED_FILE + "}")));
+                        ? v2("{}") : new JSONObject("{code:0,result:" + SEGMENTED_FILE + "}")));
         assertTrue(data.videoUrls.isEmpty());
 
         // Non-cache callers keep their existing playback path.
@@ -92,9 +92,76 @@ public class BangumiDashTest {
         assertTrue(data.videoUrls.isEmpty());
         assertEquals(80, data.qn);
         PlayerApi.getBangumiForDownload(data, url -> url.contains("/v2/")
-                ? v2("{}") : new JSONObject("{result:" + exact + "}"));
+                ? v2("{}") : new JSONObject("{code:0,result:" + exact + "}"));
         assertEquals(80, data.actualQn);
         assertFalse(data.videoUrls.isEmpty());
+    }
+
+    // The real cache entry point gets fresh URLs per task. No CDN request or account is used.
+    @Test public void cacheUsesSingleSegmentBackupWithoutAskingForAnotherRepresentation() throws Exception {
+        String backup = "https://cdn.example.org/episode.mp4";
+        for (String primary : new String[]{"", "url:'',", "url:null,"}) {
+            String file = "{quality:80,durl:[{" + primary
+                    + "backup_url:['file:///bad','http://other.example/bad','" + backup + "','" + backup + "']}]}";
+            PlayerData data = episode();
+            int[] calls = {0};
+            PlayerApi.getBangumiForDownload(data, url -> {
+                assertTrue("v2 already supplied the episode", url.contains("/v2/"));
+                calls[0]++;
+                return v2(file);
+            });
+            assertEquals(1, calls[0]);
+            assertEquals(80, data.actualQn);
+            assertEquals(java.util.Collections.singletonList(backup), data.videoUrls);
+            assertEquals(backup, data.videoUrl);
+        }
+    }
+
+    @Test public void cacheAlsoAcceptsBackupOnlyAfterGenuineV2FormatMiss() throws Exception {
+        PlayerData data = episode();
+        int[] calls = {0};
+        String backup = "https://cdn.example.org/legacy.mp4";
+        PlayerApi.getBangumiForDownload(data, url -> {
+            assertEquals(calls[0]++ == 0, url.contains("/v2/"));
+            return url.contains("/v2/") ? v2("{}") : new JSONObject(
+                    "{code:0,result:{quality:80,durl:[{backup_url:['" + backup + "']}]}}");
+        });
+        assertEquals(2, calls[0]);
+        assertEquals(backup, data.videoUrl);
+    }
+
+    @Test public void rejectedOrIncompleteCacheResponseCannotLeakBackupOrFallThrough() throws Exception {
+        String item = "{backup_url:['https://cdn.example.org/same.mp4']}";
+        String one = "{quality:80,durl:[" + item + "]}";
+        for (JSONObject response : new JSONObject[]{
+                v2(one).put("code", -10403), v2(one).put("code", -101), v2(one).put("code", 412),
+                v2(one).put("code", "bad"), v2(one).put("code", JSONObject.NULL),
+                v2("{quality:80,is_preview:1,durl:[" + item + "]}"),
+                v2("{quality:80,is_drm:true,durl:[" + item + "]}"),
+                v2("{quality:80,allow_download:false,durl:[" + item + "]}"),
+                v2("{quality:80,durl:'malformed'}"),
+                new JSONObject(v2("{}").toString().replace("\"ep_id\":11", "\"ep_id\":99")),
+                v2("{quality:80,durl:[{}, " + item + "]}"), v2("{quality:64,durl:[" + item + "]}"),
+                v2("{quality:80,durl:[null]}"), v2("{quality:80,durl:[{backup_url:['','file:///bad']}]}")}) {
+            PlayerData data = episode();
+            data.videoUrl = "https://example.org/stale.mp4";
+            data.videoUrls.add(data.videoUrl);
+            int[] calls = {0};
+            assertThrows(org.json.JSONException.class, () -> PlayerApi.getBangumiForDownload(data, url -> {
+                assertTrue("no fallback past refusal, wrong episode or unusable segments", url.contains("/v2/"));
+                calls[0]++;
+                return response;
+            }));
+            assertEquals(1, calls[0]);
+            assertTrue(data.videoUrls.isEmpty());
+            assertEquals("", data.videoUrl);
+            assertEquals(80, data.qn);
+        }
+
+        PlayerData data = episode();
+        assertThrows(org.json.JSONException.class, () -> PlayerApi.getBangumiForDownload(data, url ->
+                url.contains("/v2/") ? v2("{}") : new JSONObject("{code:-10403,result:" + one + "}")));
+        assertTrue(data.videoUrls.isEmpty());
     }
 
     @Test public void selectsOnlyPlayableQualitiesAndKeepsEpisodeMetadata() throws Exception {
