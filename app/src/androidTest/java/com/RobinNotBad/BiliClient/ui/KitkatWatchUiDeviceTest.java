@@ -27,6 +27,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private boolean notifications;
     private String playerMoreScale;
     private boolean commentPaging;
+    private String watchLaterSuite, watchLaterScale;
     private boolean rotarySensitivity;
     private Bundle settingsArgs;
     private Bundle recommendCardsArgs;
@@ -52,8 +53,12 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         notifications = args != null && "notifications".equals(args.getString("suite"));
         if (args != null && "player-more-sort".equals(args.getString("suite"))) playerMoreScale = args.getString("scale");
         commentPaging = args != null && "comment-paging".equals(args.getString("suite"));
+        if (args != null && args.getString("suite", "").startsWith("watch-later-")) {
+            watchLaterSuite = args.getString("suite");
+            watchLaterScale = args.getString("scale");
+        }
         rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
-        if (hiwearScale != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        if (hiwearScale != null || watchLaterSuite != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -95,6 +100,17 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 HiwearManualAnnouncementContract.run(this, scale, "square");
                 HiwearManualAnnouncementContract.run(this, scale, "round");
                 result.putString("stream", "PASS hiwear manual SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (watchLaterSuite != null) {
+                LegacyResourcesAcceptance.seed(this);
+                if (!watchLaterSuite.matches("watch-later-(options|removal)-(square|round)")
+                        || watchLaterScale == null || !watchLaterScale.matches("100|150|180"))
+                    throw new IllegalArgumentException("unexpected watch-later fixture");
+                new WatchLaterMenuContract(this, watchLaterSuite.endsWith("-round"),
+                        Integer.parseInt(watchLaterScale), watchLaterSuite.contains("-removal-")).run();
+                result.putString("stream", "PASS " + watchLaterSuite.replace('-', ' ') + " SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }

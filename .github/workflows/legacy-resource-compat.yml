@@ -14,6 +14,10 @@ on:
       - 'app/src/main/java/com/RobinNotBad/BiliClient/**/Hiwear*.java'
       - 'app/src/main/res/layout/activity_hiwear_announcement.xml'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/user/WatchLaterActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/api/WatchLaterApi.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/AdaptiveDialog.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyRotarySensitivityAcceptance.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyRotaryGlyphEvidence.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java'
@@ -98,7 +102,7 @@ jobs:
   device:
     needs: pair
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

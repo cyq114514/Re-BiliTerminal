@@ -60,6 +60,7 @@ class StandardContracts(unittest.TestCase):
                     "commentPreferenceSwitchesAreRealAndIndependent",
                     "legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial",
                     "favoriteSubscriptionCardScrollsAndOpens",
+                    "watchLaterMenuOptionsAreReachable", "watchLaterMenuRetiresOnlyRemovedItem",
                     "crownPagingRespectsTheOwnedListAndInitialLoad",
                     "notificationSettingsOptInViaActualTouch", "playerMoreSortViaActualSettingsAndDrag",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",

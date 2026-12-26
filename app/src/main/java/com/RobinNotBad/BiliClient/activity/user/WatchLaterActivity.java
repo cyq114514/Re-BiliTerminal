@@ -1,9 +1,13 @@
 package com.RobinNotBad.BiliClient.activity.user;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -45,6 +49,10 @@ public class WatchLaterActivity extends RefreshListActivity {
     private TextView filterAll, filterUnfinished;
     private int unselectedColor;
     private boolean loading;
+    // Main-thread state only; never use a recycled adapter position as a menu owner.
+    private Dialog itemMenu, removeConfirmation;
+    private long itemMenuAid;
+    private boolean removingItem, deferredRefresh;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -55,6 +63,15 @@ public class WatchLaterActivity extends RefreshListActivity {
         adapter = new VideoCardAdapter(this, cards);
         adapter.setOnLongClickListener(this::showItemActions);
         setAdapter(adapter);
+        // Full-width rows are wider than the circle at their top/bottom corners.
+        // Register the round-edge padding owner so the first/last row can scroll
+        // into the interactive safe band on round watches and forced-round previews.
+        com.RobinNotBad.BiliClient.util.ScreenProfile.Profile profile = getScreenProfile();
+        if (profile != null && profile.roundUi) {
+            com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll.applyWithRoundEdge(
+                    recyclerView,
+                    getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal));
+        }
 
         findViewById(R.id.filterBar).setVisibility(View.VISIBLE);
         filterAll = findViewById(R.id.filterAll);
@@ -76,7 +93,7 @@ public class WatchLaterActivity extends RefreshListActivity {
 
     /** 筛选是服务端参数，切档位必须重新请求：本地这张表里只有当前档位的数据 */
     private void switchFilter(int target) {
-        if (loading || viewed == target) {
+        if (loading || removingItem || removeConfirmation != null || viewed == target) {
             updateFilterColors();
             return;
         }
@@ -93,26 +110,38 @@ public class WatchLaterActivity extends RefreshListActivity {
     }
 
     private void load() {
-        if (loading) return;
+        // Do not allow an in-flight read to restore the row after deletion.
+        // A refresh requested during confirmation/removal runs after it settles.
+        if (removingItem || removeConfirmation != null) {
+            deferredRefresh = true;
+            return;
+        }
+        if (loading || isFinishing() || isDestroyed()) return;
         loading = true;
         setRefreshing(true);
+        final int requestedFilter = viewed;
         CenterThreadPool.run(() -> {
             try {
-                ArrayList<VideoCard> loaded = WatchLaterApi.getWatchLaterList(viewed);
+                ArrayList<VideoCard> loaded = WatchLaterApi.getWatchLaterListForPage(requestedFilter);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     cards.clear();
                     cards.addAll(loaded);
                     adapter.notifyDataSetChanged();
+                    if (itemMenu != null && !containsAid(itemMenuAid)) closeItemMenu(itemMenu);
                     if (cards.isEmpty()) showEmptyView("稍后再看是空的~");
                     else hideEmptyView();
                     loading = false;
                     setRefreshing(false);
                 });
             } catch (Exception e) {
-                loading = false;
-                loadFail(e);
-                //失败态与空态区分：此前复用「啥都木有~」误导（X-32 同款）
-                if (cards.isEmpty()) showEmptyView("加载失败，请下拉重试");
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    loading = false;
+                    loadFail(e);
+                    //失败态与空态区分：此前复用「啥都木有~」误导（X-32 同款）
+                    if (cards.isEmpty()) showEmptyView("加载失败，请下拉重试");
+                });
             }
         });
     }
@@ -145,7 +174,8 @@ public class WatchLaterActivity extends RefreshListActivity {
     }
 
     private void showItemActions(int position) {
-        if (loading || position < 0 || position >= cards.size()) return;
+        if (loading || removingItem || itemMenu != null || removeConfirmation != null
+                || isFinishing() || isDestroyed() || position < 0 || position >= cards.size()) return;
         VideoCard chosen = cards.get(position);
         if (chosen == null || chosen.aid <= 0) return;
         boolean builtInPlayer = "terminalPlayer".equals(SharedPreferencesUtil.getString("player", ""));
@@ -166,12 +196,24 @@ public class WatchLaterActivity extends RefreshListActivity {
         labels.add(getString(R.string.watch_later_video_details));
         actions.add(() -> TerminalContext.getInstance().enterVideoDetailPage(this, chosen.aid, chosen.bvid, "video"));
         labels.add(getString(R.string.watch_later_remove));
-        actions.add(() -> confirmRemove(chosen));
-        new AdaptiveDialog.Builder(this)
+        final int removeIndex = labels.size() - 1;
+        itemMenuAid = chosen.aid;
+        itemMenu = new AdaptiveDialog.Builder(this)
                 .setTitle(chosen.title)
-                .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .fitWatchActions()
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    if (dialog != itemMenu || !containsAid(chosen.aid) || removingItem
+                            || removeConfirmation != null) return;
+                    if (which == removeIndex) confirmRemove(chosen, itemMenu);
+                    else actions.get(which).run();
+                })
+                .setNegativeButton(R.string.watch_later_cancel, null)
+                .setOnDismissListener(dialog -> {
+                    if (dialog == itemMenu) {
+                        itemMenu = null;
+                        itemMenuAid = 0;
+                    }
+                }).show();
     }
 
     private void playItem(long aid, long[] queue) {
@@ -205,39 +247,137 @@ public class WatchLaterActivity extends RefreshListActivity {
         });
     }
 
-    private void confirmRemove(VideoCard card) {
-        new AdaptiveDialog.Builder(this)
-                .setTitle(R.string.watch_later_remove)
-                .setMessage(getString(R.string.watch_later_remove_confirm, card.title))
-                .setPositiveButton(R.string.watch_later_remove_positive, (dialog, which) -> removeItem(card.aid))
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+    private boolean containsAid(long aid) {
+        for (VideoCard card : cards) if (card != null && card.aid == aid) return true;
+        return false;
     }
 
-    private void removeItem(long aid) {
+    private void closeItemMenu(Dialog owner) {
+        if (itemMenu != owner) return;
+        Dialog confirmation = removeConfirmation;
+        removeConfirmation = null;
+        itemMenu = null;
+        itemMenuAid = 0;
+        if (confirmation != null) confirmation.dismiss();
+        owner.dismiss();
+    }
+
+    private void runDeferredRefresh() {
+        if (deferredRefresh && !removingItem && removeConfirmation == null) {
+            deferredRefresh = false;
+            load();
+        }
+    }
+
+    private void confirmRemove(VideoCard card, Dialog owner) {
+        if (itemMenu != owner || !owner.isShowing() || removeConfirmation != null
+                || removingItem || !containsAid(card.aid)) return;
+        if (loading) {
+            MsgUtil.showMsg("列表刷新中，请稍后重试");
+            return;
+        }
+        removeConfirmation = new AdaptiveDialog.Builder(this)
+                .setTitle(R.string.watch_later_remove)
+                .setMessage(getString(R.string.watch_later_remove_confirm, card.title))
+                .setPositiveButton(R.string.watch_later_remove_positive, (dialog, which) -> {
+                    if (dialog == removeConfirmation) removeItem(card.aid, owner);
+                })
+                .setNegativeButton(R.string.watch_later_cancel, null)
+                .setOnDismissListener(dialog -> {
+                    if (dialog == removeConfirmation) {
+                        removeConfirmation = null;
+                        runDeferredRefresh();
+                    }
+                }).show();
+    }
+
+    private void removeItem(long aid, Dialog owner) {
+        if (removingItem || loading || itemMenu != owner || itemMenuAid != aid || !containsAid(aid)) return;
+        removingItem = true;
         CenterThreadPool.run(() -> {
             try {
-                int result = WatchLaterApi.delete(aid);
-                runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
-                    if (result != 0) {
-                        MsgUtil.showMsg("删除失败，错误码：" + result);
-                        return;
-                    }
-                    for (int i = cards.size() - 1; i >= 0; i--) {
-                        if (cards.get(i).aid == aid) {
-                            cards.remove(i);
-                            adapter.notifyItemRemoved(i);
-                        }
-                    }
-                    MsgUtil.showMsg("删除成功");
-                    if (cards.isEmpty()) showEmptyView("稍后再看是空的~");
-                });
+                int result = WatchLaterApi.deleteForPage(aid);
+                runOnUiThread(() -> finishRemoval(aid, owner, result == 0,
+                        "删除失败，错误码：" + result));
             } catch (Exception e) {
-                runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) MsgUtil.showMsg("删除失败");
-                });
+                runOnUiThread(() -> finishRemoval(aid, owner, false, "删除失败"));
             }
         });
+    }
+
+    private void finishRemoval(long aid, Dialog owner, boolean success, String error) {
+        removingItem = false;
+        if (isDestroyed() || isFinishing()) return;
+        if (!success) {
+            MsgUtil.showMsg(error);
+            runDeferredRefresh();
+            return;
+        }
+        // Invalidate only the menu for this exact removed item. Ordinary actions,
+        // cancelled confirmation, and failed deletes never dismiss the item menu.
+        if (itemMenu == owner && itemMenuAid == aid) closeItemMenu(owner);
+        for (int i = cards.size() - 1; i >= 0; i--) {
+            VideoCard card = cards.get(i);
+            if (card != null && card.aid == aid) {
+                cards.remove(i);
+            }
+        }
+        // Rebind the remaining rows now: the adapter's bound long-click positions
+        // must not survive a shift if the following authoritative read fails.
+        adapter.notifyDataSetChanged();
+        MsgUtil.showMsg("删除成功");
+        if (cards.isEmpty()) showEmptyView("稍后再看是空的~");
+        // Reconcile with the current server-side filter; retain the confirmed local
+        // deletion if the refresh fails. No competing pre-delete load is allowed.
+        deferredRefresh = false;
+        load();
+    }
+
+    @Override
+    public void showEmptyView(String message) {
+        super.showEmptyView(message);
+        fitEmptyTip();
+    }
+
+    private void fitEmptyTip() {
+        if (emptyView == null) return;
+        emptyView.post(() -> {
+            if (emptyView == null || !emptyView.isShown()) return;
+            View parent = emptyView.getParent() instanceof View ? (View) emptyView.getParent() : null;
+            if (parent == null || parent.getHeight() <= 0 || emptyView.getHeight() <= 0) return;
+            int available = parent.getHeight() - dp(8);
+            // At large UI scale on a tiny watch the decorative icon pushes the
+            // empty message below the content window. Keep the actual message
+            // readable instead: drop the icon and pin the text near the top of
+            // the content frame where the round safe chord is widest.
+            if (emptyView.getHeight() > available) {
+                emptyView.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0);
+                emptyView.setCompoundDrawablePadding(0);
+                ViewGroup.LayoutParams params = emptyView.getLayoutParams();
+                if (params instanceof FrameLayout.LayoutParams) {
+                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) params;
+                    lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                    lp.topMargin = dp(8);
+                    lp.bottomMargin = 0;
+                    emptyView.setLayoutParams(lp);
+                }
+            }
+        });
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (itemMenu != null) closeItemMenu(itemMenu);
+        else if (removeConfirmation != null) {
+            Dialog confirmation = removeConfirmation;
+            removeConfirmation = null;
+            confirmation.dismiss();
+        }
+        deferredRefresh = false;
+        super.onDestroy();
     }
 }
