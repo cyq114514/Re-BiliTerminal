@@ -828,6 +828,11 @@ public final class WatchLaterMenuContract {
             if (v == list) return true;
         return false;
     }
+    private boolean belongsTo(View ancestor, View view) {
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
+            if (v == ancestor) return true;
+        return false;
+    }
     /**
      * A tall card can be larger than the narrow list viewport at 1.8x. Its
      * geometric center may never sit inside the safe input band, but any
