@@ -1,0 +1,79 @@
+name: Temporary merge main into PR branch
+
+# Temporary CI action: the PR branch already contains the reviewed resolution
+# files for the known conflicts. This action merges current main with a real
+# merge commit (two parents), keeping those resolved files from the PR head and
+# auto-merging everything else. It is removed immediately after it runs.
+on:
+  push:
+    paths:
+      - '.github/workflows/merge-pr-main.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: merge-pr-main-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Merge current main using pre-resolved conflict files
+        env:
+          BRANCH: ${{ github.ref_name }}
+          ALLOWED: >-
+            app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatWatchUiDeviceTest.java
+            scripts/legacy-resources/device.sh
+            scripts/legacy-resources/evidence.py
+            scripts/legacy-resources/test_evidence.py
+            .github/workflows/animeko-playback-acceptance.yml
+            .github/workflows/ci-scope-advisory.yml
+            .github/workflows/ci.yml
+            .github/workflows/indexed-dash-compat.yml
+            .github/workflows/kitkat-pull-refresh.yml
+            .github/workflows/legacy-resource-compat.yml
+            .github/workflows/myspace-kitkat.yml
+            .github/workflows/qookie-159.yml
+            .github/workflows/recommend-card-layout.yml
+            .github/workflows/settings-acceptance.yml
+            .github/workflows/short-video-legacy.yml
+            .github/workflows/visual-contract-selftest.yml
+            .github/workflows/watch-acceptance.yml
+            .github/workflows/watch-video-picker.yml
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git merge --no-commit --no-ff origin/main || true
+          for path in $(git diff --name-only --diff-filter=U); do
+            case " $ALLOWED " in
+              *" $path "*) git checkout HEAD -- "$path"; git add "$path" ;;
+              *) echo "Unexpected merge conflict: $path" >&2; exit 1 ;;
+            esac
+          done
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "Unresolved conflicts remain" >&2
+            exit 1
+          fi
+          # GITHUB_TOKEN cannot modify workflow files. Keep HEAD's workflow
+          # files in this merge commit; the branch was pre-staged with the
+          # reviewed final workflow set so this loop changes nothing.
+          for path in $(git diff --name-only --cached HEAD -- .github/workflows); do
+            if git cat-file -e HEAD:"$path" 2>/dev/null; then
+              git checkout HEAD -- "$path"
+              git add "$path"
+            else
+              git rm -f -- "$path"
+            fi
+          done
+          git commit -m "Merge main into PR branch with reviewed conflict resolutions"
+          git push origin "HEAD:refs/heads/$BRANCH"
