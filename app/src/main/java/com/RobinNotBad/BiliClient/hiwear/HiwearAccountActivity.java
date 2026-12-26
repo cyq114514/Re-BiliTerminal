@@ -40,7 +40,8 @@ public final class HiwearAccountActivity extends BaseActivity {
     // Explicit local opening/export only; never block the shared app pool on a document provider.
     private static final Executor LOCAL_IO=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,new ArrayBlockingQueue<>(2));
     private TextView status, noticeLabel, login,logout,verify,cancel,query,refresh;
-    private EditText name,password,otp;
+    private HiwearCredentialEditText name,password,otp;
+    private ViewGroup initialFocusScroll;
     private CheckBox remember,trust;
     private View challenge;
     private RadioGroup providers;
@@ -132,30 +133,54 @@ public final class HiwearAccountActivity extends BaseActivity {
         updateControls();
     }
 
-    /** Viewing notices or saved files must not open a credential editor's IME before
-     * the user's own interaction. Only this new page's initial focus is affected.
-     * Once the user focuses any editor, restore the window's original input policy. */
+    /** Announcements/local history should open without an automatically focused
+     * credential editor. Keep the initial focus route until a genuine edit activation,
+     * not an unsolicited View focus callback as asynchronous controls become enabled. */
     private void prepareInitialFocus(ViewGroup scroll) {
         final int originalMode=getWindow().getAttributes().softInputMode;
         getWindow().setSoftInputMode((originalMode & ~android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
                 | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        int previous=scroll.getDescendantFocusability();
-        scroll.setFocusableInTouchMode(true);
-        scroll.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
-        try{scroll.requestFocus();}finally{scroll.setDescendantFocusability(previous);}
-        final View.OnFocusChangeListener restoreOnEditing=new View.OnFocusChangeListener(){
-            @Override public void onFocusChange(View v,boolean focused){
-                if(!focused)return;
-                // Android's setSoftInputMode(0) clears the explicit override but does
-                // not assign softInputMode. Restore the actual attribute as well,
-                // including the normal unspecified (0) case, before dispatch.
-                getWindow().getAttributes().softInputMode=originalMode;
-                getWindow().setSoftInputMode(originalMode);
-                name.setOnFocusChangeListener(null);password.setOnFocusChangeListener(null);otp.setOnFocusChangeListener(null);
-            }
+        final int previous=scroll.getDescendantFocusability();
+        final boolean oldFocusable=scroll.isFocusable(),oldTouchFocusable=scroll.isFocusableInTouchMode();
+        initialFocusScroll=scroll;
+        scroll.setFocusableInTouchMode(true);scroll.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        scroll.requestFocus();
+        Runnable editing=()->{
+            if(initialFocusScroll!=scroll)return;
+            initialFocusScroll=null;
+            // Android setSoftInputMode(0) does not assign the Window attribute;
+            // restore the original attribute explicitly before its dispatch.
+            getWindow().getAttributes().softInputMode=originalMode;
+            getWindow().setSoftInputMode(originalMode);
+            scroll.setDescendantFocusability(previous);
+            scroll.setFocusableInTouchMode(oldTouchFocusable);scroll.setFocusable(oldFocusable);
+            name.setInitialEditRequest(null);password.setInitialEditRequest(null);otp.setInitialEditRequest(null);
         };
-        name.setOnFocusChangeListener(restoreOnEditing);password.setOnFocusChangeListener(restoreOnEditing);
-        otp.setOnFocusChangeListener(restoreOnEditing);
+        name.setInitialEditRequest(editing);password.setInitialEditRequest(editing);otp.setInitialEditRequest(editing);
+    }
+    private void preserveInitialNonEditorFocus(){
+        ViewGroup scroll=initialFocusScroll;
+        if(scroll!=null&&(getCurrentFocus()==null||getCurrentFocus() instanceof EditText))scroll.requestFocus();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)preserveInitialNonEditorFocus();
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+        int code=event.getKeyCode();
+        boolean navigation=initialFocusScroll!=null&&event.getAction()==android.view.KeyEvent.ACTION_DOWN&&
+                (code==android.view.KeyEvent.KEYCODE_TAB||code==android.view.KeyEvent.KEYCODE_DPAD_UP||
+                        code==android.view.KeyEvent.KEYCODE_DPAD_DOWN||code==android.view.KeyEvent.KEYCODE_DPAD_LEFT||
+                        code==android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+        View prior=navigation?getCurrentFocus():null;
+        boolean handled=super.dispatchKeyEvent(event);
+        if(navigation){
+            View after=getCurrentFocus();
+            if(after!=prior&&after instanceof HiwearCredentialEditText)
+                ((HiwearCredentialEditText)after).activateFromActualKeyFocus();
+        }
+        return handled;
     }
 
     @Override protected void onStart(){
@@ -430,5 +455,6 @@ public final class HiwearAccountActivity extends BaseActivity {
         query.setEnabled(ordinary && notice!=null);refresh.setEnabled(ordinary);
         setChildrenEnabled(attachments,ordinary);setChildrenEnabled(history,ordinary);
         updateStatus();
+        preserveInitialNonEditorFocus();
     }
 }

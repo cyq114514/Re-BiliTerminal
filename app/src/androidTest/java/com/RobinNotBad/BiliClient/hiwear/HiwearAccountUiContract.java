@@ -139,15 +139,25 @@ public final class HiwearAccountUiContract {
                 require(ScreenProfile.isRoundUi(page)=="round".equals(shape),"actual screen profile");
                 require(Math.abs(page.getResources().getDisplayMetrics().density-physical*scale)<=physical*scale*.025f,"actual scaled context");
                 require(!(page.getCurrentFocus() instanceof EditText),"initial screen must not focus a credential editor");
+                require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                        ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,"initial IME policy still explicit after async readiness");
                 require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"separate defaults off");
             });
             shot("remember",()->page.findViewById(R.id.hiwear_remember),0);
             shot("trust",()->page.findViewById(R.id.hiwear_trust),0);
-            main(()->require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"both still off immediately before first explicit tap"));
+            main(()->{
+                require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"both still off immediately before first explicit tap");
+                require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                        ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
+                        "mere scrolling across editors did not release initial edit policy");
+            });
             // Actual independent consent tap, keyboard fixture values after real field taps.
             tap(page,()->page.findViewById(R.id.hiwear_remember));
             main(()->require(checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"remember only"));
             shot("remember-on",()->page.findViewById(R.id.hiwear_remember),1);
+            main(()->require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                    ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
+                    "consent tap alone did not activate editor"));
             loginFields();tap(page,()->page.findViewById(R.id.hiwear_login));
             waitFor(()->shown(page,R.id.hiwear_challenge) && writes.get()==1);
             main(()->require(((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildCount()==1,"unsupported push/passkey not offered"));
@@ -325,7 +335,9 @@ public final class HiwearAccountUiContract {
             Rect actual=new Rect();
             main(()->{
                 page.getWindow().getDecorView().getWindowVisibleDisplayFrame(actual);
-                focused[0]=page.hasWindowFocus();nonEditor[0]=!(page.getCurrentFocus() instanceof EditText);
+                focused[0]=page.hasWindowFocus();nonEditor[0]=!(page.getCurrentFocus() instanceof EditText)&&
+                        (page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                            ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN;
             });
             visual.entryViewport(before,actual,nonEditor[0]);
             if(focused[0]&&!before.isEmpty()&&actual.equals(before)&&nonEditor[0])consecutive[0]++;
@@ -425,26 +437,109 @@ public final class HiwearAccountUiContract {
             .body(ResponseBody.create(MediaType.parse("application/json"),payload.toString())).build();}
     private static Response bytes(Request r,ResponseBody body){return new Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
             .header("Content-Type","application/octet-stream").header("Content-Disposition","attachment").body(body).build();}
+    private String dirFlags(File file){
+        if(file==null)return "none";
+        try{return file.exists()+"/"+file.isDirectory()+"/"+file.canWrite();}catch(RuntimeException inaccessible){return "error:"+inaccessible.getClass().getSimpleName();}
+    }
+    /** Only failure diagnostics in this signed-out isolated fixture. Never create the
+     * expected backup directory before real export, choose a different output, or
+     * print public filesystem paths, SP keys, document contents or credentials. */
+    private void backupObservation(File output,String phase,boolean failed){
+        try{observeBackup(output,phase,failed);}catch(Throwable unavailable){
+            visual.backupDiagnostic("observation-unavailable="+unavailable.getClass().getName());
+        }
+    }
+    private void observeBackup(File output,String phase,boolean failed){
+        File dir=output.getParentFile(),root=android.os.Environment.getExternalStorageDirectory();
+        String state;
+        try{state=android.os.Environment.getExternalStorageState();}catch(RuntimeException error){state="error:"+error.getClass().getSimpleName();}
+        int read=context.checkCallingOrSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE),
+                write=context.checkCallingOrSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        visual.backupDiagnostic("phase="+phase+" storage="+state+" readPerm="+read+" writePerm="+write+
+                " rootExistsIsDirWritable="+dirFlags(root)+" parent="+dirFlags(dir==null?null:dir.getParentFile())+
+                " exportDir="+dirFlags(dir)+" outputExists="+output.exists()+" outputIsFile="+output.isFile()+
+                " prefsReady="+(SharedPreferencesUtil.getSharedPreferences()!=null));
+        if(!failed)return;
+        File marker=null;
+        try{
+            File boundary=root.getCanonicalFile();
+            File probe=dir!=null&&dir.isDirectory()?dir:dir!=null&&dir.getParentFile()!=null&&dir.getParentFile().isDirectory()?dir.getParentFile():boundary;
+            probe=probe.getCanonicalFile();
+            if(!probe.isDirectory()||(!probe.equals(boundary)&&!probe.getPath().startsWith(boundary.getPath()+File.separator))){
+                visual.backupDiagnostic("marker-not-attempted: existing public ancestor unavailable");return;
+            }
+            String label=probe.equals(boundary)?"root":dir!=null&&probe.equals(dir.getCanonicalFile())?"export-dir":"parent";
+            marker=File.createTempFile("hiwear-fixture-write-",".probe",probe);
+            try(FileOutputStream stream=new FileOutputStream(marker)){
+                stream.write(new byte[]{72,87});stream.flush();stream.getFD().sync();
+            }
+            try(FileInputStream in=new FileInputStream(marker)){
+                visual.backupDiagnostic("marker-directory="+label+" writtenReadBack="+(in.read()==72&&in.read()==87&&in.read()==-1));
+            }
+        }catch(Throwable error){
+            visual.backupDiagnostic("marker-exception="+error.getClass().getName());
+        }finally{
+            if(marker!=null)visual.backupDiagnostic("marker-cleanup="+(!marker.exists()||marker.delete()));
+        }
+    }
     private void checkBackup()throws Exception{
         // This suite is an isolated emulator only. Never overwrite a pre-existing backup.
         File output=SettingsBackupUtil.getExportFile();File previous=null;
-        if(output.exists()){
-            previous=File.createTempFile("hiwear-fixture-backup-",".original",output.getParentFile());
-            require(previous.delete()&&output.renameTo(previous),"preserve previous emulator fixture backup");
-        }
-        Throwable primary=null;
+        boolean moved=false,exportInvoked=false;
+        Throwable primary=null;String phase="preserve";
         try{
+            visual.stage("backup-preserve");backupObservation(output,phase,false);
+            if(output.exists()){
+                previous=File.createTempFile("hiwear-fixture-backup-",".original",output.getParentFile());
+                require(previous.delete()&&output.renameTo(previous),"preserve previous emulator fixture backup");moved=true;
+            }
             for(boolean full:new boolean[]{false,true}){
-                File exported=SettingsBackupUtil.exportToFile(context,full);require(exported!=null && exported.isFile(),"actual backup export");
+                phase=full?"full":"default";visual.stage("backup-"+phase);backupObservation(output,phase,false);
+                exportInvoked=true;
+                File exported=SettingsBackupUtil.exportToFile(context,full);
+                require(exported!=null && exported.isFile()&&output.getCanonicalFile().equals(exported.getCanonicalFile()),"actual backup export");
                 String contents=read(exported);
                 require(!contents.contains("fixtureAccount")&&!contents.contains("fixtureSession")&&!contents.contains("fixtureTrust")&&!contents.contains("hiwear_login_"),"no HiWear private state in either backup");
             }
-        }catch(Throwable error){primary=error;rethrow(error);}
-        finally {
-            Throwable cleanup=attempt(null,()->{if(output.exists())require(output.delete(),"remove own synthetic export");});
-            final File preserved=previous;
-            cleanup=attempt(cleanup,()->{if(preserved!=null)require(!output.exists()&&preserved.renameTo(output),"restore previous emulator fixture backup");});
+        }catch(Throwable error){
+            primary=error;
+            try{backupObservation(output,phase,true);}catch(Throwable diagnostic){error.addSuppressed(diagnostic);}
+            rethrow(error);
+        }finally {
+            final boolean cleanupOutput=exportInvoked,restore=moved;final File preserved=previous;
+            Throwable cleanup=attempt(null,()->{if(cleanupOutput&&output.exists())require(output.delete(),"remove own synthetic export");});
+            cleanup=attempt(cleanup,()->{if(restore)require(preserved!=null&&!output.exists()&&preserved.renameTo(output),"restore previous emulator fixture backup");
+                else if(preserved!=null&&preserved.exists())require(preserved.delete(),"remove only own temporary preservation marker");});
             if(cleanup!=null){if(primary!=null)primary.addSuppressed(cleanup);else rethrow(cleanup);}
+        }
+    }
+    /** Match the actual typed, openable local picker Intent; a filter containing
+     * only its action cannot match it and accidentally opens the OS Documents UI. */
+    private IntentFilter exportFixtureFilter(Intent actual)throws Exception {
+        IntentFilter filter=new IntentFilter(Intent.ACTION_CREATE_DOCUMENT);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);filter.addDataType("application/octet-stream");
+        require(filter.match(context.getContentResolver(),actual,false,"hiwear-fixture")>=0,
+                "exact typed SAF request matches test monitor");
+        Intent wrongAction=new Intent(actual).setAction(Intent.ACTION_VIEW);
+        Intent wrongType=new Intent(actual).setType("image/png");
+        Intent wrongCategory=new Intent(actual);wrongCategory.removeCategory(Intent.CATEGORY_OPENABLE);wrongCategory.addCategory("fixture.invalid.CATEGORY");
+        for(Intent wrong:new Intent[]{wrongAction,wrongType,wrongCategory})
+            require(filter.match(context.getContentResolver(),wrong,false,"hiwear-fixture")<0,
+                    "wrong action/type/category did not match synthetic export monitor");
+        return filter;
+    }
+    private void exportMonitorFailure(Instrumentation.ActivityMonitor monitor,Throwable original){
+        visual.exportDiagnostic("monitor-first-failure hits="+monitor.getHits());
+        diagnose(page,diagnosticTarget,original); // first error and state before cleanup
+        if(monitor.getHits()==0&&page!=null){
+            // If the test-owned picker escaped its monitor, cancel ONLY the activity
+            // launched for this Activity's own result. No Back/input to a foreign app,
+            // no selecting documents or accepting a live result.
+            try{
+                Field request=HiwearAccountActivity.class.getDeclaredField("CREATE_FILE");request.setAccessible(true);
+                int code=request.getInt(null);
+                main(()->page.finishActivity(code));
+            }catch(Throwable cleanup){original.addSuppressed(cleanup);}
         }
     }
     private void explicitExport()throws Exception{
@@ -461,17 +556,23 @@ public final class HiwearAccountUiContract {
         require(Intent.ACTION_CREATE_DOCUMENT.equals(picker.getAction())&&picker.hasCategory(Intent.CATEGORY_OPENABLE)
                 &&"application/octet-stream".equals(picker.getType())&&"good.bin".equals(picker.getStringExtra(Intent.EXTRA_TITLE)),
                 "exact local document picker contract");
-        Instrumentation.ActivityMonitor ownSource=runner.addMonitor(new IntentFilter(Intent.ACTION_CREATE_DOCUMENT),
+        IntentFilter exactFilter=exportFixtureFilter(picker);
+        Instrumentation.ActivityMonitor ownSource=runner.addMonitor(exactFilter,
                 new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(qualified)),true);
         try{
             tap(page,()->findText(page,"另存为 · good.bin"));
+            visual.stage("export-self-monitor-result");waitFor(()->ownSource.getHits()==1);
+            visual.exportDiagnostic("self monitor actual hits="+ownSource.getHits());
             waitFor(()->text(page,R.id.hiwear_account_status).contains("另存未确认"));
             require(ownSource.getHits()==1 && Arrays.equals(PAYLOAD,readBytes(original)),"invalid self destination never claims success or truncates source");
-        }finally{runner.removeMonitor(ownSource);}
-        Instrumentation.ActivityMonitor chooser=runner.addMonitor(new IntentFilter(Intent.ACTION_CREATE_DOCUMENT),
+        }catch(Throwable failed){exportMonitorFailure(ownSource,failed);rethrow(failed);}
+        finally{runner.removeMonitor(ownSource);}
+        Instrumentation.ActivityMonitor chooser=runner.addMonitor(exportFixtureFilter(picker),
                 new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(chosen)),true);
         try{
             tap(page,()->findText(page,"另存为 · good.bin"));
+            visual.stage("export-provider-monitor-result");waitFor(()->chooser.getHits()==1);
+            visual.exportDiagnostic("provider monitor actual hits="+chooser.getHits());
             waitFor(()->text(page,R.id.hiwear_account_status).contains("已另存文件"));
             try(java.io.InputStream in=context.getContentResolver().openInputStream(chosen)){
                 require(in!=null,"external fixture stream");
@@ -479,7 +580,8 @@ public final class HiwearAccountUiContract {
                 require(in.read()==-1 && chooser.getHits()==1 && Arrays.equals(PAYLOAD,readBytes(original)),
                         "explicit SAF result copied exact bytes to separate provider without changing source");
             }
-        }finally{runner.removeMonitor(chooser);}
+        }catch(Throwable failed){exportMonitorFailure(chooser,failed);rethrow(failed);}
+        finally{runner.removeMonitor(chooser);}
     }
     private void explicitShare()throws Exception{
         File original=new File(downloadRoot,"good.bin");
@@ -494,7 +596,10 @@ public final class HiwearAccountUiContract {
                 "single exact read-only URI grant; no write/prefix/persistable grant");
         try{HiwearAccountActivity.shareChooser(PKG,Uri.parse("content://foreign.invalid/hiwear_downloads/good.bin"));throw new AssertionError("foreign share allowed");}
         catch(IllegalArgumentException rejected){}
-        Instrumentation.ActivityMonitor chooser=runner.addMonitor(new IntentFilter(Intent.ACTION_CHOOSER),
+        IntentFilter shareFilter=new IntentFilter(Intent.ACTION_CHOOSER);
+        require(shareFilter.match(context.getContentResolver(),exact,false,"hiwear-fixture")>=0,
+                "actual outer share chooser matches the synthetic monitor");
+        Instrumentation.ActivityMonitor chooser=runner.addMonitor(shareFilter,
                 new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null),true);
         try{
             tap(page,()->findText(page,"分享 · good.bin"));

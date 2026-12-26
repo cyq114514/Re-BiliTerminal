@@ -33,6 +33,8 @@ public final class HiwearAccountVisualEvidence {
     private String stage="start",lastOwner="";
     private boolean failedCaptured;
     public void stage(String stage){this.stage=stage;note("phase "+stage);}
+    public void backupDiagnostic(String diagnostic){note("backup-diagnostic "+diagnostic);}
+    public void exportDiagnostic(String diagnostic){note("export-diagnostic "+diagnostic);}
     public void entryViewport(Rect old,Rect now,boolean nonEditor){note("entry-window expected="+old.toShortString()+" actual="+now.toShortString()+" nonEditor="+nonEditor);}
     private void note(String line){
         if(trace.size()>=72)trace.removeFirst();
@@ -126,8 +128,10 @@ public final class HiwearAccountVisualEvidence {
         return id[0]>=0 && id[0]<Integer.MAX_VALUE?id[0]:-1;
     }
     private int ownedWindow(Activity a){
-        int local=decorWindow(a);if(local<0){ownerNote("decor unavailable");return -1;}
+        int local=decorWindow(a);
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
+        if(local<0)local=decorWindow(a); // fresh actual active-root registration may assign the local ID
+        if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return -1;}
         if(active!=null)try {
             boolean refreshed=active.refresh();int id=active.getWindowId();
             CharSequence pkg=active.getPackageName();
@@ -144,17 +148,34 @@ public final class HiwearAccountVisualEvidence {
         ownerNote("decor="+local+" interactiveRegistryExact="+exact+" registry="+observed);
         return exact&&decorWindow(a)==local?local:-1;
     }
-    /** Density-only witness: the already-device-tested Stage1 focused attached local
-     * Activity and laid-out button. This method must never authorize input or frames. */
+    /** Density-only witness: a current attached, focused and laid-out Activity
+     * is sufficient to read its real resources, even when old accessibility assigns
+     * no valid window id. This is NOT an input/screenshot authorization. */
     public void awaitDensityWitness(Activity a,int viewId){
-        long end=SystemClock.uptimeMillis()+12000;int last=-1;
+        long end=SystemClock.uptimeMillis()+12000;
+        View[] lastDecor={null},lastView={null};String lastGeometry=null;
         while(SystemClock.uptimeMillis()<end){
-            boolean[] ready={false};main(()->{View v=a.findViewById(viewId);ready[0]=v!=null&&v.isShown()&&
-                    v.isAttachedToWindow()&&v.getWidth()>0&&v.getHeight()>0;});
-            int local=decorWindow(a);
-            if(ready[0]&&local>=0&&local==last){note("density-only laid-out focused decor="+local);return;}
-            last=ready[0]?local:-1;
-            if(local<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
+            View[] decor={null},button={null};String[] actual={null};
+            main(()->{
+                View d=a.getWindow().getDecorView(),v=a.findViewById(viewId);
+                Rect window=new Rect(),shown=new Rect();d.getWindowVisibleDisplayFrame(window);
+                if(!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()||!d.isAttachedToWindow()||!d.isShown()||
+                        v==null||!v.isAttachedToWindow()||v.getRootView()!=d||!v.isShown()||v.getWidth()<=0||v.getHeight()<=0||
+                        window.isEmpty()||!OfflineFeedDeviceEvidence.screenBounds(v,shown)||!shown.intersect(window))return;
+                android.util.DisplayMetrics real=new android.util.DisplayMetrics();a.getWindowManager().getDefaultDisplay().getRealMetrics(real);
+                android.content.res.Resources local=a.getResources();
+                int config=local.getConfiguration().densityDpi,metrics=local.getDisplayMetrics().densityDpi;
+                if(real.widthPixels<=0||real.heightPixels<=0||config<=0||metrics<=0)return;
+                decor[0]=d;button[0]=v;
+                actual[0]="owner="+System.identityHashCode(a)+" display="+real.widthPixels+"x"+real.heightPixels+
+                        " window="+window.toShortString()+" button="+shown.toShortString()+" measured="+v.getWidth()+"x"+v.getHeight()+
+                        " density="+config+"/"+metrics+"/"+local.getDisplayMetrics().scaledDensity;
+            });
+            if(actual[0]!=null&&decor[0]==lastDecor[0]&&button[0]==lastView[0]&&actual[0].equals(lastGeometry)){
+                note("density-only two actual laid-out focused local snapshots "+actual[0]);return;
+            }
+            lastDecor[0]=decor[0];lastView[0]=button[0];lastGeometry=actual[0];
+            if(actual[0]==null&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(90);
         }
         throw new AssertionError("no stable focused attached density-only probe");
@@ -394,12 +415,24 @@ public final class HiwearAccountVisualEvidence {
     // BEGIN HIWEAR PHYSICAL STROKE (host-tested exact source)
     static int[] measuredStroke(int lo,int hi,int wanted,int slop,boolean direction){
         if(lo<0||hi<=lo||wanted==0||slop<0||slop>10000||!direction)return null;
-        int minimum=Math.max(16,slop+4),max=hi-lo;
+        int minimum=Math.max(16,slop+Math.max(8,slop/2)),max=hi-lo;
         if(max<minimum)return null;
-        int dist=Math.max(minimum,(int)Math.min(Math.abs((long)wanted),max));
+        // The requested ink shift is content movement, not raw finger travel. Add
+        // actual interception slop, bounded by the already-proven safe viewport.
+        int dist=Math.max(minimum,(int)Math.min(Math.abs((long)wanted)+slop+1L,max));
         int from=wanted>0?lo+(max+dist)/2:lo+(max-dist)/2;
         int to=wanted>0?from-dist:from+dist;
         return from>=lo&&from<=hi&&to>=lo&&to<=hi?new int[]{from,to}:null;
+    }
+    /** Cross interception slop before the final three real MOVE events; a uniformly
+     * split tiny drag can cross slop only on its UP-edge and move no content (observed
+     * 29px slop, 33px travel on API30). Keep motion inside the same safe line segment. */
+    static int[] strokeWaypoints(int from,int to,int slop){
+        int sign=to>from?1:to<from?-1:0,dist=Math.abs(to-from),cross=slop+1;
+        if(sign==0||slop<0||dist-cross<6)return null;
+        int rest=dist-cross;
+        return new int[]{from+sign*(cross/2),from+sign*cross,from+sign*(cross+rest/3),
+                from+sign*(cross+2*rest/3),to};
     }
     static boolean movedAsRequested(int before,int after,int wanted){
         return wanted>0?after>before:wanted<0&&after<before;
@@ -415,15 +448,16 @@ public final class HiwearAccountVisualEvidence {
         int[] slop={0},prior={0};boolean[] direction={false};View[] scrollOwner={null};
         main(()->{View view=scrollOwner[0]=a.findViewById(scrollId);slop[0]=android.view.ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
             prior[0]=view.getScrollY();direction[0]=view.canScrollVertically(wanted>0?1:-1);});
-        // Old fixed 24px gate discarded a measured valid narrow viewport regardless of
-        // actual Android gesture threshold. Keep >=4px travel *after* real touch slop,
-        // symmetric endpoints inside both measured visible region and circle.
+        // Measure actual Android threshold and amount of ink shift, leaving useful
+        // post-interception movement within the same real physical viewport.
         int[] stroke=measuredStroke(lo,hi,wanted,slop[0],direction[0]);
         note("stroke wanted="+wanted+" area="+area.toShortString()+" x="+x+" safe="+lo+","+hi+
                 " slop="+slop[0]+" possible="+direction[0]+" priorY="+prior[0]);
         require(ownedWindow(a)==owner,"same native window before safe scroll");
         require(stroke!=null,"physical safe stroke beyond actual touch slop");
-        int from=stroke[0],to=stroke[1];
+        int from=stroke[0],to=stroke[1];int[] points=strokeWaypoints(from,to,slop[0]);
+        require(points!=null,"actual stroke has post-interception MOVE distance");
+        note("stroke plan from="+from+" to="+to+" moves="+java.util.Arrays.toString(points));
         require(surf.inside(x,from)&&surf.inside(x,to)&&area.contains(x,from)&&area.contains(x,to),"actual stroke endpoints");
         // Accessibility-window lookup may block; recapture the actual attached
         // viewport/region and scroll identity immediately before the DOWN event.
@@ -440,7 +474,7 @@ public final class HiwearAccountVisualEvidence {
         });
         require(fresh[0],"physical scroll geometry/owner changed before DOWN");
         long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,from);
-        for(int i=1;i<=5;i++){SystemClock.sleep(24);event(down,MotionEvent.ACTION_MOVE,x,from+(to-from)*i/5f);}
+        for(int y:points){SystemClock.sleep(24);event(down,MotionEvent.ACTION_MOVE,x,y);}
         // Same tested no-fling real stroke as Stage1: stationary final event and hold.
         SystemClock.sleep(100);event(down,MotionEvent.ACTION_MOVE,x,to);
         SystemClock.sleep(40);event(down,MotionEvent.ACTION_UP,x,to);runner.waitForIdleSync();SystemClock.sleep(90);

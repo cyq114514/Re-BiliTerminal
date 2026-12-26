@@ -26,6 +26,15 @@ class HiwearPhysicalStrokeTest(unittest.TestCase):
             need(movedAsRequested(15,35,20)&&movedAsRequested(35,15,-20));
             need(!movedAsRequested(15,15,20)&&!movedAsRequested(15,15,-20));
             need(!movedAsRequested(15,35,-20)&&!movedAsRequested(35,15,20)&&!movedAsRequested(15,35,0));
+            // Actual API30 first failed 29px slop / 33px uniformly split raw
+            // gesture; planned travel now includes slop and 3 real post-cross moves.
+            int[] near=measuredStroke(131,357,33,29,true);
+            need(near!=null&&near[0]-near[1]==63);
+            int[] pt=strokeWaypoints(near[0],near[1],29);
+            need(pt!=null&&near[0]-pt[1]==30&&pt[2]<pt[1]&&pt[3]<pt[2]&&pt[4]==near[1]);
+            need(strokeWaypoints(200,167,29)==null);
+            need(strokeWaypoints(167,230,29)[1]==197);
+
             for(int want:new int[]{Integer.MIN_VALUE,-80,-1,1,80,Integer.MAX_VALUE}){
               int[] s=measuredStroke(20,210,want,12,true);
               need(s!=null && s[0]>=20 && s[0]<=210 && s[1]>=20 && s[1]<=210);

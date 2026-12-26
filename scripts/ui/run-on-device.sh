@@ -335,6 +335,9 @@ SHOT_TMP="$REPORT/.shots-tmp"
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
+# Classified existing exporter errors from the isolated synthetic run, no raw payload.
+timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
+    python3 -B scripts/legacy-resources/hiwear_backup_diag.py > "$REPORT/hiwear-backup-error-category.txt" || :
 HIWEAR_CAPTURE_EXIT=0
 mkdir -p "$REPORT/hiwear-manual"
 for shape_scale in square-100 round-180; do

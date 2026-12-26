@@ -145,6 +145,10 @@ cleanup() {
     fi
     if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_account_started:-0} == 1 ]]; then
         copy_hiwear_failure || printf 'HiWear diagnostic copy incomplete\n' >&2
+        # Existing exporter errors only; do not save raw log payload/paths. The
+        # synthetic failure's rc and all required receipts remain unchanged.
+        timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
+            python3 -B scripts/legacy-resources/hiwear_backup_diag.py > legacy-evidence/hiwear-backup-error-category.txt || :
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         while IFS= read -r -u 3 shot; do
