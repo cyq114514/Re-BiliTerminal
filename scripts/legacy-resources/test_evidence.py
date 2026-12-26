@@ -157,6 +157,20 @@ class LegacyEvidence(unittest.TestCase):
                        "touch=true crown=true density=160 owners=311,322,333 restored=true")
         return records
 
+    def test_runner_failure_identifies_stage_without_message_or_untrusted_frames(self):
+        result = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: secret\n"
+        frame = "\tat com.RobinNotBad.BiliClient.ui.Example.secret(HiwearManualAnnouncementContract.java:171)\n"
+        for raw, category in (("", "missing"), (result * 2, "multiple"),
+                              (result.replace("FAIL", "INVALID"), "unexpected"),
+                              (result + frame.replace("HiwearManualAnnouncementContract", "secret"),
+                               "runner-fail frames=unavailable"),
+                              (result + frame * 6, "runner-fail frames=" +
+                               ",".join(["HiwearManualAnnouncementContract:171"] * 4))):
+            with self.assertRaises(ValueError) as error:
+                verify_result(raw, "21", "hiwear-manual", "180")
+            self.assertEqual(str(error.exception),
+                             "missing or ambiguous runner result api=21 suite=hiwear-manual scale=180 " + category)
+
     def test_hiwear_manual_requires_both_real_shape_receipts(self):
         for api in ("19","21","28"):
             for scale in ("100","180"):

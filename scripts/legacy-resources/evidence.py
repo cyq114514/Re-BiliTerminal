@@ -554,6 +554,28 @@ def verify_rotary_receipts(lines, terminal, api):
           "extra or orphan rotary status envelope")
 
 
+def terminal_diagnostic(lines):
+    # The runner includes stack traces in stream=FAIL. Never echo its message,
+    # arguments, window titles, package names outside the fixture, or arbitrary text.
+    results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
+    if len(results) != 1:
+        return "missing" if not results else "multiple"
+    if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
+        return "unexpected"
+    frames = []
+    for line in lines:
+        match = re.fullmatch(
+            r"\s*at com\.RobinNotBad\.BiliClient\.ui\.[\w.$<>]+\("
+            r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
+            r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
+            r"|QookieGeometryEvidence|QookieControlsDeviceTest)\.java:([1-9][0-9]{0,4})\)", line)
+        if match:
+            frames.append(match[1] + ":" + match[2])
+            if len(frames) == 4:
+                break
+    return "runner-fail frames=" + (",".join(frames) or "unavailable")
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("rotary-sensitivity", "180")),
@@ -563,7 +585,9 @@ def verify_result(text, api, suite, scale):
     # Framework instrumentation custom runner uses Activity.RESULT_OK == -1.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
-    check(results == ["INSTRUMENTATION_RESULT: stream=" + expected], "missing or ambiguous runner result")
+    if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
+        raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
+                         + terminal_diagnostic(lines))
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
