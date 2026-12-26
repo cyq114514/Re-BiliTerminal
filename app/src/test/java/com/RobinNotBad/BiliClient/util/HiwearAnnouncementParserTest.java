@@ -167,7 +167,7 @@ public class HiwearAnnouncementParserTest {
     }
 
     @Test
-    public void attachmentDownloadUrlPrefersApiUrlThenThumbnailThenId() {
+    public void attachmentDownloadUrlPrefersApiUrlThenIdAndNeverThumbnail() {
         HiwearAnnouncement.Attachment withUrl = new HiwearAnnouncement.Attachment();
         withUrl.id = "1";
         withUrl.url = "https://cdn.example.com/a.apk";
@@ -175,11 +175,12 @@ public class HiwearAnnouncementParserTest {
         withUrl.isImage = true;
         assertEquals("https://cdn.example.com/a.apk", withUrl.downloadUrl());
 
+        // 缩略图只用于展示，绝不当作附件下载源：缺 url 时一律按附件 id 拼规范地址
         HiwearAnnouncement.Attachment image = new HiwearAnnouncement.Attachment();
         image.id = "8856";
         image.thumbnailUrl = "https://bbs.hiwear.net/data/attachments/8/x.jpg";
         image.isImage = true;
-        assertEquals(image.thumbnailUrl, image.downloadUrl());
+        assertEquals("https://bbs.hiwear.net/attachments/8856/", image.downloadUrl());
 
         HiwearAnnouncement.Attachment file = new HiwearAnnouncement.Attachment();
         file.id = "8857";

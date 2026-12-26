@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.util;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -15,6 +16,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+
+import okhttp3.HttpUrl;
 
 /** 公告附件文件名清洗、下载进度与取消口径。 */
 @RunWith(RobolectricTestRunner.class)
@@ -119,4 +122,115 @@ public class HiwearAttachmentDownloaderTest {
             }
         }
     }
+
+    @Test
+    public void attachmentWhitelistOnlyAllowsCanonicalHiwearPaths() {
+        String id = "8857";
+        assertTrue(HiwearAttachmentDownloader.permittedAttachmentUrl(
+                HttpUrl.parse("https://bbs.hiwear.net/attachments/8857/"), id));
+        assertTrue(HiwearAttachmentDownloader.permittedAttachmentUrl(
+                HttpUrl.parse("https://bbs.hiwear.net/attachments/8857"), id));
+        assertTrue(HiwearAttachmentDownloader.permittedAttachmentUrl(
+                HttpUrl.parse("https://bbs.hiwear.net/attachments/%E5%AE%89%E8%A3%85.8857/"), id));
+        for (String bad : new String[]{
+                "http://bbs.hiwear.net/attachments/8857/",
+                "https://bbs.hiwear.net:8443/attachments/8857/",
+                "https://evil.example/attachments/8857/",
+                "https://bbs.hiwear.net/attachments/8858/",
+                "https://bbs.hiwear.net/data/attachments/8857/",
+                "https://user:pass@bbs.hiwear.net/attachments/8857/",
+                "https://bbs.hiwear.net/attachments/8857/#top",
+                "https://bbs.hiwear.net/attachments/a%2Fb.8857/"}) {
+            assertFalse("应拒绝 " + bad, HiwearAttachmentDownloader.permittedAttachmentUrl(
+                    HttpUrl.parse(bad), id));
+        }
+        assertFalse(HiwearAttachmentDownloader.permittedAttachmentUrl(
+                HttpUrl.parse("https://bbs.hiwear.net/attachments/8857/"), "abc"));
+    }
+
+    @Test
+    public void resolveDownloadUrlCanonicalizesForumAttachmentsAndChecksLinks() throws IOException {
+        com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment forum =
+                new com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment();
+        forum.id = "8857";
+        forum.url = "https://evil.example/4.8.apk";
+        assertEquals("https://bbs.hiwear.net/attachments/8857/",
+                HiwearAttachmentDownloader.resolveDownloadUrl(forum));
+
+        com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment link =
+                new com.RobinNotBad.BiliClient.model.HiwearAnnouncement.Attachment();
+        link.isLink = true;
+        link.url = "https://example.com/app.apk";
+        assertEquals(link.url, HiwearAttachmentDownloader.resolveDownloadUrl(link));
+
+        link.url = "https://example.com/page";
+        try {
+            HiwearAttachmentDownloader.resolveDownloadUrl(link);
+            fail("非下载来源应拒绝");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("不支持此下载来源"));
+        }
+
+        forum.size = HiwearAttachmentDownloader.MAX_BYTES + 1;
+        try {
+            HiwearAttachmentDownloader.resolveDownloadUrl(forum);
+            fail("超过大小上限应拒绝");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("大小上限"));
+        }
+    }
+
+    @Test
+    public void copyEnforcesSizeBoundsAndDeclaredLength() throws IOException {
+        byte[] payload = new byte[20];
+        try {
+            HiwearAttachmentDownloader.copyWithProgress(new ByteArrayInputStream(payload),
+                    new ByteArrayOutputStream(), 20, 10, HiwearAttachmentDownloader.MAX_BYTES,
+                    null, null);
+            fail("超过预期大小应失败");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("超出预期大小"));
+        }
+        try {
+            HiwearAttachmentDownloader.copyWithProgress(new ByteArrayInputStream(payload),
+                    new ByteArrayOutputStream(), 30, 0, HiwearAttachmentDownloader.MAX_BYTES,
+                    null, null);
+            fail("实际长度与声明不符应失败");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("大小不符"));
+        }
+    }
+
+    @Test
+    public void rejectsHtmlMimeAndDisguisedApk() throws IOException {
+        try {
+            HiwearAttachmentDownloader.checkMime("text/html; charset=utf-8", "attachment",
+                    "4.8.apk", 70107, false);
+            fail("HTML 响应不能当附件");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("不是请求的附件"));
+        }
+        HiwearAttachmentDownloader.checkMime("application/vnd.android.package-archive",
+                "attachment; filename=4.8.apk", "4.8.apk", 70107, false);
+
+        byte[] html = "<!DOCTYPE html><html><body>not a file</body></html>"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            HiwearAttachmentDownloader.checkPrefix(html, html.length, "application/octet-stream",
+                    "4.8.apk");
+            fail("HTML 前缀应拒绝");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("不是请求的附件"));
+        }
+        byte[] apk = new byte[]{80, 75, 3, 4, 1, 2, 3, 4};
+        HiwearAttachmentDownloader.checkPrefix(apk, apk.length,
+                "application/vnd.android.package-archive", "4.8.apk");
+    }
+
+    @Test
+    public void normalizesReservedPartSuffix() {
+        assertEquals("a.part.download", HiwearAttachmentDownloader.normalizeFileName("a.part"));
+        assertEquals("a.apk", HiwearAttachmentDownloader.normalizeFileName("a.apk"));
+    }
+
 }

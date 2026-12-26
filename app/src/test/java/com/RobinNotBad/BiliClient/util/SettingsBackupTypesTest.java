@@ -266,7 +266,11 @@ public class SettingsBackupTypesTest {
                 "dev_catgirl_apikey",
                 "privacy_lock_password_hash", "rb_token", "rb_tid", "rb_device",
                 "home_app_recommend_access_key", "home_app_recommend_sign", "wbi_mixin_key",
-                "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid"
+                "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid",
+                // HiWear 会话 Cookie（旧版 SP 键）与账号身份/资料缓存：默认导出也必须剔除
+                "hiwear_login_cookies", "hiwear_login_username", "hiwear_login_user_id",
+                "hiwear_login_icon_url", "hiwear_login_display_text",
+                "hiwear_login_post_count", "hiwear_login_registration_time", "hiwear_login_trophy_points"
         };
         SharedPreferences.Editor ed = sp.edit();
         for (String k : credentialKeys) ed.putString(k, "SHOULD_NOT_EXPORT_" + k);

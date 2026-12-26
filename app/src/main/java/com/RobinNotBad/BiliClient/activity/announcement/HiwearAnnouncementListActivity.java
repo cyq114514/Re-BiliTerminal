@@ -145,6 +145,7 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
             try {
                 List<HiwearAnnouncement> list = HiwearAnnouncementApi.fetchAnnouncements();
                 HiwearAnnouncementManager.recordFetchSuccess();
+                HiwearAnnouncementManager.syncMinorNotices(list);
                 runOnUiThread(() -> {
                     loading = false;
                     if (isFinishing() || isDestroyed()) return;

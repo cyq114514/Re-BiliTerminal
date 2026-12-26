@@ -36,14 +36,20 @@ public class HiwearAuthTest {
         sp.edit().clear().commit();
         previous = SharedPreferencesUtil.sharedPreferences;
         SharedPreferencesUtil.sharedPreferences = sp;
-        HiwearCookieJar.get().clear();
-        HiwearLikeStore.clear();
+        HiwearPrivateStore.write(null, HiwearCookieJar.FILE_NAME, "");
+        HiwearPrivateStore.write(null, HiwearAuth.FILE_NAME, "");
+        HiwearCookieJar.get().resetCacheForTests();
+        HiwearAuth.resetCacheForTests();
+        HiwearAuth.clearSession();
     }
 
     @After
     public void tearDown() {
-        HiwearCookieJar.get().clear();
-        HiwearLikeStore.clear();
+        HiwearAuth.clearSession();
+        HiwearPrivateStore.write(null, HiwearCookieJar.FILE_NAME, "");
+        HiwearPrivateStore.write(null, HiwearAuth.FILE_NAME, "");
+        HiwearCookieJar.get().resetCacheForTests();
+        HiwearAuth.resetCacheForTests();
         sp.edit().clear().commit();
         SharedPreferencesUtil.sharedPreferences = previous;
     }
@@ -119,4 +125,36 @@ public class HiwearAuthTest {
                 .build();
         HiwearCookieJar.get().saveFromResponse(SITE, Collections.singletonList(cookie));
     }
+
+    @Test
+    public void identityStoredInNoBackupNotSharedPreferences() {
+        HiwearAuth.saveSession("qcumber100", "6339");
+        assertFalse(sp.contains(HiwearAuth.KEY_USERNAME));
+        assertFalse(sp.contains(HiwearAuth.KEY_USER_ID));
+        String raw = HiwearPrivateStore.read(null, HiwearAuth.FILE_NAME);
+        assertTrue(raw.contains("qcumber100"));
+        assertTrue(raw.contains("6339"));
+
+        // 模拟重启后从文件恢复
+        HiwearAuth.resetCacheForTests();
+        assertEquals("qcumber100", HiwearAuth.username());
+        assertEquals("6339", HiwearAuth.userId());
+
+        HiwearAuth.clearSession();
+        assertFalse(HiwearPrivateStore.read(null, HiwearAuth.FILE_NAME).contains("qcumber100"));
+    }
+
+    @Test
+    public void migratesLegacyIdentityFromSharedPreferencesIntoNoBackup() {
+        SharedPreferencesUtil.putString(HiwearAuth.KEY_USERNAME, "olduser");
+        SharedPreferencesUtil.putString(HiwearAuth.KEY_USER_ID, "42");
+        HiwearAuth.resetCacheForTests();
+
+        assertEquals("olduser", HiwearAuth.username());
+        assertEquals("42", HiwearAuth.userId());
+        assertTrue(HiwearPrivateStore.read(null, HiwearAuth.FILE_NAME).contains("olduser"));
+        assertFalse(sp.contains(HiwearAuth.KEY_USERNAME));
+        assertFalse(sp.contains(HiwearAuth.KEY_USER_ID));
+    }
+
 }

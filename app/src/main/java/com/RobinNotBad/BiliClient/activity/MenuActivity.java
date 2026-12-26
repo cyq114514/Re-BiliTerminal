@@ -150,7 +150,8 @@ public class MenuActivity extends BaseActivity {
                 @Override
                 public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
-                            || MessageApi.affectsMenuUnreadCount(key)) {
+                            || MessageApi.affectsMenuUnreadCount(key)
+                            || com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.affectsBadge(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
                 }
@@ -288,6 +289,8 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
+                else if (btn.equals("announcement")
+                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
                 String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
@@ -402,11 +405,13 @@ public class MenuActivity extends BaseActivity {
 
         int dynamicNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageNum = MessageApi.getMenuUnreadCount();
+        int announcementNum = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice() ? 1 : 0;
 
         if (menuGridAdapter != null) {
             //新版菜单：更新数以徽章形式刷新
             menuGridAdapter.updateBadge("dynamic", dynamicNum);
             menuGridAdapter.updateBadge("message", messageNum);
+            menuGridAdapter.updateBadge("announcement", announcementNum);
         }
         if (dynamicButton != null) {
             String btnText = Objects.requireNonNull(btnNames.get("dynamic")).first;
@@ -417,6 +422,7 @@ public class MenuActivity extends BaseActivity {
         if (wheelMenu != null) {
             wheelMenu.setBadge("dynamic", dynamicNum);
             wheelMenu.setBadge("message", messageNum);
+            wheelMenu.setBadge("announcement", announcementNum);
         }
     }
 
@@ -652,6 +658,8 @@ public class MenuActivity extends BaseActivity {
         int badge = 0;
         if ("dynamic".equals(key)) badge = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         else if ("message".equals(key)) badge = MessageApi.getMenuUnreadCount();
+        else if ("announcement".equals(key)
+                && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
         return new WheelMenuView.WheelItem(key, wheelLabel(key), menuIconRes(key), badge);
     }
 

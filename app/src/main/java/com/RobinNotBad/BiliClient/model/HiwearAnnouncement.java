@@ -36,6 +36,20 @@ public class HiwearAnnouncement implements Serializable {
 
     /** 正文第一行的「【公告】xxx」里的 xxx；缺失时退回帖子标题。 */
     public String title = "";
+    /**
+     * 公告级别：重要公告强制弹窗提醒，次要公告只在公告按钮留红点，滚木公告不提醒；
+     * 其余任何类型（含旧公告的「版本更新」等）一律按滚木公告处理。
+     */
+    public enum Level {
+        IMPORTANT,
+        MINOR,
+        ROLL
+    }
+
+    public static final String TYPE_IMPORTANT = "重要公告";
+    public static final String TYPE_MINOR = "次要公告";
+    public static final String TYPE_ROLL = "滚木公告";
+
     public String type = "";
     public String publishTime = "";
     public String author = "";
@@ -56,9 +70,11 @@ public class HiwearAnnouncement implements Serializable {
         public String id = "";
         /** 展示名：附件原始文件名，或链接的文件名/地址。 */
         public String name = "";
-        /** 接口直接给出的下载地址（游客可能为空）。 */
+        /** 接口直接给出的下载地址（游客可能为空；只接受 bbs.hiwear.net 附件规范地址）。 */
         public String url = "";
-        /** 图片缩略图地址（游客可见，用作图片类附件的兜底下载地址）。 */
+        /** 接口声明的 MIME 类型（下载时用于交叉校验）。 */
+        public String mimeType = "";
+        /** 图片缩略图地址（仅作展示信息，不再作为下载兜底地址）。 */
         public String thumbnailUrl = "";
         /** 字节数；0 表示未知。 */
         public long size = 0L;
@@ -66,12 +82,12 @@ public class HiwearAnnouncement implements Serializable {
         /** 是否是从正文中提取的链接（而非 HiWear 楼层附件）。 */
         public boolean isLink = false;
 
-        /** 实际下载地址：优先接口 url，其次图片缩略图，最后按附件 id 拼 XenForo 直链。 */
+        /**
+         * 实际下载地址：优先接口 url，否则按附件 id 拼 XenForo 规范直链。
+         * 缩略图只用于列表展示，绝不当作附件下载源（上游口径：Thumbnails are never substituted）。
+         */
         public String downloadUrl() {
             if (url != null && !url.trim().isEmpty()) return url.trim();
-            if (isImage && thumbnailUrl != null && !thumbnailUrl.trim().isEmpty()) {
-                return thumbnailUrl.trim();
-            }
             if (id != null && !id.trim().isEmpty()) {
                 return "https://bbs.hiwear.net/attachments/" + id.trim() + "/";
             }
@@ -103,6 +119,26 @@ public class HiwearAnnouncement implements Serializable {
         if (number != null && !number.isEmpty()) return "n:" + number;
         return "h:" + topicId + ":" + (updatedAt == null ? "" : updatedAt)
                 + ":" + (body == null ? 0 : body.hashCode());
+    }
+
+    /** 公告级别：只有「重要公告」「次要公告」精确匹配，其它类型（包括缺失）都视为滚木公告。 */
+    public Level level() {
+        String value = type == null ? "" : type.trim();
+        if (TYPE_IMPORTANT.equals(value)) return Level.IMPORTANT;
+        if (TYPE_MINOR.equals(value)) return Level.MINOR;
+        return Level.ROLL;
+    }
+
+    public boolean isImportant() {
+        return level() == Level.IMPORTANT;
+    }
+
+    public boolean isMinor() {
+        return level() == Level.MINOR;
+    }
+
+    public boolean isRoll() {
+        return level() == Level.ROLL;
     }
 
     /** 状态为「已结束 / 失效 / 过期 / 作废」时不再自动弹窗（手动查看仍展示）。 */

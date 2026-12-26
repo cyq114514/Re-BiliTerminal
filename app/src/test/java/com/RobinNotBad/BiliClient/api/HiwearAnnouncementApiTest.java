@@ -6,14 +6,24 @@ import static org.junit.Assert.assertTrue;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.HiwearAttachmentDownloader;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 
@@ -166,4 +176,223 @@ public class HiwearAnnouncementApiTest {
         a.floor = floor;
         return a;
     }
+
+    private static HiwearAnnouncement likeTarget() {
+        HiwearAnnouncement a = new HiwearAnnouncement();
+        a.topicId = HiwearAnnouncementApi.ANNOUNCEMENT_TOPIC_ID;
+        a.postId = 34807L;
+        a.floor = 2;
+        a.authorName = "Qcumber100";
+        a.number = "20261224-01";
+        a.title = "测试";
+        a.body = "正文";
+        a.type = HiwearAnnouncement.TYPE_IMPORTANT;
+        a.formatValid = true;
+        return a;
+    }
+
+    private static final String LIKE_CONTENT =
+            "【公告】测试\n【公告类型】重要公告\n正文\n公告编号：20261224-01";
+
+    private static JSONObject threadResponse(boolean liked, boolean canLike) throws org.json.JSONException {
+        JSONObject post = new JSONObject()
+                .put("id", 34807).put("position", 2).put("authorName", "Qcumber100")
+                .put("timestamp", 123).put("content", LIKE_CONTENT)
+                .put("isLiked", liked).put("canLike", canLike);
+        return new JSONObject().put("result", true).put("posts", new JSONArray().put(post));
+    }
+
+    @Test
+    public void likeRechecksFloorThenSubmitsExactlyOnce() throws Exception {
+        HiwearAnnouncement target = likeTarget();
+        List<JSONObject> requests = new ArrayList<>();
+        HiwearAnnouncementApi.JsonTransport fake = payload -> {
+            requests.add(payload);
+            if ("getThread".equals(payload.optString("method"))) {
+                JSONObject params = payload.getJSONObject("params");
+                assertEquals(6087L, params.getLong("topicId"));
+                assertEquals(2, params.getInt("startNum"));
+                assertEquals(2, params.getInt("lastNum"));
+                return threadResponse(false, true);
+            }
+            JSONObject params = payload.getJSONObject("params");
+            assertEquals("34807", params.getString("postId"));
+            assertEquals(1, params.getInt("reactionId"));
+            return new JSONObject().put("result", true).put("isLiked", true).put("likeCount", 5);
+        };
+
+        HiwearAnnouncementApi.LikeResult result =
+                HiwearAnnouncementApi.postReaction(fake, "likePost", target);
+        assertTrue(result.liked);
+        assertEquals(5, result.likeCount);
+        assertEquals(2, requests.size());
+        assertEquals("getThread", requests.get(0).getString("method"));
+        assertEquals("likePost", requests.get(1).getString("method"));
+    }
+
+    @Test
+    public void unlikeRequiresServerAlreadyLikedAndFlippedResult() throws Exception {
+        HiwearAnnouncement target = likeTarget();
+        List<JSONObject> requests = new ArrayList<>();
+        HiwearAnnouncementApi.JsonTransport fake = payload -> {
+            requests.add(payload);
+            if ("getThread".equals(payload.optString("method"))) return threadResponse(true, false);
+            JSONObject params = payload.getJSONObject("params");
+            assertFalse(params.has("reactionId"));
+            return new JSONObject().put("result", true).put("isLiked", false).put("likeCount", 4);
+        };
+        HiwearAnnouncementApi.LikeResult result =
+                HiwearAnnouncementApi.postReaction(fake, "unlikePost", target);
+        assertFalse(result.liked);
+        assertEquals(4, result.likeCount);
+        assertEquals(2, requests.size());
+    }
+
+    @Test
+    public void likeStopsWhenServerStateChangedWithoutSubmitting() throws Exception {
+        HiwearAnnouncement target = likeTarget();
+        List<JSONObject> requests = new ArrayList<>();
+        HiwearAnnouncementApi.JsonTransport fake = payload -> {
+            requests.add(payload);
+            return threadResponse(true, true); // 服务端已经赞过：与界面记录的未赞不一致
+        };
+        try {
+            HiwearAnnouncementApi.postReaction(fake, "likePost", target);
+            org.junit.Assert.fail("状态不一致时应停止，不能再发 likePost");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("状态已变化"));
+        }
+        assertEquals("只允许一次重查，不能再提交点赞", 1, requests.size());
+    }
+
+    @Test
+    public void likeRejectsUnconfirmedResultAndNeverRetries() throws Exception {
+        HiwearAnnouncement target = likeTarget();
+        List<JSONObject> requests = new ArrayList<>();
+        HiwearAnnouncementApi.JsonTransport refusal = payload -> {
+            requests.add(payload);
+            if ("getThread".equals(payload.optString("method"))) return threadResponse(false, true);
+            return new JSONObject().put("result", false).put("resultText", "不能点赞");
+        };
+        try {
+            HiwearAnnouncementApi.postReaction(refusal, "likePost", target);
+            org.junit.Assert.fail("result=false 应失败");
+        } catch (IOException expected) {
+            assertEquals("不能点赞", expected.getMessage());
+        }
+        assertEquals(2, requests.size());
+
+        List<JSONObject> flipped = new ArrayList<>();
+        HiwearAnnouncementApi.JsonTransport notFlipped = payload -> {
+            flipped.add(payload);
+            if ("getThread".equals(payload.optString("method"))) return threadResponse(false, true);
+            // 返回 result=true 但 isLiked 没有翻转：同样不能当成功
+            return new JSONObject().put("result", true).put("isLiked", false).put("likeCount", 5);
+        };
+        try {
+            HiwearAnnouncementApi.postReaction(notFlipped, "likePost", target);
+            org.junit.Assert.fail("isLiked 未翻转应失败");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("未确认"));
+        }
+        assertEquals(2, flipped.size());
+    }
+
+    @Test
+    public void verifiedPostRejectsTamperedIdentity() throws Exception {
+        HiwearAnnouncement target = likeTarget();
+        assertTrue(HiwearAnnouncementApi.verifiedPost(threadResponse(false, true), target) != null);
+
+        JSONObject changedNumber = new JSONObject().put("result", true).put("posts", new JSONArray().put(
+                new JSONObject().put("id", 34807).put("position", 2).put("authorName", "Qcumber100")
+                        .put("content", LIKE_CONTENT.replace("20261224-01", "20261224-02"))));
+        assertRejected(changedNumber, target);
+
+        JSONObject impersonated = new JSONObject().put("result", true).put("posts", new JSONArray().put(
+                new JSONObject().put("id", 34807).put("position", 2).put("authorName", "qcumber100")
+                        .put("content", LIKE_CONTENT)));
+        assertRejected(impersonated, target);
+
+        JSONObject wrongFloor = new JSONObject().put("result", true).put("posts", new JSONArray().put(
+                new JSONObject().put("id", 34807).put("position", 3).put("authorName", "Qcumber100")
+                        .put("content", LIKE_CONTENT)));
+        assertRejected(wrongFloor, target);
+
+        JSONObject deleted = new JSONObject().put("result", true).put("posts", new JSONArray().put(
+                new JSONObject().put("id", 34807).put("position", 2).put("authorName", "Qcumber100")
+                        .put("content", LIKE_CONTENT).put("isDeleted", true)));
+        assertRejected(deleted, target);
+
+        assertRejected(new JSONObject().put("result", true).put("posts", new JSONArray()), target);
+    }
+
+    private static void assertRejected(JSONObject response, HiwearAnnouncement target) throws Exception {
+        try {
+            HiwearAnnouncementApi.verifiedPost(response, target);
+            org.junit.Assert.fail("被篡改/不匹配的楼层必须拒绝");
+        } catch (IOException expected) {
+            // expected
+        }
+    }
+
+    @Test
+    public void postRejectsOversizeResponseAndExplicitHttpFailureWithoutRetry() throws Exception {
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < HiwearAnnouncementApi.MAX_BYTES_PER_RESPONSE + 10; i++) big.append('x');
+        AtomicInteger calls = new AtomicInteger();
+        OkHttpClient oversized = new OkHttpClient.Builder().addInterceptor(chain -> {
+            calls.incrementAndGet();
+            return new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request())
+                    .code(200).message("fixture")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), big.toString())).build();
+        }).build();
+        try {
+            HiwearAnnouncementApi.post(oversized, new JSONObject());
+            org.junit.Assert.fail("超大响应应被拒绝");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("过大"));
+        }
+        assertEquals(1, calls.get());
+
+        AtomicInteger denied = new AtomicInteger();
+        OkHttpClient refused = new OkHttpClient.Builder().addInterceptor(chain -> {
+            denied.incrementAndGet();
+            return new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request())
+                    .code(503).message("fixture")
+                    .body(ResponseBody.create(MediaType.parse("application/json"), "{}")).build();
+        }).build();
+        try {
+            HiwearAnnouncementApi.post(refused, new JSONObject());
+            org.junit.Assert.fail("HTTP 503 应直接失败");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("503"));
+        }
+        assertEquals("明确拒绝不重试", 1, denied.get());
+    }
+
+    @Test
+    public void postAttachmentsEnforceWhitelistSizeAndMime() throws Exception {
+        HiwearAnnouncement a = new HiwearAnnouncement();
+        JSONArray array = new JSONArray();
+        array.put(new JSONObject().put("id", "8857").put("fileName", "4.8.apk")
+                .put("fileSize", 70107).put("mimeType", "application/vnd.android.package-archive")
+                .put("url", "https://evil.example/4.8.apk"));
+        array.put(new JSONObject().put("id", "8858").put("fileName", "page.html")
+                .put("fileSize", 100).put("mimeType", "text/html").put("url", ""));
+        array.put(new JSONObject().put("id", "8859").put("fileName", "huge.zip")
+                .put("fileSize", HiwearAttachmentDownloader.MAX_BYTES + 1)
+                .put("mimeType", "application/zip").put("url", ""));
+        array.put(new JSONObject().put("id", "abc").put("fileName", "bad.apk")
+                .put("fileSize", 100).put("mimeType", "application/vnd.android.package-archive")
+                .put("url", ""));
+        HiwearAnnouncementApi.appendPostAttachments(a, array);
+
+        assertEquals(1, a.attachments.size());
+        HiwearAnnouncement.Attachment att = a.attachments.get(0);
+        assertEquals("8857", att.id);
+        assertTrue("可疑直链应被丢弃", att.url.isEmpty());
+        assertEquals("https://bbs.hiwear.net/attachments/8857/", att.downloadUrl());
+        assertEquals("application/vnd.android.package-archive", att.mimeType);
+    }
+
 }

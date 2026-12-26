@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.api;
 
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.util.HiwearAnnouncementParser;
+import com.RobinNotBad.BiliClient.util.HiwearAttachmentDownloader;
 import com.RobinNotBad.BiliClient.util.HiwearCookieJar;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 
@@ -22,6 +23,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Authenticator;
 import okhttp3.Call;
 import okhttp3.CookieJar;
 import okhttp3.MediaType;
@@ -76,7 +78,15 @@ public final class HiwearAnnouncementApi {
 
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 12) BiliTerminal";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    /** 单飞行：同一时间只允许一个公告读取请求（自动检查 / 列表刷新 / 手动只读共用）。 */
     private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
+    /** 单飞行：同一时间只允许一个登录/退出请求。 */
+    private static final AtomicBoolean LOGIN_IN_FLIGHT = new AtomicBoolean(false);
+    /** 单飞行：同一时间只允许一个点赞两步确认流程。 */
+    private static final AtomicBoolean REACTION_IN_FLIGHT = new AtomicBoolean(false);
+    /** 单飞行：同一时间只允许一个用户资料请求。 */
+    private static final AtomicBoolean PROFILE_IN_FLIGHT = new AtomicBoolean(false);
+    static final String BUSY_MESSAGE = "公告请求正在进行，请稍后再试";
 
     private static volatile OkHttpClient client;
 
@@ -97,8 +107,26 @@ public final class HiwearAnnouncementApi {
         return fetchAnnouncements(ANNOUNCEMENT_TOPIC_ID);
     }
 
-    /** 读取指定主题帖里所有白名单作者的公告，按时间倒序（最新在前）。 */
+    /**
+     * 读取指定主题帖里所有白名单作者的公告，按时间倒序（最新在前）。
+     * 单飞行：已有公告读取在跑时直接拒绝，避免自动检查与页面刷新同时发包。
+     */
     public static List<HiwearAnnouncement> fetchAnnouncements(long topicId) throws IOException, JSONException {
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException(BUSY_MESSAGE);
+        try {
+            return fetchAnnouncementsInternal(topicId);
+        } finally {
+            IN_FLIGHT.set(false);
+        }
+    }
+
+    /** 调用方据此区分「并发忙」与真实网络失败（并发忙不应计入自动检查失败次数）。 */
+    public static boolean isBusyError(Throwable error) {
+        return error instanceof IOException && BUSY_MESSAGE.equals(error.getMessage());
+    }
+
+    private static List<HiwearAnnouncement> fetchAnnouncementsInternal(long topicId)
+            throws IOException, JSONException {
         List<HiwearAnnouncement> result = new ArrayList<>();
         Set<Long> seenPostIds = new HashSet<>();
         String topicTitle = "";
@@ -162,21 +190,47 @@ public final class HiwearAnnouncementApi {
         return list.get(0);
     }
 
-    /** 把 getThread 返回的楼层附件并入公告（跳过已删除/无文件名且无地址的空项，并按地址去重）。 */
+    static final int MAX_ATTACHMENTS = 24;
+
+    /**
+     * 把 getThread 返回的楼层附件并入公告（跳过已删除/无文件名且无地址的空项，并按地址去重）。
+     *
+     * <p>附件白名单口径：只接受正整数附件 id、不超过 128MiB 的文件、非 HTML/多部分类型；
+     * 接口给出的下载地址必须通过 {@link HiwearAttachmentDownloader#permittedAttachmentUrl}，
+     * 不合规的地址直接丢弃并退回规范地址 {@code /attachments/{id}/}。
+     */
     public static void appendPostAttachments(HiwearAnnouncement announcement, JSONArray array) {
         if (announcement == null || array == null) return;
-        for (int i = 0; i < array.length(); i++) {
+        int added = 0;
+        for (int i = 0; i < array.length() && i < MAX_ATTACHMENTS * 4; i++) {
             JSONObject item = array.optJSONObject(i);
-            if (item == null) continue;
+            if (item == null || item.optBoolean("isDeleted", false)) continue;
             HiwearAnnouncement.Attachment attachment = new HiwearAnnouncement.Attachment();
-            attachment.id = item.optString("id", "");
+            attachment.id = item.optString("id", "").trim();
+            if (!attachment.id.matches("[1-9][0-9]{0,18}")) continue;
             attachment.name = item.optString("fileName", "");
             attachment.size = item.optLong("fileSize", 0L);
-            attachment.url = item.optString("url", "");
+            if (attachment.size < 0 || attachment.size > HiwearAttachmentDownloader.MAX_BYTES) continue;
+            String mime = item.optString("mimeType", "").trim().toLowerCase(java.util.Locale.ROOT);
+            if (mime.isEmpty()) mime = "application/octet-stream";
+            if (!mime.matches("[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
+                    || mime.startsWith("multipart/") || mime.equals("text/html")
+                    || mime.equals("application/xhtml+xml")) {
+                continue;
+            }
+            attachment.mimeType = mime;
+            attachment.url = item.optString("url", "").trim();
+            if (!attachment.url.isEmpty()
+                    && !HiwearAttachmentDownloader.permittedAttachmentUrl(
+                            okhttp3.HttpUrl.parse(attachment.url), attachment.id)) {
+                // 只认 bbs.hiwear.net/attachments/<id>；可疑地址不展示也不下载，退回规范地址
+                attachment.url = "";
+            }
+            if (!attachment.url.isEmpty() && !attachment.url.startsWith("https://bbs.hiwear.net/")) {
+                attachment.url = "";
+            }
             attachment.thumbnailUrl = item.optString("thumbnailUrl", "");
-            attachment.isImage = item.optBoolean("isImage", false);
-            String mime = item.optString("mimeType", "");
-            if (mime.startsWith("image/")) attachment.isImage = true;
+            attachment.isImage = item.optBoolean("isImage", false) || mime.startsWith("image/");
             if (attachment.downloadUrl().isEmpty() && attachment.name.isEmpty()) continue;
             boolean duplicate = false;
             for (HiwearAnnouncement.Attachment existing : announcement.attachments) {
@@ -192,7 +246,10 @@ public final class HiwearAnnouncementApi {
                     break;
                 }
             }
-            if (!duplicate) announcement.attachments.add(0, attachment);
+            if (!duplicate && added < MAX_ATTACHMENTS) {
+                announcement.attachments.add(0, attachment);
+                added++;
+            }
         }
     }
 
@@ -248,8 +305,20 @@ public final class HiwearAnnouncementApi {
         return login(loginname, password, null, null);
     }
 
-    /** 带两步验证码的登录；{@code tfaProvider} 为空时由服务端决定。 */
+    /** 带两步验证码的登录；{@code tfaProvider} 为空时由服务端决定。单飞行：并发登录直接拒绝。 */
     public static LoginResult login(String loginname, String password, String tfaProvider, String tfaCode)
+            throws IOException, JSONException {
+        if (!LOGIN_IN_FLIGHT.compareAndSet(false, true)) {
+            throw new IOException("登录请求正在进行，请稍后再试");
+        }
+        try {
+            return loginAttempt(loginname, password, tfaProvider, tfaCode);
+        } finally {
+            LOGIN_IN_FLIGHT.set(false);
+        }
+    }
+
+    private static LoginResult loginAttempt(String loginname, String password, String tfaProvider, String tfaCode)
             throws IOException, JSONException {
         String name = loginname == null ? "" : loginname.trim();
         JSONObject params = new JSONObject();
@@ -273,12 +342,19 @@ public final class HiwearAnnouncementApi {
         return result;
     }
 
-    /** 退出 HiWear 登录（服务端销毁会话；本地 Cookie 由调用方清除）。 */
+    /** 退出 HiWear 登录（服务端销毁会话；本地 Cookie 由调用方清除）。单飞行，不与登录并发。 */
     public static void logout() throws IOException, JSONException {
-        JSONObject payload = new JSONObject();
-        payload.put("method", "logout");
-        payload.put("params", new JSONObject());
-        post(payload);
+        if (!LOGIN_IN_FLIGHT.compareAndSet(false, true)) {
+            throw new IOException("登录状态正在处理，请稍后再试");
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("method", "logout");
+            payload.put("params", new JSONObject());
+            post(payload);
+        } finally {
+            LOGIN_IN_FLIGHT.set(false);
+        }
     }
 
     /** 点赞/取消点赞后的状态（likePost / unlikePost 返回）。 */
@@ -287,38 +363,132 @@ public final class HiwearAnnouncementApi {
         public int likeCount;
     }
 
+    /** 公告接口 JSON POST 出口（单测可注入合成响应，生产走 {@link #post(JSONObject)}）。 */
+    interface JsonTransport {
+        JSONObject post(JSONObject payload) throws IOException, JSONException;
+    }
+
     /**
-     * 给公告楼层点赞（reactionId=1「点赞」）。
-     *
-     * <p>ForumCopilot 的 likePost 是 toggle 语义：如果当前账号已经赞过同一 reaction，
-     * 再次调用会取消点赞。因此调用方必须先按已知的 isLiked 决定走 likePost 还是 unlikePost。
-     * 未登录时服务端返回 result=false 与提示文案，这里转成带文案的 IOException。
+     * 给公告点赞（reactionId=1「点赞」），两步确认：
+     * <ol>
+     *   <li>先 {@code getThread} 重查同一楼层，核对 post id / 楼层 / 作者 / 公告编号未变，
+     *       且服务端 {@code isLiked} 与界面记录的旧状态一致、可点赞；</li>
+     *   <li>再发一次 {@code likePost}，要求 {@code result=true}、{@code isLiked} 确实翻转、
+     *       {@code likeCount} 为非负整数。</li>
+     * </ol>
+     * 任何一步不符都失败并要求刷新，不重试、不把未知结果当成功。
      */
-    public static LikeResult likePost(long postId) throws IOException, JSONException {
-        return postReaction("likePost", postId);
+    public static LikeResult likePost(HiwearAnnouncement announcement) throws IOException, JSONException {
+        return setReaction("likePost", announcement);
     }
 
-    /** 取消对公告楼层的点赞。 */
-    public static LikeResult unlikePost(long postId) throws IOException, JSONException {
-        return postReaction("unlikePost", postId);
+    /** 取消对公告楼层的点赞（同样是重查 + 单次提交的两步确认）。 */
+    public static LikeResult unlikePost(HiwearAnnouncement announcement) throws IOException, JSONException {
+        return setReaction("unlikePost", announcement);
     }
 
-    private static LikeResult postReaction(String method, long postId) throws IOException, JSONException {
-        if (postId <= 0) throw new IOException("公告缺少楼层 id，无法点赞");
+    private static LikeResult setReaction(String method, HiwearAnnouncement announcement)
+            throws IOException, JSONException {
+        if (!REACTION_IN_FLIGHT.compareAndSet(false, true)) {
+            throw new IOException("点赞请求正在进行，请稍后再试");
+        }
+        try {
+            return postReaction(payload -> post(payload), method, announcement);
+        } finally {
+            REACTION_IN_FLIGHT.set(false);
+        }
+    }
+
+    static LikeResult postReaction(JsonTransport transport, String method, HiwearAnnouncement announcement)
+            throws IOException, JSONException {
+        boolean like = "likePost".equals(method);
+        if (!like && !"unlikePost".equals(method)) throw new IOException("不支持的点赞操作");
+        String number = announcement == null || announcement.number == null
+                ? "" : announcement.number.trim();
+        if (announcement == null || !announcement.formatValid || announcement.topicId != ANNOUNCEMENT_TOPIC_ID
+                || announcement.postId <= 0 || announcement.floor <= 0 || announcement.floor > 10000000
+                || !isAllowedAuthor(announcement.authorName) || number.isEmpty() || number.length() > 128) {
+            throw new IOException("这条公告缺少可校验的身份信息，无法点赞");
+        }
+
+        // 第一步：重查同一楼层，确认公告身份与当前点赞状态
         JSONObject params = new JSONObject();
-        params.put("postId", String.valueOf(postId));
-        if ("likePost".equals(method)) params.put("reactionId", 1);
+        params.put("topicId", announcement.topicId);
+        params.put("startNum", announcement.floor);
+        params.put("lastNum", announcement.floor);
         JSONObject payload = new JSONObject();
-        payload.put("method", method);
+        payload.put("method", "getThread");
         payload.put("params", params);
+        JSONObject post = verifiedPost(transport.post(payload), announcement);
+        Object rawLiked = post.opt("isLiked");
+        if (!(rawLiked instanceof Boolean)) throw new IOException("无法确认当前点赞状态，请刷新后重试");
+        boolean serverLiked = (Boolean) rawLiked;
+        boolean expectedBefore = !like;
+        if (serverLiked != expectedBefore) throw new IOException("点赞状态已变化，请刷新后重试");
+        if (!serverLiked && !Boolean.TRUE.equals(post.opt("canLike"))) {
+            throw new IOException("当前账号暂不能给这条公告点赞");
+        }
 
-        JSONObject json = post(payload);
-        if (!json.optBoolean("result", false)) {
+        // 第二步：只提交一次点赞/取消点赞，并核对方向与数量
+        JSONObject reactionParams = new JSONObject();
+        reactionParams.put("postId", String.valueOf(announcement.postId));
+        if (like) reactionParams.put("reactionId", 1);
+        JSONObject reaction = new JSONObject();
+        reaction.put("method", method);
+        reaction.put("params", reactionParams);
+        JSONObject json = transport.post(reaction);
+        if (!Boolean.TRUE.equals(json.opt("result"))) {
             String message = nonNull(json.optString("resultText", ""));
             if (message.isEmpty()) message = "点赞失败，请稍后重试";
             throw new IOException(message);
         }
-        return parseLikeResult(json);
+        Object afterLiked = json.opt("isLiked");
+        if (!(afterLiked instanceof Boolean) || ((Boolean) afterLiked) == expectedBefore) {
+            throw new IOException("点赞结果未确认，请刷新后重试");
+        }
+        Object count = json.opt("likeCount");
+        if (!(count instanceof Integer) || (Integer) count < 0) {
+            throw new IOException("点赞结果异常，请刷新后重试");
+        }
+        LikeResult result = new LikeResult();
+        result.liked = (Boolean) afterLiked;
+        result.likeCount = (Integer) count;
+        return result;
+    }
+
+    /**
+     * 校验 getThread 返回的单个楼层确实是同一条公告（未删除、楼层/作者/编号一致）。
+     * 返回该楼层 JSON，供点赞两步确认读取 isLiked/canLike。
+     */
+    static JSONObject verifiedPost(JSONObject response, HiwearAnnouncement expected)
+            throws IOException, JSONException {
+        if (expected == null || expected.number == null || expected.number.trim().isEmpty()) {
+            throw new IOException("公告身份无效");
+        }
+        if (response == null || !Boolean.TRUE.equals(response.opt("result"))) {
+            throw new IOException("公告查询被拒绝");
+        }
+        JSONArray posts = response.optJSONArray("posts");
+        if (posts == null || posts.length() != 1) throw new IOException("公告楼层已变更，请刷新后重试");
+        JSONObject post = posts.optJSONObject(0);
+        if (post == null || post.optBoolean("isDeleted", false)
+                || post.optLong("id", 0L) != expected.postId
+                || post.optInt("position", 0) != expected.floor) {
+            throw new IOException("公告楼层已变更，请刷新后重试");
+        }
+        String author = post.optString("authorName", "");
+        if (!author.equals(expected.authorName) || !isAllowedAuthor(author)) {
+            throw new IOException("公告发布人已变更，请刷新后重试");
+        }
+        String content = post.optString("content", "");
+        if (content.length() > MAX_POST_CHARS) throw new IOException("公告内容过长，无法确认");
+        HiwearAnnouncement parsed = HiwearAnnouncementParser.parse(
+                expected.topicId, "", content, post.optLong("timestamp", 0L));
+        if (!parsed.formatValid || !parsed.hasContent()
+                || !expected.number.trim().equals(parsed.number)) {
+            throw new IOException("公告内容已变更，请刷新后重试");
+        }
+        return post;
     }
 
     /** 解析 likePost / unlikePost 返回（isLiked / likeCount）。 */
@@ -346,25 +516,32 @@ public final class HiwearAnnouncementApi {
         public boolean isOnline = false;
     }
 
-    /** 读取 HiWear 用户公开资料；优先按 userId 查，缺 userId 时按用户名查。 */
+    /** 读取 HiWear 用户公开资料；优先按 userId 查，缺 userId 时按用户名查。单飞行保护。 */
     public static UserInfo getUserInfo(String username, String userId) throws IOException, JSONException {
-        JSONObject params = new JSONObject();
-        String id = nonNull(userId).trim();
-        String name = nonNull(username).trim();
-        if (!id.isEmpty()) params.put("userId", id);
-        else if (!name.isEmpty()) params.put("username", name);
-        else throw new IOException("缺少要查询的用户");
-        JSONObject payload = new JSONObject();
-        payload.put("method", "getUserInfo");
-        payload.put("params", params);
-
-        JSONObject json = post(payload);
-        if (!json.optBoolean("result", false)) {
-            String message = nonNull(json.optString("resultText", ""));
-            if (message.isEmpty()) message = "获取用户资料失败";
-            throw new IOException(message);
+        if (!PROFILE_IN_FLIGHT.compareAndSet(false, true)) {
+            throw new IOException("资料请求正在进行，请稍后再试");
         }
-        return parseUserInfo(json);
+        try {
+            JSONObject params = new JSONObject();
+            String id = nonNull(userId).trim();
+            String name = nonNull(username).trim();
+            if (!id.isEmpty()) params.put("userId", id);
+            else if (!name.isEmpty()) params.put("username", name);
+            else throw new IOException("缺少要查询的用户");
+            JSONObject payload = new JSONObject();
+            payload.put("method", "getUserInfo");
+            payload.put("params", params);
+
+            JSONObject json = post(payload);
+            if (!json.optBoolean("result", false)) {
+                String message = nonNull(json.optString("resultText", ""));
+                if (message.isEmpty()) message = "获取用户资料失败";
+                throw new IOException(message);
+            }
+            return parseUserInfo(json);
+        } finally {
+            PROFILE_IN_FLIGHT.set(false);
+        }
     }
 
     /** 解析 getUserInfo 返回的用户资料（字段缺失时保留默认值）。 */
@@ -454,43 +631,23 @@ public final class HiwearAnnouncementApi {
         payload.put("method", "getThread");
         payload.put("params", params);
 
-        // 读接口可安全重试：弱网/连接被重置时再试一次，避免整页报加载失败。
-        // 但接口明确返回 result=false 属于业务错误，重试没有意义，直接抛出。
-        IOException last = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                JSONObject json = post(payload);
-                if (!json.optBoolean("result", false)) {
-                    throw new NonRetryableIOException(
-                            "公告接口失败：" + json.optString("resultText", "unknown"));
-                }
-                return json;
-            } catch (NonRetryableIOException e) {
-                throw e;
-            } catch (IOException e) {
-                last = e;
-                if (attempt == 0) {
-                    try {
-                        Thread.sleep(400L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-            }
+        // 明确拒绝不重试：接口返回 result=false、HTTP 拒绝、503/408 都只尝试一次
+        JSONObject json = post(payload);
+        if (!json.optBoolean("result", false)) {
+            throw new IOException("公告接口失败：" + json.optString("resultText", "unknown"));
         }
-        throw last == null ? new IOException("公告接口请求失败") : last;
+        return json;
     }
 
-    /** 接口已给出明确失败结果时使用，跳过网络层重试。 */
-    private static final class NonRetryableIOException extends IOException {
-        NonRetryableIOException(String message) {
-            super(message);
-        }
-    }
-
-    /** 向 ForumCopilot 入口发送一次 JSON POST，返回解析后的响应（不判断 result）。 */
+    /**
+     * 向 ForumCopilot 入口发送一次 JSON POST，返回解析后的响应（不判断 result）。
+     * 响应体按 {@link #MAX_BYTES_PER_RESPONSE} 边读边限流，不放任超大响应占用内存。
+     */
     private static JSONObject post(JSONObject payload) throws IOException, JSONException {
+        return post(client(), payload);
+    }
+
+    static JSONObject post(OkHttpClient transport, JSONObject payload) throws IOException, JSONException {
         Request request = new Request.Builder()
                 .url(ENDPOINT)
                 .post(RequestBody.create(JSON, payload.toString()))
@@ -499,13 +656,27 @@ public final class HiwearAnnouncementApi {
                 .header("Referer", "https://bbs.hiwear.net/")
                 .build();
 
-        try (Response response = client().newCall(request).execute()) {
-            if (!response.isSuccessful()) {
+        try (Response response = transport.newCall(request).execute()) {
+            if (response.code() != 200) {
                 throw new IOException("公告接口 HTTP " + response.code());
             }
             ResponseBody responseBody = response.body();
             if (responseBody == null) throw new IOException("公告接口无响应内容");
-            return new JSONObject(responseBody.string());
+            if (responseBody.contentLength() > MAX_BYTES_PER_RESPONSE) {
+                throw new IOException("公告接口响应过大");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+            byte[] buffer = new byte[4096];
+            try (InputStream in = responseBody.byteStream()) {
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    if (count > MAX_BYTES_PER_RESPONSE - out.size()) {
+                        throw new IOException("公告接口响应过大");
+                    }
+                    out.write(buffer, 0, count);
+                }
+            }
+            return new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
         }
     }
 
@@ -694,9 +865,24 @@ public final class HiwearAnnouncementApi {
                     // 会报 Trust anchor for certification path not found，这里用「系统根 + 内置补根」
                     client = NetWorkUtil.applyExtraRoots(new OkHttpClient.Builder())
                             .cookieJar(HiwearCookieJar.get())
+                            .authenticator(Authenticator.NONE)
+                            .proxyAuthenticator(Authenticator.NONE)
                             .dns(new NetWorkUtil.Inet4Selector())
                             .protocols(Collections.singletonList(Protocol.HTTP_1_1))
+                            .followRedirects(false)
+                            .followSslRedirects(false)
                             .retryOnConnectionFailure(false)
+                            // 固定版 OkHttp 3.12 遇到 503 Retry-After: 0 会无视 retryOff 再发一次；
+                            // 在网络拦截器里直接拒绝 503/408，保证「明确拒绝不重试」。
+                            .addNetworkInterceptor(chain -> {
+                                Response response = chain.proceed(chain.request());
+                                int code = response.code();
+                                if (code == 503 || code == 408) {
+                                    response.close();
+                                    throw new IOException("公告接口暂不可用（HTTP " + code + "）");
+                                }
+                                return response;
+                            })
                             .connectTimeout(12, TimeUnit.SECONDS)
                             .readTimeout(18, TimeUnit.SECONDS)
                             .callTimeout(40, TimeUnit.SECONDS)

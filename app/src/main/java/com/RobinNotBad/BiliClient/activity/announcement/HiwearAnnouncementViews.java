@@ -134,8 +134,8 @@ public final class HiwearAnnouncementViews {
         CenterThreadPool.run(() -> {
             try {
                 HiwearAnnouncementApi.LikeResult result = liked
-                        ? HiwearAnnouncementApi.unlikePost(postId)
-                        : HiwearAnnouncementApi.likePost(postId);
+                        ? HiwearAnnouncementApi.unlikePost(announcement)
+                        : HiwearAnnouncementApi.likePost(announcement);
                 announcement.isLiked = result.liked;
                 announcement.likeCount = result.likeCount;
                 HiwearLikeStore.record(postId, result.liked, result.likeCount);
