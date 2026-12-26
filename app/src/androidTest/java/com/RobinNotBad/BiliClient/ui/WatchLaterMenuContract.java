@@ -779,6 +779,19 @@ public final class WatchLaterMenuContract {
         if (!r.intersect(0,0,physical.widthPixels,physical.heightPixels)) r.setEmpty();
         return r;
     }
+    /** Find any actually visible Snackbar, even if an older same-id view is attached first. */
+    private View visibleSnackbar(View root) {
+        if (!(root instanceof ViewGroup)) return null;
+        ViewGroup parent = (ViewGroup) root;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child.getId() == com.google.android.material.R.id.snackbar_text
+                    && child.isShown() && !visible(child).isEmpty()) return child;
+            View nested = visibleSnackbar(child);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
     private boolean safeRect(Rect r) {
         return !round || RoundGeometry.maxCornerDepth(r, physical.widthPixels/2, physical.heightPixels/2,
                 RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1) <= 0f;
@@ -853,11 +866,7 @@ public final class WatchLaterMenuContract {
             // retry the real gesture if it appeared during the first attempt.
             await(() -> {
                 boolean[] gone={false};
-                inst.runOnMainSync(() -> {
-                    View snack=root.findViewById(com.google.android.material.R.id.snackbar_text);
-                    gone[0]=snack==null||!snack.isShown()||!(snack.getParent() instanceof View)
-                            ||visible((View)snack.getParent()).isEmpty();
-                });
+                inst.runOnMainSync(() -> gone[0]=visibleSnackbar(root)==null);
                 return gone[0]&&active()==root;
             },5000,"known status snackbar covers list scroll");
             ScrollWitness before=settledScroll(root,list);
@@ -877,7 +886,17 @@ public final class WatchLaterMenuContract {
             Rect r=vis[0]; int x=safe[0],top=safe[1],bottom=safe[2],span=bottom-top;
             require(!r.isEmpty() && span>slop[0]+3,"menu scroll viewport clipped to "+r+" actualSlop="+slop[0]);
             int distance=Math.min(span,Math.max(slop[0]+3,desired>0?desired+slop[0]:r.height()/2));
-            int start=forward?bottom:top,end=forward?bottom-distance:top+distance,direction=forward?-1:1;
+            int start,end;
+            if(forward){
+                // First try the full bottom-to-top stroke, then strokes that start
+                // away from any transient bottom overlay.
+                start=attempt==0?bottom:attempt==1?Math.min(bottom,top+distance):(top+distance+bottom)/2;
+                end=start-distance;
+            }else{
+                start=attempt==0?top:attempt==1?Math.max(top,bottom-distance):(top+bottom-distance)/2;
+                end=start+distance;
+            }
+            int direction=forward?-1:1;
             require(active()==root,"actual scroll owner changed before DOWN");
             long down=SystemClock.uptimeMillis(); boolean pending=false;
             try {
@@ -901,8 +920,12 @@ public final class WatchLaterMenuContract {
                 android.util.Log.i("WATCH-LATER","actual scroll "+before.receipt()+" -> "+after.receipt()+" slop="+slop[0]+" span="+distance);
                 return;
             }
+            final boolean[] snackVisible={false};
+            inst.runOnMainSync(() -> snackVisible[0]=visibleSnackbar(root)!=null);
             failure="actual directed touch did not move list: "+before.receipt()+" -> "+after.receipt()
-                    +" attempt="+(attempt+1)+" forward="+forward;
+                    +" attempt="+(attempt+1)+" forward="+forward+" snack="+snackVisible[0]
+                    +" x="+x+" start="+start+" end="+end+" slop="+slop[0]+" span="+distance
+                    +" list="+r+" top="+top+" bottom="+bottom;
             SystemClock.sleep(150);
         }
         throw new AssertionError(failure);
