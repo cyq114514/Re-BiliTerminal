@@ -42,10 +42,13 @@ public class HiwearAnnouncementApiTest {
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("zisekongling"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("一只毛子球"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("跃迁信绪"));
-        // 与论坛用户名逐字一致才算白名单（防大小写/空白变体冒充）
-        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("qcumber100"));
-        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("  QCUMBER100  "));
-        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("ZiseKongLing"));
+        // 论坛实际返回小写 qcumber100，必须能匹配上白名单里的显示名 Qcumber100
+        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("qcumber100"));
+        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("  QCUMBER100  "));
+        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("ZiseKongLing"));
+        // 但仍拒绝非白名单账号
+        assertFalse(HiwearAnnouncementApi.isAllowedAuthor("ssansb"));
+        assertFalse(HiwearAnnouncementApi.isAllowedAuthor(""));
     }
 
     @Test

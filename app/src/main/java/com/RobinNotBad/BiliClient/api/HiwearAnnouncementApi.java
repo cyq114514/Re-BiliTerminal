@@ -54,7 +54,7 @@ public final class HiwearAnnouncementApi {
     public static final String ENDPOINT = "https://bbs.hiwear.net/forumcopilot.php";
     /** 公告帖主题 id（https://bbs.hiwear.net/threads/6087/）。 */
     public static final long ANNOUNCEMENT_TOPIC_ID = 6087L;
-    /** 仅这些作者的帖子视为公告（比较时忽略大小写与首尾空白）。 */
+    /** 仅这些作者的帖子视为公告（按显示名书写；比较时忽略首尾空白与 ASCII 大小写）。 */
     public static final String[] ANNOUNCEMENT_AUTHORS = {
             "Qcumber100",
             "你滴勋宗",
@@ -93,13 +93,37 @@ public final class HiwearAnnouncementApi {
     private HiwearAnnouncementApi() {
     }
 
-    /** 作者是否在公告发布者名单内：与论坛用户名逐字一致，避免大小写/空白变体冒充。 */
+    /**
+     * 作者是否在公告发布者名单内。
+     *
+     * <p>论坛实际返回的 username 是全小写的 {@code qcumber100}（白名单按显示名写成
+     * {@code Qcumber100}），所以匹配时忽略首尾空白与 ASCII 字母大小写；但同形 Unicode
+     * 字符（如土耳其无点 ı、开尔文符号 K、全角字母）不算匹配，避免被相似用户名冒充。
+     */
     public static boolean isAllowedAuthor(String authorName) {
-        if (authorName == null || authorName.isEmpty()) return false;
+        if (authorName == null) return false;
+        String value = authorName.trim();
+        if (value.isEmpty()) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS) {
-            if (allowed.equals(authorName)) return true;
+            if (sameForumName(allowed, value)) return true;
         }
         return false;
+    }
+
+    /** 逐字比较论坛用户名：只把 ASCII A-Z/a-z 视为同一字母，其它字符必须完全相同。 */
+    private static boolean sameForumName(String allowed, String actual) {
+        if (allowed.length() != actual.length()) return false;
+        for (int i = 0; i < allowed.length(); i++) {
+            char a = allowed.charAt(i);
+            char b = actual.charAt(i);
+            if (a == b) continue;
+            if (asciiLower(a) != asciiLower(b)) return false;
+        }
+        return true;
+    }
+
+    private static char asciiLower(char c) {
+        return (c >= 'A' && c <= 'Z') ? (char) (c + 32) : c;
     }
 
     /** 读取公告主题帖里所有白名单作者的公告，按时间倒序（最新在前）。 */
