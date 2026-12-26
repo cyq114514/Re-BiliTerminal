@@ -354,42 +354,98 @@ final class RecommendCardsAcceptance {
         return pixels;
     }
 
-    // A partial title in one screenshot is expected only if the overflow actually scrolls.
-    private void verifyCoverMotion(RecyclerView list, int scale) {
-        TextView[] labels = new TextView[2];
-        Bitmap[] initial = new Bitmap[2];
-        boolean[] overflow = new boolean[2], moved = new boolean[2];
-        ui(() -> {
-            View row = list.getLayoutManager().findViewByPosition(0);
-            labels[0] = row.findViewById(R.id.text_title);
-            labels[1] = row.findViewById(R.id.text_upname);
-            for (int n = 0; n < labels.length; n++) {
-                TextView text = labels[n];
-                Rect visible = new Rect();
-                require(text.getGlobalVisibleRect(visible) && visible.height() > 0, "label obscured " + n);
-                initial[n] = textFrame(text);
-                int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
-                overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
-                if (overflow[n]) require(text.isSelected()
-                        && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
-            }
-        });
-        long until = SystemClock.uptimeMillis() + 5000;
-        while (((overflow[0] && !moved[0]) || (overflow[1] && !moved[1])) && SystemClock.uptimeMillis() < until) {
-            SystemClock.sleep(200);
+    // Keep the local draw assertion and require a change in the same visible screen region.
+    // Never restart a finite marquee or count a replacement row/window as movement.
+    private final class CoverMotion {
+        final RecommendActivity feed;
+        final TextView[] labels = new TextView[2];
+        final Rect[] regions = new Rect[2];
+        final Bitmap[] initial = new Bitmap[2], visible = new Bitmap[2];
+        final boolean[] overflow = new boolean[2], moved = new boolean[2];
+        final long start = SystemClock.uptimeMillis();
+        int samples;
+
+        CoverMotion(RecommendActivity feed) {
+            this.feed = feed;
             ui(() -> {
+                View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+                labels[0] = row.findViewById(R.id.text_title);
+                labels[1] = row.findViewById(R.id.text_upname);
                 for (int n = 0; n < labels.length; n++) {
-                    if (!overflow[n] || moved[n]) continue;
-                    Bitmap frame = textFrame(labels[n]);
-                    moved[n] = !frame.sameAs(initial[n]);
-                    frame.recycle();
+                    TextView text = labels[n];
+                    regions[n] = region(text);
+                    initial[n] = textFrame(text);
+                    int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+                    overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
+                    if (overflow[n]) require(text.isSelected()
+                            && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
                 }
             });
+            Bitmap screen = i.getUiAutomation().takeScreenshot();
+            require(screen != null, "missing initial cover screen");
+            try { sample(screen); } finally { screen.recycle(); }
         }
-        for (int n = 0; n < labels.length; n++) {
-            initial[n].recycle();
-            stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]);
-            require(!overflow[n] || moved[n], "clipped static label " + n);
+
+        Rect region(TextView text) {
+            Rect bounds = new Rect();
+            int[] xy = new int[2];
+            text.getLocationOnScreen(xy);
+            View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
+            require(feed.hasWindowFocus() && text.hasWindowFocus() && text.isShown()
+                    && text.getRootView() == feed.getWindow().getDecorView()
+                    && (snack == null || !snack.isShown())
+                    && text.getGlobalVisibleRect(bounds), "obscured cover label");
+            int[] root = new int[2];
+            text.getRootView().getLocationOnScreen(root);
+            bounds.offset(root[0], root[1]);
+            require(bounds.intersect(xy[0] + text.getCompoundPaddingLeft(), xy[1],
+                    xy[0] + text.getWidth() - text.getCompoundPaddingRight(), xy[1] + text.getHeight())
+                    && bounds.intersect(0, 0, 240, 240), "no visible text pixels");
+            return bounds;
+        }
+
+        void sample(Bitmap screen) {
+            require(screen != null && screen.getWidth() == 240 && screen.getHeight() == 240, "missing cover screen");
+            ui(() -> {
+                View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+                for (int n = 0; n < labels.length; n++) {
+                    TextView text = labels[n];
+                    Rect r = regions[n];
+                    require(row != null && row.findViewById(text.getId()) == text && r.equals(region(text)),
+                            "cover label changed owner or position " + n);
+                    if (!overflow[n] || moved[n]) continue;
+                    Bitmap crop = Bitmap.createBitmap(screen, r.left, r.top, r.width(), r.height());
+                    if (visible[n] == null) {
+                        visible[n] = crop;
+                    } else {
+                        Bitmap frame = textFrame(text);
+                        moved[n] = !frame.sameAs(initial[n]) && !crop.sameAs(visible[n]);
+                        frame.recycle();
+                        crop.recycle();
+                    }
+                }
+            });
+            samples++;
+        }
+
+        void verify(int scale) {
+            long until = start + 5000;
+            while (((overflow[0] && !moved[0]) || (overflow[1] && !moved[1]))
+                    && SystemClock.uptimeMillis() + 200 < until) {
+                SystemClock.sleep(200);
+                Bitmap screen = i.getUiAutomation().takeScreenshot();
+                try { sample(screen); } finally { if (screen != null) screen.recycle(); }
+            }
+            for (int n = 0; n < labels.length; n++) {
+                stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]
+                        + " samples=" + samples + " elapsedMs=" + (SystemClock.uptimeMillis() - start));
+                require(!overflow[n] || moved[n], "clipped static label " + n);
+            }
+        }
+
+        void recycle() {
+            for (Bitmap frame : initial) if (frame != null) frame.recycle();
+            for (Bitmap frame : visible) if (frame != null) frame.recycle();
         }
     }
 
@@ -568,14 +624,22 @@ final class RecommendCardsAcceptance {
                             + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
                             + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
-                i.waitForIdleSync(); SystemClock.sleep(150);
-                Bitmap shot = i.getUiAutomation().takeScreenshot();
-                require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
-                File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
-                try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
-                    require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
-                } finally { shot.recycle(); }
-                if (mode == 1) verifyCoverMotion(feed.recyclerView, scale);
+                CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
+                try {
+                    i.waitForIdleSync(); SystemClock.sleep(150);
+                    Bitmap shot = i.getUiAutomation().takeScreenshot();
+                    require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
+                    File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
+                    try {
+                        try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
+                            require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
+                        }
+                        if (motion != null) motion.sample(shot);
+                    } finally { shot.recycle(); }
+                    if (motion != null) motion.verify(scale);
+                } finally {
+                    if (motion != null) motion.recycle();
+                }
                 verifyScrolledTap(feed.recyclerView, scale, mode, wearFixture);
             }
         }
