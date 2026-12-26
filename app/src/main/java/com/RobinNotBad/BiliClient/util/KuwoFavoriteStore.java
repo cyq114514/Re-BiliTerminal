@@ -1,6 +1,8 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 
@@ -23,7 +25,8 @@ import java.util.List;
  * 酷我音乐本地收藏夹存储：应用私有目录下的 JSON 文件（不联网、不涉及账号）。
  *
  * <p>结构：{@code [{ "name": "默认", "songs": [KuwoSong...] }]}。
- * 数据量很小，读写都在调用线程同步完成；写入先落临时文件再改名，避免中途崩溃留下半截 JSON。
+ * 数据量很小，但文件读写必须放在后台线程：UI 调用 {@code *Async} 版本，回调在主线程。
+ * 写入先完整落临时文件并 sync，再同目录原子替换；重命名失败时保留旧文件，不出现先删后写丢数据。
  */
 public final class KuwoFavoriteStore {
 
@@ -214,6 +217,123 @@ public final class KuwoFavoriteStore {
         return false;
     }
 
+    // ==================== 后台异步接口（UI 线程只调这些，不在主线程读写文件） ====================
+
+    /** 异步操作回调：始终在主线程触发。 */
+    public interface Callback<T> {
+        void onResult(T value);
+    }
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    private static Context appContext(Context context) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        return app == null ? context : app;
+    }
+
+    private static <T> void deliver(Callback<T> callback, T value) {
+        if (callback == null) return;
+        MAIN_HANDLER.post(() -> callback.onResult(value));
+    }
+
+    public static void loadAsync(final Context context, final Callback<List<Folder>> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            List<Folder> result;
+            try {
+                result = load(app);
+            } catch (Throwable t) {
+                result = new ArrayList<>();
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void createFolderAsync(final Context context, final String rawName,
+                                         final Callback<Integer> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            int result;
+            try {
+                result = createFolder(app, rawName);
+            } catch (Throwable t) {
+                result = -1;
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void renameFolderAsync(final Context context, final int index, final String rawName,
+                                         final Callback<Boolean> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            boolean result;
+            try {
+                result = renameFolder(app, index, rawName);
+            } catch (Throwable t) {
+                result = false;
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void deleteFolderAsync(final Context context, final int index,
+                                         final Callback<Boolean> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            boolean result;
+            try {
+                result = deleteFolder(app, index);
+            } catch (Throwable t) {
+                result = false;
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void moveSongAsync(final Context context, final KuwoSong song, final int targetIndex,
+                                     final Callback<Integer> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            int result;
+            try {
+                result = moveSong(app, song, targetIndex);
+            } catch (Throwable t) {
+                result = FAILED;
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void removeSongAsync(final Context context, final int folderIndex, final long songId,
+                                       final Callback<Boolean> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            boolean result;
+            try {
+                result = removeSong(app, folderIndex, songId);
+            } catch (Throwable t) {
+                result = false;
+            }
+            deliver(callback, result);
+        });
+    }
+
+    public static void folderNameOfSongAsync(final Context context, final long songId,
+                                             final Callback<String> callback) {
+        final Context app = appContext(context);
+        CenterThreadPool.run(() -> {
+            String result;
+            try {
+                result = folderNameOfSong(app, songId);
+            } catch (Throwable t) {
+                result = "";
+            }
+            deliver(callback, result);
+        });
+    }
+
     // ==================== 文件读写（包内可见，单测直接测） ====================
 
     static List<Folder> loadFromFile(File file) {
@@ -245,8 +365,18 @@ public final class KuwoFavoriteStore {
         return folders;
     }
 
+    /** 原子替换实现（单测可注入失败，验证旧文件不会被提前删除）。 */
+    interface FileReplacer {
+        boolean replace(File source, File target);
+    }
+
     static boolean saveToFile(File file, List<Folder> folders) {
-        if (file == null) return false;
+        return saveToFile(file, folders, File::renameTo);
+    }
+
+    static boolean saveToFile(File file, List<Folder> folders, FileReplacer replacer) {
+        if (file == null || replacer == null) return false;
+        File temp = null;
         try {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
@@ -264,14 +394,20 @@ public final class KuwoFavoriteStore {
                     array.put(item);
                 }
             }
-            File temp = new File(file.getAbsolutePath() + ".tmp");
+            temp = new File(file.getAbsolutePath() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 out.write(array.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            if (file.exists() && !file.delete()) return false;
-            return temp.renameTo(file);
+            // 不先删除旧文件：同目录 rename 在 Android/Linux 上是原子替换；
+            // 失败时旧收藏保持原样，只清理临时文件，避免丢整份收藏。
+            if (!replacer.replace(temp, file)) {
+                temp.delete();
+                return false;
+            }
+            return true;
         } catch (Throwable ignored) {
+            if (temp != null) temp.delete();
             return false;
         }
     }

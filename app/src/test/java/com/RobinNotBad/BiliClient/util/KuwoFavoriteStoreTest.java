@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.os.Looper;
 
 import androidx.test.core.app.ApplicationProvider;
 
@@ -19,7 +20,12 @@ import org.robolectric.RobolectricTestRunner;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** 酷我本地收藏夹存储单测：JSON 往返、收藏夹增删改、歌曲去重与损坏文件容错。 */
 @RunWith(RobolectricTestRunner.class)
@@ -164,5 +170,83 @@ public class KuwoFavoriteStoreTest {
         assertNotNull(KuwoFavoriteStore.loadFromFile(corrupt));
         assertTrue(KuwoFavoriteStore.loadFromFile(corrupt).isEmpty());
         assertTrue(KuwoFavoriteStore.loadFromFile(new File(context.getCacheDir(), "absent.json")).isEmpty());
+    }
+
+    @Test
+    public void failedAtomicReplaceKeepsOldFavoritesAndCleansTempFile() throws Exception {
+        File file = new File(context.getCacheDir(), "favorite_atomic_failure.json");
+        if (file.exists()) assertTrue(file.delete());
+
+        List<KuwoFavoriteStore.Folder> oldFolders = new ArrayList<>();
+        KuwoFavoriteStore.Folder oldFolder = new KuwoFavoriteStore.Folder();
+        oldFolder.name = "旧收藏夹";
+        oldFolder.songs.add(song(111L, "旧歌", "旧歌手"));
+        oldFolders.add(oldFolder);
+        assertTrue(KuwoFavoriteStore.saveToFile(file, oldFolders));
+        assertTrue(file.isFile());
+        byte[] oldBytes = java.nio.file.Files.readAllBytes(file.toPath());
+
+        List<KuwoFavoriteStore.Folder> newFolders = new ArrayList<>();
+        KuwoFavoriteStore.Folder newFolder = new KuwoFavoriteStore.Folder();
+        newFolder.name = "新收藏夹";
+        newFolder.songs.add(song(222L, "新歌", "新歌手"));
+        newFolders.add(newFolder);
+        final AtomicInteger replaceCalls = new AtomicInteger(0);
+        boolean saved = KuwoFavoriteStore.saveToFile(file, newFolders, (source, target) -> {
+            replaceCalls.incrementAndGet();
+            assertTrue("replace attempt must see old file still present", target.isFile());
+            assertTrue("temp file must be fully written before replace", source.isFile());
+            assertFalse("old file must not be deleted before replace", !target.isFile());
+            return false; // 模拟 rename 失败
+        });
+        assertFalse(saved);
+        assertEquals(1, replaceCalls.get());
+        assertTrue("old favorites must survive failed replace", file.isFile());
+        assertTrue(java.util.Arrays.equals(oldBytes, java.nio.file.Files.readAllBytes(file.toPath())));
+        List<KuwoFavoriteStore.Folder> loaded = KuwoFavoriteStore.loadFromFile(file);
+        assertEquals(1, loaded.size());
+        assertEquals("旧收藏夹", loaded.get(0).name);
+        assertEquals("旧歌", loaded.get(0).songs.get(0).name);
+        assertFalse("failed save must clean temp file",
+                new File(file.getAbsolutePath() + ".tmp").exists());
+    }
+
+    @Test
+    public void asyncFavoriteReadAndWriteDeliverOnMainThread() throws Exception {
+        final AtomicReference<Thread> loadThread = new AtomicReference<>();
+        final AtomicReference<List<KuwoFavoriteStore.Folder>> loaded = new AtomicReference<>();
+        final CountDownLatch loadDone = new CountDownLatch(1);
+        KuwoFavoriteStore.loadAsync(context, folders -> {
+            loadThread.set(Thread.currentThread());
+            loaded.set(folders);
+            loadDone.countDown();
+        });
+        assertTrue("async load callback must arrive", awaitMain(loadDone, 4000L));
+        assertEquals("async callback must run on main thread", Looper.getMainLooper().getThread(), loadThread.get());
+        assertNotNull(loaded.get());
+        assertTrue(loaded.get().size() >= 1);
+
+        final AtomicReference<Integer> created = new AtomicReference<>();
+        final AtomicReference<Thread> writeThread = new AtomicReference<>();
+        final CountDownLatch createDone = new CountDownLatch(1);
+        KuwoFavoriteStore.createFolderAsync(context, "异步收藏夹", index -> {
+            writeThread.set(Thread.currentThread());
+            created.set(index);
+            createDone.countDown();
+        });
+        assertTrue("async write callback must arrive", awaitMain(createDone, 4000L));
+        assertEquals(Looper.getMainLooper().getThread(), writeThread.get());
+        assertTrue(created.get() != null && created.get() >= 1);
+        assertEquals("异步收藏夹", KuwoFavoriteStore.load(context).get(created.get()).name);
+    }
+
+    private static boolean awaitMain(CountDownLatch latch, long timeoutMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            if (latch.await(10L, TimeUnit.MILLISECONDS)) return true;
+        }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        return latch.getCount() == 0;
     }
 }

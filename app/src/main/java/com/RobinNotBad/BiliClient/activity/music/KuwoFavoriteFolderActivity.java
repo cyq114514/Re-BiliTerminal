@@ -42,6 +42,7 @@ public class KuwoFavoriteFolderActivity extends BaseActivity {
     private final List<KuwoSong> songs = new ArrayList<>();
     private KuwoListAdapter adapter;
     private TextView headerTitle, headerMeta, headerAction, emptyTip;
+    private int folderRequestGeneration;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -75,30 +76,33 @@ public class KuwoFavoriteFolderActivity extends BaseActivity {
     }
 
     private void loadFolder() {
-        List<KuwoFavoriteStore.Folder> folders = KuwoFavoriteStore.load(this);
-        if (folderIndex < 0 || folderIndex >= folders.size()) {
-            MsgUtil.showMsg("收藏夹不存在");
-            finish();
-            return;
-        }
-        KuwoFavoriteStore.Folder folder = folders.get(folderIndex);
-        folderName = folder.name;
-        songs.clear();
-        songs.addAll(folder.songs);
-        rows.clear();
-        for (KuwoSong song : songs) {
-            if (song != null) rows.add(KuwoListAdapter.songRow(song));
-        }
-        adapter.notifyDataSetChanged();
-        headerTitle.setText(folderName);
-        headerMeta.setText(songs.size() + " 首歌曲");
-        headerAction.setVisibility(songs.isEmpty() ? View.GONE : View.VISIBLE);
-        if (songs.isEmpty()) {
-            emptyTip.setText("这个收藏夹还是空的\n在歌曲列表长按歌曲可收藏到这里");
-            emptyTip.setVisibility(View.VISIBLE);
-        } else {
-            emptyTip.setVisibility(View.GONE);
-        }
+        final int generation = ++folderRequestGeneration;
+        KuwoFavoriteStore.loadAsync(this, folders -> {
+            if (isFinishing() || isDestroyed() || generation != folderRequestGeneration) return;
+            if (folderIndex < 0 || folderIndex >= folders.size()) {
+                MsgUtil.showMsg("收藏夹不存在");
+                finish();
+                return;
+            }
+            KuwoFavoriteStore.Folder folder = folders.get(folderIndex);
+            folderName = folder.name;
+            songs.clear();
+            songs.addAll(folder.songs);
+            rows.clear();
+            for (KuwoSong song : songs) {
+                if (song != null) rows.add(KuwoListAdapter.songRow(song));
+            }
+            adapter.notifyDataSetChanged();
+            headerTitle.setText(folderName);
+            headerMeta.setText(songs.size() + " 首歌曲");
+            headerAction.setVisibility(songs.isEmpty() ? View.GONE : View.VISIBLE);
+            if (songs.isEmpty()) {
+                emptyTip.setText("这个收藏夹还是空的\n在歌曲列表长按歌曲可收藏到这里");
+                emptyTip.setVisibility(View.VISIBLE);
+            } else {
+                emptyTip.setVisibility(View.GONE);
+            }
+        });
     }
 
     private void onRowClick(KuwoListAdapter.Row row) {
@@ -126,9 +130,11 @@ public class KuwoFavoriteFolderActivity extends BaseActivity {
                     } else if (which == 1) {
                         KuwoDownloadDialogs.chooseDownloadQuality(this, song);
                     } else {
-                        boolean ok = KuwoFavoriteStore.removeSong(this, folderIndex, song.id);
-                        MsgUtil.showMsg(ok ? "已从收藏夹移除" : "移除失败");
-                        loadFolder();
+                        KuwoFavoriteStore.removeSongAsync(this, folderIndex, song.id, ok -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            MsgUtil.showMsg(ok ? "已从收藏夹移除" : "移除失败");
+                            loadFolder();
+                        });
                     }
                 })
                 .setNegativeButton("取消", null)

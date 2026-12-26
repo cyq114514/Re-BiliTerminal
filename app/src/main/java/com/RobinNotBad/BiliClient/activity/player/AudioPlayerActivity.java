@@ -126,6 +126,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private PlayerMoreHold moreHold;
     private boolean roundSeekReleased;
     private int roundPage = 0; // 0 播放页 / 1 歌词页 / 2 更多页
+    // 收藏夹归属异步读取结果：菜单构建（主线程）只读缓存，文件读取在后台
+    private long favoriteFolderLookupSongId = -1L;
+    private String favoriteFolderLookupName = "";
     /** 覆盖页「更多」：居中滚轮列表（表冠滚动 / 点按执行 / 右滑返回） */
     private RoundMorePage roundMorePage;
     /** 表冠调系统音量的临时浮层；播放器内部固定 100% */
@@ -1687,6 +1690,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     @Override
     protected void onResume() {
         super.onResume();
+        favoriteFolderLookupSongId = -1L;
+        favoriteFolderLookupName = "";
         karaokeActivityResumed = true;
         checkKaraokeSettingChanged();
         syncKaraokeTicker();
@@ -2020,7 +2025,19 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
 
         String favoriteValue = "";
         if (kuwo) {
-            String folder = KuwoFavoriteStore.folderNameOfSong(this, current.aid);
+            final long lookupSongId = current.aid;
+            if (favoriteFolderLookupSongId != lookupSongId) {
+                favoriteFolderLookupSongId = lookupSongId;
+                favoriteFolderLookupName = "";
+                KuwoFavoriteStore.folderNameOfSongAsync(this, lookupSongId, folder -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    VideoCard latest = AudioQueue.get().current();
+                    if (latest == null || latest.aid != lookupSongId) return;
+                    favoriteFolderLookupName = folder == null ? "" : folder;
+                    if (roundMode && roundPage == 2) refreshRoundMoreMenu();
+                });
+            }
+            String folder = favoriteFolderLookupName;
             favoriteValue = folder.isEmpty() ? "未收藏" : shortenValue(folder);
         }
         String qualityValue = "";
@@ -2114,7 +2131,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             MsgUtil.showMsg("当前歌曲信息不完整，无法收藏");
             return;
         }
-        KuwoFavoriteDialogs.pickFolderForSong(this, song, this::refreshRoundMoreMenu);
+        KuwoFavoriteDialogs.pickFolderForSong(this, song, () -> {
+            favoriteFolderLookupSongId = -1L;
+            favoriteFolderLookupName = "";
+            refreshRoundMoreMenu();
+        });
     }
 
     /** 「更多 → 音质」：列出当前歌曲可用明文品质，切换后保存偏好并从当前位置重新解析播放 */

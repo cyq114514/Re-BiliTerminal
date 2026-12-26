@@ -29,6 +29,7 @@ public class KuwoFavoriteActivity extends BaseActivity {
     private final List<KuwoFavoriteStore.Folder> folders = new ArrayList<>();
     private KuwoListAdapter adapter;
     private TextView emptyTip, headerMeta, headerAction;
+    private int foldersRequestGeneration;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,26 +65,30 @@ public class KuwoFavoriteActivity extends BaseActivity {
     }
 
     private void loadFolders() {
-        folders.clear();
-        folders.addAll(KuwoFavoriteStore.load(this));
-        rows.clear();
-        for (int i = 0; i < folders.size(); i++) {
-            KuwoFavoriteStore.Folder folder = folders.get(i);
-            String cover = "";
-            if (!folder.songs.isEmpty() && folder.songs.get(0) != null) {
-                cover = folder.songs.get(0).coverUrl;
+        final int generation = ++foldersRequestGeneration;
+        KuwoFavoriteStore.loadAsync(this, loaded -> {
+            if (isFinishing() || isDestroyed() || generation != foldersRequestGeneration) return;
+            folders.clear();
+            folders.addAll(loaded);
+            rows.clear();
+            for (int i = 0; i < folders.size(); i++) {
+                KuwoFavoriteStore.Folder folder = folders.get(i);
+                String cover = "";
+                if (!folder.songs.isEmpty() && folder.songs.get(0) != null) {
+                    cover = folder.songs.get(0).coverUrl;
+                }
+                rows.add(new KuwoListAdapter.Row(folder.name, folder.songs.size() + " 首歌曲",
+                        cover, "", Integer.valueOf(i)));
             }
-            rows.add(new KuwoListAdapter.Row(folder.name, folder.songs.size() + " 首歌曲",
-                    cover, "", Integer.valueOf(i)));
-        }
-        adapter.notifyDataSetChanged();
-        headerMeta.setText(folders.size() + " 个收藏夹");
-        if (rows.isEmpty()) {
-            emptyTip.setText("还没有收藏夹\n点上方「新建收藏夹」");
-            emptyTip.setVisibility(View.VISIBLE);
-        } else {
-            emptyTip.setVisibility(View.GONE);
-        }
+            adapter.notifyDataSetChanged();
+            headerMeta.setText(folders.size() + " 个收藏夹");
+            if (rows.isEmpty()) {
+                emptyTip.setText("还没有收藏夹\n点上方「新建收藏夹」");
+                emptyTip.setVisibility(View.VISIBLE);
+            } else {
+                emptyTip.setVisibility(View.GONE);
+            }
+        });
     }
 
     private void onRowClick(KuwoListAdapter.Row row) {
@@ -104,9 +109,12 @@ public class KuwoFavoriteActivity extends BaseActivity {
                     dialog.dismiss();
                     if (which == 0) {
                         KuwoFavoriteDialogs.promptFolderName(this, "重命名收藏夹", folder.name, name -> {
-                            boolean ok = KuwoFavoriteStore.renameFolder(this, index, name);
-                            if (!ok) MsgUtil.showMsg("重命名失败（可能同名或保存失败）");
-                            loadFolders();
+                            if (isFinishing() || isDestroyed()) return;
+                            KuwoFavoriteStore.renameFolderAsync(this, index, name, ok -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (!ok) MsgUtil.showMsg("重命名失败（可能同名或保存失败）");
+                                loadFolders();
+                            });
                         });
                     } else if (folders.size() <= 1) {
                         MsgUtil.showMsg("至少保留一个收藏夹");
@@ -115,9 +123,11 @@ public class KuwoFavoriteActivity extends BaseActivity {
                                 .setTitle("删除收藏夹")
                                 .setMessage("确定删除「" + folder.name + "」？其中收藏的歌曲记录会一并删除。")
                                 .setPositiveButton("删除", (confirm, whichButton) -> {
-                                    boolean ok = KuwoFavoriteStore.deleteFolder(this, index);
-                                    MsgUtil.showMsg(ok ? "已删除收藏夹" : "删除失败（至少保留一个收藏夹）");
-                                    loadFolders();
+                                    KuwoFavoriteStore.deleteFolderAsync(this, index, ok -> {
+                                        if (isFinishing() || isDestroyed()) return;
+                                        MsgUtil.showMsg(ok ? "已删除收藏夹" : "删除失败（至少保留一个收藏夹）");
+                                        loadFolders();
+                                    });
                                 })
                                 .setNegativeButton("取消", null)
                                 .show();

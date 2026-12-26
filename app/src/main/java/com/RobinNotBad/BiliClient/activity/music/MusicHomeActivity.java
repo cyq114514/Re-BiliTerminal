@@ -8,6 +8,7 @@ import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
+import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.KuwoDownloadManager;
 import com.RobinNotBad.BiliClient.util.KuwoFavoriteStore;
 
@@ -50,15 +51,25 @@ public class MusicHomeActivity extends InstanceActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        try {
-            int folders = KuwoFavoriteStore.load(this).size();
-            favoriteSubtitle.setText(folders > 0 ? folders + " 个收藏夹" : "收藏的歌曲与收藏夹");
-        } catch (Throwable ignored) {
-        }
-        try {
-            int count = KuwoDownloadManager.list(this).size();
-            downloadSubtitle.setText(count > 0 ? count + " 首已下载歌曲" : "已下载的音乐");
-        } catch (Throwable ignored) {
-        }
+        // 收藏与下载索引都在后台读取，避免主线程做文件 IO
+        KuwoFavoriteStore.loadAsync(this, folders -> {
+            if (isFinishing() || isDestroyed()) return;
+            int count = folders == null ? 0 : folders.size();
+            favoriteSubtitle.setText(count > 0 ? count + " 个收藏夹" : "收藏的歌曲与收藏夹");
+        });
+        final android.content.Context appContext = getApplicationContext();
+        CenterThreadPool.run(() -> {
+            int count;
+            try {
+                count = KuwoDownloadManager.list(appContext).size();
+            } catch (Throwable ignored) {
+                count = 0;
+            }
+            final int finalCount = count;
+            CenterThreadPool.runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                downloadSubtitle.setText(finalCount > 0 ? finalCount + " 首已下载歌曲" : "已下载的音乐");
+            });
+        });
     }
 }
