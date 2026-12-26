@@ -10,6 +10,7 @@ import subprocess
 import sys
 import zlib
 from pathlib import Path
+from wear_ime import fixture_component, verify_route
 
 
 def check(ok, message):
@@ -26,6 +27,18 @@ def apk_hash(path):
         return digest.hexdigest()
 
 
+def positive_number(value, field, max_digits=20):
+    check(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0," + str(max_digits - 1) + r"}", value) is not None,
+          "missing or invalid " + field)
+    return value
+
+
+def sha256_value(value, field):
+    check(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None,
+          "missing or invalid " + field)
+    return value
+
+
 def subject(folder, env, event, sha, raw):
     check(env["GITHUB_EVENT_NAME"] == "pull_request", "not a pull_request")
     check(event["pull_request"]["base"]["ref"] == "main", "not main")
@@ -36,10 +49,59 @@ def subject(folder, env, event, sha, raw):
     ordered = [event["pull_request"][key]["sha"] for key in ("base", "head")]
     check(env["GITHUB_SHA"] == sha and len(trees) == 1 and parents == ordered, "checkout/parents mismatch")
     check(all(re.fullmatch("[0-9a-f]{40}", x) for x in [sha, *parents, *trees]), "invalid object id")
-    return {"repo": env["GITHUB_REPOSITORY"], "run": env["GITHUB_RUN_ID"],
-            "attempt": env["GITHUB_RUN_ATTEMPT"], "pr": event["number"],
+    return {"repo": env["GITHUB_REPOSITORY"], "run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
+            "attempt": positive_number(env.get("GITHUB_RUN_ATTEMPT"), "producing attempt", 9), "pr": event["number"],
             "merge": sha, "tree": trees[0], "base": parents[0], "head": parents[1],
             "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
+
+
+def canonical_subject(data):
+    return json.dumps(data, sort_keys=True).encode("utf-8")
+
+
+def producer_outputs(data):
+    """Build-step outputs survive a GitHub failed-job-only retry."""
+    return {"producer_attempt": positive_number(data["attempt"], "producing attempt", 9),
+            "subject_sha256": hashlib.sha256(canonical_subject(data)).hexdigest()}
+
+
+def producer_binding(env):
+    """Validate successful upstream outputs before the artifact action runs.
+
+    In particular, a blank artifact-ids input means download all artifacts. A
+    single positive ID is mandatory; never probe an earlier attempt or run.
+    """
+    producer = positive_number(env.get("PAIR_PRODUCER_ATTEMPT"), "successful pair attempt", 9)
+    device = positive_number(env.get("GITHUB_RUN_ATTEMPT"), "device attempt", 9)
+    check(int(producer) <= int(device), "pair producer belongs to a future attempt")
+    artifact_id = positive_number(env.get("PAIR_ARTIFACT_ID"), "successful pair artifact ID")
+    # v4 parses artifact IDs as JavaScript numbers. Reject integer aliases.
+    check(int(artifact_id) <= 2**53 - 1, "artifact ID outside exact integer range")
+    return {"run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
+            "producer_attempt": producer, "device_attempt": device,
+            "artifact_name": "legacy-resources-pair-" + producer,
+            "artifact_id": artifact_id,
+            "artifact_digest": sha256_value(env.get("PAIR_ARTIFACT_DIGEST"), "successful pair archive digest"),
+            "subject_sha256": sha256_value(env.get("PAIR_SUBJECT_SHA256"), "successful pair subject digest")}
+
+
+def verify_pair(folder, env, event, sha, raw):
+    binding = producer_binding(env)
+    # download-artifact selects the successful producer's immutable artifact ID
+    # in the current run. The action checks its service archive digest (v4 may
+    # warn on mismatch); we retain the producer's archive identity and enforce
+    # exact canonical subject bytes and both individual APK hashes ourselves.
+    expected_names = {"subject.json", "app-debug.apk", "app-debug-androidTest.apk"}
+    check(folder.is_dir() and not folder.is_symlink() and {p.name for p in folder.iterdir()} == expected_names
+          and all((folder/n).is_file() and not (folder/n).is_symlink() for n in expected_names),
+          "missing or unexpected pair contents")
+    producer_env = dict(env, GITHUB_RUN_ATTEMPT=binding["producer_attempt"])
+    data = subject(folder, producer_env, event, sha, raw)
+    record = (folder/"subject.json").read_bytes()
+    check(hashlib.sha256(record).hexdigest() == binding["subject_sha256"]
+          and record == canonical_subject(data), "APK pair/subject/run/producer attempt mismatch")
+    return data, dict(binding, repo=data["repo"], pr=data["pr"], merge=data["merge"], tree=data["tree"],
+                      base=data["base"], head=data["head"], apks=data["apks"])
 
 
 def verify_native_seek(width, values, pixels, inputs, api):
@@ -182,6 +244,84 @@ def qookie_progress(lines, result_index, suite, api, sort_codes):
                   "invalid or out-of-order wheel name receipt")
 
 
+HIWEAR_STAGES = ("entry", "before", "loaded", "bottom")
+HIWEAR_FRAME = re.compile(
+    r"HIWEAR_FRAME (square|round)-(100|180) (entry|before|loaded|bottom) "
+    r"sha=([0-9a-f]{64}),([0-9a-f]{64}) px=(\d+)x(\d+) owner=(-?\d+) window=(\d+) "
+    r"ink=(\d+),(\d+),(\d+),(\d+) q=(\d+),(\d+) contrast=(\d+),(\d+) scroll=(\d+)")
+HIWEAR_COMPLETE = re.compile(
+    r"HIWEAR_MANUAL (square|round)-(100|180) reads=4 explicit=true denial=true retired=true touch=true crown=true "
+    r"density=(\d+) owners=(-?\d+),(-?\d+),(-?\d+) restored=true")
+
+
+def hiwear_shape(lines, shape, scale):
+    check(shape in ("square", "round") and scale in ("100", "180") and len(lines) == 5, "unexpected HiWear receipt count/shape")
+    frames=[]
+    seen_frame_digests=set()
+    owners=[]
+    windows=[]
+    scrolls=[]
+    dimensions=[]
+    for stage,line in zip(HIWEAR_STAGES,lines[:4]):
+        match=HIWEAR_FRAME.fullmatch(line)
+        check(match is not None and match.groups()[:3]==(shape,scale,stage),"invalid or misordered HiWear frame")
+        width,height,owner,window,l,t,r,b,q1,q2,c1,c2,scroll=map(int,match.groups()[5:])
+        check(100<=width<=4096 and 100<=height<=4096 and owner!=0 and window>=0
+              and 0<=l<r<=width and 0<=t<b<=height and 450<=q1<=1000 and 450<=q2<=1000
+              and 20<=c1<=255 and 20<=c2<=255 and scroll>=0,"invalid physical HiWear glyph proof")
+        check(not seen_frame_digests.intersection((match[4],match[5])),"stale screenshot reused between stages")
+        seen_frame_digests.update((match[4],match[5]))
+        frames.append((stage,match[4],match[5],width,height))
+        owners.append(owner);windows.append(window);scrolls.append(scroll);dimensions.append((width,height))
+    done=HIWEAR_COMPLETE.fullmatch(lines[4])
+    check(done is not None and done.groups()[:2]==(shape,scale),"missing full HiWear behavior receipt")
+    dpi,original,rebuilt,ordinary=map(int,done.groups()[2:])
+    check(80<=dpi<=1600 and len({original,rebuilt,ordinary})==3 and 0 not in (original,rebuilt,ordinary)
+          and not {original,rebuilt,ordinary}.intersection(owners)
+          and owners[0]!=owners[1] and owners[1:]==[owners[1]]*3
+          and windows[1:]==[windows[1]]*3 and len(set(dimensions))==1 and scrolls[3]>scrolls[2],
+          "wrong HiWear window, scroll or fresh density ownership")
+    return frames
+
+
+def hiwear_transcript(text,api,scale):
+    # API19's boxed linker prints a benign startup warning to stdout before
+    # instrumentation output. It is not a runner status and has no owner.
+    lines=[line for line in text.splitlines() if line.strip()
+           and not line.startswith("WARNING: linker: ")]
+    end=["INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK "+api,"INSTRUMENTATION_CODE: -1"]
+    check(len(lines)==22 and lines[-2:]==end,"missing/extra/truncated HiWear transcript")
+    receipts=[]
+    for i in range(0,20,2):
+        prefix="INSTRUMENTATION_STATUS: stream="
+        check(lines[i].startswith(prefix) and lines[i+1]=="INSTRUMENTATION_STATUS_CODE: 0",
+              "unknown/orphan HiWear stream or status")
+        receipts.append(lines[i][len(prefix):])
+    verified={shape:hiwear_shape(receipts[i*5:(i+1)*5],shape,scale)
+              for i,shape in enumerate(("square","round"))}
+    dims={(width,height) for stages in verified.values() for _,_,_,width,height in stages}
+    check(len(dims)==1 and (api!="19" or dims=={(240,240)}),"wrong physical legacy HiWear display")
+    return verified
+
+
+def verify_hiwear_files(folder,transcript,shape,scale):
+    text=transcript.read_text()
+    # API19's boxed linker prints a benign warning before instrumentation output;
+    # strip it before deciding whether this is a legacy transcript or the direct
+    # UI receipt file.
+    lines=[line for line in text.splitlines() if not line.startswith("WARNING: linker: ")]
+    if "\n".join(lines).lstrip().startswith("INSTRUMENTATION_STATUS:"):
+        api_match=re.search(r"INSTRUMENTATION_RESULT: stream=PASS hiwear manual SDK (19|21|28)\n",text)
+        check(api_match is not None,"missing legacy API receipt")
+        frames=hiwear_transcript(text,api_match[1],scale)[shape]
+    else:
+        frames=hiwear_shape(lines,shape,scale)
+    for stage,first,second,width,height in frames:
+        for suffix,digest in (("-first",first),("",second)):
+            data=(folder/f"hiwear-{shape}-{scale}-{stage}{suffix}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==digest,"HiWear screenshot digest mismatch")
+            check(screenshot(base64.b64encode(data))==data,"invalid original PNG")
+            check(struct.unpack(">II",data[16:24])==(width,height),"HiWear screenshot dimensions mismatch")
 def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
     """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
     mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
@@ -315,10 +455,240 @@ def verify_watch_frame_files(frames,prefix,directory,expected_size=None,fetch=No
         names.add(filename)
     return names
 
+def verify_rotary_receipts(lines, terminal, api):
+    """Require the three physical field frames PLUS each actual parent-return
+    lifecycle, durable tier, and final real reopen. A diagnostic title tap can
+    never substitute for a failed physical Back."""
+    def markers(name):
+        found = [(i, line) for i, line in enumerate(lines) if name in line]
+        for i, line in found:
+            check(line.startswith(name + " ") and 0 < i < terminal
+                  and lines[i - 1] == "INSTRUMENTATION_STATUS: stream="
+                  and i + 2 < terminal and lines[i + 1] == ""
+                  and lines[i + 2] == "INSTRUMENTATION_STATUS_CODE: 0",
+                  "malformed or unpaired rotary receipt")
+        return found
+
+    def rect(value, optional=False):
+        if optional and value == "none":
+            return None
+        check(re.fullmatch(r"-?\d+,-?\d+,-?\d+,-?\d+", value) is not None, "bad rotary visible frame")
+        r = tuple(map(int, value.split(",")))
+        check(r[2] > r[0] and r[3] > r[1], "empty rotary visible frame")
+        return r
+
+    def window(v, prefix):
+        available = v[prefix + "Available"] == "true"
+        visible = v[prefix + "Visible"] == "true"
+        bounds = v[prefix + "Bounds"]
+        check(v[prefix + "Available"] in ("true", "false") and v[prefix + "Visible"] in ("true", "false"),
+              "invalid IME window state")
+        if visible:
+            pattern = r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\];"
+            check(available and re.fullmatch("(?:" + pattern + ")+", bounds) is not None,
+                  "missing physical IME window bounds")
+            for actual in re.finditer(pattern, bounds):
+                x0, y0, x1, y1 = map(int, actual.groups())
+                check(x1 > x0 and y1 > y0, "empty IME window bounds")
+        else:
+            check(bounds == "none", "hidden IME has contradictory bounds")
+        if api == "19":
+            check(not available and not visible, "API19 has no interactive IME window enumeration")
+        return available, visible
+
+    def leave(receipt, tier, stored):
+        keys = ("tier sameOwner ownerAtPause targetAtPause app target resumed paused stopped destroyed "
+                "parentReturned actualBack disk backCount pairsBeforeFinalBack imeInitiallyVisible imeDismissed frameOccluded "
+                "frameDismissed windowDismissed threshold tolerance baseline beforeBack dismissalFrame "
+                "firstWindowAvailable firstWindowVisible firstWindowBounds dismissalWindowAvailable "
+                "dismissalWindowVisible dismissalWindowBounds created resumes pauses stops destroys "
+                "parentResumes otherChildren callbackMain order dispatchBackDown dispatchBackUp dispatchBackHandled dispatchBackPairs").split()
+        parts = receipt.split(" ")[1:]
+        check(len(parts) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+              for p, k in zip(parts, keys)), "malformed, missing or repeated rotary leave field")
+        v = dict(p.split("=") for p in parts)
+        if stored is None:
+            check(v["tier"] == tier and all(v[k] == "null" for k in ("ownerAtPause", "targetAtPause"))
+                  and all(v[k] == "-1" for k in ("app", "target")), "deliberate empty/cancel changed an unset rotary tier")
+        else:
+            check(v["tier"] == tier and all(v[k] == str(stored) for k in
+                  ("ownerAtPause", "targetAtPause", "app", "target")), "wrong saved rotary tier or owner value")
+        check(all(v[k] == "true" for k in ("sameOwner", "resumed", "paused", "stopped", "destroyed",
+              "parentReturned", "actualBack", "disk", "created", "callbackMain")),
+              "missing actual lifecycle, return, disk or Back evidence")
+        numeric = ("backCount", "pairsBeforeFinalBack", "threshold", "tolerance", "resumes", "pauses", "stops", "destroys",
+                   "parentResumes", "otherChildren", "dispatchBackDown", "dispatchBackUp", "dispatchBackHandled", "dispatchBackPairs")
+        check(all(re.fullmatch(r"\d+", v[k]) is not None for k in numeric), "invalid rotary counts")
+        n = {k: int(v[k]) for k in numeric}
+        check(n["backCount"] in (1, 2) and n["otherChildren"] == 0 and n["destroys"] == 1
+              and min(n["resumes"], n["pauses"], n["stops"], n["parentResumes"]) > 0,
+              "missing/ambiguous exact rotary Activity lifecycle")
+        order = v["order"]
+        check(re.fullmatch(r"CS[SRPT]*R[SRPT]*P[SRPT]*T[SRPT]*D", order) is not None
+              and order.count("R") == n["resumes"] and order.count("P") == n["pauses"]
+              and order.count("T") == n["stops"] and order.count("D") == n["destroys"],
+              "wrong exact owner callback order or count")
+        check(1 <= n["dispatchBackPairs"] <= min(n["dispatchBackDown"], n["dispatchBackUp"])
+              and n["dispatchBackDown"] <= n["backCount"] and n["dispatchBackUp"] <= n["backCount"]
+              and n["dispatchBackHandled"] <= n["dispatchBackDown"] + n["dispatchBackUp"]
+              and 0 <= n["pairsBeforeFinalBack"] < n["backCount"]
+              and n["dispatchBackPairs"] == n["pairsBeforeFinalBack"] + 1,
+              "missing final complete owned Back DOWN/UP dispatch or inconsistent counts")
+        flags = ("imeInitiallyVisible", "imeDismissed", "frameOccluded", "frameDismissed", "windowDismissed")
+        check(all(v[k] in ("true", "false") for k in flags), "invalid rotary IME proof flag")
+        b = {k: v[k] == "true" for k in flags}
+        baseline, before = rect(v["baseline"]), rect(v["beforeBack"])
+        after = rect(v["dismissalFrame"], optional=True)
+        threshold, tolerance = n["threshold"], n["tolerance"]
+        check(threshold >= max(4, (baseline[3] - baseline[1]) // 8) and 2 <= tolerance <= 12,
+              "invalid IME physical measurement threshold")
+        same_edges = lambda a, c: all(abs(a[i] - c[i]) <= tolerance for i in (0, 1, 2))
+        height = lambda a: a[3] - a[1]
+        occluded = (baseline[3] - before[3] >= threshold and height(baseline) - height(before) >= threshold
+                    and same_edges(baseline, before))
+        first_available, first_visible = window(v, "firstWindow")
+        after_available, after_visible = window(v, "dismissalWindow")
+        check(b["frameOccluded"] == occluded and b["imeInitiallyVisible"] == (occluded or first_visible),
+              "contradictory rotary initial IME state")
+        if n["backCount"] == 1:
+            check(after is None and not after_available and not after_visible
+                  and not b["imeDismissed"] and not b["frameDismissed"] and not b["windowDismissed"],
+                  "single Back claims unobserved IME dismissal")
+        else:
+            check(after is not None, "second Back lacks actual after-frame")
+            frame_dismissed = (occluded and after[3] - before[3] >= threshold
+                               and abs(after[3] - baseline[3]) <= tolerance
+                               and abs(height(after) - height(baseline)) <= tolerance
+                               and same_edges(baseline, after))
+            window_dismissed = first_available and first_visible and after_available and not after_visible
+            check(b["imeDismissed"] and b["frameDismissed"] == frame_dismissed
+                  and b["windowDismissed"] == window_dismissed and (frame_dismissed or window_dismissed)
+                  and (not occluded or frame_dismissed) and (not first_visible or window_dismissed)
+                  and not after_visible, "second Back without actual owned IME visible-to-hidden proof")
+        return v
+
+    def glyph_proof(parts, name, expected_glyphs, physical):
+        keys = [name + suffix for suffix in ("Glyphs", "Frames", "Corr", "Ink", "Blank", "TitleCorr", "Frame", "Sha")]
+        check(len(parts) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+              for p, k in zip(parts, keys)), "missing or malformed actual rotary compositor metrics")
+        v = dict(p.split("=") for p in parts)
+        check(v[name + "Glyphs"] == str(expected_glyphs) and v[name + "Frames"] == "2"
+              and v[name + "Frame"] == f"{physical[0]}x{physical[1]}"
+              and re.fullmatch(r"[0-9a-f]{64}", v[name + "Sha"]) is not None,
+              "wrong actual rotary glyph count, stable frame count or display")
+        for suffix, minimum in (("Corr", 450), ("Ink", 600), ("Blank", 600), ("TitleCorr", 450)):
+            value = v[name + suffix]
+            check(re.fullmatch(r"\d+", value) is not None and minimum <= int(value) <= 1000,
+                  "actual rotary compositor glyph/blank/owner-title evidence failed")
+
+    def wear_edit_witness(token, raw, stored):
+        # The physical IME buffer and Done receipt are NOT proof that the
+        # application's own EditText actually received the input. In particular,
+        # a real Done can clear focus and synchronously clamp/save before the
+        # instrumentation reads the field. Require actual same-owner callbacks in
+        # exact order, not values reconstructed from the expected buffer.
+        prefix = "wearEditWitness="
+        check(token.startswith(prefix), "missing armed actual Wear editor callback receipt")
+        samples = [part.split(",") for part in token[len(prefix):].split(";")]
+        raw, saved = str(raw), str(stored)
+
+        def sample(event, text, focus, pref):
+            # Ordered actual flags: window, same screen, live editor, mapped
+            # editor, same preferences, source callback, main thread, active.
+            return [event, text, text, focus] + ["1"] * 8 + [pref, pref]
+
+        entered = [sample("arm", "50", "1", "unset"), sample("text", raw, "1", "unset")]
+        focused = entered + [sample("after", raw, "1", "unset")]
+        normalized = entered + ([] if raw == saved else [sample("text", saved, "0", "unset")]) + [
+            sample("pref", saved, "0", saved), sample("loss", saved, "0", saved),
+            sample("after", saved, "0", saved)]
+        check(samples == focused or samples == normalized,
+              "wrong actual Wear editor raw/normalization/focus/pref order, identity or source")
+
+    leaves, fields, reopened = markers("ROTARY_LEAVE_WITNESS"), markers("ROTARY_LEGACY"), markers("ROTARY_REOPEN_WITNESS")
+    check(not any("ROTARY_TITLE_DIAGNOSTIC" in l for l in lines), "title diagnostic cannot replace a physical Back")
+    check(len(leaves) == len(fields) == 3 and len(reopened) == 1, "missing or repeated rotary leave/field/reopen receipts")
+    positions = []
+    physical = None
+    selected_ime = None
+    for ((leave_index, leave_text), (field_index, receipt), tier, raw, stored, label_count) in zip(
+            leaves, fields, ("detail", "comment", "general"), (999, 55, 3), (150, 55, 10), (12, 12, 13)):
+        positions.extend((leave_index, field_index))
+        leave(leave_text, tier, stored)
+        prefix = f"ROTARY_LEGACY {tier} dpi=288 initial=50 raw={raw} stored={stored} touched=true frame="
+        match = re.fullmatch(re.escape(prefix) + r"(\d+)x(\d+) (.+)", receipt)
+        check(match is not None, "wrong rotary field receipt")
+        size = (int(match[1]), int(match[2]))
+        check(min(size) > 0 and (api != "19" or size == (240, 240)),
+              "API19 rotary proof must use the actual 240x240 compositor")
+        check(physical is None or physical == size, "rotary screenshots have different physical displays")
+        physical = size
+        parts = match[3].split(" ")
+        check(len(parts) >= 16 and (api == "28" or len(parts) == 16), "missing/extra actual label/editor compositor evidence")
+        glyph_proof(parts[:8], "label", label_count, size)
+        glyph_proof(parts[8:16], "editor", 2, size)
+        if api == "28":
+            # Full-screen Wear IME must commit via its actual visible Done key;
+            # a discarded IME edit is not an app settings persistence failure.
+            proof = parts[16:28]
+            keys = ("imeDigits imeDeleteTouches imeDone imeWindowClosed imeCommitted imeDoneFrame imeDoneSha imeDonePoint imeDoneComponent imeDoneWindowPackage imeDoneBuffered imeDoneAppBefore").split()
+            check(len(proof) == len(keys) and all(p.count("=") == 1 and p.split("=")[0] == k
+                  for p, k in zip(proof, keys)), "missing actual Wear IME Done/commit proof")
+            v = dict(p.split("=") for p in proof)
+            check(v["imeDigits"] == str(raw) and v["imeCommitted"] == str(raw)
+                  and v["imeDeleteTouches"] == "2" and v["imeDone"] == v["imeWindowClosed"] == "true"
+                  and v["imeDoneBuffered"] == str(raw) and v["imeDoneAppBefore"] == "50"
+                  and v["imeDoneFrame"] == f"{size[0]}x{size[1]}" and re.fullmatch(r"[0-9a-f]{64}", v["imeDoneSha"]),
+                  "actual Wear numeric/Done committed value or compositor binding missing")
+            hit = re.fullmatch(r"(\d+),(\d+)", v["imeDonePoint"])
+            check(hit is not None and 0 <= int(hit[1]) < size[0] and 0 <= int(hit[2]) < size[1],
+                  "actual Wear Done touch outside physical display")
+            component = fixture_component(v["imeDoneComponent"], v["imeDoneWindowPackage"])
+            check(selected_ime is None or component == selected_ime, "androidTest fixture keyboard owner changed across rotary tiers")
+            selected_ime = component
+            check(len(parts) >= 29, "missing actual Wear editor witness after physical Done")
+            wear_edit_witness(parts[28], raw, stored)
+            cancel = parts[29:]
+            if tier == "detail":
+                check(len(cancel) > 19 and cancel[:2] == ["imeCancelTyped=9", "imeCancelDelete=true"]
+                      and cancel[2] == f"imeCancelFrame={size[0]}x{size[1]}"
+                      and re.fullmatch(r"imeCancelSha=[0-9a-f]{64}", cancel[3]) is not None
+                      and cancel[4:6] == ["imeCancelComponent=" + component, "imeCancelWindowPackage=" + v["imeDoneWindowPackage"]]
+                      and cancel[6:10] == ["imeCancelBuffered=empty", "imeCancelAppBefore=50",
+                                           "imeCancelOld=50", "imeCancelAfterDismissal=50"]
+                      and cancel[18] == "wearCancelProof",
+                      "missing real deliberate-empty Wear IME cancellation proof")
+                # Old 50 before the actual cancel touch is itself an independently
+                # paired genuine editor frame, not merely an existing PNG file.
+                glyph_proof(cancel[10:18], "cancelEditor", 2, size)
+                negative = leave("CANCEL " + " ".join(cancel[19:]), "detail", None)
+                check(negative["backCount"] == "2" and negative["firstWindowVisible"] == "true"
+                      and negative["windowDismissed"] == "true", "Wear cancel must prove actual IME dismissal and parent Back")
+            else:
+                check(not cancel, "extra Wear cancel proof outside the detail negative control")
+    positions.append(reopened[0][0])
+    check(positions == sorted(positions) and len(set(positions)) == len(positions),
+          "out-of-order rotary leave/field/reopen receipts")
+    reopen_prefix = "ROTARY_REOPEN_WITNESS detail=150 comment=55 general=10 actualResumed=true "
+    check(reopened[0][1].startswith(reopen_prefix), "missing actual final reopened rotary values")
+    parts = reopened[0][1][len(reopen_prefix):].split(" ")
+    check(len(parts) == 24, "missing actual reopened compositor evidence")
+    for i, (tier, count) in enumerate((("detail", 3), ("comment", 2), ("general", 2))):
+        glyph_proof(parts[8*i:8*(i+1)], tier, count, physical)
+    # This custom framework suite emits exactly seven status0 stream envelopes.
+    # Unknown/truncated ROTARY markers, extra status fields, and orphan status
+    # codes cannot be silently ignored around otherwise valid positive receipts.
+    check(not any(("ROTARY_" in line or line.startswith("ROTARY")) and i not in positions
+                  for i, line in enumerate(lines)), "unknown/truncated rotary evidence")
+    fields = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS:")]
+    codes = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS_CODE:")]
+    check(fields == [i - 1 for i in positions] and codes == [i + 2 for i in positions],
+          "extra or orphan rotary status envelope")
+
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100")) or
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("rotary-sensitivity", "180")) or
           (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
            and scale in ("100","150","180")),
           "unexpected suite or scale")
@@ -370,6 +740,12 @@ def verify_result(text, api, suite, scale):
                 stages.append(line[len(marker):])
         check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
               "missing, repeated or out-of-order comment pagination stages")
+    if suite == "hiwear-manual":
+        hiwear_transcript(text, api, scale)
+    elif any("HIWEAR_" in line for line in lines):
+        raise ValueError("unexpected HiWear receipt in another suite")
+    if suite == "rotary-sensitivity":
+        verify_rotary_receipts(lines, lines.index(results[0]), api)
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"
@@ -407,28 +783,70 @@ def screenshot(encoded):
     return data
 
 
+def verify_rotary_screenshots(raw, api, folder):
+    """Bind all nine actual PNGs to their exact successful device receipts."""
+    verify_result(raw, api, "rotary-sensitivity", "180")
+    if api == "28":
+        owners = re.findall(r" imeDoneComponent=([^\s]+) imeDoneWindowPackage=([^\s]+)(?: |$)", raw, re.MULTILINE)
+        check(len(owners) == 3 and len(set(owners)) == 1, "missing stable androidTest fixture IME owner receipts")
+        verify_route(json.loads((folder / "wear-ime-route.json").read_text()), *owners[0])
+    reopened = re.search(r"^ROTARY_REOPEN_WITNESS [^\n]*", raw, re.MULTILINE)[0]
+    for tier in ("detail", "comment", "general"):
+        field = re.search(r"^ROTARY_LEGACY " + tier + r" [^\n]*", raw, re.MULTILINE)[0]
+        pairs = [("", "editor", field), ("-label", "label", field), ("-reopened", tier, reopened)]
+        if api == "28":
+            pairs.append(("-ime-done", "imeDone", field))
+            if tier == "detail":
+                pairs.extend((("-ime-cancel", "imeCancel", field), ("-cancel-editor", "cancelEditor", field)))
+        for suffix, part, line in pairs:
+            receipt = re.search(r" " + part + r"Frame=(\d+)x(\d+) " + part + r"Sha=([0-9a-f]{64})(?: |$)", line)
+            check(receipt is not None, "missing paired rotary PNG identity")
+            data = (folder / ("rotary-legacy-" + tier + suffix + ".png")).read_bytes()
+            screenshot(base64.b64encode(data))  # same strict transport CRC checks
+            check(struct.unpack(">II", data[16:24]) == (int(receipt[1]), int(receipt[2]))
+                  and hashlib.sha256(data).hexdigest() == receipt[3],
+                  "actual rotary PNG differs from checked compositor receipt")
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
         return
+    if len(argv) == 5 and argv[0] == "hiwear-frames":
+        verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+        return
     if len(argv) == 6 and argv[0] == "watch-images":
         verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
+        return
+    if len(argv) == 4 and argv[0] == "rotary-screenshots":
+        verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
         return
     if len(argv) == 5 and argv[0] == "result":
         verify_result(Path(argv[1]).read_text(), *argv[2:])
         return
-    check(len(argv) == 2 and argv[0] in ("build", "verify"), "expected build|verify FOLDER, or result FILE API SUITE SCALE")
+    if argv == ["producer"]:
+        binding = producer_binding(os.environ)
+        print("Legacy pair producer:", binding["run"], binding["producer_attempt"], binding["device_attempt"], binding["artifact_id"])
+        return
+    check((len(argv) == 2 and argv[0] == "build") or (len(argv) == 3 and argv[0] == "verify"),
+          "expected build FOLDER, verify FOLDER HANDOFF, producer, or result FILE API SUITE SCALE")
     folder = Path(argv[1])
     def git(*args):
         return subprocess.check_output(["git", *args], text=True)
-    data = subject(folder, os.environ, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-                   git("rev-parse", "HEAD").strip(), git("cat-file", "-p", "HEAD"))
-    location = folder / "subject.json"
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    sha, raw = git("rev-parse", "HEAD").strip(), git("cat-file", "-p", "HEAD")
     if argv[0] == "build":
-        with location.open("x") as out:
-            json.dump(data, out, sort_keys=True)
+        data = subject(folder, os.environ, event, sha, raw)
+        with (folder/"subject.json").open("xb") as out:
+            out.write(canonical_subject(data))
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out:
+            for name, value in producer_outputs(data).items():
+                out.write(f"{name}={value}\n")
     else:
-        check(json.loads(location.read_text()) == data, "APK pair/subject/run/attempt mismatch")
+        data, handoff = verify_pair(folder, os.environ, event, sha, raw)
+        with Path(argv[2]).open("x", encoding="utf-8") as out:
+            json.dump(handoff, out, sort_keys=True)
+        print("Legacy pair accepted:", handoff["artifact_id"], handoff["producer_attempt"], handoff["device_attempt"])
     print("Legacy resource acceptance:", data["merge"], data["tree"], data["run"], data["attempt"])
 
 
