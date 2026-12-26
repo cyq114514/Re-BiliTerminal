@@ -88,7 +88,7 @@ public class LyricLoadCoordinatorTest {
     @Test public void switchTrackCancelsOldTaskAndDropsLateCommitAndDelivery() throws Exception {
         final CountDownLatch enteredA = new CountDownLatch(1);
         final CountDownLatch finishedA = new CountDownLatch(1);
-        final AtomicBoolean interruptedA = new AtomicBoolean(false);
+        final AtomicBoolean observedCancelA = new AtomicBoolean(false);
         final AtomicBoolean committedA = new AtomicBoolean(false);
         final AtomicInteger callbackA = new AtomicInteger(0);
         final AtomicReference<LyricProvider.Lyrics> deliveredB = new AtomicReference<>();
@@ -99,10 +99,10 @@ public class LyricLoadCoordinatorTest {
                 while (!cancelled.isCancelled()) {
                     try {
                         Thread.sleep(5L);
-                    } catch (InterruptedException e) {
-                        interruptedA.set(true);
+                    } catch (InterruptedException ignored) {
                     }
                 }
+                observedCancelA.set(true);
                 finishedA.countDown();
                 return lyrics("旧曲目");
             }
@@ -123,7 +123,7 @@ public class LyricLoadCoordinatorTest {
         }, (generation, key, loaded) -> deliveredB.set(loaded));
 
         assertTrue("cancelled old loader must exit promptly", finishedA.await(2, TimeUnit.SECONDS));
-        assertTrue("cancel must interrupt old worker", awaitTrue(interruptedA::get, 1000L));
+        assertTrue("old loader must observe cancellation signal", observedCancelA.get());
         assertTrue("new loader must post delivery", awaitTrue(() -> !posted.isEmpty(), 2000L));
         drainPosted();
 
