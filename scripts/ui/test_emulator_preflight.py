@@ -115,6 +115,17 @@ class PreflightTests(unittest.TestCase):
         self.assertNotEqual(ran.returncode,0)
         self.assertEqual(r["phase"],"root-id")
 
+    def test_package_parser_rejects_missing_and_conflicting_guest_terminal(self):
+        sys.path.insert(0,str(HERE))
+        from preflight import inspect_inventory,InventoryFailure
+        base=b"package:android\r\r\npackage:com.example.synthetic"
+        self.assertEqual(inspect_inventory(base+b"\r\r\nREBILI_EXIT=0\r\r\n","REBILI_EXIT="),
+                         {"package_count":2,"relocation_count":0})
+        for tail in (b"",b"\nREBILI_EXIT=1",b"\nREBILI_EXIT=0\nextraneous",
+                     b"\nREBILI_EXIT=0\nREBILI_EXIT=0"):
+            with self.subTest(tail=tail),self.assertRaises(InventoryFailure):
+                inspect_inventory(base+tail,"REBILI_EXIT=")
+
     def test_x86_constraint_retained_inside_cache_preflight(self):
         ok,receipt,trace=self.probe("ok","26",CI_EXPECTED_ABI="x86")
         self.assertEqual(ok.returncode,0)

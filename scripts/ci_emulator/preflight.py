@@ -42,14 +42,43 @@ def scalar(raw):
     return data[0]
 
 
-def guest_lines(raw):
+def guest_receipt(raw, marker=EXIT_MARK):
     # shell-v1 (API19) can return local success even on a failing guest command.
-    # Accept only the exact, terminal remote exit witness, never a substring.
+    # Accept only the exact terminal remote exit witness and the same narrowly
+    # anchored linker warning; never strip arbitrary diagnostics.
     result = lines(raw)
-    if (not result or result[-1] != EXIT_MARK + "0"
-            or any(x.startswith(EXIT_MARK) for x in result[:-1])):
+    if (not result or result[-1] != marker + "0"
+            or any(x.startswith(marker) for x in result[:-1])):
         raise ValueError("missing or conflicting remote success witness")
-    return [x for x in result[:-1] if not RELOC.fullmatch(x)]
+    messages = result[:-1]
+    clean = [x for x in messages if not RELOC.fullmatch(x)]
+    return clean, len(messages) - len(clean)
+
+
+def guest_lines(raw):
+    return guest_receipt(raw)[0]
+
+
+class InventoryFailure(Exception):
+    def __init__(self, category):
+        self.category = category
+
+
+def inspect_inventory(raw, marker=EXIT_MARK):
+    """Same strict clean-package contract before boot retry and guest isolation.
+
+    Return only fixed counts for diagnosis, never package names or raw output.
+    """
+    try:
+        packages, relocation_count = guest_receipt(raw, marker)
+    except (UnicodeError, ValueError):
+        raise InventoryFailure("INVALID_REMOTE_TERMINAL") from None
+    if (not packages or not all(PACKAGE.fullmatch(x) for x in packages)
+            or len(packages) != len(set(packages)) or "package:android" not in packages):
+        raise InventoryFailure("INVALID_PACKAGE_LIST")
+    if any(x == APP_PREFIX or x.startswith(APP_PREFIX + ".") for x in packages):
+        raise InventoryFailure("APP_ALREADY_PRESENT")
+    return {"package_count": len(packages), "relocation_count": relocation_count}
 
 
 def expected_api(env):
@@ -160,12 +189,12 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
         if abi != [want_abi]:
             raise Failure("DEVICE_IDENTITY", "abi")
         receipt["observed_abi"] = want_abi
-    packages = guest("packages", "pm list packages")
-    if (not packages or not all(PACKAGE.fullmatch(x) for x in packages)
-            or len(packages) != len(set(packages)) or "package:android" not in packages):
-        raise Failure("DEVICE_EVIDENCE_UNVERIFIED", "packages")
-    if any(x == APP_PREFIX or x.startswith(APP_PREFIX + ".") for x in packages):
-        raise Failure("DEVICE_NOT_CLEAN", "packages")
+    raw_packages = adb("packages", "shell", "pm list packages; echo " + EXIT_MARK + "$?")
+    try:
+        inspect_inventory(raw_packages)
+    except InventoryFailure as exc:
+        raise Failure("DEVICE_NOT_CLEAN" if exc.category == "APP_ALREADY_PRESENT"
+                      else "DEVICE_EVIDENCE_UNVERIFIED", "packages") from None
     # Root is already required by the existing dual-stack fence. Never do this
     # on an unknown device or after an APK was installed.
     adb("root", "root", budget=15)

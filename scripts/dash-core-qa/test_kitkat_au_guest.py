@@ -104,6 +104,31 @@ class Test(unittest.TestCase):
         self.assertIs(proof["inventory_clean"],True)
         self.assertEqual(proof["stage"],"au-boot")
 
+    def test_actual_legacy_linker_warning_still_requires_clean_inventory_and_remote_success(self):
+        self.adb.window = "mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+        self.adb.packages = RELOC + "package:android\r\r\npackage:com.example.synthetic"
+        with self.assertRaisesRegex(ValueError,"verified pre-APK"):
+            self.stage("au-boot")
+        proof=json.loads((self.out/"kitkat-preapk-os-failed.json").read_text())
+        self.assertIs(proof["inventory_clean"],True)
+
+    def test_noise_never_hides_dirty_or_conflicting_package_evidence(self):
+        samples=["package:android\npackage:com.RobinNotBad.BiliClient.re.test",
+                 "package:android\npackage:android",
+                 "package:android\nREBILI_EXIT=0",
+                 "package:android\nREBILI_EXIT=1",
+                 "package:android\nWARNING: linker: UNRELATED diagnostic",
+                 "package:android\npackage:two bad",
+                 "package:andro\rid",
+                 ""]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.adb.packages=RELOC+sample
+                self.adb.window="mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+                with self.assertRaisesRegex(ValueError,"clean pre-APK inventory"):
+                    self.stage("au-boot")
+                self.assertFalse((self.out/"kitkat-preapk-os-failed.json").exists())
+
     def test_dirty_or_unknown_boot_not_retryable(self):
         for inventory in ("package:android\npackage:com.RobinNotBad.BiliClient.re.test",
                           "Bad data", "package:android\npackage:android"):
