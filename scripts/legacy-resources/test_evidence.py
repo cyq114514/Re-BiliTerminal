@@ -1,13 +1,38 @@
 import tempfile
+import re
 import unittest
 import json
 from pathlib import Path
-from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
+from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
                       verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS)
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_watch_failure_fields_are_bounded_diagnostics_not_passes(self):
+        examples = [
+            ("actual horizontal filter swipe did not move: ", "readableFilter",
+             "WL_FILTER slop=15 screen=240,240 round=false strip=218,46 child=240 pad=8,8 "
+             "offset=0,0 range=38 y=45 sentX=210,194,192,190,188,186,186 active=true attached=true "
+             "sameRoot=true focus=true verticalAncestor=false"),
+            ("failure must retain exact original menu; ", "awaitConfirmation",
+             "WL_CONFIRM xy=105,157 before=0,1,0 after=0,1,0 final=0,1,0 owner=confirm attached=true,true")]
+        for reason, method, marker in examples:
+            # The source result may contain arbitrary user-like payloads. Never echo it.
+            first = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: " + reason + "SECRET https://private.invalid"
+            frame = "    at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract." + method + "(WatchLaterMenuContract.java:931)"
+            lines = [first, marker, frame, "INSTRUMENTATION_CODE: 0"]
+            suite = "watch-later-removal-round"
+            self.assertIn(marker, terminal_diagnostic(lines, suite))
+            self.assertNotIn("SECRET", terminal_diagnostic(lines, suite))
+            with self.assertRaises(ValueError):
+                verify_result("\n".join(lines), "28", suite, "180")
+            for invalid in ([first, marker + " EXTRA", frame, lines[-1]], [first, marker, "fake", lines[-1]],
+                            [first, marker, frame, marker, lines[-1]], lines+[first], lines[:-1],
+                            [first, marker.replace("=0,", "=123456,"), frame, lines[-1]]):
+                self.assertNotIn(" WL_", terminal_diagnostic(invalid, suite))
+            self.assertNotIn(" WL_", terminal_diagnostic(lines, "legacy-resources"))
+
     @staticmethod
     def qookie_receipts():
         # Literal independent case ordering and representative measurements, not
@@ -139,6 +164,96 @@ class LegacyEvidence(unittest.TestCase):
             frames = ""
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
                " SDK " + api + "\nINSTRUMENTATION_CODE: -1\n"
+
+    @staticmethod
+    def watch_transcript(mode="options", shape="square", scale="180", api="19", digest="a"*64, overflow=True):
+        prefix=f"watch-later-{shape}-{scale}-{mode}"
+        parts=[]
+        def frame(name,diagnostic=False):
+            quality="diagnostic" if diagnostic else "score=0.700000 contrast=35.000"
+            parts.append(f"WATCH_LATER_FRAME {prefix}-{name} 240x240 {digest} {quality}")
+        def pair(name):
+            frame(name+"-first");frame(name)
+        def stage(name):
+            parts.append(f"WATCH_LATER_STAGE {prefix} {name}")
+        if mode=="options":
+            frame("opened",True)
+            if overflow:
+                parts.append(f"WATCH_LATER_CROWN {prefix} overflow=1 direction=forward before=0:50:0 after=0:37:13")
+                frame("crown",True)
+            else:parts.append(f"WATCH_LATER_CROWN {prefix} overflow=0 direction=none before=0:50:0 after=0:50:0")
+            for i in range(4):
+                pair(f"option{i}");stage(f"option{i}")
+            pair("cancel");stage("cancel")
+            if scale=="100":stage("ordinary")
+        else:
+            if scale=="100":stage("filter")
+            stage("ordinary");pair("confirm")
+            for name in ("cancelled","failed","success"):pair(name);stage(name)
+            for problem in ("http","null-row","missing-aid","zero-aid","null-list"):stage("read-"+problem)
+            pair("malformed");pair("reread");stage("reread")
+            for name in ("http-failed","missing-failed","null-failed","deferred","repeated"):
+                pair(name);stage(name)
+        stage("complete")
+        return "".join("INSTRUMENTATION_STATUS: stream="+line+"\n\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in parts) + (
+          f"INSTRUMENTATION_RESULT: stream=PASS watch later {mode} {shape} SDK {api}\nINSTRUMENTATION_CODE: -1\n")
+
+    def test_watch_later_exact_order_and_fail_closed_receipts(self):
+        for api in ("19","21","28"):
+            for mode in ("options","removal"):
+                for shape in ("square","round"):
+                    for scale in ("100","150","180"):
+                        suite=f"watch-later-{mode}-{shape}"
+                        good=self.watch_transcript(mode,shape,scale,api)
+                        verify_result(good,api,suite,scale)
+                        if mode=="options":
+                            verify_result(self.watch_transcript(mode,shape,scale,api,overflow=False),api,suite,scale)
+                        for bad in (good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
+                                    good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
+                                    good.replace("INSTRUMENTATION_STATUS: stream=","",1),
+                                    good.replace(" 240x240 "," 241x240 ",1),
+                                    good.replace(f"{scale}-{mode} ",f"999-{mode} ",1),
+                                    good.replace(" complete"," incomplete"),
+                                    good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0"),
+                                    "INSTRUMENTATION_STATUS: stream=arbitrary\nINSTRUMENTATION_STATUS_CODE: 0\n"+good,
+                                    "INSTRUMENTATION_STATUS_CODE: 2\n"+good,
+                                    good.replace("score=0.700000 contrast=35.000","score=0.440000 contrast=35.000",1),
+                                    good.replace("score=0.700000 contrast=35.000","score=0.700000 contrast=19.000",1),
+                                    good.replace("score=0.700000 contrast=35.000","diagnostic",1),
+                                    good.replace("after=0:37:13","after=0:50:0",1),
+                                    good.replace("direction=forward","direction=backward",1),
+                                    re.sub(r"INSTRUMENTATION_STATUS: stream=WATCH_LATER_FRAME [^\n]+-first [^\n]*\n\nINSTRUMENTATION_STATUS_CODE: 2\n","",good,count=1)):
+                            if bad==good:continue
+                            with self.assertRaises(ValueError):verify_result(bad,api,suite,scale)
+                        first=good.split("INSTRUMENTATION_STATUS_CODE: 2\n",1)[0]+"INSTRUMENTATION_STATUS_CODE: 2\n"
+                        with self.assertRaises(ValueError):verify_result(first+good,api,suite,scale)
+        alien=self.watch_transcript().split("INSTRUMENTATION_RESULT:",1)[0]
+        with self.assertRaises(ValueError):verify_result(alien+self.transcript(),"19","codename","100")
+
+    def test_watch_later_binds_original_png_bytes_and_dimensions(self):
+        import hashlib,random,struct,zlib
+        def chunk(tag,payload):
+            return struct.pack(">I",len(payload))+tag+payload+struct.pack(">I",zlib.crc32(tag+payload))
+        randomizer=random.Random(84)
+        raw=b"".join(b"\0"+bytes(randomizer.randrange(256) for _ in range(240)) for _ in range(240))
+        png=(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,0,0,0,0))
+             +chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
+        digest=hashlib.sha256(png).hexdigest()
+        text=self.watch_transcript("removal","round","180","19",digest)
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            names=("confirm","cancelled","failed","success","malformed","reread","http-failed","missing-failed","null-failed","deferred","repeated")
+            for name in names:
+                for suffix in ("-first",""):
+                    (directory/f"watch-later-round-180-removal-{name}{suffix}.png").write_bytes(png)
+            verify_watch_images(text,"19","watch-later-removal-round","180",directory)
+            first=directory/"watch-later-round-180-removal-confirm-first.png"
+            first.write_bytes(png[:-1])
+            with self.assertRaises(ValueError):verify_watch_images(text,"19","watch-later-removal-round","180",directory)
+            first.write_bytes(png)
+            with self.assertRaises(ValueError):verify_watch_images(text.replace(digest,"b"*64),"19","watch-later-removal-round","180",directory)
+            first.unlink()
+            with self.assertRaises(FileNotFoundError):verify_watch_images(text,"19","watch-later-removal-round","180",directory)
 
     def test_receipts(self):
         for api in ("19", "21", "28"):

@@ -322,6 +322,138 @@ def verify_hiwear_files(folder,transcript,shape,scale):
             check(hashlib.sha256(data).hexdigest()==digest,"HiWear screenshot digest mismatch")
             check(screenshot(base64.b64encode(data))==data,"invalid original PNG")
             check(struct.unpack(">II",data[16:24])==(width,height),"HiWear screenshot dimensions mismatch")
+def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
+    """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
+    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+    # API19's boxed linker emits a benign startup warning on stdout before the
+    # instrumentation stream. It has no owner and must not be parsed as a receipt.
+    nonempty = [(index, line) for index, line in enumerate(lines)
+                if line.strip() and not line.startswith("WARNING: linker: ")]
+    stream = "INSTRUMENTATION_STATUS: stream="
+    codes = set()
+    frames = {}
+    found = []
+    if mode is None:
+        check(not any("WATCH_LATER_" in line for line in lines), "unexpected Watch Later evidence")
+        return codes, frames
+    prefix = f"watch-later-{mode[2]}-{scale}-{mode[1]}"
+    # No arbitrary status0/status2, unknown markers, leading/trailing garbage,
+    # unpaired multiline streams or hidden duplicate phases in this new runner.
+    progress = [(index,line) for index,line in nonempty if index<result_index]
+    pos=0
+    overflow=None
+    while pos<len(progress):
+        index,line=progress[pos]
+        check(line.startswith(stream), "unexpected or orphan Watch Later stream")
+        message=line[len(stream):]
+        if not message:
+            pos+=1
+            check(pos<len(progress),"truncated Watch Later stream")
+            _,message=progress[pos]
+        pos+=1
+        check(pos<len(progress),"orphan Watch Later status")
+        code_index,code=progress[pos]
+        check(code=="INSTRUMENTATION_STATUS_CODE: 2","wrong/unpaired Watch Later status")
+        codes.add(code_index)
+        pos+=1
+        stage=re.fullmatch(r"WATCH_LATER_STAGE "+re.escape(prefix)+r" ([a-z0-9-]+)",message)
+        frame=re.fullmatch(r"WATCH_LATER_FRAME "+re.escape(prefix)+
+                           r"-([a-z0-9-]+) ([1-9][0-9]{0,3})x([1-9][0-9]{0,3}) ([0-9a-f]{64})"
+                           r" (diagnostic|score=([0-9]+(?:\.[0-9]+)?) contrast=([0-9]+(?:\.[0-9]+)?))",message)
+        crown=re.fullmatch(r"WATCH_LATER_CROWN "+re.escape(prefix)+
+                           r" overflow=([01]) direction=(none|forward|backward)"
+                           r" before=(\d+):(-?\d+):(-?\d+) after=(\d+):(-?\d+):(-?\d+)",message)
+        check(sum(x is not None for x in (stage,frame,crown))==1,"malformed Watch Later receipt")
+        if stage:
+            found.append("stage:"+stage[1])
+        elif frame:
+            name=frame[1]
+            check(name not in frames,"duplicate Watch Later frame")
+            diagnostic=frame[5]=="diagnostic"
+            check(diagnostic == (name in ("opened","crown")),"diagnostic cannot satisfy actual glyph proof")
+            if not diagnostic:
+                check(.45<=float(frame[6])<=1.000001 and 20<=float(frame[7])<=255,
+                      "actual complete glyph/blank score below threshold")
+            frames[name]=(int(frame[2]),int(frame[3]),frame[4])
+            found.append("frame:"+name)
+        else:
+            check(mode[1]=="options" and overflow is None,"duplicate or unexpected crown receipt")
+            overflow=int(crown[1])
+            direction=crown[2]
+            before=tuple(int(crown[i]) for i in (3,4,5))
+            after=tuple(int(crown[i]) for i in (6,7,8))
+            # Actual first visible row and its top, not estimated offset alone.
+            movement=(after[0]>before[0])-(after[0]<before[0]) if after[0]!=before[0] else (before[1]>after[1])-(before[1]<after[1])
+            check((overflow==0 and direction=="none" and before==after)
+                  or (overflow==1 and ((direction=="forward" and movement>0) or (direction=="backward" and movement<0))),
+                  "unproven actual crown overflow/direction")
+            found.append("crown")
+    if require_terminal:
+        terminal=[line for index,line in nonempty if index>=result_index]
+        check(len(terminal)==2 and terminal[0].startswith("INSTRUMENTATION_RESULT: stream=")
+              and terminal[1]=="INSTRUMENTATION_CODE: -1", "post-terminal Watch Later evidence")
+    else:
+        # Standard callers already verified the actual AndroidJUnitRunner
+        # method start and successful terminal; never invent a Legacy result.
+        check(result_index==len(lines), "unconsumed Watch Later method progress")
+    def pair(name): return ["frame:"+name+"-first","frame:"+name]
+    if mode[1]=="options":
+        check(overflow is not None,"missing actual crown overflow disposition")
+        expected=["frame:opened","crown"]
+        if overflow:expected.append("frame:crown")
+        for i in range(4):expected+=pair(f"option{i}")+[f"stage:option{i}"]
+        expected+=pair("cancel")+["stage:cancel"]
+        if scale=="100":expected.append("stage:ordinary")
+    else:
+        expected=["stage:filter"] if scale=="100" else []
+        expected+=["stage:ordinary"]+pair("confirm")
+        for name in ("cancelled","failed","success"):expected+=pair(name)+["stage:"+name]
+        expected+=["stage:read-"+x for x in ("http","null-row","missing-aid","zero-aid","null-list")]
+        expected+=pair("malformed")+pair("reread")+["stage:reread"]
+        for name in ("http-failed","missing-failed","null-failed","deferred","repeated"):
+            expected+=pair(name)+["stage:"+name]
+    check(found==expected+["stage:complete"],"missing/reordered/repeated Watch Later evidence")
+    geometries={size[:2] for size in frames.values()}
+    check(len(geometries)==1 and (api!="19" or geometries=={(240,240)}),"inconsistent physical Watch Later screenshots")
+    return codes,frames
+
+
+def verify_watch_images(text, api, suite, scale, directory):
+    verify_result(text, api, suite, scale)
+    lines = text.splitlines()
+    end = next(i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:"))
+    _, frames = watch_later_progress(lines, end, suite, api, scale)
+    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+    check(mode is not None, "not a Watch Later suite")
+    prefix = f"watch-later-{mode[2]}-{scale}-{mode[1]}"
+    verify_watch_frame_files(frames,prefix,directory)
+
+
+def verify_watch_frame_files(frames,prefix,directory,expected_size=None,fetch=None):
+    """Same original PNG integrity for legacy and standard Watch Later only.
+    An optional standard caller can retrieve a missing exact fixture file.
+    A mismatching present file is never overwritten by a fallback.
+    """
+    names=set()
+    for name,(w,h,digest) in frames.items():
+        filename=f"{prefix}-{name}.png"
+        check(re.fullmatch(r"watch-later-(?:round|square)-(?:100|150|180)-(?:options|removal)-[a-z0-9-]+\.png",filename) is not None,
+              "invalid Watch Later fixture filename")
+        path=directory/filename
+        check(not path.is_symlink(), "unexpected Watch Later screenshot link")
+        missing=not path.exists()
+        if missing and fetch is not None:
+            raw=fetch(filename)
+        else:
+            raw=path.read_bytes()
+        check(expected_size is None or (w,h)==expected_size,"Watch Later receipt dimensions differ from actual device")
+        check(hashlib.sha256(raw).hexdigest()==digest and len(raw)>=500
+              and (int.from_bytes(raw[16:20],"big"),int.from_bytes(raw[20:24],"big"))==(w,h)
+              and screenshot(base64.b64encode(raw))==raw,"missing or changed original Watch Later PNG")
+        if missing:
+            path.write_bytes(raw)
+        names.add(filename)
+    return names
 
 def verify_rotary_receipts(lines, terminal, api):
     """Require the three physical field frames PLUS each actual parent-return
@@ -717,7 +849,36 @@ def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native,exp
             decoded_account_ink(data,width,height,ink)
 
 
-def terminal_diagnostic(lines):
+def watch_failure_fields(lines, result, suite):
+    """Only data captured by the failing fixture, never its raw assertion or exception text."""
+    if not re.fullmatch(r"watch-later-removal-(square|round)", suite):
+        return ""
+    index = lines.index(result)
+    if index + 2 >= len(lines) or lines[-1:] != ["INSTRUMENTATION_CODE: 0"]:
+        return ""
+    marker = lines[index + 1]
+    if sum(line.startswith(("WL_CONFIRM", "WL_FILTER")) for line in lines) != 1:
+        return ""
+    number, flag = r"[0-9]{1,5}", r"(?:true|false)"
+    pair, counts = f"{number},{number}", f"{number},{number},{number}"
+    if result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: actual horizontal filter swipe did not move: "):
+        method = "readableFilter"
+        pattern = (rf"WL_FILTER slop={number} screen={pair} round={flag} strip={pair} child=(?:-1|{number}) "
+                   rf"pad={pair} offset={pair} range={number} y={number} sentX=(?:{number},){{6}}{number} "
+                   rf"active={flag} attached={flag} sameRoot={flag} focus={flag} verticalAncestor={flag}")
+    elif result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: failure must retain exact original menu; "):
+        method = "awaitConfirmation"
+        pattern = (rf"WL_CONFIRM xy={pair} before={counts} after={counts} final={counts} "
+                   rf"owner=(?:confirm|menu|other) attached={flag},{flag}")
+    else:
+        return ""
+    if not re.fullmatch(r"\s*at com\.RobinNotBad\.BiliClient\.ui\.WatchLaterMenuContract\."+method
+                        +r"\(WatchLaterMenuContract\.java:[1-9][0-9]{0,4}\)", lines[index + 2]):
+        return ""
+    return (" " + marker) if re.fullmatch(pattern, marker) else ""
+
+
+def terminal_diagnostic(lines, suite=""):
     # The runner includes stack traces in stream=FAIL. Never echo its message,
     # arguments, window titles, package names outside the fixture, or arbitrary text.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -743,12 +904,14 @@ def terminal_diagnostic(lines):
                           r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
         if flags:
             details = " " + flags[0][1:-1]
-    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
 
 
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
+          (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
+           and scale in ("100","150","180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -757,7 +920,7 @@ def verify_result(text, api, suite, scale):
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
-                         + terminal_diagnostic(lines))
+                         + terminal_diagnostic(lines, suite))
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
@@ -766,7 +929,8 @@ def verify_result(text, api, suite, scale):
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
     result_index = lines.index(results[0])
     sort_codes = sort_diagnostic_progress(lines, result_index, suite)
-    qookie_progress(lines, result_index, suite, api, sort_codes)
+    watch_codes, _ = watch_later_progress(lines, result_index, suite, api, scale)
+    qookie_progress(lines, result_index, suite, api, sort_codes | watch_codes)
     if suite == "player-more-sort":
         expected_sort = [f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true"
                          for target in ("audio", "music")]
@@ -888,6 +1052,9 @@ def main(argv):
         return
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+        return
+    if len(argv) == 6 and argv[0] == "watch-images":
+        verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
         return
     if len(argv) == 4 and argv[0] == "rotary-screenshots":
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
