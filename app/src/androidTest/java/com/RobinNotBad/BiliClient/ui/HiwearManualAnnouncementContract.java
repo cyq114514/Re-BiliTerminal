@@ -442,8 +442,17 @@ final class HiwearManualAnnouncementContract {
     private int scrollY(Activity a){
         int[] y={0};onMain(()->y[0]=scroller(a).getScrollY());return y[0];
     }
+    private static int endStroke(int requested, int range, int offset, int slop) {
+        int remaining = range - offset;
+        return remaining > 0 && requested > remaining
+                ? Math.min(requested, remaining + slop) : requested;
+    }
+
     /** Only physical swipes in the owned, gesture-safe viewport; no requestRectangleOnScreen or scrollTo. */
     private void physicalScroll(Activity activity,int wanted) {
+        physicalScroll(activity, wanted, false);
+    }
+    private void physicalScroll(Activity activity,int wanted,boolean approachingEnd) {
         require(wanted!=0,"nonzero gesture");
         awaitOwnedWindow(activity);
         Rect area=viewport(activity);
@@ -452,7 +461,19 @@ final class HiwearManualAnnouncementContract {
         while(lo<hi&&!OfflineFeedDeviceEvidence.inside(activity,x,lo))lo+=2;
         while(hi>lo&&!OfflineFeedDeviceEvidence.inside(activity,x,hi))hi-=2;
         require(hi-lo>24,"safe physical stroke available");
-        int distance=Math.min(Math.abs(wanted),hi-lo-4);
+        // A short final line may need only a few more pixels, even though
+        // centring it would require dragging hundreds of pixels past the end.
+        // Keep a real stroke, including the device's touch slop, within this
+        // same viewport. Only a complete glyph and two real frames can pass.
+        int[] request = {wanted};
+        if (approachingEnd && wanted > 0) onMain(() -> {
+            ScrollView scroll = scroller(activity);
+            if (scroll.canScrollVertically(1)) {
+                int slop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+                request[0] = endStroke(wanted, scrollRange(scroll), scroll.getScrollY(), slop);
+            }
+        });
+        int distance=Math.min(Math.abs(request[0]),hi-lo-4);
         distance=Math.max(16,distance);
         require(distance<=hi-lo,"gesture fits");
         int from=wanted>0?(lo+hi+distance)/2:(lo+hi-distance)/2;
@@ -630,7 +651,7 @@ final class HiwearManualAnnouncementContract {
             int delta=target-desired;
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
             int before=scrollY(a);
-            physicalScroll(a,delta);
+            physicalScroll(a, delta, END.equals(marker) && !profile.roundUi);
             int after = scrollY(a);
             if (END.equals(marker)) bottomDrags.append(before).append(',').append(after).append(';');
             if(after==before){if(++stalled>=2)break;}else stalled=0;
@@ -683,6 +704,11 @@ final class HiwearManualAnnouncementContract {
             }
         }
     }
+    private static int scrollRange(ScrollView scroll) {
+        return Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight()
+                + scroll.getPaddingTop() + scroll.getPaddingBottom());
+    }
+
     // Diagnostic only. Record the actual API21 square fixture's final geometry,
     // including ink outside the visible viewport. Never save a substitute image.
     private void bottomGeometry(Activity a, TextView text) {
@@ -701,8 +727,7 @@ final class HiwearManualAnnouncementContract {
             if (!OfflineFeedDeviceEvidence.screenBounds(scroll, viewport)) return;
             viewport.top += scroll.getPaddingTop();
             viewport.bottom -= scroll.getPaddingBottom();
-            int range = Math.max(0, child.getHeight() - scroll.getHeight()
-                    + scroll.getPaddingTop() + scroll.getPaddingBottom());
+            int range = scrollRange(scroll);
             markerGlyph(a, text, END, ink);
             line[0] = "child=" + child.getBottom() + "," + child.getHeight()
                     + " range=" + range + " y=" + scroll.getScrollY()
