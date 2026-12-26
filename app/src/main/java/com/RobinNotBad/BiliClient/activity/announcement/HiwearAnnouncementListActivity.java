@@ -2,6 +2,8 @@ package com.RobinNotBad.BiliClient.activity.announcement;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.MotionEvent;
 import android.widget.TextView;
 
@@ -33,6 +35,11 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
     private final List<HiwearAnnouncement> announcements = new ArrayList<>();
     private HiwearAnnouncementAdapter adapter;
     private boolean loading;
+    /** 自动检查/其他页面正在请求公告（单飞行忙）时，列表加载稍候自动重试，不直接报失败。 */
+    private static final int MAX_BUSY_RETRIES = 6;
+    private static final long BUSY_RETRY_DELAY_MS = 1000L;
+    private final Handler loadHandler = new Handler(Looper.getMainLooper());
+    private int busyRetries;
 
     /** 左滑进入「我的」页的手势状态：从按下到判定期间追踪，判定为滚动后放弃。 */
     private float swipeStartX, swipeStartY;
@@ -148,6 +155,7 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
                 HiwearAnnouncementManager.syncMinorNotices(list);
                 runOnUiThread(() -> {
                     loading = false;
+                    busyRetries = 0;
                     if (isFinishing() || isDestroyed()) return;
                     announcements.clear();
                     announcements.addAll(list);
@@ -158,9 +166,20 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
                     else hideEmptyView();
                 });
             } catch (Exception e) {
+                if (HiwearAnnouncementApi.isBusyError(e) && busyRetries < MAX_BUSY_RETRIES) {
+                    // 自动检查（菜单/推荐页前台触发）正在拉公告：等它结束再加载，不算失败也不弹提示
+                    busyRetries++;
+                    loadHandler.postDelayed(() -> {
+                        loading = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        loadAnnouncements();
+                    }, BUSY_RETRY_DELAY_MS);
+                    return;
+                }
                 Logu.e("announcement", "公告列表加载失败：" + e);
                 runOnUiThread(() -> {
                     loading = false;
+                    busyRetries = 0;
                     if (isFinishing() || isDestroyed()) return;
                     setRefreshing(false);
                     if (announcements.isEmpty()) {

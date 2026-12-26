@@ -91,7 +91,7 @@ public final class HiwearAnnouncementManager {
         Set<String> keys = new LinkedHashSet<>();
         if (list != null) {
             for (HiwearAnnouncement item : list) {
-                if (item == null || !item.formatValid) continue;
+                if (item == null || !item.formatValid || !item.hasContent()) continue;
                 if (item.isEnded()) continue;
                 if (item.level() != HiwearAnnouncement.Level.MINOR) continue;
                 keys.add(item.readKey());

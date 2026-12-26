@@ -54,6 +54,8 @@ public final class HiwearAuth {
         String id = userId == null ? "" : userId.trim();
         cachedUsername = name;
         cachedUserId = id;
+        //点赞状态属于账号态：换账号登录不能沿用上一位账号的覆盖值
+        HiwearLikeStore.clear();
         persistIdentity(name, id);
     }
 

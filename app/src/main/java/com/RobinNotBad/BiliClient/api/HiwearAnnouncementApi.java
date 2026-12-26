@@ -236,6 +236,8 @@ public final class HiwearAnnouncementApi {
             attachment.size = item.optLong("fileSize", 0L);
             if (attachment.size < 0 || attachment.size > HiwearAttachmentDownloader.MAX_BYTES) continue;
             String mime = item.optString("mimeType", "").trim().toLowerCase(java.util.Locale.ROOT);
+            int semi = mime.indexOf(';');
+            if (semi >= 0) mime = mime.substring(0, semi).trim();
             if (mime.isEmpty()) mime = "application/octet-stream";
             if (!mime.matches("[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}")
                     || mime.startsWith("multipart/") || mime.equals("text/html")

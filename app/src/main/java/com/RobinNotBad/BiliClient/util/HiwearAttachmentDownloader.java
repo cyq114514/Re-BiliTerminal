@@ -632,7 +632,18 @@ public final class HiwearAttachmentDownloader {
         } else if ("application/pdf".equals(mime)) {
             ok = prefix(b, n, 0, new byte[]{37, 80, 68, 70, 45});
         }
+        //论坛附件的 Content-Type 偶尔与真实内容不一致（例如 .webp.jpg 标 image/jpeg）：
+        //只要是任一已知图片格式就接受，避免误拒；HTML/JSON 等伪装仍由 checkPrefix 拦住
+        if (!ok && mime.startsWith("image/")) ok = knownImageSignature(b, n);
         if (!ok) throw new IOException("附件媒体格式不符");
+    }
+
+    private static boolean knownImageSignature(byte[] b, int n) {
+        return prefix(b, n, 0, new byte[]{(byte) 0x89, 80, 78, 71, 13, 10, 26, 10})
+                || prefix(b, n, 0, new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff})
+                || prefix(b, n, 0, new byte[]{71, 73, 70, 56})
+                || (prefix(b, n, 0, new byte[]{82, 73, 70, 70})
+                && prefix(b, n, 8, new byte[]{87, 69, 66, 80}));
     }
 
     private static boolean prefix(byte[] b, int n, int off, byte[] expected) {
