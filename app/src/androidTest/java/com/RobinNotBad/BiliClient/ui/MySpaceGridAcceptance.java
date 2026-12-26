@@ -71,6 +71,8 @@ public final class MySpaceGridAcceptance extends Instrumentation {
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).putFloat("dpi", scale / 100f)
                 .putBoolean("myspace_round_buttons", true).putInt("myspace_grid_columns", 2)
                 .putBoolean("myspace_show_labels", true).commit(), "cannot set test preferences");
+        // Passive lifecycle registry, only for failure-time ownership diagnosis.
+        try (FailureWindowWitness.Registry registry = new FailureWindowWitness.Registry(this)) {
         launch = SystemClock.uptimeMillis();
         final Activity a = startActivitySync(new Intent().setClassName(target,
                 "com.RobinNotBad.BiliClient.activity.user.MySpaceActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -113,12 +115,14 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         // Anonymous offline user info fails normally. Don't archive its transient snackbar
         // across the actual labels, or the screenshot proves less than the layout checks.
         long settleUntil = SystemClock.uptimeMillis() + 15000, cleanSince = -1;
+        final View[] failedTarget = new View[1];
         while (SystemClock.uptimeMillis() < settleUntil) {
             final boolean[] clean = new boolean[1];
             runOnMainSync(new Runnable() {
                 @Override public void run() {
                     TextView user = a.findViewById(id("userName"));
                     View snack = a.findViewById(com.google.android.material.R.id.snackbar_text);
+                    failedTarget[0] = user;
                     observe(a, user, snack);
                     clean[0] = a.hasWindowFocus() && user != null && user.isClickable()
                             && "加载失败，点此重试".contentEquals(user.getText())
@@ -131,7 +135,15 @@ public final class MySpaceGridAcceptance extends Instrumentation {
             else if (now - cleanSince >= 800) break;
             SystemClock.sleep(100);
         }
-        require(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800, "offline message did not settle after " + (SystemClock.uptimeMillis() - launch) + " ms");
+        if (!(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800)) {
+            long age=SystemClock.uptimeMillis()-launch;
+            trace.append("MYSPACE_FOCUS_WITNESS").append(FailureWindowWitness.capture(this,a,failedTarget[0],
+                    ()->registry.resumed(a),age,"myspace-grid-"+scale+"-failure.png.b64",
+                    ()->getUiAutomation().takeScreenshot())).append('\n');
+            throw new AssertionError("offline retry/banner/focus did not settle after "+age+" ms; lastRetry="
+                    +((previous&1)!=0)+" lastClickable="+((previous&2)!=0)+" lastFocus="+((previous&4)!=0)
+                    +" lastBanner="+((previous&8)!=0));
+        }
         runOnMainSync(new Runnable() {
             @Override public void run() {
                 ViewGroup scroll = a.findViewById(id("scrollView"));
@@ -149,6 +161,7 @@ public final class MySpaceGridAcceptance extends Instrumentation {
              Base64OutputStream out = new Base64OutputStream(f, Base64.NO_WRAP)) {
             require(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "could not encode screenshot");
         } finally { screen.recycle(); }
+        }
     }
     private int id(String name) {
         Context c = getTargetContext();

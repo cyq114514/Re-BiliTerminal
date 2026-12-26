@@ -38,6 +38,9 @@ public final class MusicDeviceAcceptance {
     public static final class FixturePage extends MusicPlayerActivity {
         volatile IjkMediaPlayer gainTarget;
         volatile int appliedPercent = -1;
+        volatile boolean fixtureResumed;
+        @Override protected void onResume(){super.onResume();fixtureResumed=true;}
+        @Override protected void onPause(){fixtureResumed=false;super.onPause();}
         @Override protected void applyPlaybackGain(IjkMediaPlayer target, float gain) {
             super.applyPlaybackGain(target, gain); // real JNI setVolume, not a fake backend
             gainTarget = target;

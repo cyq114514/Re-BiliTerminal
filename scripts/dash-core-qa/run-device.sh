@@ -152,6 +152,14 @@ for shape in square round; do
             || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
             au_failed=1
+            # The exact failed control's own diagnostic, if actually witnessed.
+            # Unlike normal animation frames this is failure-only, never required.
+            if python3 -B scripts/ui/focus_failure_evidence.py check au "$out/au-round-animation.txt"; then
+                adb shell run-as "$dp" cat files/au-animation-music-focus-timeout-failure.b64 </dev/null |
+                    tr -d '\r\n' | python3 -B scripts/ui/focus_failure_evidence.py copy au \
+                      "$out/au-round-animation.txt" "$out/au-animation-music-focus-timeout-failure.png" ||
+                    echo 'owned focus diagnostic transport unavailable'
+            fi
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.
             for surface in music queue; do

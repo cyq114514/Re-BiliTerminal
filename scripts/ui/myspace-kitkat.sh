@@ -24,9 +24,21 @@ adb_e shell pm list instrumentation | tr -d '\r' | grep -F "instrumentation:$run
 mkdir -p myspace-evidence
 for scale in 100 150 180; do
     adb_e shell am force-stop "$app"
+    rc=0
     adb_e shell am instrument -w -e scale "$scale" "$runner" |
-        tr -d '\r' | tee "myspace-evidence/$scale.txt"
-    grep -F "PASS myspace API19 scale=$scale" "myspace-evidence/$scale.txt"
+        tr -d '\r' | tee "myspace-evidence/$scale.txt" || rc=$?
+    if (( rc != 0 )) || ! grep -F "PASS myspace API19 scale=$scale" "myspace-evidence/$scale.txt"; then
+        # Even a valid failure diagnostic is not a passing frame. Never pull
+        # unclaimed/foreign screenshots or replay UI to obtain evidence.
+        if python3 -B scripts/ui/focus_failure_evidence.py check myspace "myspace-evidence/$scale.txt"; then
+            adb_e shell run-as "$app" cat "files/myspace-grid-$scale-failure.png.b64" </dev/null |
+                tr -d '\r\n' | python3 -B scripts/ui/focus_failure_evidence.py copy myspace \
+                  "myspace-evidence/$scale.txt" "myspace-evidence/$scale-focus-failure.png" ||
+                echo 'owned failure screenshot transport unavailable'
+        fi
+        if (( rc != 0 )); then exit "$rc"; fi
+        exit 1
+    fi
     adb_e shell run-as "$app" cat "files/myspace-grid-$scale.png.b64" | tr -d '\r' |
         base64 -d > "myspace-evidence/$scale.png"
     test -s "myspace-evidence/$scale.png"

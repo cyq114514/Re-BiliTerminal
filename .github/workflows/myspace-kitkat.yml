@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FailureWindowWitness.java'
+      - 'scripts/ui/focus_failure_evidence.py'
+      - 'scripts/ui/test_focus_failure_evidence.py'
       - 'scripts/ci-isolate-emulator.sh'
       - 'scripts/ci_emulator/**'
       - 'app/src/main/java/**/MySpace*.java'
