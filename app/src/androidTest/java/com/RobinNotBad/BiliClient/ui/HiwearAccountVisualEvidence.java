@@ -49,7 +49,12 @@ public final class HiwearAccountVisualEvidence {
     // is independently replaced by two actually visible exact registry roots.
     private Activity legacyRegistryActivity;
     private int legacyRegistryOwner=-1;
-    public void stage(String stage){this.stage=stage;note("phase "+stage);}
+    public void stage(String stage){
+        this.stage=stage;
+        note("phase "+stage);
+        if(Build.VERSION.SDK_INT==21 && stage.matches("[a-z0-9-]{1,48}"))
+            android.util.Log.i("HiWearPhase","phase="+stage);
+    }
     public void backupDiagnostic(String diagnostic){note("backup-diagnostic "+diagnostic);}
     public void fixtureInputDiagnostic(String stage,int id,int length,boolean retained){
         // Fixed operation identity, lengths and boolean only; no typed values.

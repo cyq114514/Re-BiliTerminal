@@ -4,7 +4,9 @@ set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 case ${API:?} in
   19) image=default; profile='Nexus One'; ram=512 ;;
-  21) image=default; profile='Nexus One'; ram=768 ;;
+  # API 21 stopped answering even run-as reads during the second account
+  # profile at 768 MiB. Keep the same image, display, suites and deadlines.
+  21) image=default; profile='Nexus One'; ram=1536 ;;
   28) image=android-wear; profile=wearos_square; ram=1536 ;;
   *) exit 2 ;;
 esac
@@ -368,7 +370,21 @@ run_suite() {
     # The rotary suite now independently verifies nine genuine screenshot pairs
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
+    # Preserve the last observed phase even if the guest stops answering adb.
+    # Only fixed test stage names may leave logcat. No raw account data.
+    local observer=
+    if [[ $API == 21 && $suite == hiwear-account ]]; then
+        timeout -k 2 "$budget" bash -c '
+            adb logcat -T 1 -v raw -s HiWearPhase:I "*:S" |
+            tr -d "\r" | grep --line-buffered -Ex "phase=[a-z0-9-]{1,48}" |
+            head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
+        observer=$!
+    fi
     timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ -n $observer ]]; then
+        kill "$observer" 2>/dev/null || :
+        wait "$observer" 2>/dev/null || :
+    fi
     if [[ $API == 21 && $suite == hiwear-manual && $scale == 100 ]]; then
         # Numeric-only sidecar from this clean guest. Never interpreted as a test result.
         timeout 5 adb shell run-as "$app" cat files/hiwear-manual/bottom-square-100.txt </dev/null 2>/dev/null \
