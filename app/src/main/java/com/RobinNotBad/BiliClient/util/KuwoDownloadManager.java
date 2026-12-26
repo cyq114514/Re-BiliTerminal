@@ -591,7 +591,6 @@ public final class KuwoDownloadManager {
                 out.write(array.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            if (file.exists() && !file.delete()) return;
             if (!temp.renameTo(file)) temp.delete();
         } catch (Throwable ignored) {
             // 日志写失败不影响下载主流程
@@ -727,7 +726,6 @@ public final class KuwoDownloadManager {
         File part = new File(publicDir, dest.getName() + ".part");
         try {
             copyFile(source, part);
-            if (dest.exists() && !dest.delete()) throw new IOException("无法覆盖目标文件");
             if (!part.renameTo(dest)) throw new IOException("保存导出文件失败");
         } catch (Exception e) {
             if (part.exists()) part.delete();
@@ -874,9 +872,6 @@ public final class KuwoDownloadManager {
                         task.speedBps = 0;
                     }
                     if (task.cancelRequested) throw new IOException("已取消");
-                    if (target.exists() && !target.delete()) {
-                        throw new IOException("无法覆盖旧文件");
-                    }
                     if (!part.renameTo(target)) throw new IOException("保存文件失败");
                     DownloadedSong downloaded = new DownloadedSong();
                     downloaded.id = song.id;
@@ -1097,8 +1092,9 @@ public final class KuwoDownloadManager {
                 out.write(array.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            if (file.exists() && !file.delete()) return false;
-            return temp.renameTo(file);
+            boolean ok = temp.renameTo(file);
+            if (!ok) temp.delete();
+            return ok;
         } catch (Throwable ignored) {
             return false;
         }

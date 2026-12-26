@@ -538,10 +538,16 @@ public class KuwoDownloadActivity extends BaseActivity {
                                 .setTitle("删除下载")
                                 .setMessage("确定删除「" + song.name + "」？本地文件会一并删除。")
                                 .setPositiveButton("删除", (confirm, whichButton) -> {
-                                    boolean ok = KuwoDownloadManager.delete(this, song.id);
-                                    MsgUtil.showMsg(ok ? "已删除下载" : "删除失败");
-                                    completedDirty = true;
-                                    requestSnapshot();
+                                    // 删除文件与索引落盘/fsync 放后台线程，避免卡主线程
+                                    CenterThreadPool.run(() -> {
+                                        boolean ok = KuwoDownloadManager.delete(getApplicationContext(), song.id);
+                                        handler.post(() -> {
+                                            if (isFinishing() || isDestroyed()) return;
+                                            MsgUtil.showMsg(ok ? "已删除下载" : "删除失败");
+                                            completedDirty = true;
+                                            requestSnapshot();
+                                        });
+                                    });
                                 })
                                 .setNegativeButton("取消", null)
                                 .show();
@@ -559,10 +565,17 @@ public class KuwoDownloadActivity extends BaseActivity {
             MsgUtil.showMsg("请授予存储权限后再次导出");
             return;
         }
-        KuwoDownloadManager.ExportResult result =
-                KuwoDownloadManager.exportToPublicMusic(this, song.id);
-        MsgUtil.showMsg(result.message);
-        completedDirty = true;
-        requestSnapshot();
+        MsgUtil.showMsg("正在导出…");
+        // 整文件复制 + fsync 放后台线程，几十 MB FLAC 也不卡主线程
+        CenterThreadPool.run(() -> {
+            KuwoDownloadManager.ExportResult result =
+                    KuwoDownloadManager.exportToPublicMusic(getApplicationContext(), song.id);
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                MsgUtil.showMsg(result.message);
+                completedDirty = true;
+                requestSnapshot();
+            });
+        });
     }
 }

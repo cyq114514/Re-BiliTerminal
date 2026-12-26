@@ -240,4 +240,32 @@ public class KuwoDownloadManagerTest {
         assertEquals("128.mp3", restored.qualityKey);
         assertFalse(restored.cache);
     }
+
+    @Test
+    public void saveIndexAtomicallyReplacesExistingFile() {
+        Context context = ApplicationProvider.getApplicationContext();
+        java.io.File index = new java.io.File(context.getCacheDir(),
+                "test-index-" + System.nanoTime() + ".json");
+        try {
+            List<KuwoDownloadManager.DownloadedSong> first = new java.util.ArrayList<>();
+            KuwoDownloadManager.DownloadedSong a = new KuwoDownloadManager.DownloadedSong();
+            a.id = 11L; a.name = "old"; a.filePath = "/tmp/a.mp3";
+            first.add(a);
+            assertTrue(KuwoDownloadManager.saveIndex(index, first));
+
+            List<KuwoDownloadManager.DownloadedSong> second = new java.util.ArrayList<>();
+            KuwoDownloadManager.DownloadedSong b = new KuwoDownloadManager.DownloadedSong();
+            b.id = 22L; b.name = "new"; b.filePath = "/tmp/b.mp3";
+            second.add(b);
+            assertTrue("rename must atomically replace existing target without pre-delete",
+                    KuwoDownloadManager.saveIndex(index, second));
+            List<KuwoDownloadManager.DownloadedSong> loaded = KuwoDownloadManager.loadIndex(index);
+            assertEquals(1, loaded.size());
+            assertEquals(22L, loaded.get(0).id);
+            assertFalse(new java.io.File(index.getAbsolutePath() + ".tmp").exists());
+        } finally {
+            index.delete();
+            new java.io.File(index.getAbsolutePath() + ".tmp").delete();
+        }
+    }
 }

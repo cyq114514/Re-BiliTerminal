@@ -54,7 +54,6 @@ import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.KuwoApi;
 import com.RobinNotBad.BiliClient.model.KuwoSong;
 import com.RobinNotBad.BiliClient.util.KuwoDownloadDialogs;
-import com.RobinNotBad.BiliClient.util.KuwoDownloadManager;
 import com.RobinNotBad.BiliClient.util.KuwoFavoriteDialogs;
 import com.RobinNotBad.BiliClient.util.KuwoFavoriteStore;
 import com.RobinNotBad.BiliClient.util.KaraokeLyric;
@@ -716,33 +715,12 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 MsgUtil.showMsg("当前歌曲已在本地");
                 return;
             }
-            final KuwoSong song = KuwoApi.toKuwoSong(item);
+            KuwoSong song = KuwoApi.toKuwoSong(item);
             if (song == null || song.id <= 0) {
                 MsgUtil.showMsg("当前歌曲信息不完整，无法缓存");
                 return;
             }
-            if (kuwoCacheCheckPending) return;
-            kuwoCacheCheckPending = true;
-            // 查已完成下载索引要读磁盘 JSON，放后台线程，避免主线程 IO；已下载则不重复下载。
-            com.RobinNotBad.BiliClient.util.CenterThreadPool.run(() -> {
-                boolean already = false;
-                try {
-                    for (KuwoDownloadManager.DownloadedSong saved : KuwoDownloadManager.list(this)) {
-                        if (saved != null && saved.id == song.id) { already = true; break; }
-                    }
-                } catch (Throwable ignored) {
-                }
-                final boolean hit = already;
-                handler.post(() -> {
-                    kuwoCacheCheckPending = false;
-                    if (isFinishing() || isDestroyed()) return;
-                    if (hit) {
-                        MsgUtil.showMsg("该歌曲已下载到本地");
-                        return;
-                    }
-                    KuwoDownloadDialogs.chooseCacheQuality(this, song);
-                });
-            });
+            KuwoDownloadDialogs.chooseCacheQuality(this, song);
             return;
         }
         if ("audio".equals(item.type)) {
@@ -759,8 +737,6 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
         MsgUtil.showMsg("当前歌曲不支持缓存音频");
     }
-
-    private boolean kuwoCacheCheckPending;
 
     /** 原「导出 MP3」能力：把本地已缓存的 audio.m4a 目录导出成带标签的 mp3（与缓存音频入口并存）。 */
     private void exportCurrentMp3() {
@@ -935,6 +911,14 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             lyricWaitTicks = 0;
             //切到音乐条目时先把上一首视频的字幕清掉，别让它挂在屏幕上
             hideLyricImmediately();
+            // 本地文件（已下载酷我/已缓存 au_audio）优先读同目录 lyrics.json，离线立即可用且不闪加载中
+            if (item.localPath != null && !item.localPath.isEmpty()) {
+                LyricProvider.Lyrics local = LyricProvider.readLocal(item);
+                if (local != null && !local.isEmpty()) {
+                    applyLyrics(local);
+                    return;
+                }
+            }
             if (kuwoLyric) {
                 //命中逐字歌词内存缓存：本机直接解析，零网络等待且不闪「歌词加载中」
                 String cachedElrc = KuwoApi.peekLyricElrc(item.aid);
@@ -953,6 +937,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                         String elrc = KuwoApi.fetchLyricElrc(target.aid);
                         if (elrc != null && !elrc.isEmpty()) {
                             fillKuwoLines(loaded, elrc);
+                            // 本地下载歌曲顺带把逐字歌词写进同目录 lyrics.json，下次断网播放仍可读
+                            if (!loaded.isEmpty() && target.localPath != null && !target.localPath.isEmpty()) {
+                                LyricProvider.writeLocal(target, loaded);
+                            }
                         }
                     } else {
                         String lrc = AudioApi.getLyric(target.aid);

@@ -462,6 +462,16 @@ public final class LyricProvider {
                 Line line = new Line();
                 line.timeMs = item.optLong("t", 0);
                 line.text = item.optString("x", "");
+                JSONArray w = item.optJSONArray("w");
+                if (w != null && w.length() > 0) {
+                    List<LrcParser.WordSpan> words = new ArrayList<>();
+                    for (int j = 0; j < w.length(); j++) {
+                        JSONArray span = w.optJSONArray(j);
+                        if (span == null) continue;
+                        words.add(new LrcParser.WordSpan(span.optLong(0), span.optLong(1), span.optString(2, "")));
+                    }
+                    if (!words.isEmpty()) line.words = words;
+                }
                 if (!line.text.isEmpty()) lyrics.lines.add(line);
             }
             return lyrics;
@@ -470,9 +480,9 @@ public final class LyricProvider {
         }
     }
 
-    private static void writeJson(File file, Lyrics lyrics) {
+    private static synchronized void writeJson(File file, Lyrics lyrics) {
         if (file == null || lyrics == null || lyrics.lines.isEmpty()) return;
-        OutputStreamWriter writer = null;
+        File temp = new File(file.getAbsolutePath() + ".tmp");
         try {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
@@ -483,20 +493,29 @@ public final class LyricProvider {
                 JSONObject item = new JSONObject();
                 item.put("t", line.timeMs);
                 item.put("x", line.text);
+                if (line.words != null && !line.words.isEmpty()) {
+                    JSONArray words = new JSONArray();
+                    for (LrcParser.WordSpan w : line.words) {
+                        if (w == null) continue;
+                        JSONArray span = new JSONArray();
+                        span.put(w.startMs);
+                        span.put(w.endMs);
+                        span.put(w.text);
+                        words.put(span);
+                    }
+                    if (words.length() > 0) item.put("w", words);
+                }
                 array.put(item);
             }
             root.put("lines", array);
-            writer = new OutputStreamWriter(new FileOutputStream(file), "UTF-8");
-            writer.write(root.toString());
-            writer.flush();
-        } catch (Throwable ignored) {
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (Throwable ignored) {
-                }
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(temp), "UTF-8")) {
+                writer.write(root.toString());
+                writer.flush();
             }
+            // 先完整关闭再同目录原子替换，避免崩溃留下半个 JSON 导致本地歌词解析失败。
+            if (!temp.renameTo(file)) temp.delete();
+        } catch (Throwable ignored) {
+            temp.delete();
         }
     }
 }

@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -15,12 +16,13 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 
 import java.io.File;
+import java.util.ArrayList;
 
 /**
  * 随缓存落盘的歌词（R2，2026-11-21）：下载时写 `lyrics.json`，离线听歌直接读。
  *
- * <p>钉住的契约：文件名固定、JSON 字段与 24h 网络缓存一致、已有文件不被覆盖、
- * 空歌词不落盘。播放侧 `load/readCache` 的优先级由这些行为保证。
+ * <p>钉住的契约：文件名固定、JSON 行级字段与 24h 网络缓存一致（可选 `w` 保留逐字区间）、
+ * 已有文件不被覆盖、空歌词不落盘。播放侧 `load/readCache` 的优先级由这些行为保证。
  */
 @RunWith(RobolectricTestRunner.class)
 public class LyricProviderLocalTest {
@@ -99,5 +101,33 @@ public class LyricProviderLocalTest {
 
         assertTrue(LyricProvider.hasLocalPath(local));
         assertFalse(LyricProvider.hasLocalPath(online));
+    }
+
+    @Test
+    public void wordTimingSpansSurviveLocalRoundTripAndPlainLinesStayPlain() throws Exception {
+        File media = temp.newFile("song.flac");
+        VideoCard item = localItem(media);
+        LyricProvider.Lyrics lyrics = sample("酷我逐字歌词", 1000, "你好");
+        LrcParser.WordSpan w1 = new LrcParser.WordSpan(1000, 1300, "你");
+        LrcParser.WordSpan w2 = new LrcParser.WordSpan(1300, 1800, "好");
+        lyrics.lines.get(0).words = new ArrayList<>();
+        lyrics.lines.get(0).words.add(w1);
+        lyrics.lines.get(0).words.add(w2);
+        LyricProvider.Line plain = new LyricProvider.Line();
+        plain.timeMs = 2000;
+        plain.text = "第二行";
+        lyrics.lines.add(plain);
+
+        LyricProvider.writeLocal(item, lyrics);
+        LyricProvider.Lyrics read = LyricProvider.readLocal(item);
+        assertNotNull(read);
+        assertEquals(2, read.lines.size());
+        assertNotNull(read.lines.get(0).words);
+        assertEquals(2, read.lines.get(0).words.size());
+        assertEquals(1300, read.lines.get(0).words.get(1).startMs);
+        assertEquals(1800, read.lines.get(0).words.get(1).endMs);
+        assertEquals("好", read.lines.get(0).words.get(1).text);
+        assertNull("行级歌词不应被补造逐字片段", read.lines.get(1).words);
+        assertFalse("写完后不应残留 .tmp", new File(media.getParentFile(), "lyrics.json.tmp").exists());
     }
 }
