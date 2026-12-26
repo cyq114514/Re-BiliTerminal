@@ -114,6 +114,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private VolumeKeyHelper volumeKeyHelper;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** 歌词后台任务：文件读写/解析/网络全在后台线程，代际与取消由协调器统一管理 */
+    private final LyricLoadCoordinator lyricCoordinator = new LyricLoadCoordinator(handler::post);
+    private final Runnable showLyricLoadingTask = this::showLyricLoading;
+    private volatile boolean lyricTasksClosed;
     private boolean dragging = false;
 
     // ---------------------------- 圆屏播放页（仅圆屏适配开启时启用） ----------------------------
@@ -130,7 +134,6 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private final RoundPlayerUi.CrownSteps crownSteps = new RoundPlayerUi.CrownSteps();
     private final RoundLyricFocus lyricFocus = new RoundLyricFocus();
     private AudioPlayerService.RoundPlaybackOwner roundSeekOwner, roundLyricOwner;
-    private int lyricRequestGeneration;
     private String roundLyricKey = "";
     /** 圆屏歌词状态：0 加载中 / 1 有歌词 / 2 无歌词 */
     private int roundLyricsState = 0;
@@ -234,7 +237,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         }
     };
     //单曲身份：在线条目是 cid，本地缓存条目是 media 路径（缓存条目通常没有 cid）
-    private String lyricKey = "";
+    private volatile String lyricKey = "";
     private int lastLyricIndex = -1;
     private int lyricWaitTicks = 0;
 
@@ -680,7 +683,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 // An in-flight response for a replaced owner must not reset new manual reading,
                 // even if the next track reuses its lyric key. Keep a completed same-key cache.
                 if (lyrics == null && lyricKey != null && !lyricKey.isEmpty()) {
-                    lyricRequestGeneration++;
+                    handler.removeCallbacks(showLyricLoadingTask);
+                    lyricCoordinator.cancelPending();
                     lyricKey = "";
                 }
                 lyricFocus.reset();
@@ -903,94 +907,91 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             final String key = (kuwoLyric ? "k" : "a") + item.aid;
             if (key.equals(lyricKey)) return;
             lyricKey = key;
-            final int requestGeneration = ++lyricRequestGeneration;
             final AudioPlayerService.RoundPlaybackOwner requestOwner = roundMode
                     ? AudioPlayerService.currentRoundPlaybackOwner() : null;
             lyrics = null;
             lastLyricIndex = -1;
             lyricWaitTicks = 0;
+            handler.removeCallbacks(showLyricLoadingTask);
             //切到音乐条目时先把上一首视频的字幕清掉，别让它挂在屏幕上
             hideLyricImmediately();
-            // 本地文件（已下载酷我/已缓存 au_audio）优先读同目录 lyrics.json，离线立即可用且不闪加载中
-            if (item.localPath != null && !item.localPath.isEmpty()) {
-                LyricProvider.Lyrics local = LyricProvider.readLocal(item);
-                if (local != null && !local.isEmpty()) {
-                    applyLyrics(local);
-                    return;
-                }
-            }
-            if (kuwoLyric) {
-                //命中逐字歌词内存缓存：本机直接解析，零网络等待且不闪「歌词加载中」
-                String cachedElrc = KuwoApi.peekLyricElrc(item.aid);
-                if (cachedElrc != null && !cachedElrc.isEmpty()) {
-                    LyricProvider.Lyrics cachedLines = new LyricProvider.Lyrics();
-                    fillKuwoLines(cachedLines, cachedElrc);
-                    applyLyrics(cachedLines);
-                    return;
-                }
-            }
             final VideoCard target = item;
-            new Thread(() -> {
-                LyricProvider.Lyrics loaded = new LyricProvider.Lyrics();
-                try {
+            lyricCoordinator.start(key, new LyricLoadCoordinator.Loader() {
+                @Override
+                public LyricProvider.Lyrics load(LyricLoadCoordinator.Cancelled cancelled) {
+                    if (cancelled.isCancelled()) return new LyricProvider.Lyrics();
+                    // 本地文件（已下载酷我/已缓存 au_audio）优先读同目录 sidecar，离线立即可用；
+                    // 读取在后台线程执行，不再阻塞主线程。
+                    if (target.localPath != null && !target.localPath.isEmpty()) {
+                        LyricProvider.Lyrics local = LyricProvider.readLocal(target);
+                        if (local != null && !local.isEmpty()) return local;
+                    }
+                    if (cancelled.isCancelled()) return new LyricProvider.Lyrics();
+                    LyricProvider.Lyrics loaded = new LyricProvider.Lyrics();
                     if (kuwoLyric) {
-                        String elrc = KuwoApi.fetchLyricElrc(target.aid);
-                        if (elrc != null && !elrc.isEmpty()) {
-                            fillKuwoLines(loaded, elrc);
-                            // 本地下载歌曲顺带把逐字歌词写进同目录 lyrics.json，下次断网播放仍可读
-                            if (!loaded.isEmpty() && target.localPath != null && !target.localPath.isEmpty()) {
-                                LyricProvider.writeLocal(target, loaded);
-                            }
+                        //命中逐字歌词内存缓存：后台直接解析，零网络等待
+                        String cachedElrc = KuwoApi.peekLyricElrc(target.aid);
+                        if (cachedElrc != null && !cachedElrc.isEmpty()) {
+                            fillKuwoLines(loaded, cachedElrc);
+                            return loaded;
+                        }
+                        if (cancelled.isCancelled()) return loaded;
+                        try {
+                            String elrc = KuwoApi.fetchLyricElrc(target.aid);
+                            if (elrc != null && !elrc.isEmpty()) fillKuwoLines(loaded, elrc);
+                        } catch (Throwable ignored) {
                         }
                     } else {
-                        String lrc = AudioApi.getLyric(target.aid);
-                        if (lrc != null && !lrc.isEmpty()) {
-                            List<LrcParser.Line> parsed = LrcParser.parse(lrc);
-                            for (LrcParser.Line line : parsed) {
-                                LyricProvider.Line out = new LyricProvider.Line();
-                                out.timeMs = line.timeMs;
-                                out.text = line.text;
-                                loaded.lines.add(out);
+                        try {
+                            String lrc = AudioApi.getLyric(target.aid);
+                            if (lrc != null && !lrc.isEmpty()) {
+                                List<LrcParser.Line> parsed = LrcParser.parse(lrc);
+                                for (LrcParser.Line line : parsed) {
+                                    LyricProvider.Line out = new LyricProvider.Line();
+                                    out.timeMs = line.timeMs;
+                                    out.text = line.text;
+                                    loaded.lines.add(out);
+                                }
+                                if (!loaded.lines.isEmpty()) loaded.source = "B站歌词";
                             }
-                            if (!loaded.lines.isEmpty()) loaded.source = "B站歌词";
+                        } catch (Throwable ignored) {
                         }
                     }
-                } catch (Throwable ignored) {
+                    return loaded;
                 }
-                handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    if (requestGeneration != lyricRequestGeneration || !key.equals(lyricKey)) return;
-                    if (roundMode) {
-                        AudioPlayerService.RoundPlaybackOwner current = AudioPlayerService.currentRoundPlaybackOwner();
-                        if (current == null || !current.sameTrack(requestOwner)) return;
+
+                @Override
+                public void commit(LyricProvider.Lyrics loaded) {
+                    // 协调器只在请求仍为当前代际时调用；本地下载歌曲顺带把逐字歌词写进
+                    // 该曲自己的 sidecar，切歌后的旧任务不会迟到写入。
+                    if (kuwoLyric && loaded != null && !loaded.isEmpty()
+                            && target.localPath != null && !target.localPath.isEmpty()) {
+                        LyricProvider.writeLocal(target, loaded);
                     }
-                    applyLyrics(loaded);
-                });
-            }).start();
+                }
+            }, (generation, callbackKey, loaded) -> {
+                if (lyricTasksClosed || isFinishing() || isDestroyed()) return;
+                if (roundMode) {
+                    AudioPlayerService.RoundPlaybackOwner current = AudioPlayerService.currentRoundPlaybackOwner();
+                    if (current == null || !current.sameTrack(requestOwner)) return;
+                }
+                applyLyrics(loaded);
+            });
             return;
         }
         //本地缓存条目没有 cid：只要带 media 路径，就能读同目录的 lyrics.json（离线可用）
         if (item.cid <= 0 && !LyricProvider.hasLocalPath(item)) {
             final String key = "?" + item.aid;
             if (!key.equals(lyricKey)) {
+                handler.removeCallbacks(showLyricLoadingTask);
+                lyricCoordinator.cancelPending();
                 lyricKey = key;
-                lyricRequestGeneration++;
                 applyLyrics(new LyricProvider.Lyrics());
             }
             return;
         }
         final String key = LyricProvider.keyOf(item);
         if (key.equals(lyricKey)) return;
-
-        //本地歌词/网络缓存命中就不进「加载中」：切歌时歌词直接出现，不闪提示
-        LyricProvider.Lyrics cached = LyricProvider.readCache(this, item);
-        if (cached != null && !cached.isEmpty()) {
-            lyricWaitTicks = 0;
-            lyricKey = key;
-            lyricRequestGeneration++;
-            applyLyrics(cached);
-            return;
-        }
 
         int duration = AudioPlayerService.getDurationMs();
         if (duration <= 0 && lyricWaitTicks < 1) {
@@ -1002,24 +1003,40 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricKey = key;
         lyrics = null;
         lastLyricIndex = -1;
-        showLyricLoading();
+        //本地/缓存命中通常很快返回：稍后才显示加载中，避免命中缓存时闪一下提示。
+        handler.removeCallbacks(showLyricLoadingTask);
+        handler.postDelayed(showLyricLoadingTask, 180L);
 
         final VideoCard target = item;
-        final int requestGeneration = ++lyricRequestGeneration;
+        final int targetDuration = duration;
         final AudioPlayerService.RoundPlaybackOwner requestOwner = roundMode
                 ? AudioPlayerService.currentRoundPlaybackOwner() : null;
-        new Thread(() -> {
-            LyricProvider.Lyrics loaded = LyricProvider.load(this, target, duration);
-            handler.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (requestGeneration != lyricRequestGeneration || !key.equals(lyricKey)) return;
-                if (roundMode) {
-                    AudioPlayerService.RoundPlaybackOwner current = AudioPlayerService.currentRoundPlaybackOwner();
-                    if (current == null || !current.sameTrack(requestOwner)) return;
-                }
-                applyLyrics(loaded);
-            });
-        }).start();
+        lyricCoordinator.start(key, new LyricLoadCoordinator.Loader() {
+            @Override
+            public LyricProvider.Lyrics load(LyricLoadCoordinator.Cancelled cancelled) {
+                // LyricProvider.load 负责先查本地/缓存再联网；取消检查保证切歌/退出后不写缓存与本地歌词
+                return LyricProvider.load(AudioPlayerActivity.this, target, targetDuration,
+                        new LyricProvider.CancelCheck() {
+                            @Override
+                            public boolean isCancelled() {
+                                return cancelled.isCancelled();
+                            }
+                        });
+            }
+
+            @Override
+            public void commit(LyricProvider.Lyrics loaded) {
+                // 写缓存/本地歌词在 LyricProvider.load 内已完成（带同一取消检查）
+            }
+        }, (generation, callbackKey, loaded) -> {
+            handler.removeCallbacks(showLyricLoadingTask);
+            if (lyricTasksClosed || isFinishing() || isDestroyed()) return;
+            if (roundMode) {
+                AudioPlayerService.RoundPlaybackOwner current = AudioPlayerService.currentRoundPlaybackOwner();
+                if (current == null || !current.sameTrack(requestOwner)) return;
+            }
+            applyLyrics(loaded);
+        });
     }
 
     /** 把酷我 ELRC 文本解析填充进播放器歌词模型（带逐字词区间；纯解析，可在任意线程执行） */
@@ -1038,6 +1055,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     /** 立即隐藏当前歌词（切歌时清掉上一首残留，不经过淡出） */
     private void hideLyricImmediately() {
         if (lyricLine == null) return;
+        handler.removeCallbacks(showLyricLoadingTask);
         resetKaraokeState();
         handler.removeCallbacks(karaokeTicker);
         if (roundMode) {
@@ -1725,6 +1743,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         handler.removeCallbacks(refreshRunnable);
         handler.removeCallbacks(karaokeTicker);
         handler.removeCallbacks(lockDriftRunnable);
+        handler.removeCallbacks(showLyricLoadingTask);
+        lyricTasksClosed = true;
+        lyricCoordinator.close();
         if (volumeKeyHelper != null) volumeKeyHelper.cancel();
         if (lockScreenActive) {
             stopLockKeepAlive();

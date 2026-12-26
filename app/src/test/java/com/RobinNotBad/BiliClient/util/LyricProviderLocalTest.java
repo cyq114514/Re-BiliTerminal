@@ -17,6 +17,11 @@ import org.robolectric.RobolectricTestRunner;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 随缓存落盘的歌词（R2，2026-11-21）：下载时写 `lyrics.json`，离线听歌直接读。
@@ -178,5 +183,102 @@ public class LyricProviderLocalTest {
         }
         assertNull("media 标签与文件名不一致的 sidecar 必须拒绝", LyricProvider.readLocal(b));
         assertEquals("甲的歌词", LyricProvider.readLocal(a).lines.get(0).text);
+    }
+
+    @Test
+    public void concurrentKuwoSidecarWritesInSameDirectoryStayPerTrack() throws Exception {
+        final File dir = temp.newFolder("concurrent-kuwo");
+        final int count = 4;
+        final VideoCard[] cards = new VideoCard[count];
+        for (int i = 0; i < count; i++) {
+            File media = new File(dir, "track" + i + ".flac");
+            assertTrue(media.createNewFile());
+            cards[i] = localItem(media);
+            cards[i].audioSource = "kuwo";
+            cards[i].aid = 1000 + i;
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(count);
+        final CountDownLatch ready = new CountDownLatch(count);
+        final CountDownLatch go = new CountDownLatch(1);
+        try {
+            java.util.List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                final int index = i;
+                futures.add(pool.submit(() -> {
+                    try {
+                        ready.countDown();
+                        go.await(3, TimeUnit.SECONDS);
+                        LyricProvider.writeLocal(cards[index],
+                                sample("歌词" + index, 100L + index, "并发行" + index));
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }));
+            }
+            assertTrue(ready.await(3, TimeUnit.SECONDS));
+            go.countDown();
+            for (Future<?> f : futures) f.get(5, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertFalse(new File(dir, "lyrics.json").exists());
+        for (int i = 0; i < count; i++) {
+            LyricProvider.Lyrics read = LyricProvider.readLocal(cards[i]);
+            assertNotNull("track " + i + " must be readable", read);
+            assertEquals("并发行" + i, read.lines.get(0).text);
+            assertTrue("track " + i + " sidecar must carry its own media tag",
+                    new File(cards[i].localPath + ".lyrics.json").isFile());
+        }
+    }
+
+    @Test
+    public void exportSidecarMigrationUpdatesMediaNameAndFailureKeepsSourceIntact() throws Exception {
+        File dir = temp.newFolder("export-migrate");
+        File source = new File(dir, "oldName.flac");
+        assertTrue(source.createNewFile());
+        VideoCard card = localItem(source);
+        card.audioSource = "kuwo";
+        LyricProvider.Lyrics lyrics = sample("酷我逐字歌词", 555L, "导出歌词");
+        lyrics.lines.get(0).words = new ArrayList<>();
+        lyrics.lines.get(0).words.add(new LrcParser.WordSpan(555, 800, "导"));
+        LyricProvider.writeLocal(card, lyrics);
+        File sourceSide = new File(source.getAbsolutePath() + ".lyrics.json");
+        assertTrue(sourceSide.isFile());
+
+        // 目标 sidecar 已存在时迁移必须失败且不覆盖任何一边
+        File exported = new File(dir, "exported.flac");
+        assertTrue(exported.createNewFile());
+        File occupied = new File(exported.getAbsolutePath() + ".lyrics.json");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(occupied)) {
+            out.write("{\"keep\":true}".getBytes("UTF-8"));
+        }
+        assertFalse(LyricProvider.migrateLocalSidecarForExport(
+                source.getAbsolutePath(), exported.getAbsolutePath()));
+        assertTrue("source sidecar must remain after failed migration", sourceSide.isFile());
+        assertNotNull(LyricProvider.readLocal(card));
+        assertEquals("{\"keep\":true}", com.RobinNotBad.BiliClient.util.FileUtil.readString(occupied));
+        assertFalse(new File(dir, "exported.flac.lyrics.json.tmp").exists());
+
+        // 正常迁移：新 sidecar 的 media 改为新文件名，逐字区间保留，旧 sidecar 清理
+        File exported2 = new File(dir, "exported2.flac");
+        assertTrue(exported2.createNewFile());
+        assertTrue(LyricProvider.migrateLocalSidecarForExport(
+                source.getAbsolutePath(), exported2.getAbsolutePath()));
+        assertFalse("old sidecar must be removed only after new sidecar is durable", sourceSide.exists());
+        File newSide = new File(exported2.getAbsolutePath() + ".lyrics.json");
+        assertTrue(newSide.isFile());
+        String raw = com.RobinNotBad.BiliClient.util.FileUtil.readString(newSide);
+        assertTrue(raw.contains("\"media\":\"exported2.flac\""));
+        assertFalse(raw.contains("\"media\":\"oldName.flac\""));
+        VideoCard exportedCard = localItem(exported2);
+        exportedCard.audioSource = "kuwo";
+        LyricProvider.Lyrics read = LyricProvider.readLocal(exportedCard);
+        assertNotNull(read);
+        assertEquals("导出歌词", read.lines.get(0).text);
+        assertNotNull(read.lines.get(0).words);
+        assertEquals("导", read.lines.get(0).words.get(0).text);
+        assertNull("旧路径已迁移，不应再读到旧 sidecar", LyricProvider.readLocal(card));
+        assertTrue("occupied sidecar from earlier failure must be untouched",
+                occupied.isFile());
     }
 }

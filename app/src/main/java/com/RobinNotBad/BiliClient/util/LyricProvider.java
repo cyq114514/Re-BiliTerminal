@@ -80,17 +80,34 @@ public final class LyricProvider {
     private LyricProvider() {
     }
 
+    /** 后台任务取消检查：代际失效或线程被中断时返回 true。 */
+    public interface CancelCheck {
+        boolean isCancelled();
+    }
+
+    private static boolean isCancelled(CancelCheck cancel) {
+        return (cancel != null && cancel.isCancelled()) || Thread.currentThread().isInterrupted();
+    }
+
     /**
      * 取歌词（带缓存）。失败返回空对象，不抛异常。
      *
      * @param durationMs 当前音频时长，用于在网易云搜索结果里挑最匹配的一首；0 表示未知
      */
     public static Lyrics load(Context context, VideoCard item, int durationMs) {
-        if (item == null) return new Lyrics();
+        return load(context, item, durationMs, null);
+    }
+
+    /**
+     * 可取消版本：切歌/退出后不再启动第三方查询、不写缓存也不写本地歌词。
+     */
+    public static Lyrics load(Context context, VideoCard item, int durationMs, CancelCheck cancel) {
+        if (item == null || isCancelled(cancel)) return new Lyrics();
         //离线优先：下载时落盘的歌词不受 24h TTL 限制，也不依赖网络（2026-11-21 反馈：
         //听歌模式缓存音频后，离线时歌词没了）
         Lyrics local = readLocal(item);
         if (local != null && !local.isEmpty()) return local;
+        if (isCancelled(cancel)) return new Lyrics();
         if (item.cid <= 0 && !hasLocalPath(item)) return new Lyrics();
 
         if (item.cid > 0) {
@@ -100,20 +117,23 @@ public final class LyricProvider {
                 return cached;
             }
         }
+        if (isCancelled(cancel)) return new Lyrics();
 
         java.util.concurrent.Future<Lyrics> biliFuture = item.cid > 0
                 ? POOL.submit(() -> loadFromBiliSubtitle(item)) : null;
         Lyrics lyrics = await(biliFuture, BILI_TIMEOUT_MS);
-        if (lyrics == null && biliFuture != null && !biliFuture.isDone()) {
+        if (lyrics == null && biliFuture != null && !biliFuture.isDone() && !isCancelled(cancel)) {
             lyrics = await(biliFuture, 500);
         }
         cancel(biliFuture);
+        if (isCancelled(cancel)) return new Lyrics();
         if ((lyrics == null || lyrics.isEmpty()) && neteaseEnabled()) {
             java.util.concurrent.Future<Lyrics> netease =
                     POOL.submit(() -> loadFromNetease(item, durationMs));
             lyrics = await(netease, NETEASE_TIMEOUT_MS);
             cancel(netease);
         }
+        if (isCancelled(cancel)) return new Lyrics();
         if (lyrics == null) lyrics = new Lyrics();
         if (!lyrics.isEmpty()) {
             writeCache(context, item.cid, lyrics);
@@ -152,6 +172,9 @@ public final class LyricProvider {
         if (future == null) return null;
         try {
             return future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -439,13 +462,13 @@ public final class LyricProvider {
     }
 
     /** 把歌词写到该曲目对应的歌词文件；已存在则不覆盖。酷我写按文件名隔离的 sidecar，并记录 media 文件名。 */
-    public static void writeLocal(VideoCard item, Lyrics lyrics) {
+    public static synchronized void writeLocal(VideoCard item, Lyrics lyrics) {
         File file = localFile(item);
         String mediaName = hasLocalPath(item) ? new File(item.localPath).getName() : null;
         if (file != null && !file.exists()) writeJson(file, lyrics, mediaName);
     }
 
-    public static void writeLocal(File folder, Lyrics lyrics) {
+    public static synchronized void writeLocal(File folder, Lyrics lyrics) {
         if (folder == null) return;
         File file = new File(folder, "lyrics.json");
         if (file.exists()) return;   // 离线优先：已有的本地歌词不被后来的网络结果覆盖
@@ -453,7 +476,7 @@ public final class LyricProvider {
     }
 
     /** 删除与酷我音频文件一一对应的歌词 sidecar（不碰目录级共享 lyrics.json）。 */
-    static void deleteLocalSidecarForMedia(String mediaPath) {
+    static synchronized void deleteLocalSidecarForMedia(String mediaPath) {
         if (mediaPath == null || mediaPath.isEmpty()) return;
         try {
             File sidecar = new File(mediaPath + ".lyrics.json");

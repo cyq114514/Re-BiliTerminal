@@ -650,6 +650,54 @@ public class KuwoDownloadManagerTest {
         }
     }
 
+    @Test public void exportIndexFailureKeepsSourceSidecarAndMediaName() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        Shadows.shadowOf((android.app.Application) context).grantPermissions(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE);
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
+        File publicDir = KuwoDownloadManager.publicMusicDir(context);
+        assertTrue(publicDir != null);
+        final long id = 860000000L + Math.abs(System.nanoTime() % 100000L);
+        final File source = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        writeBytes(source, "EXPORT_FAIL_SIDECAR_SOURCE".getBytes(StandardCharsets.UTF_8));
+        seedIndexEntry(context, id, source);
+        com.RobinNotBad.BiliClient.model.VideoCard srcCard = new com.RobinNotBad.BiliClient.model.VideoCard();
+        srcCard.type = "audio"; srcCard.audioSource = "kuwo"; srcCard.aid = id;
+        srcCard.localPath = source.getAbsolutePath();
+        LyricProvider.Lyrics lyrics = new LyricProvider.Lyrics();
+        lyrics.source = "酷我歌词";
+        LyricProvider.Line line = new LyricProvider.Line();
+        line.timeMs = 777L; line.text = "索引失败也应保留歌词";
+        lyrics.lines.add(line);
+        LyricProvider.writeLocal(srcCard, lyrics);
+        File srcSide = new File(source.getAbsolutePath() + ".lyrics.json");
+        assertTrue(srcSide.isFile());
+        Set<String> before = new HashSet<>();
+        for (File f : publicDir.listFiles()) before.add(f.getName());
+        final File tmpDir = forceIndexSaveFailure(context);
+        try {
+            KuwoDownloadManager.ExportResult result = KuwoDownloadManager.exportToPublicMusic(context, id);
+            assertFalse("index failure must make export fail", result.ok);
+            assertTrue("source audio must remain", source.isFile());
+            assertTrue("source sidecar must remain after failed export", srcSide.isFile());
+            String raw = new String(readBytes(srcSide), StandardCharsets.UTF_8);
+            assertTrue("source sidecar media tag must stay unchanged: " + raw,
+                    raw.contains("\"media\":\"" + source.getName() + "\""));
+            LyricProvider.Lyrics read = LyricProvider.readLocal(srcCard);
+            assertTrue("source lyrics must stay readable", read != null && !read.isEmpty());
+            assertEquals("索引失败也应保留歌词", read.lines.get(0).text);
+            Set<String> after = new HashSet<>();
+            for (File f : publicDir.listFiles()) after.add(f.getName());
+            after.removeAll(before);
+            assertTrue("failed export must not leave public files or sidecar: " + after, after.isEmpty());
+        } finally {
+            clearForcedIndexSaveFailure(tmpDir);
+            source.delete();
+            srcSide.delete();
+            removeIndexEntry(context, id);
+        }
+    }
+
     @Test public void exportRenamesSidecarWithNewMediaNameAndKeepsTrackIsolation() throws Exception {
         final Context context = ApplicationProvider.getApplicationContext();
         Shadows.shadowOf((android.app.Application) context).grantPermissions(
