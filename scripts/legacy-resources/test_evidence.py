@@ -171,6 +171,17 @@ class LegacyEvidence(unittest.TestCase):
             self.assertEqual(str(error.exception),
                              "missing or ambiguous runner result api=21 suite=hiwear-manual scale=180 " + category)
 
+    def test_codename_diagnostic_only_reports_known_flags_and_frames(self):
+        flags = ("focus=false,resumed=true,destroyed=false,attached=true,sameToken=true,"
+                 "warningAck=false,finishing=false,visibleRequired=false")
+        raw = ("INSTRUMENTATION_RESULT: stream=FAIL: secret," + flags + ",activePackage=secret\n"
+               " at com.RobinNotBad.BiliClient.ui.CodenameAcceptance.awaitView(CodenameAcceptance.java:230)\n")
+        for payload, detail in ((raw, " " + flags), (raw.replace("resumed=true", "resumed=secret"), "")):
+            with self.assertRaises(ValueError) as error:
+                verify_result(payload, "28", "codename", "180")
+            self.assertEqual(str(error.exception), "missing or ambiguous runner result api=28 suite=codename "
+                             "scale=180 runner-fail frames=CodenameAcceptance:230" + detail)
+
     def test_hiwear_manual_requires_both_real_shape_receipts(self):
         for api in ("19","21","28"):
             for scale in ("100","180"):
@@ -212,11 +223,20 @@ class LegacyEvidence(unittest.TestCase):
         damaged = original[:-13] + bytes([original[-13] ^ 1]) + original[-12:]
         digest = hashlib.sha256(original).hexdigest()
         bad_digest = hashlib.sha256(damaged).hexdigest()
-        encode = base64.b64encode
+        app = "com.RobinNotBad.BiliClient.re.test"
+        def encode(data):
+            return base64.b64encode(data) + b":HIWEAR_EXIT=0\n"
         bad, good = encode(damaged), encode(original)
         wrong = encode(self.png((7, 8, 9)))
         for expected, replies, calls, success in (
                 (digest, [good], 1, True),
+                (digest, [good[:-1] + b"\r\n"], 1, True),
+                (digest, [good[:-1] + b"\r\r\n"], 1, True),
+                (digest, [base64.b64encode(original)], 1, False),
+                (digest, [bad[:-2] + b"1\n", good], 1, False),
+                (digest, [good + b":HIWEAR_EXIT=0\n"], 1, False),
+                (digest, [good[:30] + b"\r\n" + good[30:]], 1, False),
+                (digest, [bad, good[:-2] + b"1\n"], 2, False),
                 (digest, [bad, good], 2, True),
                 (digest, [bad, bad, good], 2, False),
                 (bad_digest, [bad, good], 1, False),
@@ -233,7 +253,7 @@ class LegacyEvidence(unittest.TestCase):
                 (folder / "hiwear-manual-100.txt").write_text(
                     body.replace("5"*64, expected, 1) + self.transcript("hiwear-manual", "21", "100"))
                 target = folder / "hiwear-square-100-entry.png"
-                args = folder, "app", "21", "square", "100", "entry"
+                args = folder, app, "21", "square", "100", "entry"
                 with patch("subprocess.check_output", side_effect=replies) as read:
                     if success:
                         transfer(*args)
@@ -244,8 +264,8 @@ class LegacyEvidence(unittest.TestCase):
                         self.assertFalse(target.exists())
                     self.assertEqual(read.call_count, calls)
                     for call in read.call_args_list:
-                        self.assertEqual(call.args[0], ["adb", "shell", "run-as", "app", "cat",
-                                                        f"files/hiwear-manual/{target.name}.b64"])
+                        self.assertEqual(call.args[0], ["adb", "shell",
+                            f"run-as {app} cat files/hiwear-manual/{target.name}.b64; echo :HIWEAR_EXIT=$?"])
                     if calls == 2:
                         record = json.loads((folder / f"{target.name}.read-1.json").read_text())
                         self.assertEqual(record["received"], bad_digest)

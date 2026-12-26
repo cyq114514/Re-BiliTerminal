@@ -219,6 +219,12 @@ run_suite() {
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
     timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ $API == 21 && $suite == hiwear-manual && $scale == 100 ]]; then
+        # Numeric-only sidecar from this clean guest. Never interpreted as a test result.
+        timeout 5 adb shell run-as "$app" cat files/hiwear-manual/bottom-square-100.txt </dev/null 2>/dev/null \
+            | tr -d '\r' | grep -Ex 'child=[0-9]+,[0-9]+ range=[0-9]+ y=-?[0-9]+ forward=(true|false) identity=(true|false) viewport=(-?[0-9]+ ){4}ink=(-?[0-9]+ ){4}drags=(-?[0-9]+,-?[0-9]+;){1,97}' \
+            | tee legacy-evidence/bottom-square-100.txt || printf 'Bottom geometry unavailable.\n'
+    fi
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 phase device-exercise

@@ -568,12 +568,19 @@ def terminal_diagnostic(lines):
             r"\s*at com\.RobinNotBad\.BiliClient\.ui\.[\w.$<>]+\("
             r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
             r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
-            r"|QookieGeometryEvidence|QookieControlsDeviceTest)\.java:([1-9][0-9]{0,4})\)", line)
+            r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
         if match:
             frames.append(match[1] + ":" + match[2])
             if len(frames) == 4:
                 break
-    return "runner-fail frames=" + (",".join(frames) or "unavailable")
+    details = ""
+    if any(frame.startswith("CodenameAcceptance:") for frame in frames):
+        flags = re.search(r",focus=(?:true|false),resumed=(?:true|false),destroyed=(?:true|false)"
+                          r",attached=(?:true|false),sameToken=(?:true|false),warningAck=(?:true|false)"
+                          r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
+        if flags:
+            details = " " + flags[0][1:-1]
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details
 
 
 def verify_result(text, api, suite, scale):

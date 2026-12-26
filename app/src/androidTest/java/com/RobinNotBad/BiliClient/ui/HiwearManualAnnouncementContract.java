@@ -69,6 +69,7 @@ final class HiwearManualAnnouncementContract {
     private final CountDownLatch release = new CountDownLatch(1);
     private final java.util.List<String> receipts=new java.util.ArrayList<>();
     private String caseTag;
+    private final StringBuilder bottomDrags = new StringBuilder();
     private Activity about;
     private Activity page;
     private Instrumentation.ActivityMonitor monitor;
@@ -195,7 +196,9 @@ final class HiwearManualAnnouncementContract {
             require(scrollY(page)>initial,"actual crown scroll advanced");
             int crown=scrollY(page);
             physicalScroll(page,Math.max(32,viewport(page).height()/2));
-            require(scrollY(page)>crown,"actual touch scroll advanced");
+            int touched = scrollY(page);
+            require(touched>crown,"actual touch scroll advanced");
+            bottomDrags.append(crown).append(',').append(touched).append(';');
             onMain(()->{
                 TextView text=page.findViewById(R.id.hiwear_announcement_body);
                 android.text.Layout layout=text.getLayout();
@@ -470,6 +473,9 @@ final class HiwearManualAnnouncementContract {
         SystemClock.sleep(100);
     }
     private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a,TextView text,String marker) {
+        return markerGlyph(a, text, marker, null);
+    }
+    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a, TextView text, String marker, Rect diagnosticInk) {
         if(marker==null)return OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
         android.text.Layout layout=text.getLayout();
         if(layout==null)return null;
@@ -511,6 +517,10 @@ final class HiwearManualAnnouncementContract {
                 alpha[i]>>>=24;
                 if(alpha[i]<96)continue;
                 int px=left+x,py=top+y;
+                if (diagnosticInk != null) {
+                    diagnosticInk.union(px, py, px + 1, py + 1);
+                    continue;
+                }
                 if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(a,px,py))return null;
                 ink.union(px,py,px+1,py+1);complete++;
             }
@@ -621,7 +631,9 @@ final class HiwearManualAnnouncementContract {
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
             int before=scrollY(a);
             physicalScroll(a,delta);
-            if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
+            int after = scrollY(a);
+            if (END.equals(marker)) bottomDrags.append(before).append(',').append(after).append(';');
+            if(after==before){if(++stalled>=2)break;}else stalled=0;
         }
         int[] textPosition = new int[2];
         text.getLocationOnScreen(textPosition);
@@ -663,7 +675,48 @@ final class HiwearManualAnnouncementContract {
     private void captureMarker(Activity a,String stage,String marker) throws Exception {
         TextView text=awaitView(a,R.id.hiwear_announcement_body);
         try(Painted proof=reveal(a,text,marker)){save(a,stage,proof);}
+        finally {
+            if (runner instanceof KitkatWatchUiDeviceTest && Build.VERSION.SDK_INT == 21
+                    && "square-100".equals(caseTag) && END.equals(marker)) {
+                try { bottomGeometry(a, text); }
+                catch (AssertionError | RuntimeException ignored) { /* preserve the original result */ }
+            }
+        }
     }
+    // Diagnostic only. Record the actual API21 square fixture's final geometry,
+    // including ink outside the visible viewport. Never save a substitute image.
+    private void bottomGeometry(Activity a, TextView text) {
+        String[] line = {null};
+        onMain(() -> {
+            ScrollView scroll = scroller(a);
+            View child = scroll.getChildAt(0);
+            View decor = a.getWindow().getDecorView();
+            if (!a.hasWindowFocus() || !text.isShown() || text.getRootView() != decor
+                    || scroll.getWindowToken() != decor.getWindowToken()
+                    || text.getWindowToken() == null || text.getWindowToken() != decor.getWindowToken()) return;
+            boolean identity = true;
+            for (View v = text; v != null; v = v.getParent() instanceof View ? (View)v.getParent() : null)
+                identity &= v.getMatrix().isIdentity() && v.getAlpha() >= .99f;
+            Rect viewport = new Rect(), ink = new Rect();
+            if (!OfflineFeedDeviceEvidence.screenBounds(scroll, viewport)) return;
+            viewport.top += scroll.getPaddingTop();
+            viewport.bottom -= scroll.getPaddingBottom();
+            int range = Math.max(0, child.getHeight() - scroll.getHeight()
+                    + scroll.getPaddingTop() + scroll.getPaddingBottom());
+            markerGlyph(a, text, END, ink);
+            line[0] = "child=" + child.getBottom() + "," + child.getHeight()
+                    + " range=" + range + " y=" + scroll.getScrollY()
+                    + " forward=" + scroll.canScrollVertically(1) + " identity=" + identity
+                    + " viewport=" + viewport.flattenToString() + " ink=" + ink.flattenToString()
+                    + " drags=" + bottomDrags;
+        });
+        if (line[0] == null) return;
+        File file = new File(context.getFilesDir(), "hiwear-manual/bottom-square-100.txt");
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write((line[0] + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (IOException ignored) { /* optional diagnostics only */ }
+    }
+
     private String saveOriginal(Bitmap frame,String name) throws Exception {
         ByteArrayOutputStream png=new ByteArrayOutputStream();
         require(frame.compress(Bitmap.CompressFormat.PNG,100,png),"original frame encode");
