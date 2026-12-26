@@ -366,6 +366,16 @@ for shape_scale in square-100 round-180; do
     shape=${shape_scale%-*}; scale=${shape_scale#*-}
     receipt="$REPORT/hiwear-manual/hiwear-$shape_scale.txt"
     adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale.txt" > "$receipt" || HIWEAR_CAPTURE_EXIT=2
+    # Back diagnostic is never a successful receipt; capture the original
+    # pre-cleanup state even when system Back failed to return to About.
+    diag="$REPORT/hiwear-manual/hiwear-$shape_scale-back-diagnostics.txt"
+    if adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale-back-diagnostics.txt" >"$diag.tmp" 2>/dev/null &&
+        grep -Fxq "HIWEAR_BACK_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$diag.tmp" &&
+        [[ $(wc -c <"$diag.tmp") -le 65536 ]]; then
+        mv "$diag.tmp" "$diag"
+    else
+        rm -f "$diag.tmp"
+    fi
     for marker_stage in loaded bottom; do
         stem="hiwear-$shape_scale-$marker_stage"
         diag="$REPORT/hiwear-manual/$stem-marker-diagnostics.txt"

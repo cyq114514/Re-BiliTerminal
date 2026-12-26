@@ -105,6 +105,15 @@ copy_hiwear_marker_failure() {
     local scale shape stage stem tmp
     for scale in 100 180; do
         for shape in square round; do
+            stem="hiwear-$shape-$scale"
+            tmp="legacy-evidence/$stem-back-diagnostics.txt.tmp"
+            if timeout 12 adb shell run-as "$app" cat "files/hiwear-manual/$stem-back-diagnostics.txt" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                grep -Fxq "HIWEAR_BACK_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
+                [[ $(wc -c <"$tmp") -le 65536 ]]; then
+                mv "$tmp" "legacy-evidence/$stem-back-diagnostics.txt"
+            else
+                rm -f "$tmp"
+            fi
             for stage in loaded bottom; do
                 stem="hiwear-$shape-$scale-$stage"
                 tmp="legacy-evidence/$stem-marker-diagnostics.txt.tmp"

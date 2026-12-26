@@ -885,8 +885,90 @@ public final class HiwearAccountVisualEvidence {
         });
         note("own-token IME hide submitted="+request.submitted);return request;
     }
-    private OfflineFeedDeviceEvidence.EntryTarget ownMarker(Activity a,int scrollId){
-        OfflineFeedDeviceEvidence.EntryTarget[] answer={null};
+    private static final String FIXED_PRIVACY="HiWear 与哔哩账号独立。公开公告无需登录。本机保存的登录状态不进入设置备份。信任本机不能跳过首次两步验证。";
+    private static final class ImeMarker {
+        final TextView view;final IBinder token;final int line;final OfflineFeedDeviceEvidence.EntryTarget glyph;
+        ImeMarker(TextView v,int line,OfflineFeedDeviceEvidence.EntryTarget glyph){
+            view=v;token=v.getWindowToken();this.line=line;this.glyph=glyph;
+        }
+        boolean same(ImeMarker other){
+            return other!=null&&view==other.view&&token!=null&&token==other.token&&line==other.line&&glyph.same(other.glyph);
+        }
+    }
+
+    // BEGIN COMPLETE FIXED IME LINE INK
+    static int[] completeImeLineInk(int[] alpha,int w,int h,int top,int bottom,int originX,int originY,
+            int shownL,int shownT,int shownR,int shownB,int viewportL,int viewportT,int viewportR,int viewportB,
+            int physicalW,int physicalH,boolean nativeRound,boolean logicalRound) {
+        if(alpha==null||w<8||h<8||(long)w*h!=alpha.length||top<=0||bottom>=h||bottom-top<4)return null;
+        int left=w,right=-1,first=h,last=-1,count=0;
+        for(int y=top;y<bottom;y++)for(int x=0;x<w;x++)if(alpha[y*w+x]>=96){
+            // Full rendered line band, never crop escaped/cut-off glyph ink to fit.
+            if(x==0||x==w-1||y==top||y==bottom-1)return null;
+            int px=originX+x,py=originY+y;
+            if(px<shownL||px>=shownR||py<shownT||py>=shownB||
+                    px<viewportL||px>=viewportR||py<viewportT||py>=viewportB||
+                    !physicalInkInside(physicalW,physicalH,nativeRound,logicalRound,px,py))return null;
+            left=Math.min(left,x);right=Math.max(right,x+1);first=Math.min(first,y);last=Math.max(last,y+1);count++;
+        }
+        if(count<8||right-left<8||last-first<3)return null;
+        return new int[]{left,first,right,last};
+    }
+    // END COMPLETE FIXED IME LINE INK
+
+    /** Independent hidden-keyboard compositor witness only. It does NOT prove a
+     * complete functional label/whole privacy paragraph, and no editor text
+     * is ever used. The exact fixed privacy TextView supplies full real Layout
+     * ink for one line, even when other lines are outside a native circular display. */
+    private ImeMarker fixedPrivacyLine(Activity a,Surface surface,Rect window){
+        if(Build.VERSION.SDK_INT!=30||!surface.nativeRound||surface.logicalRound)return null;
+        View v=a.findViewById(R.id.hiwear_account_privacy);
+        if(!(v instanceof TextView)||!v.isShown()||!v.isAttachedToWindow()||v.getWindowToken()==null)return null;
+        TextView text=(TextView)v;android.text.Layout layout=text.getLayout();
+        if(layout==null||!FIXED_PRIVACY.contentEquals(text.getText())||!FIXED_PRIVACY.contentEquals(layout.getText())
+                ||layout.getLineCount()<2||layout.getLineEnd(layout.getLineCount()-1)!=FIXED_PRIVACY.length())return null;
+        for(View child=v;child!=null;child=child.getParent() instanceof View?(View)child.getParent():null)
+            if(!child.getMatrix().isIdentity()||child.getAlpha()<.99f)return null;
+        Rect shown=new Rect();
+        if(!OfflineFeedDeviceEvidence.screenBounds(text,shown)||!shown.intersect(window)||!shown.intersect(surface.viewport))return null;
+        final int margin=3,w=text.getWidth()+2*margin,h=text.getHeight()+2*margin;
+        if(w<8||h<8||(long)w*h>200000)return null;
+        int[] pos=new int[2];text.getLocationOnScreen(pos);
+        int originX=pos[0]-margin,originY=pos[1]-margin;
+        int baselineOffset=margin+text.getTotalPaddingTop()-text.getScrollY();
+        Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas canvas=new Canvas(template);
+            canvas.translate(margin+text.getCompoundPaddingLeft()-text.getScrollX(),baselineOffset);
+            layout.draw(canvas);
+            int[] alpha=new int[w*h];template.getPixels(alpha,0,w,0,0,w,h);
+            for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
+            for(int line=0;line<layout.getLineCount();line++){
+                int start=layout.getLineStart(line),end=layout.getLineEnd(line);
+                if(start<0||end>FIXED_PRIVACY.length()||end<=start||
+                        FIXED_PRIVACY.substring(start,end).trim().length()<4||
+                        layout.getEllipsisCount(line)!=0||layout.getLineLeft(line)<-1||
+                        layout.getLineRight(line)>layout.getWidth()+1)continue;
+                int top=baselineOffset+layout.getLineTop(line),bottom=baselineOffset+layout.getLineBottom(line);
+                int[] box=completeImeLineInk(alpha,w,h,top,bottom,originX,originY,shown.left,shown.top,shown.right,shown.bottom,
+                        surface.viewport.left,surface.viewport.top,surface.viewport.right,surface.viewport.bottom,
+                        surface.w,surface.h,surface.nativeRound,surface.logicalRound);
+                if(box==null)continue;
+                Rect ink=new Rect(originX+box[0],originY+box[1],originX+box[2],originY+box[3]);
+                if(!surface.fits(ink,ink.centerX(),ink.centerY()))continue;
+                Rect crop=new Rect(ink);crop.inset(-2,-2);
+                if(!crop.intersect(shown)||!crop.intersect(originX,originY+top,originX+w,originY+bottom))continue;
+                int[] pixels=new int[crop.width()*crop.height()];
+                for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                    pixels[y*crop.width()+x]=alpha[(crop.top-originY+y)*w+crop.left-originX+x];
+                return new ImeMarker(text,line,new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,pixels));
+            }
+        }finally{template.recycle();}
+        return null;
+    }
+
+    private ImeMarker ownMarker(Activity a,int scrollId){
+        ImeMarker[] answer={null};
         main(()->{
             Surface s=new Surface(a,scrollId);
             Rect window=new Rect();a.getWindow().getDecorView().getWindowVisibleDisplayFrame(window);
@@ -898,8 +980,9 @@ public final class HiwearAccountVisualEvidence {
                 View v=a.findViewById(id);if(!(v instanceof TextView)||!v.isShown()||!v.isAttachedToWindow())continue;
                 OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeTextGlyph(a,(TextView)v,
                         s.proofProfile(v.getResources().getDisplayMetrics().density));
-                if(glyph!=null&&window.contains(glyph.ink)){answer[0]=glyph;return;}
+                if(glyph!=null&&window.contains(glyph.ink)){answer[0]=new ImeMarker((TextView)v,-1,glyph);return;}
             }
+            answer[0]=fixedPrivacyLine(a,s,window);
         });return answer[0];
     }
     /** The stock Wear handwriting surface can cover all pixels while the
@@ -917,7 +1000,7 @@ public final class HiwearAccountVisualEvidence {
         HideRequest request=requestOwnHide(a,edit,owner,expected);
         long end=SystemClock.uptimeMillis()+10000,stableSince=0;
         boolean lateHide=false;
-        OfflineFeedDeviceEvidence.EntryTarget prior=null;
+        ImeMarker prior=null;
         while(SystemClock.uptimeMillis()<end){
             require(consents(a)==initial,"IME dismissal cannot change either consent");
             Rect path=viewportForWindow(a,scrollId);
@@ -939,22 +1022,23 @@ public final class HiwearAccountVisualEvidence {
             }
             if(transition.acceptedResult>=0&&observed.exact&&!observed.ime&&ownedWindow(a)==owner&&
                     sameEditor(a,edit,owner,expected,true)){
-                OfflineFeedDeviceEvidence.EntryTarget now=ownMarker(a,scrollId);
+                ImeMarker now=ownMarker(a,scrollId);
                 // Only the actually observed marker's ink must be clear here:
                 // an unrelated system strip elsewhere is not a keyboard and
                 // cannot authorize or veto an as-yet unchosen next touch.
                 // Each real subsequent DOWN independently proves its own path.
-                PointerWindow beforeMarker=now==null?null:Api21.pointer(runner,a,owner,now.ink);
+                PointerWindow beforeMarker=now==null?null:Api21.pointer(runner,a,owner,now.glyph.ink);
                 Bitmap frame=now==null||beforeMarker==null||!beforeMarker.clear?null:OfflineFeedDeviceEvidence.capture(runner,a);
                 boolean good=false;
                 if(frame!=null)try{
-                    double[] score=now.score(frame);
-                    OfflineFeedDeviceEvidence.EntryTarget after=ownMarker(a,scrollId);
-                    PointerWindow fresh=Api21.pointer(runner,a,owner,now.ink);
+                    double[] score=now.glyph.score(frame);
+                    ImeMarker after=ownMarker(a,scrollId);
+                    PointerWindow fresh=Api21.pointer(runner,a,owner,now.glyph.ink);
                     Surface[] physical={null};main(()->physical[0]=new Surface(a,scrollId));
                     good=now.same(after)&&fresh.clear&&ownedWindow(a)==owner&&sameEditor(a,edit,owner,expected,true)&&
                             score[0]>=.45&&score[1]>=20&&frame.getWidth()==physical[0].w&&frame.getHeight()==physical[0].h;
-                    note("IME-hide real own marker score="+score[0]+","+score[1]+" current="+good);
+                    note("IME-hide real own marker score="+score[0]+","+score[1]+" current="+good+
+                            " resource="+now.view.getId()+" fixedPrivacyLine="+now.line);
                     if(good&&prior!=null&&now.same(prior)&&SystemClock.uptimeMillis()-stableSince>=300){
                         require(consents(a)==initial,"IME hidden evidence consent unchanged");
                         android.util.Log.i("HIWEAR-IME","actual owned input window="+owner+" hiddenResult="+transition.acceptedResult+
