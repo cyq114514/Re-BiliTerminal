@@ -29,7 +29,8 @@
         android:layout_weight="1"
         android:fadeScrollbars="false"
         android:scrollbarSize="2dp"
-        android:scrollbarStyle="insideOverlay">
+        android:scrollbarStyle="insideOverlay"
+        android:clipToPadding="true">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -67,6 +68,15 @@
                     tools:ignore="RtlCompat" />
 
             </com.google.android.material.card.MaterialCardView>
+
+            <LinearLayout
+                android:id="@+id/attachment_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="vertical"
+                android:visibility="gone" />
+
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
 

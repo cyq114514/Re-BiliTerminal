@@ -43,6 +43,7 @@ import java.util.List;
 public class AboutActivity extends BaseActivity {
     private static final String STATE_UPDATE_LOG_EXPANDED = "about_update_log_expanded";
     private boolean updateLogExpanded;
+    /** 公告入口防重入：请求期间重复点击不再并发拉取/叠加打开多个页面。 */
     int eggClick_authorWords = 0, eggClick_toUncle = 0, eggClick_Dev = 0;
 
     @Override
@@ -115,6 +116,7 @@ public class AboutActivity extends BaseActivity {
                 //应用内检查更新（进入页面自动检查，支持镜像切换）
                 findViewById(R.id.check_update_entry).setOnClickListener(v ->
                         startActivity(new Intent(this, UpdateActivity.class)));
+
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }

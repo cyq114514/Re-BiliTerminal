@@ -8,12 +8,18 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
+import android.view.MotionEvent;
 import android.view.View;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.announcement.AnnouncementTextZoom;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementViews;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.android.material.button.MaterialButton;
@@ -27,6 +33,12 @@ public class DialogActivity extends BaseActivity {
     private Timer waitTimer;
     /** 一次性提示的已展示标记：只在 Activity 真正可见后写入，避免"没弹却已读"。 */
     private String markShownKey;
+    /** 公告正文的双指缩放（页面内缩放）。 */
+    private AnnouncementTextZoom textZoom;
+    /** 本次触摸流是否已被缩放接管：用于给页面补一次 CANCEL，避免按钮卡在按下态。 */
+    private boolean zoomConsuming;
+    /** 公告弹窗携带的公告；真正可见（onStart）后才写已读，避免启动失败也标已读。 */
+    private HiwearAnnouncement announcement;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -52,6 +64,14 @@ public class DialogActivity extends BaseActivity {
             contentView.setText(content);
         }
 
+        textZoom = new AnnouncementTextZoom(contentView);
+        bindAnnouncementActions(intent);
+        // 与列表/文本详情页一致的上下内缩：首尾内容可滚进圆屏安全区
+        View dialogScroll = findViewById(R.id.dialog_scroll);
+        if (dialogScroll instanceof android.view.ViewGroup) {
+            ScreenCenterScroll.applyDetailScrollView((android.view.ViewGroup) dialogScroll);
+        }
+
         if (intent.getIntExtra("wait_time", -1) > 0) {
             close_btn.setEnabled(false);
             wait_time = intent.getIntExtra("wait_time", 0);
@@ -75,6 +95,16 @@ public class DialogActivity extends BaseActivity {
             }, 0, 1000);
         } else close_btn.setEnabled(true);
         close_btn.setOnClickListener(view -> finish());
+    }
+
+    /** 公告弹窗：正文下方依次列出点赞、查看原文与附件下载按钮。 */
+    private void bindAnnouncementActions(Intent intent) {
+        java.io.Serializable extra = intent.getSerializableExtra("hiwear_announcement");
+        if (!(extra instanceof HiwearAnnouncement)) return;
+        announcement = (HiwearAnnouncement) extra;
+        LinearLayout container = findViewById(R.id.attachment_container);
+        if (container == null) return;
+        HiwearAnnouncementViews.bind(this, container, announcement, textZoom);
     }
 
     /**
@@ -115,6 +145,33 @@ public class DialogActivity extends BaseActivity {
             SharedPreferencesUtil.putBoolean(markShownKey, true);
             markShownKey = null;
         }
+        if (announcement != null) {
+            //公告弹窗真正展示给用户后才标已读；启动失败/被系统拦截时不会走到这里
+            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.markRead(announcement);
+        }
+    }
+
+    /** 双指捏合缩放公告正文；单指点击、按钮和滚动照常交给页面处理。 */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (textZoom != null) {
+            int action = ev.getActionMasked();
+            if (textZoom.onTouchEvent(ev)) {
+                if (!zoomConsuming) {
+                    zoomConsuming = true;
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    zoomConsuming = false;
+                }
+                return true;
+            }
+            zoomConsuming = false;
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override

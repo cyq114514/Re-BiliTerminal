@@ -91,11 +91,13 @@ public class HiwearAnnouncementReadOnlyTest {
         assertFalse(older.toDetailText().contains("[b]"));
     }
 
-    @Test public void canonicalForumAuthorIsExactAndBodySignatureIsNotIdentity() {
-        for (String author : new String[]{"Qcumber100", "你滴勋宗", "紫色空灵_伊莲",
-                "zisekongling", "一只毛子球", "跃迁信绪"}) assertTrue(HiwearAnnouncementApi.isAllowedAuthor(author));
-        for (String author : new String[]{" Qcumber100 ", "qcumber100", "z\u0131sekongling",
-                "zi\u017fekongling", "zise\u212Aongling", "unlisted", ""})
+    @Test public void forumAuthorAllowsActualLowercaseNameButRejectsLookalikes() {
+        for (String author : new String[]{"Qcumber100", "qcumber100", " Qcumber100 ", "你滴勋宗",
+                "紫色空灵_伊莲", "zisekongling", "一只毛子球", "跃迁信绪"})
+            assertTrue("forum username", HiwearAnnouncementApi.isAllowedAuthor(author));
+        // 同形 Unicode 字符（土耳其无点 ı、开尔文符号 K）与其它账号不能冒充
+        for (String author : new String[]{"z\u0131sekongling", "zi\u017fekongling",
+                "zise\u212Aongling", "unlisted", "", "   "})
             assertFalse("noncanonical forum name", HiwearAnnouncementApi.isAllowedAuthor(author));
         assertFalse(HiwearAnnouncementApi.isAllowedAuthor(null));
     }

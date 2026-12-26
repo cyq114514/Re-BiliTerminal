@@ -265,11 +265,36 @@ public class MsgUtil {
         context.startActivity(testIntent);
     }
 
+    /** 公告详情页：正文下方列出点赞、查看原文与附件下载按钮。 */
+    public static void showText(com.RobinNotBad.BiliClient.model.HiwearAnnouncement announcement) {
+        if (announcement == null) return;
+        Context context = BiliTerminal.context;
+        Intent intent = new Intent()
+                .setClass(context, ShowTextActivity.class)
+                .putExtra("title", announcement.displayTitle())
+                .putExtra("content", announcement.toDetailText())
+                .putExtra("hiwear_announcement", announcement)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
+    }
+
     public static void showDialog(String title, String content) {
         Context context = BiliTerminal.context;
         Intent intent = new Intent(context, DialogActivity.class);
         intent.putExtra("title", title);
         intent.putExtra("content", content);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        context.startActivity(intent);
+    }
+
+    /** 公告弹窗：正文下方展示点赞、查看原文与附件下载按钮。 */
+    public static void showDialog(com.RobinNotBad.BiliClient.model.HiwearAnnouncement announcement) {
+        if (announcement == null) return;
+        Context context = BiliTerminal.context;
+        Intent intent = new Intent(context, DialogActivity.class);
+        intent.putExtra("title", announcement.displayTitle());
+        intent.putExtra("content", announcement.toDetailText());
+        intent.putExtra("hiwear_announcement", announcement);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
     }

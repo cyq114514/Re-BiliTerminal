@@ -691,6 +691,16 @@
             android:label="公告"
             android:screenOrientation="locked" />
         <activity
+            android:name=".activity.announcement.HiwearAnnouncementListActivity"
+            android:exported="false"
+            android:label="公告"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.announcement.HiwearProfileActivity"
+            android:exported="false"
+            android:label="我的"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.UpdateLogActivity"
             android:exported="false"
             android:label="历史更新日志"

@@ -20,6 +20,7 @@ import com.RobinNotBad.BiliClient.helper.TutorialHelper;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
+import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
 import com.RobinNotBad.BiliClient.util.UpdateManager;
 
 import java.util.ArrayList;
@@ -122,6 +123,8 @@ public class RecommendActivity extends RefreshMainActivity {
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
         //（UpdateManager 内部读开关、6h 节流、失败重试；不在这里直接发请求）
         UpdateManager.autoCheck(this);
+        //公告检查与更新检查同一节奏：新公告（按公告编号去重）只在首次看到时弹一次
+        HiwearAnnouncementManager.autoCheck(this);
     }
 
     @SuppressLint("NotifyDataSetChanged")

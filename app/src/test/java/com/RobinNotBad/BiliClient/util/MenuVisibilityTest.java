@@ -29,6 +29,7 @@ public class MenuVisibilityTest {
             assertFalse(MenuVisibility.allowed(key, false));
         }
         assertTrue(MenuVisibility.allowed("live", false));
+        assertTrue(MenuVisibility.allowed("announcement", false));
     }
 
     @Test public void movieRemainsOffAndFollowedUploadsRemainsEnabled() {
@@ -48,6 +49,7 @@ public class MenuVisibilityTest {
         }
         assertEquals(17, MenuVisibility.launchId("movie"));
         assertEquals(18, MenuVisibility.launchId("follow_videos"));
+        assertEquals(19, MenuVisibility.launchId("announcement"));
         assertEquals("", MenuVisibility.launchKey(-1));
         assertEquals("", MenuVisibility.launchKey(Integer.MAX_VALUE));
     }

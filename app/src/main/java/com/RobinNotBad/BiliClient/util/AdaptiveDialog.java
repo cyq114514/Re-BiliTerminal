@@ -201,7 +201,17 @@ public final class AdaptiveDialog {
 
         public Builder setPositiveButton(@Nullable CharSequence text,
                                          @Nullable DialogInterface.OnClickListener listener) {
-            buttons.add(new ButtonSpec(text, 4, DialogInterface.BUTTON_POSITIVE, listener));
+            return setPositiveButton(text, listener, true);
+        }
+
+        /**
+         * 正向按钮点击后是否自动关闭。校验失败需要保持弹窗打开（如登录表单为空）时传 false，
+         * 由回调在输入有效后自行调用 {@code dialog.dismiss()}。
+         */
+        public Builder setPositiveButton(@Nullable CharSequence text,
+                                         @Nullable DialogInterface.OnClickListener listener,
+                                         boolean dismissOnClick) {
+            buttons.add(new ButtonSpec(text, 4, DialogInterface.BUTTON_POSITIVE, listener, dismissOnClick));
             return this;
         }
 
@@ -346,7 +356,7 @@ public final class AdaptiveDialog {
                 button.setOnClickListener(v -> {
                     //先回调再关闭：调用方可能在回调里落库，onDismiss 需要看到新值
                     if (spec.listener != null) spec.listener.onClick(dialog, spec.which);
-                    dialog.dismiss();
+                    if (spec.dismissOnClick) dialog.dismiss();
                 });
                 buttonBar.addView(button);
             }
@@ -486,12 +496,19 @@ public final class AdaptiveDialog {
         /** 回传给调用方的 which，取系统规定的 BUTTON_POSITIVE/NEGATIVE/NEUTRAL */
         final int which;
         final DialogInterface.OnClickListener listener;
+        final boolean dismissOnClick;
 
         ButtonSpec(CharSequence text, int order, int which, DialogInterface.OnClickListener listener) {
+            this(text, order, which, listener, true);
+        }
+
+        ButtonSpec(CharSequence text, int order, int which, DialogInterface.OnClickListener listener,
+                   boolean dismissOnClick) {
             this.text = text;
             this.order = order;
             this.which = which;
             this.listener = listener;
+            this.dismissOnClick = dismissOnClick;
         }
     }
 
