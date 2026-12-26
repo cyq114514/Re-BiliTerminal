@@ -568,35 +568,36 @@ final class RecommendCardsAcceptance {
                 require(mode == 2 ? rv.getLayoutManager() instanceof GridLayoutManager
                         && ((GridLayoutManager)rv.getLayoutManager()).getSpanCount() == 2
                         : !(rv.getLayoutManager() instanceof GridLayoutManager), "column count");
-                ((LinearLayoutManager)rv.getLayoutManager()).scrollToPositionWithOffset(0,0);
+                if (mode != 1) ((LinearLayoutManager)rv.getLayoutManager()).scrollToPositionWithOffset(0,0);
             });
-            i.waitForIdleSync();
-            SystemClock.sleep(250);
-            ui(() -> {
-                RecyclerView rv = feed.recyclerView;
-                View first = rv.getLayoutManager().findViewByPosition(0);
-                require(first != null && first.getWidth() > 0, "no visible card");
-                if (mode == 2) {
-                    View second = rv.getLayoutManager().findViewByPosition(1);
-                    require(second != null && first.getTop() == second.getTop() && first.getRight() <= second.getLeft()
-                            && first.getLeft() >= 0 && second.getRight() <= rv.getWidth(), "grid bounds");
-                    if ("round".equals(args.getString("shape"))) require(roundHitArea(first, scale) && roundHitArea(second, scale),
-                            "a real 24dp hit area is not available on both round-face tiles");
-                    TextView title = first.findViewById(R.id.text_title);
-                    View frame = first.findViewById(R.id.grid_cover_frame);
-                    Rect t = new Rect(), f = new Rect();
-                    require(title.getGlobalVisibleRect(t) && frame.getGlobalVisibleRect(f) && t.top >= f.bottom && t.width() >= 20,
-                            "title and cover overlap/clipped");
-                } else if (mode == 1) {
-                    require(first.findViewById(R.id.cover_shade) != null && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
-                }
-            });
+            if (mode != 1) {
+                i.waitForIdleSync();
+                SystemClock.sleep(250);
+                ui(() -> {
+                    RecyclerView rv = feed.recyclerView;
+                    View first = rv.getLayoutManager().findViewByPosition(0);
+                    require(first != null && first.getWidth() > 0, "no visible card");
+                    if (mode == 2) {
+                        View second = rv.getLayoutManager().findViewByPosition(1);
+                        require(second != null && first.getTop() == second.getTop() && first.getRight() <= second.getLeft()
+                                && first.getLeft() >= 0 && second.getRight() <= rv.getWidth(), "grid bounds");
+                        if ("round".equals(args.getString("shape"))) require(roundHitArea(first, scale) && roundHitArea(second, scale),
+                                "a real 24dp hit area is not available on both round-face tiles");
+                        TextView title = first.findViewById(R.id.text_title);
+                        View frame = first.findViewById(R.id.grid_cover_frame);
+                        Rect t = new Rect(), f = new Rect();
+                        require(title.getGlobalVisibleRect(t) && frame.getGlobalVisibleRect(f) && t.top >= f.bottom && t.width() >= 20,
+                                "title and cover overlap/clipped");
+                    }
+                });
+            }
             if (mode != 0) {
                 // Do not capture a foreground Snackbar or an unfocused screen.
                 long until = SystemClock.elapsedRealtime() + 24000;
                 boolean selectedFeedTask = false;
                 final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
+                long coverScroll = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
@@ -606,6 +607,24 @@ final class RecommendCardsAcceptance {
                         clean[0] = focusAndSnack[0] && !focusAndSnack[1];
                     });
                     if (clean[0]) {
+                        // Recommendation layout preserves the prior scrolled anchor. Bring row
+                        // zero into view once, after the Snackbar, so its finite marquee is
+                        // observed during the same clean interval as the saved screenshot.
+                        if (mode == 1 && coverScroll == 0) {
+                            coverScroll = SystemClock.elapsedRealtime();
+                            ui(() -> ((LinearLayoutManager)feed.recyclerView.getLayoutManager())
+                                    .scrollToPositionWithOffset(0, 0));
+                            i.waitForIdleSync();
+                            SystemClock.sleep(250);
+                            ui(() -> {
+                                RecyclerView rv = feed.recyclerView;
+                                View first = rv.getLayoutManager().findViewByPosition(0);
+                                require(first != null && first.getWidth() > 0, "no visible card");
+                                require(first.findViewById(R.id.cover_shade) != null
+                                        && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
+                            });
+                            continue;
+                        }
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
                     } else {
@@ -624,6 +643,7 @@ final class RecommendCardsAcceptance {
                             + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
                             + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
+                if (mode == 1) stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll));
                 CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
                 try {
                     i.waitForIdleSync(); SystemClock.sleep(150);
