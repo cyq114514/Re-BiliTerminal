@@ -977,16 +977,22 @@ public class AudioPlayerService extends Service {
         if (destroyed || generation != resolvingGeneration || !ownsTrack(owner, item)) return false;
         final List<String> plainKeys = kuwoPlainKeysOf(item);
         if (plainKeys.isEmpty()) return false;
-        kuwoPlainFallbackGeneration = generation;
         final int targetPos = reloadSeekMs >= 0 ? reloadSeekMs : Math.max(0, positionMs);
+        kuwoPlainFallbackGeneration = generation;
         diag("酷我本地解密文件播放失败，回退明文档: " + failMessage);
         MsgUtil.showMsg("无损解密播放失败，切换明文档");
+        // 异步解析明文档可能要数秒：立刻释放失败的本地实例、取消旧看门狗并轮换 resolvingGeneration。
+        // 否则这段窗口内旧实例迟到的 onPrepared/onCompletion/onError/旧看门狗仍能通过守卫去 start
+        // 旧文件或推进/跳过队列；返回时已确定的 targetPos 由新明文实例 onPrepared 恢复（A-B 与调音也保留）。
+        releasePlayer();
+        cancelTrackWork();
+        final int fallbackGeneration = resolvingGeneration;
         foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
             try {
                 List<String> plainUrls = KuwoApi.resolvePlayUrls(item.aid, plainKeys, scopeControl(scope));
-                if (scope.isCancelled()) return;
+                if (scope.isCancelled() || fallbackGeneration != resolvingGeneration) return;
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration
+                    if (destroyed || scope.isCancelled() || fallbackGeneration != resolvingGeneration
                             || !ownsTrack(owner, item)) return;
                     currentUrls.clear();
                     currentUrls.addAll(plainUrls);
@@ -994,9 +1000,9 @@ public class AudioPlayerService extends Service {
                     prepareAndPlay(currentUrls, item, false, 0);
                 });
             } catch (Exception e) {
-                if (scope.isCancelled()) return;
+                if (scope.isCancelled() || fallbackGeneration != resolvingGeneration) return;
                 mainHandler.post(() -> {
-                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration
+                    if (destroyed || scope.isCancelled() || fallbackGeneration != resolvingGeneration
                             || !ownsTrack(owner, item)) return;
                     skipAfterFailure(0, failMessage);
                 });
@@ -1047,6 +1053,7 @@ public class AudioPlayerService extends Service {
         //和起播首包是同一个网络，弱网下并发会把起播拖慢几十到几百毫秒。
 
         triedDownload = false;
+        kuwoPlainFallbackGeneration = -1;
         currentUrls.clear();
         cancelTrackWork();
         final int generation = resolvingGeneration;
@@ -1482,8 +1489,8 @@ public class AudioPlayerService extends Service {
                 if (mediaPlayer != thisPlayer) return;
                 mainHandler.post(() -> {
                 //旧实例的 prepared 迟到（已换线/换歌）不能覆盖当前状态
-                if (destroyed || generation != resolvingGeneration || player != thisPlayer
-                        || !ownsTrack(owner, item)) return;
+                if (!PlaybackCallbackGuard.owns(destroyed, generation, resolvingGeneration,
+                        thisPlayer, player, ownsTrack(owner, item))) return;
                 cancelStartupWatchdog();
                 prepared = true;
                 playing = false;
@@ -1585,8 +1592,8 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                 //双重校验：旧实例被 release 时也会投递一次 completion，若此时已经换歌，
                 //player 指向新实例——不拦住就会把新歌当成"播完了"，连切好几首。
-                if (destroyed || generation != resolvingGeneration || player != thisPlayer
-                        || !ownsTrack(owner, item)) return;
+                if (!PlaybackCallbackGuard.owns(destroyed, generation, resolvingGeneration,
+                        thisPlayer, player, ownsTrack(owner, item))) return;
                 diag("onCompletion");
                 //播完的判据必须是"真的到结尾"：拖动进度条后 ijk 偶尔会误报 completion，
                 //此时位置离结尾还很远，若照常切歌就成了"拖一下就到下一个分P"
@@ -1641,8 +1648,8 @@ public class AudioPlayerService extends Service {
                 mainHandler.post(() -> {
                     //旧实例的迟到 onError 不能作用到新歌上：否则会把正在正常起播的新歌
                     //当成失败去换线/跳过（真机日志里出现过 prepareAndPlay 后 55ms 就 onError）
-                    if (destroyed || generation != resolvingGeneration || player != thisPlayer
-                        || !ownsTrack(owner, item)) return;
+                    if (!PlaybackCallbackGuard.owns(destroyed, generation, resolvingGeneration,
+                            thisPlayer, player, ownsTrack(owner, item))) return;
                     diag("onError what=" + what + " extra=" + extra
                             + " local=" + local + " index=" + index);
                     //拖动进度条后的读超时是正常重连，不能当成整首失败：
@@ -1698,8 +1705,8 @@ public class AudioPlayerService extends Service {
             final long watchdogMs = local ? LOCAL_STARTUP_WATCHDOG_MS : NETWORK_STARTUP_WATCHDOG_MS;
             final IjkMediaPlayer watchedPlayer = thisPlayer;
             final Runnable watchdog = () -> {
-                if (destroyed || generation != resolvingGeneration || prepared || player != watchedPlayer
-                        || !ownsTrack(owner, item)) return;
+                if (!PlaybackCallbackGuard.owns(destroyed, generation, resolvingGeneration,
+                        watchedPlayer, player, !prepared && ownsTrack(owner, item))) return;
                 startupWatchdog = null;
                 diag("起播看门狗超时 " + watchdogMs + "ms 未 prepared local=" + local
                         + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
@@ -1742,6 +1749,10 @@ public class AudioPlayerService extends Service {
     private void downloadAndPlay(String url, VideoCard item) {
         final long owner = AudioQueue.get().generation();
         if (!ownsTrack(owner, item)) return;
+        // 切到缓冲后播放同样属于播放源切换：立刻摘除失败实例并轮换 generation，
+        // 防止缓冲期间旧播放器回调在 generation 未变的情况下通过守卫。
+        releasePlayer();
+        cancelTrackWork();
         MsgUtil.showMsg("正在缓冲音频…");
         final int generation = resolvingGeneration;
         foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
@@ -1770,10 +1781,11 @@ public class AudioPlayerService extends Service {
                          FileOutputStream out = new FileOutputStream(partial)) {
                         byte[] buffer = new byte[64 * 1024];
                         int len;
-                        while (!scope.isCancelled() && (len = in.read(buffer)) > 0) out.write(buffer, 0, len);
+                        while (!scope.isCancelled() && generation == resolvingGeneration
+                                && (len = in.read(buffer)) > 0) out.write(buffer, 0, len);
                     }
                 }
-                if (scope.isCancelled() || !ownsTrack(owner, item)) return;
+                if (scope.isCancelled() || generation != resolvingGeneration || !ownsTrack(owner, item)) return;
                 if (!partial.renameTo(file)) throw new IOException("cannot finalize audio buffer");
                 File[] old = dir.listFiles();
                 if (old != null) {
