@@ -462,6 +462,42 @@ public final class LyricProvider {
         }
     }
 
+    /**
+     * 导出改名后把该曲 sidecar 原子写入新音频路径，并把 JSON 的 media 更新为新文件 basename；
+     * 仅在旧 sidecar 确属旧文件且写入成功后删除旧 sidecar，保证每曲独立且不串歌。
+     */
+    static synchronized boolean migrateLocalSidecarForExport(String oldMediaPath, String newMediaPath) {
+        if (oldMediaPath == null || newMediaPath == null || oldMediaPath.equals(newMediaPath)) return false;
+        File oldSidecar = new File(oldMediaPath + ".lyrics.json");
+        if (!oldSidecar.isFile()) return false;
+        File destSidecar = new File(newMediaPath + ".lyrics.json");
+        if (destSidecar.exists()) return false;
+        File temp = new File(destSidecar.getAbsolutePath() + ".tmp");
+        try {
+            String raw = FileUtil.readString(oldSidecar);
+            JSONObject root = new JSONObject(raw);
+            String oldName = new File(oldMediaPath).getName();
+            String stored = root.optString("media", "");
+            if (!stored.isEmpty() && !stored.equals(oldName)) return false;
+            root.put("media", new File(newMediaPath).getName());
+            File parent = destSidecar.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(temp), "UTF-8")) {
+                writer.write(root.toString());
+                writer.flush();
+            }
+            if (!temp.renameTo(destSidecar)) {
+                temp.delete();
+                return false;
+            }
+            oldSidecar.delete();
+            return true;
+        } catch (Throwable t) {
+            if (temp.exists()) temp.delete();
+            return false;
+        }
+    }
+
     private static void writeCache(Context context, long cid, Lyrics lyrics) {
         if (cid <= 0) return;   // 本地条目没有 cid，只写 lyrics.json
         writeJson(cacheFile(context, cid), lyrics, null);

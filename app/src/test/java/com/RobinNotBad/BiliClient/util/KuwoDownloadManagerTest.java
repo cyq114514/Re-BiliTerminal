@@ -5,7 +5,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.Manifest;
 import android.content.Context;
+import android.os.Environment;
 
 import androidx.test.core.app.ApplicationProvider;
 
@@ -16,6 +18,8 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowEnvironment;
 import org.robolectric.util.ReflectionHelpers;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -26,7 +30,9 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -457,6 +463,329 @@ public class KuwoDownloadManagerTest {
                 KuwoDownloadManager.delete(context, id);
                 target.delete();
             }
+        }
+    }
+
+    // ---------- 下载/导出事务：索引失败不得覆盖/删除旧文件，导出 sidecar media 同步更新 ----------
+
+    private static File currentIndexFile(Context context) {
+        return new File(KuwoDownloadManager.baseDir(context), "downloads.json");
+    }
+
+    private static void seedIndexEntry(Context context, long id, File file) {
+        File index = currentIndexFile(context);
+        List<KuwoDownloadManager.DownloadedSong> all = KuwoDownloadManager.loadIndex(index);
+        List<KuwoDownloadManager.DownloadedSong> next = new ArrayList<>();
+        for (KuwoDownloadManager.DownloadedSong s : all) {
+            if (s != null && s.id != id) next.add(s);
+        }
+        KuwoDownloadManager.DownloadedSong e = new KuwoDownloadManager.DownloadedSong();
+        e.id = id; e.name = "合成歌曲" + id; e.artist = "测试歌手";
+        e.filePath = file.getAbsolutePath(); e.format = "mp3"; e.label = "128K MP3";
+        e.bitrate = 128; e.sizeBytes = file.length();
+        next.add(0, e);
+        assertTrue(KuwoDownloadManager.saveIndex(index, next));
+    }
+
+    private static KuwoDownloadManager.DownloadedSong findIndexEntry(Context context, long id) {
+        for (KuwoDownloadManager.DownloadedSong s : KuwoDownloadManager.loadIndex(currentIndexFile(context))) {
+            if (s != null && s.id == id) return s;
+        }
+        return null;
+    }
+
+    private static void removeIndexEntry(Context context, long id) {
+        File index = currentIndexFile(context);
+        List<KuwoDownloadManager.DownloadedSong> all = KuwoDownloadManager.loadIndex(index);
+        List<KuwoDownloadManager.DownloadedSong> next = new ArrayList<>();
+        for (KuwoDownloadManager.DownloadedSong s : all) if (s != null && s.id != id) next.add(s);
+        KuwoDownloadManager.saveIndex(index, next);
+    }
+
+    private static File forceIndexSaveFailure(Context context) {
+        File tmp = new File(currentIndexFile(context).getAbsolutePath() + ".tmp");
+        if (tmp.exists() && tmp.isFile()) assertTrue(tmp.delete());
+        assertTrue("mkdir tmp dir for forced saveIndex failure", tmp.mkdirs());
+        return tmp;
+    }
+
+    private static void clearForcedIndexSaveFailure(File tmpDir) {
+        if (tmpDir != null && tmpDir.exists()) assertTrue(tmpDir.delete());
+    }
+
+    private static void writeBytes(File f, byte[] data) throws Exception {
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists()) assertTrue(parent.mkdirs());
+        try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+    }
+
+    private static byte[] readBytes(File f) throws Exception {
+        byte[] out = new byte[(int) f.length()];
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            int off = 0, n;
+            while (off < out.length && (n = in.read(out, off, out.length - off)) >= 0) off += n;
+        }
+        return out;
+    }
+
+    private static void attachCommitWorkerWatcher(AtomicReference<Thread> worker) {
+        KuwoDownloadManager.beforeCommitHookForTests = taskId -> worker.set(Thread.currentThread());
+    }
+
+    private static void awaitWorkerFinished(AtomicReference<Thread> worker, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (worker.get() == null && System.currentTimeMillis() < deadline) Thread.sleep(10L);
+        Thread t = worker.get();
+        assertTrue("worker never reached commit hook", t != null);
+        t.join(timeoutMs);
+        assertFalse("worker did not finish", t.isAlive());
+    }
+
+    @Test public void redownloadIndexFailureKeepsExistingAudioAndIndex() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        final long id = 810000000L + Math.abs(System.nanoTime() % 100000L);
+        final File oldFile = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        final byte[] oldBytes = "OLD_AUDIO_MUST_SURVIVE".getBytes(StandardCharsets.UTF_8);
+        writeBytes(oldFile, oldBytes);
+        seedIndexEntry(context, id, oldFile);
+        final File tmpDir = forceIndexSaveFailure(context);
+        final AtomicReference<Thread> worker = new AtomicReference<>();
+        try {
+            attachCommitWorkerWatcher(worker);
+            withSyntheticMp3Source(() -> {
+                KuwoDownloadManager.download(context, songForDownload(id), "128.mp3");
+                awaitWorkerFinished(worker, 6000L);
+            });
+            assertTrue("index save failure must not delete existing audio", oldFile.isFile());
+            assertTrue("existing audio bytes must stay intact when index commit fails",
+                    java.util.Arrays.equals(oldBytes, readBytes(oldFile)));
+            KuwoDownloadManager.DownloadedSong entry = findIndexEntry(context, id);
+            assertTrue(entry != null);
+            assertEquals(oldFile.getAbsolutePath(), entry.filePath);
+            assertEquals(oldBytes.length, entry.sizeBytes);
+            assertFalse("failed replace should be recorded for retry", !failedHas(id));
+        } finally {
+            clearForcedIndexSaveFailure(tmpDir);
+            oldFile.delete();
+            removeIndexEntry(context, id);
+        }
+    }
+
+    @Test public void retryAfterIndexFailureReplacesOldAudioOnlyAfterSuccess() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        final long id = 820000000L + Math.abs(System.nanoTime() % 100000L);
+        final File oldFile = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        final byte[] oldBytes = "OLD_AUDIO_RETRY_BASE".getBytes(StandardCharsets.UTF_8);
+        writeBytes(oldFile, oldBytes);
+        seedIndexEntry(context, id, oldFile);
+        final File tmpDir = forceIndexSaveFailure(context);
+        final AtomicReference<Thread> worker = new AtomicReference<>();
+        try {
+            attachCommitWorkerWatcher(worker);
+            withSyntheticMp3Source(() -> {
+                KuwoDownloadManager.download(context, songForDownload(id), "128.mp3");
+                awaitWorkerFinished(worker, 6000L);
+                long deadline = System.currentTimeMillis() + 3000L;
+                while (System.currentTimeMillis() < deadline && !failedHas(id)) Thread.sleep(20L);
+                assertTrue("failed task should be retryable", failedHas(id));
+                // 读取索引失败前旧文件仍在
+                assertTrue(oldFile.isFile());
+                // 解除索引写入故障并重试同一任务（仍使用同一合成客户端，不发真实网络请求）
+                clearForcedIndexSaveFailure(tmpDir);
+                AtomicReference<Thread> retryWorker = new AtomicReference<>();
+                attachCommitWorkerWatcher(retryWorker);
+                assertTrue(KuwoDownloadManager.retryFailed(context, id));
+                awaitWorkerFinished(retryWorker, 6000L);
+                KuwoDownloadManager.DownloadedSong entry = findIndexEntry(context, id);
+                assertTrue("index entry must exist after retry", entry != null);
+                File committed = new File(entry.filePath);
+                assertTrue("committed audio must exist", committed.isFile());
+                assertTrue("new audio bytes must be complete", committed.length() > oldBytes.length);
+                assertFalse("old path must be cleaned only after durable index switch",
+                        oldFile.exists() && !committed.getAbsolutePath().equals(oldFile.getAbsolutePath()));
+                assertFalse(failedHas(id));
+            });
+        } finally {
+            clearForcedIndexSaveFailure(tmpDir);
+            removeIndexEntry(context, id);
+            oldFile.delete();
+        }
+    }
+
+    @Test public void exportIndexFailureKeepsSourceAndReportsFailure() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        Shadows.shadowOf((android.app.Application) context).grantPermissions(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE);
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
+        File publicDir = KuwoDownloadManager.publicMusicDir(context);
+        assertTrue("public Music directory should be writable in test env", publicDir != null);
+        final long id = 830000000L + Math.abs(System.nanoTime() % 100000L);
+        final File source = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        final byte[] sourceBytes = "PRIVATE_SOURCE_EXPORT".getBytes(StandardCharsets.UTF_8);
+        writeBytes(source, sourceBytes);
+        seedIndexEntry(context, id, source);
+        Set<String> before = new HashSet<>();
+        for (File f : publicDir.listFiles()) before.add(f.getName());
+        File[] added = null;
+        final File tmpDir = forceIndexSaveFailure(context);
+        try {
+            KuwoDownloadManager.ExportResult result = KuwoDownloadManager.exportToPublicMusic(context, id);
+            assertFalse("index failure must make export fail", result.ok);
+            assertTrue("source audio must remain after failed export", source.isFile());
+            assertTrue(java.util.Arrays.equals(sourceBytes, readBytes(source)));
+            KuwoDownloadManager.DownloadedSong entry = findIndexEntry(context, id);
+            assertTrue(entry != null);
+            assertEquals(source.getAbsolutePath(), entry.filePath);
+            Set<String> after = new HashSet<>();
+            for (File f : publicDir.listFiles()) after.add(f.getName());
+            after.removeAll(before);
+            assertTrue("failed export must not leave committed files in public dir: " + after, after.isEmpty());
+        } finally {
+            clearForcedIndexSaveFailure(tmpDir);
+            source.delete();
+            LyricProvider.deleteLocalSidecarForMedia(source.getAbsolutePath());
+            removeIndexEntry(context, id);
+            File[] now = publicDir.listFiles();
+            if (now != null) for (File f : now) if (!before.contains(f.getName())) f.delete();
+        }
+    }
+
+    @Test public void exportRenamesSidecarWithNewMediaNameAndKeepsTrackIsolation() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        Shadows.shadowOf((android.app.Application) context).grantPermissions(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE);
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
+        File publicDir = KuwoDownloadManager.publicMusicDir(context);
+        assertTrue(publicDir != null);
+        final long id = 840000000L + Math.abs(System.nanoTime() % 100000L);
+        final File source = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        writeBytes(source, "EXPORT_WITH_LYRICS".getBytes(StandardCharsets.UTF_8));
+        seedIndexEntry(context, id, source);
+        com.RobinNotBad.BiliClient.model.VideoCard srcCard = new com.RobinNotBad.BiliClient.model.VideoCard();
+        srcCard.type = "audio"; srcCard.audioSource = "kuwo"; srcCard.aid = id;
+        srcCard.localPath = source.getAbsolutePath();
+        LyricProvider.Lyrics lyrics = new LyricProvider.Lyrics();
+        lyrics.source = "酷我歌词";
+        LyricProvider.Line line = new LyricProvider.Line();
+        line.timeMs = 1234; line.text = "导出的歌词";
+        line.words = new ArrayList<>();
+        line.words.add(new com.RobinNotBad.BiliClient.util.music.LrcParser.WordSpan(1234, 1500, "导出"));
+        lyrics.lines.add(line);
+        LyricProvider.writeLocal(srcCard, lyrics);
+        File srcSide = new File(source.getAbsolutePath() + ".lyrics.json");
+        assertTrue(srcSide.isFile());
+        File exported = null;
+        try {
+            KuwoDownloadManager.ExportResult result = KuwoDownloadManager.exportToPublicMusic(context, id);
+            assertTrue("export should succeed: " + result.message, result.ok);
+            assertTrue(result.file != null && result.file.isFile());
+            exported = result.file;
+            KuwoDownloadManager.DownloadedSong entry = findIndexEntry(context, id);
+            assertTrue(entry != null);
+            assertEquals(exported.getAbsolutePath(), entry.filePath);
+            assertFalse("source audio removed only after durable export", source.exists());
+            assertFalse("old sidecar must be removed after migration", srcSide.exists());
+            com.RobinNotBad.BiliClient.model.VideoCard dstCard = new com.RobinNotBad.BiliClient.model.VideoCard();
+            dstCard.type = "audio"; dstCard.audioSource = "kuwo"; dstCard.aid = id;
+            dstCard.localPath = exported.getAbsolutePath();
+            LyricProvider.Lyrics read = LyricProvider.readLocal(dstCard);
+            assertTrue("exported per-track sidecar must remain readable with updated media tag", read != null);
+            assertEquals("导出的歌词", read.lines.get(0).text);
+            assertTrue(read.lines.get(0).words != null && read.lines.get(0).words.size() == 1);
+            File dstSide = new File(exported.getAbsolutePath() + ".lyrics.json");
+            assertTrue(dstSide.isFile());
+            String raw = new String(readBytes(dstSide), StandardCharsets.UTF_8);
+            assertTrue("sidecar mediaName must be rewritten to new basename: " + raw,
+                    raw.contains("\"media\":\"" + exported.getName() + "\""));
+        } finally {
+            source.delete();
+            LyricProvider.deleteLocalSidecarForMedia(source.getAbsolutePath());
+            if (exported != null) {
+                exported.delete();
+                LyricProvider.deleteLocalSidecarForMedia(exported.getAbsolutePath());
+            }
+            removeIndexEntry(context, id);
+        }
+    }
+
+    @Test public void concurrentExportsOfSameSongCommitOneValidPublicFile() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        Shadows.shadowOf((android.app.Application) context).grantPermissions(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE);
+        ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
+        File publicDir = KuwoDownloadManager.publicMusicDir(context);
+        assertTrue(publicDir != null);
+        final long id = 850000000L + Math.abs(System.nanoTime() % 100000L);
+        final File source = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        final byte[] sourceBytes = "CONCURRENT_EXPORT_AUDIO".getBytes(StandardCharsets.UTF_8);
+        writeBytes(source, sourceBytes);
+        seedIndexEntry(context, id, source);
+        com.RobinNotBad.BiliClient.model.VideoCard srcCard = new com.RobinNotBad.BiliClient.model.VideoCard();
+        srcCard.type = "audio"; srcCard.audioSource = "kuwo"; srcCard.aid = id;
+        srcCard.localPath = source.getAbsolutePath();
+        LyricProvider.Lyrics lyrics = new LyricProvider.Lyrics();
+        lyrics.source = "酷我歌词";
+        LyricProvider.Line line = new LyricProvider.Line();
+        line.timeMs = 321; line.text = "并发导出歌词";
+        lyrics.lines.add(line);
+        LyricProvider.writeLocal(srcCard, lyrics);
+        Set<String> before = new HashSet<>();
+        for (File f : publicDir.listFiles()) before.add(f.getName());
+        final CyclicBarrier copied = new CyclicBarrier(2);
+        KuwoDownloadManager.exportCopyHookForTests = () -> {
+            try {
+                copied.await(3, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+        final java.util.concurrent.atomic.AtomicReference<KuwoDownloadManager.ExportResult> r1 =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<KuwoDownloadManager.ExportResult> r2 =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<Throwable> err = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread t1 = new Thread(() -> { try { r1.set(KuwoDownloadManager.exportToPublicMusic(context, id)); } catch (Throwable t) { err.compareAndSet(null, t); } });
+        Thread t2 = new Thread(() -> { try { r2.set(KuwoDownloadManager.exportToPublicMusic(context, id)); } catch (Throwable t) { err.compareAndSet(null, t); } });
+        File exported = null;
+        try {
+            t1.start(); t2.start();
+            t1.join(7000L); t2.join(7000L);
+            assertFalse("export worker hung", t1.isAlive() || t2.isAlive());
+            assertTrue("export threw: " + err.get(), err.get() == null);
+            assertTrue(r1.get() != null && r2.get() != null);
+            assertTrue("at least one export must succeed", r1.get().ok || r2.get().ok);
+            Set<String> added = new HashSet<>();
+            for (File f : publicDir.listFiles()) if (!before.contains(f.getName())) added.add(f.getName());
+            assertEquals("no temp/part leftovers and exactly one exported audio+sidecar: " + added, 2, added.size());
+            KuwoDownloadManager.DownloadedSong entry = findIndexEntry(context, id);
+            assertTrue(entry != null);
+            exported = new File(entry.filePath);
+            assertTrue("index must point to an existing exported public file", exported.isFile());
+            assertTrue(exported.getAbsolutePath().contains(publicDir.getAbsolutePath()));
+            assertTrue("exported bytes must match source", java.util.Arrays.equals(sourceBytes, readBytes(exported)));
+            assertFalse("source private audio must be deleted only after durable export", source.exists());
+            assertFalse("source sidecar must be gone after migration", new File(source.getAbsolutePath() + ".lyrics.json").exists());
+            com.RobinNotBad.BiliClient.model.VideoCard dstCard = new com.RobinNotBad.BiliClient.model.VideoCard();
+            dstCard.type = "audio"; dstCard.audioSource = "kuwo"; dstCard.aid = id;
+            dstCard.localPath = exported.getAbsolutePath();
+            LyricProvider.Lyrics read = LyricProvider.readLocal(dstCard);
+            assertTrue("exported sidecar must be readable with new media name", read != null);
+            assertEquals("并发导出歌词", read.lines.get(0).text);
+            for (String name : added) {
+                assertFalse("no .part/.tmp files may remain: " + name,
+                        name.endsWith(".part") || name.endsWith(".tmp"));
+            }
+        } finally {
+            KuwoDownloadManager.exportCopyHookForTests = null;
+            source.delete();
+            LyricProvider.deleteLocalSidecarForMedia(source.getAbsolutePath());
+            if (exported != null) {
+                exported.delete();
+                LyricProvider.deleteLocalSidecarForMedia(exported.getAbsolutePath());
+            }
+            removeIndexEntry(context, id);
+            File[] now = publicDir.listFiles();
+            if (now != null) for (File f : now) if (!before.contains(f.getName())) f.delete();
         }
     }
 }
