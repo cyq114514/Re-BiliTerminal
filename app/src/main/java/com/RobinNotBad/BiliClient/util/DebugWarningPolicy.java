@@ -2,8 +2,10 @@ package com.RobinNotBad.BiliClient.util;
 
 /**
  * Pure decision rules for the API 28 debug hidden-API warning helper in androidTest.
- * Kept free of Android imports so JVM tests verify window ownership without a device;
- * only androidTest references it, so Release R8 removes it from the shipped APK.
+ * Kept free of Android imports so JVM tests verify window ownership without a device.
+ * Only androidTest references it at runtime; the repository's broad
+ * {@code -keep class com.RobinNotBad.BiliClient.** {*;}} rule retains this tiny pure class
+ * in release builds as well (no Android state, side effects or secrets).
  */
 public final class DebugWarningPolicy {
     public static final String WARNING_SEARCH = "Detected problems with API compatibility";
