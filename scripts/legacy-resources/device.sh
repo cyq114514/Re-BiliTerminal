@@ -246,43 +246,10 @@ done
 bash scripts/ci-isolate-emulator.sh | tee legacy-evidence/isolation.txt
 grep -Fx "Verified clean offline emulator ($ANDROID_SERIAL); loopback fixture port: 0" legacy-evidence/isolation.txt
 # BEGIN HIWEAR DISPOSABLE STORAGE PREFLIGHT
-legacy_sd_guest_ready() {
-    # Only the already-fenced fresh legacy guest, BEFORE installing either APK.
-    [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
-       ${ANDROID_SERIAL:-} == emulator-5554 && ( $API == 19 || $API == 21 ) ]] || return 1
-    [[ $(timeout 8 adb get-serialno | tr -d '\r') == "$ANDROID_SERIAL" &&
-       $(timeout 8 adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 &&
-       $(timeout 8 adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]] || return 1
-    local result
-    result=$(timeout 8 adb shell '
-        root=${EXTERNAL_STORAGE:-}
-        case "$root" in /storage/*|/mnt/sdcard|/sdcard) ;; *) exit 1;; esac
-        [ -d "$root" ] || exit 1
-        probe="$root/.re-bili-ci-sdcard-preflight"
-        [ ! -e "$probe" ] || exit 1
-        trap "rm -f \"\$probe\"" 0
-        set -C
-        printf RE_BILI_SD_FIXTURE > "$probe" &&
-        [ "$(cat "$probe")" = RE_BILI_SD_FIXTURE ] &&
-        rm "$probe" && [ ! -e "$probe" ] && trap - 0 &&
-        printf "LEGACY_DISPOSABLE_SD_WRITE_READ_CLEANUP\n"
-    ' </dev/null | tr -d '\r') || return 1
-    # Old adb shell can return success on a remote command error: exact output
-    # is required, not merely its exit code. Framework mounted/app UID proof
-    # follows under the actual isolated instrumentation before any backup test.
-    [[ $result == LEGACY_DISPOSABLE_SD_WRITE_READ_CLEANUP ]]
-}
-# END HIWEAR DISPOSABLE STORAGE PREFLIGHT
 if (( API == 19 || API == 21 )); then
-    sd_deadline=$((SECONDS+90))
-    until legacy_sd_guest_ready; do
-        kill -0 "$pid"
-        (( SECONDS < sd_deadline ))
-        sleep 2
-    done
-    printf 'API %s: disposable SD guest write/read/delete verified; app mount/write witness required.\n' "$API" \
-        >legacy-evidence/disposable-sdcard.txt
+    bash scripts/legacy-resources/disposable_sd.sh
 fi
+# END HIWEAR DISPOSABLE STORAGE PREFLIGHT
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$key" 0; done
 adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000

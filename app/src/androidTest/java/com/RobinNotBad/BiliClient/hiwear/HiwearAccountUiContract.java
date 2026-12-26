@@ -48,6 +48,8 @@ import org.json.*;
  * Compatible with the framework KitKat instrumentation runner and AndroidJUnitRunner. */
 public final class HiwearAccountUiContract {
     private static final String PKG="com.RobinNotBad.BiliClient.re.test";
+    // Synthetic values stopped by the offline interceptor; never real account data.
+    private static final String FIXTURE_IDENTITY="fixture",FIXTURE_PASSWORD="sample",FIXTURE_CODE="123456";
     private static final String BODY="【公告】合成附件\n合成公开正文\n公告编号：FIXTURE-1\n最后更新：FIXTURE-END";
     private static final byte[] PAYLOAD={11,22,33,44,55,66,77,88};
     private final Instrumentation runner;
@@ -350,33 +352,58 @@ public final class HiwearAccountUiContract {
         entryViewport.set(before);
     }
     private void loginFields()throws Exception{
-        input(R.id.hiwear_login_name,"fixture");input(R.id.hiwear_login_password,"sample");
+        input(R.id.hiwear_login_name,FIXTURE_IDENTITY);input(R.id.hiwear_login_password,FIXTURE_PASSWORD);
     }
     private void selectCode()throws Exception{
         tap(page,()->{RadioGroup group=page.findViewById(R.id.hiwear_providers);return group.getChildAt(0);});
-        input(R.id.hiwear_otp,"123456");
+        input(R.id.hiwear_otp,FIXTURE_CODE);
     }
     private void input(int id,String text)throws Exception{
         inputWindow=-1;
         tap(page,()->page.findViewById(id));
         // Direct real tap is verified; this assigns synthetic fixture input, not a real IME acceptance claim.
         final EditText[] editor={null};
+        final boolean wear=HiwearAccountVisualEvidence.wearEditorWitness(page);
         main(()->{
             EditText field=editor[0]=page.findViewById(id);require(field.hasFocus(),"actual field tap focused input");
             require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
                     !=android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
                     "initial-only IME override relinquished at actual editor focus");
-            field.setText(text);
-            if(!HiwearAccountVisualEvidence.wearEditorWitness(page)){
+            if(!wear){
+                // Keep the previously verified non-Wear fixture route.
+                field.setText(text);
                 Object service=page.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if(service instanceof android.view.inputmethod.InputMethodManager)
                     ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(field.getWindowToken(),0);
             }
         });runner.waitForIdleSync();
-        if(HiwearAccountVisualEvidence.wearEditorWitness(page)){
+        if(wear){
             require(inputWindow>=0&&!entryViewport.isEmpty(),"genuine previous editor touch and entry viewport");
+            // I API28 actually hid both handwriting windows, yet both fixture
+            // values were absent on submit; the precise erase instant is unknown.
+            // Assign after genuine hidden-own-window/compositor proof to avoid
+            // racing the IME's pending input lifecycle.
             visual.awaitWearEditorHidden(page,editor[0],scrollId(page),entryViewport,inputWindow);
+            visual.assignSyntheticAfterWearHide(page,editor[0],scrollId(page),entryViewport,inputWindow,text);
         }else SystemClock.sleep(120);
+        main(()->requireFixtureValue(id,text,"after-editor"));
+    }
+    private void requireFixtureValue(int id,String expected,String stage){
+        EditText actual=page.findViewById(id);
+        boolean equal=actual!=null&&actual.isAttachedToWindow()&&expected.contentEquals(actual.getText());
+        int length=actual==null?-1:actual.length();
+        visual.fixtureInputDiagnostic(stage,id,length,equal);
+        require(equal,"synthetic editor value not retained at "+stage+" (resource "+id+")");
+    }
+    private void requireSubmissionValues(int buttonId){
+        // Called on UI thread immediately before the one actual physical DOWN,
+        // after reveal/scroll. It only observes, never refills lost values.
+        if(buttonId==R.id.hiwear_login){
+            requireFixtureValue(R.id.hiwear_login_name,FIXTURE_IDENTITY,"pre-submit");
+            requireFixtureValue(R.id.hiwear_login_password,FIXTURE_PASSWORD,"pre-submit");
+        }else if(buttonId==R.id.hiwear_verify){
+            requireFixtureValue(R.id.hiwear_otp,FIXTURE_CODE,"pre-MFA-submit");
+        }else throw new AssertionError("unexpected synthetic submit control");
     }
     private Response accountWire(Interceptor.Chain c)throws IOException{
         Request r=c.request();
@@ -413,7 +440,10 @@ public final class HiwearAccountUiContract {
             writes.incrementAndGet();
             if("logout".equals(method))return json(r,new JSONObject().put("result",true));
             require("login".equals(method),"only explicit account login/logout");
-            JSONObject params=q.getJSONObject("params");keepSeen.set(params.getBoolean("remember"));
+            JSONObject params=q.getJSONObject("params");
+            require(FIXTURE_IDENTITY.equals(params.opt("loginname"))&&FIXTURE_PASSWORD.equals(params.opt("password")),
+                    "actual intercepted synthetic login identity/password match");
+            keepSeen.set(params.getBoolean("remember"));
             if(!params.has("tfaCode")){
                 trustSeen.set(null);require(!params.has("trustDevice"),"no implicit trust on first step");
                 if(holdLogin.get()){
@@ -426,7 +456,7 @@ public final class HiwearAccountUiContract {
                 return json(r,new JSONObject().put("tfaRequired",true).put("providers",choices));
             }
             trustSeen.set(params.getBoolean("trustDevice"));
-            require("email".equals(params.getString("tfaProvider")) && "123456".equals(params.getString("tfaCode")),"explicit expected provider and OTP");
+            require("email".equals(params.getString("tfaProvider")) && FIXTURE_CODE.equals(params.getString("tfaCode")),"explicit expected provider and OTP");
             HiwearSessions.Handle owner=sessions.active();
             owner.saveFromResponse(HiwearSessions.ORIGIN,Arrays.asList(
                     Cookie.parse(HiwearSessions.ORIGIN,"xf_user=fixtureAccount; Max-Age=3600; Path=/; Secure"),
@@ -692,6 +722,8 @@ public final class HiwearAccountUiContract {
         diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
         visual.stage("tap-resource-"+view.getId());
         if(view instanceof EditText)inputWindow=visual.focusEditor(a,(EditText)view,scrollId(a));
+        else if(a==page&&(view.getId()==R.id.hiwear_login||view.getId()==R.id.hiwear_verify))
+            visual.tap(a,view,scrollId(a),()->requireSubmissionValues(view.getId()));
         else visual.tap(a,view,scrollId(a));
     }
     private String saveOriginal(Bitmap b,String name)throws Exception{
