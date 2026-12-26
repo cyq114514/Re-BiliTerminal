@@ -45,6 +45,10 @@ public final class HiwearAccountVisualEvidence {
     private EditText lastEditor;
     private IBinder lastEditorToken;
     private int lastEditorWindow=-1;
+    // Only set after a fresh API21 same-owner invisible active-root observation
+    // is independently replaced by two actually visible exact registry roots.
+    private Activity legacyRegistryActivity;
+    private int legacyRegistryOwner=-1;
     public void stage(String stage){this.stage=stage;note("phase "+stage);}
     public void backupDiagnostic(String diagnostic){note("backup-diagnostic "+diagnostic);}
     public void fixtureInputDiagnostic(String stage,int id,int length,boolean retained){
@@ -145,22 +149,40 @@ public final class HiwearAccountVisualEvidence {
         return id[0]>=0 && id[0]<Integer.MAX_VALUE?id[0]:-1;
     }
     private int ownedWindow(Activity a){
-        int local=decorWindow(a);
+        int local=decorWindow(a);boolean legacyInvisible=false;
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
-        if(local<0)local=decorWindow(a); // fresh actual active-root registration may assign the local ID
+        if(local<0)local=decorWindow(a);
         if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return -1;}
         if(active!=null)try {
             boolean refreshed=active.refresh();int id=active.getWindowId();
             CharSequence pkg=active.getPackageName();
             boolean ours=pkg!=null&&a.getPackageName().contentEquals(pkg),shown=active.isVisibleToUser();
             ownerNote("decor="+local+" root="+id+" pkg="+(pkg==null?"none":pkg)+" refreshed="+refreshed+" visible="+shown);
-            if(refreshed)return id==local&&shown&&ours&&decorWindow(a)==local?local:-1;
-            // Proven stale/not-refreshable same-package root may be superseded only by a
-            // second fresh registry snapshot. A reported foreign owner is never bypassed.
+            if(refreshed){
+                if(id==local&&shown&&ours&&decorWindow(a)==local)return local;
+                legacyInvisible=mayCheckLegacyInvisible(Build.VERSION.SDK_INT,refreshed,ours,id==local,shown,decorWindow(a)==local);
+                if(!legacyInvisible)return -1;
+            }
+            // Foreign reported owner never superseded; no acceptance of the
+            // invisible active root itself, even on API21.
             if(pkg!=null&&!ours)return -1;
         }finally{active.recycle();}
         else ownerNote("decor="+local+" root absent");
         if(Build.VERSION.SDK_INT<21)return -1;
+        if(legacyInvisible){
+            PointerWindow first=Api21.pointer(runner,a,local,null);
+            boolean sameLocal=decorWindow(a)==local;
+            PointerWindow second=Api21.pointer(runner,a,local,null);
+            boolean exact=legacyVisibleRegistryPair(first.known,first.exact,first.ime,
+                    second.known,second.exact,second.ime,first.geometry.equals(second.geometry),
+                    sameLocal&&decorWindow(a)==local);
+            ownerNote("API21 independent visible registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
+            if(!exact)return -1;
+            // The ordinary caller still needs awaitOwner's two observations,
+            // paired actual glyph frames, and actual pointer path clearance.
+            legacyRegistryActivity=a;legacyRegistryOwner=local;
+            return local;
+        }
         StringBuilder observed=new StringBuilder();boolean exact=Api21.exact(runner,a,local,observed);
         ownerNote("decor="+local+" interactiveRegistryExact="+exact+" registry="+observed);
         return exact&&decorWindow(a)==local?local:-1;
@@ -219,6 +241,15 @@ public final class HiwearAccountVisualEvidence {
         // fresh package/window identity is still required, no foreign app
         // may be active or focused.
         return unique&&ownCount==1&&application&&knownBounds&&ownFreshRoot&&!foreignApplicationActive;
+    }
+    static boolean mayCheckLegacyInvisible(int sdk,boolean refreshed,boolean packageOwn,boolean sameId,
+                                           boolean visible,boolean sameDecor){
+        return sdk==21&&refreshed&&packageOwn&&sameId&&!visible&&sameDecor;
+    }
+    static boolean legacyVisibleRegistryPair(boolean firstKnown,boolean firstExact,boolean firstIme,
+                                             boolean secondKnown,boolean secondExact,boolean secondIme,
+                                             boolean sameGeometry,boolean sameDecor){
+        return firstKnown&&firstExact&&!firstIme&&secondKnown&&secondExact&&!secondIme&&sameGeometry&&sameDecor;
     }
     static boolean hiddenResultAccepted(boolean submitted,int result){
         // InputMethodManager.RESULT_UNCHANGED_HIDDEN=1, RESULT_HIDDEN=3.
@@ -383,14 +414,17 @@ public final class HiwearAccountVisualEvidence {
         throw new AssertionError("no exact active account/announcement window");
     }
     private static Rect pointPath(int x,int y){return new Rect(x,y,x+1,y+1);}
+    private boolean requiresPointerRegistry(Activity a,int owner){
+        return wearEditorWitness(a)||(Build.VERSION.SDK_INT==21&&legacyRegistryActivity==a&&legacyRegistryOwner==owner);
+    }
     private boolean clearPointerNow(Activity a,int owner,Rect path){
-        if(!wearEditorWitness(a))return true;
+        if(!requiresPointerRegistry(a,owner))return true;
         PointerWindow w=Api21.pointer(runner,a,owner,path);
         ownerNote("pointer-window exact="+w.exact+" ime="+w.ime+" clear="+w.clear+" path="+path.toShortString()+" registry="+w.geometry);
         return w.clear&&decorWindow(a)==owner;
     }
     private void awaitClearPointer(Activity a,int owner,Rect path){
-        if(!wearEditorWitness(a))return;
+        if(!requiresPointerRegistry(a,owner))return;
         long end=SystemClock.uptimeMillis()+6500;boolean prior=false;
         while(SystemClock.uptimeMillis()<end){
             boolean clear=ownedWindow(a)==owner&&clearPointerNow(a,owner,path);

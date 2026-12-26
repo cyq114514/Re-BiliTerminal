@@ -174,6 +174,22 @@ android {
     }
 }
 
+// API19 launches the separate androidTest-only SAF provider outside the
+// Instrumentation process. It cannot rely on installInstrumentation() there.
+// AGP 8.10 AndroidTest.dexing is the test APK component, not app.dexing.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        if (project.hasProperty('kitkatWatchUiTest')) {
+            def legacyTest = variant.androidTest
+            if (legacyTest == null) {
+                throw new GradleException("Legacy androidTest component is required")
+            }
+            legacyTest.dexing.multiDexKeepProguard.set(
+                    layout.projectDirectory.file('src/androidTest/hiwear-main-dex.pro'))
+        }
+    }
+}
+
 // Robolectric 默认在跑测试时用自己的 MavenArtifactFetcher 下载 android-all（约 160MB），
 // 该下载不走 Gradle 仓库配置、无重试，CI 上出现过一次 FileNotFoundException 导致整批测试红。
 // 这里改由 Gradle 解析同一个 artifact（走 settings.gradle 的仓库与缓存），再以本地目录交给

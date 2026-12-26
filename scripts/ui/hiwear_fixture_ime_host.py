@@ -13,6 +13,7 @@ import shlex
 import stat
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "legacy-resources"))
 from wear_ime import adb, package, require, snapshot, validate_snapshot
@@ -112,13 +113,117 @@ def hidden(call):
                             call("shell", "dumpsys", "input_method")))
     return {"false": True, "true": False}.get(next(iter(values))) if len(values)==1 else None
 
-def baseline_valid(prior):
+FIXTURES={FIXTURE,ROTARY}
+REGISTRATION_LIMIT=3
+
+def baseline_inventory(prior,require_registered=True):
     validate_snapshot(prior)
-    require(FIXTURE in prior["installed"] and package(prior["default"]) in STOCK
-            and prior["default"] in prior["enabled"] and prior["test_packages"] == sorted([TARGET,TEST])
-            and TEST not in prior["system_packages"]
-            and all(c in (FIXTURE,ROTARY) or package(c) in prior["system_packages"] for c in prior["installed"]),
+    installed=set(prior["installed"])
+    require((not require_registered or FIXTURES<=installed)
+            and package(prior["default"]) in STOCK and prior["default"] in prior["enabled"]
+            and prior["test_packages"]==sorted([TARGET,TEST]) and TEST not in prior["system_packages"]
+            and all(c in FIXTURES or package(c) in prior["system_packages"] for c in installed),
             "unexpected original stock/fixture IME service inventory")
+
+def baseline_valid(prior):
+    baseline_inventory(prior,True)
+
+def parse_package_services(raw):
+    # API30 PackageManagerShellCommand prints a numbered ResolveInfo list.
+    # Parse only the two exact ServiceInfo sections, not ApplicationInfo or
+    # raw dump text. Unexpected/unknown format is a failed witness.
+    require(len(raw)<=65536,"bounded exact ServiceInfo query")
+    lines=raw.splitlines()
+    require(lines and lines[0].strip()=="2 services found:","two actual services required")
+    sections=re.split(r"(?m)^\s*Service #([0-9]+):\s*$",raw)
+    require(len(sections)==5 and sections[1]=="0" and sections[3]=="1",
+            "exact numbered ServiceInfo sections")
+    result={}
+    for section in (sections[2],sections[4]):
+        blocks=re.split(r"(?m)^\s*ServiceInfo:\s*$",section)
+        require(len(blocks)==2,"one ServiceInfo per resolved service")
+        body=re.split(r"(?m)^\s*ApplicationInfo:\s*$",blocks[1],maxsplit=1)[0]
+        def value(key):
+            found=re.findall(r"(?<!\S)"+key+r"=(\S+)",body)
+            require(len(found)==1,"missing or repeated fixed ServiceInfo field")
+            return found[0]
+        component=value("packageName")+"/"+value("name")
+        require(component in FIXTURES and component not in result,"unexpected or duplicate fixture service")
+        entry={"enabled":value("enabled")=="true","exported":value("exported")=="true",
+               "binding":value("permission")=="android.permission.BIND_INPUT_METHOD"}
+        require(all(entry.values()),"fixture ServiceInfo is disabled/not exported/wrong binding")
+        result[component]=entry
+    require(set(result)==FIXTURES,"both exact fixture components required")
+    return result
+
+def package_services(call):
+    # Pure PackageManager query of only our installed androidTest APK; no
+    # starting, enabling, authorizing, or touching any keyboard or account.
+    intent=("-a","android.view.InputMethod","-p",TEST)
+    components=call("shell","cmd","package","query-services","--components","--user","current",*intent).splitlines()
+    require(len(components)==2 and set(components)==FIXTURES,
+            "both actual fixture services not resolvable via PackageManager")
+    return parse_package_services(call("shell","cmd","package","query-services","--user","current",*intent))
+
+def unchanged_registration(initial,now,shown):
+    baseline_inventory(now,False)
+    # Only newly registered previously missing TEST components may appear.
+    # No changes in stock selection, subtype, enabled services, package set,
+    # actual hidden window state or system/foreign IME inventory.
+    return (shown is True and set(initial["installed"])<=set(now["installed"])<=set(initial["installed"])|FIXTURES
+            and all(initial[k]==now[k] for k in ("default","enabled","enabled_setting","subtype","system_packages","test_packages"))
+            and not FIXTURES.intersection(now["enabled"]))
+
+def registered_baseline(path,binding,initial,initial_hidden,call):
+    baseline_inventory(initial,False)
+    if FIXTURES<=set(initial["installed"]):
+        return initial,initial_hidden
+    # Preserve first real missing inventory and exact guest/run identity even
+    # when a later bounded read-only registration observation succeeds.
+    reg=path.with_name("hiwear-ime-registration.json")
+    state={"schema":1,"binding":binding,"initial":initial,"initialHidden":initial_hidden,
+           "packageServices":None,"attempts":[],"finalPackageServices":None,"state":"missing-registration"}
+    write_state(reg,state,initial=True)
+    try:
+        require(initial_hidden is True and not FIXTURES.intersection(initial["enabled"]),
+                "initial stock keyboard must remain actually hidden and fixtures disabled")
+        started=time.monotonic();previous=None
+        observed_installed=set(initial["installed"])
+        require(binding==guest(call),"guest changed before exact PM query")
+        state["packageServices"]=package_services(call);write_state(reg,state)
+        require(binding==guest(call),"guest changed after exact PM query")
+        for attempt in range(1,REGISTRATION_LIMIT+1):
+            require(time.monotonic()-started<=12,"bounded fixture registration observation exhausted")
+            time.sleep(.6)
+            require(binding==guest(call),"guest changed before registration snapshot")
+            now=snapshot(call);shown=hidden(call)
+            require(binding==guest(call),"guest changed after registration snapshot")
+            state["attempts"].append({"attempt":attempt,"inventory":now,"hidden":shown})
+            write_state(reg,state)
+            require(unchanged_registration(initial,now,shown) and observed_installed<=set(now["installed"]),
+                    "registration changed original stock/guest inventory or removed a newly registered service")
+            observed_installed=set(now["installed"])
+            require(time.monotonic()-started<=12,"bounded fixture registration observation exhausted")
+            if FIXTURES<=set(now["installed"]):
+                baseline_valid(now)
+                if previous==now:
+                    state["finalPackageServices"]=package_services(call)
+                    require(binding==guest(call) and state["finalPackageServices"]==state["packageServices"]
+                            and snapshot(call)==now and hidden(call) is True,
+                            "final exact registration/stock/hidden state changed")
+                    require(binding==guest(call),"guest changed before accepting registered baseline")
+                    require(time.monotonic()-started<=12,"bounded fixture registration observation exhausted")
+                    state["state"]="registered-stable";write_state(reg,state)
+                    return now,shown
+                previous=now
+            else:
+                previous=None
+        raise ValueError("both fixture IMEs not stably registered")
+    except Exception as failure:
+        # Never log raw PM payload or allow registration failure to become a
+        # selected/restored baseline. Existing actual test remains NOT_RUN.
+        state["state"]="failed";state["failureKind"]=type(failure).__name__;write_state(reg,state)
+        raise
 
 def enabled_entries(state):
     return {entry.split(";",1)[0]:entry for entry in state["enabled_setting"].split(":")}
@@ -134,8 +239,10 @@ def allowed(prior,now):
 
 def prepare(path,call=adb):
     binding=guest(call)
-    prior=snapshot(call)
-    state={"schema":2,"route":"hosted-wear-30","binding":binding,"original":prior,"originalHidden":hidden(call),
+    initial=snapshot(call);initial_hidden=hidden(call)
+    require(binding==guest(call),"guest changed during original read-only inventory")
+    prior,prior_hidden=registered_baseline(path,binding,initial,initial_hidden,call)
+    state={"schema":2,"route":"hosted-wear-30","binding":binding,"original":prior,"originalHidden":prior_hidden,
            "state":"baseline","observed":None,"observedHidden":None,"restored":None,"restoredHidden":None}
     require(binding==guest(call),"actual original AVD/run identity changed during baseline")
     write_state(path,state,initial=True)

@@ -22,6 +22,7 @@ on:
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RotaryFixtureImeService.java'
       - 'app/src/androidTest/AndroidManifest.xml'
+      - 'app/src/androidTest/hiwear-main-dex.pro'
       - 'app/src/androidTest/res/xml/rotary_fixture_ime.xml'
       - 'app/src/androidTest/res/xml/hiwear_fixture_ime.xml'
       - 'app/src/androidTest/res/values*/hiwear_fixture.xml'
@@ -91,6 +92,8 @@ jobs:
           mkdir pair
           cp app/build/outputs/apk/debug/app-debug.apk pair/
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/
+          # Actual APK class_defs, not a source/string-pool existence check.
+          python3 -B scripts/legacy-resources/hiwear_primary_dex.py pair/app-debug-androidTest.apk
           python3 -B scripts/legacy-resources/evidence.py build pair
       - uses: actions/upload-artifact@v4
         id: upload_pair

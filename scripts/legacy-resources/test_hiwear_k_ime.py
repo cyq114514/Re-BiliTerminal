@@ -48,7 +48,13 @@ class ImeKTest(unittest.TestCase):
             bad(()->new Snapshot(all,OLD+"\n"+OLD,OLD,OLD,"12"));
             bad(()->new Snapshot(all,OLD,FOREIGN,OLD,"12"));
             bad(()->new Snapshot(all,OLD,OLD,FIXTURE,"12"));
-            require(quotedComponent(OLD).equals("'"+OLD+"'"),"single quoted validated component");
+            require(componentToken(OLD).equals(OLD),"Runtime.exec receives raw exact component token");
+            bad(()->componentToken("'"+OLD+"'"));
+            bad(()->componentToken(OLD+" --user 10"));
+            bad(()->componentToken(OLD+";echo"));
+            bad(()->componentToken(OLD+"\n"));
+            String actual=componentToken(FIXTURE);
+            require(actual.equals(FIXTURE)&&!("'"+FIXTURE+"'").equals(actual),"old literal quote must not match actual fixture");
           }
         }""".replace("COMPONENT\n",component+"\n").replace("HELPER",helper).replace("METHOD",method))
 

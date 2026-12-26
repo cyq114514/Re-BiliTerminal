@@ -43,9 +43,73 @@ class Guest:
         self.enabled=sorted([OLD,h.FIXTURE]);self.setting=OLD+";12:"+h.FIXTURE
         self.default=h.FIXTURE;self.subtype="-1"
 
+def pm_dump():
+    records=["2 services found:"]
+    for i,component in enumerate(sorted(h.FIXTURES)):
+        pkg,name=component.split("/",1)
+        records += [f"Service #{i}:","  priority=0","  ServiceInfo:",f"    name={name}",f"    packageName={pkg}",
+                    "    enabled=true exported=true directBootAware=false",
+                    "    permission=android.permission.BIND_INPUT_METHOD","    ApplicationInfo:",
+                    f"      packageName={pkg}","      enabled=true"]
+    return "\n".join(records)
+
+class RegistrationGuest(Guest):
+    def __init__(self,registrations,metadata=None,change_stock=False):
+        super().__init__()
+        self.registrations=list(registrations);self.reads=0;self.pm_reads=0
+        self.metadata=pm_dump() if metadata is None else metadata
+        self.change_stock=change_stock
+    def __call__(self,*args):
+        if args==("shell","ime","list","-a","-s"):
+            choice=self.registrations[min(self.reads,len(self.registrations)-1)];self.reads+=1
+            self.installed=sorted([OLD,OTHER,*choice])
+            if self.change_stock and self.reads>=2:
+                self.enabled=[OTHER];self.default=OTHER;self.setting=OTHER
+            return super().__call__(*args)
+        if args[:4]==("shell","cmd","package","query-services"):
+            self.pm_reads+=1
+            if "--components" in args:return "\n".join(sorted(h.FIXTURES))
+            return self.metadata
+        return super().__call__(*args)
+
 class ImeHostTest(unittest.TestCase):
     def setUp(self):
         env=patch.dict(h.os.environ,ENV,clear=True);env.start();self.addCleanup(env.stop)
+
+    def test_actual_package_metadata_exact_and_negative(self):
+        self.assertEqual(set(h.parse_package_services(pm_dump())),h.FIXTURES)
+        for malformed in (pm_dump().replace("enabled=true exported=true","enabled=false exported=true",1),
+                          pm_dump().replace("enabled=true exported=true","enabled=true exported=false",1),
+                          pm_dump().replace("android.permission.BIND_INPUT_METHOD","android.permission.OTHER",1),
+                          pm_dump().replace("2 services found:","1 services found:",1),
+                          pm_dump().replace("Service #1:","Service #0:",1),
+                          pm_dump().replace("ServiceInfo:","OtherInfo:",1)):
+            with self.assertRaises(ValueError):h.parse_package_services(malformed)
+
+    def test_missing_registry_only_stabilizes_after_exact_pm_and_two_actual_samples(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(h.time,"sleep",return_value=None):
+            path=Path(tmp)/"route.json";guest=RegistrationGuest([[],h.FIXTURES,h.FIXTURES,h.FIXTURES])
+            h.prepare(path,guest)
+            state=json.loads(path.read_text());diag=json.loads((path.parent/"hiwear-ime-registration.json").read_text())
+            self.assertEqual(diag["state"],"registered-stable")
+            self.assertFalse(h.FIXTURE in diag["initial"]["installed"])
+            self.assertEqual(len(diag["attempts"]),2);self.assertEqual(guest.pm_reads,4)
+            self.assertEqual(state["original"],diag["attempts"][-1]["inventory"])
+            self.assertEqual(guest.writes,[])
+
+    def test_missing_never_ready_wrong_metadata_and_stock_change_remain_red(self):
+        cases=[RegistrationGuest([[]]),RegistrationGuest([[],h.FIXTURES,[]]),
+               RegistrationGuest([[]],metadata="No services found"),
+               RegistrationGuest([[],h.FIXTURES],change_stock=True)]
+        for guest in cases:
+            with self.subTest(guest=guest),tempfile.TemporaryDirectory() as tmp,patch.object(h.time,"sleep",return_value=None):
+                path=Path(tmp)/"route.json"
+                with self.assertRaises(ValueError):h.prepare(path,guest)
+                self.assertFalse(path.exists())
+                diag=json.loads((path.parent/"hiwear-ime-registration.json").read_text())
+                self.assertEqual(diag["state"],"failed")
+                self.assertLessEqual(len(diag["attempts"]),h.REGISTRATION_LIMIT)
+                self.assertEqual(guest.writes,[])
 
     def test_actual_exact_host_baseline_no_mutation_and_normal_verify(self):
         with tempfile.TemporaryDirectory() as tmp:

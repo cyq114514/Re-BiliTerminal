@@ -70,7 +70,10 @@ final class HiwearFixtureImeRoute implements HiwearAccountUiContract.TestImeRout
         require(component!=null&&component.matches(COMPONENT),"invalid actual IME component");
         return component.substring(0,component.indexOf('/'));
     }
-    private static String quotedComponent(String component){packageOf(component);return "'"+component+"'";}
+    // UiAutomation.executeShellCommand uses Runtime.exec(string), not shell
+    // parsing. Quotes would be literal argv characters. Only the exact strict
+    // component grammar is allowed and the token itself is passed unchanged.
+    private static String componentToken(String component){packageOf(component);return component;}
     private static boolean isStock(String pkg){
         return "com.google.android.inputmethod.latin".equals(pkg)||"com.android.inputmethod.latin".equals(pkg)||
                 "com.google.android.apps.handwriting.ime".equals(pkg);
@@ -157,8 +160,8 @@ final class HiwearFixtureImeRoute implements HiwearAccountUiContract.TestImeRout
     @Override public void activate()throws Exception{
         require(prior.same(snapshot())&&hiddenTwice(),"actual original IME state still exact before selection");
         attempted=true;
-        if(!prior.enabled.contains(FIXTURE))shell("ime enable "+quotedComponent(FIXTURE));
-        shell("ime set "+quotedComponent(FIXTURE));
+        if(!prior.enabled.contains(FIXTURE))shell("ime enable "+componentToken(FIXTURE));
+        shell("ime set "+componentToken(FIXTURE));
         require(prior.active(snapshot()),"actual exact test-only IME selected/enabled");
         visual.exportDiagnostic("IME fixture selected="+FIXTURE+" observed=true");
     }
@@ -166,8 +169,8 @@ final class HiwearFixtureImeRoute implements HiwearAccountUiContract.TestImeRout
         if(!attempted)return;
         Snapshot now=snapshot();
         require(prior.permittedChange(now),"unexpected changed IME inventory; refusing unrelated settings edits");
-        if(!prior.selected.equals(now.selected))shell("ime set "+quotedComponent(prior.selected));
-        if(!prior.enabled.contains(FIXTURE)&&now.enabled.contains(FIXTURE))shell("ime disable "+quotedComponent(FIXTURE));
+        if(!prior.selected.equals(now.selected))shell("ime set "+componentToken(prior.selected));
+        if(!prior.enabled.contains(FIXTURE)&&now.enabled.contains(FIXTURE))shell("ime disable "+componentToken(FIXTURE));
         Snapshot after=snapshot();
         require(prior.permittedChange(after)&&after.enabled.equals(prior.enabled)&&
                 after.selected.equals(prior.selected),"original IME inventory/selection not restored");

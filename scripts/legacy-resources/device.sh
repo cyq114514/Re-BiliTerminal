@@ -14,6 +14,9 @@ phase() { if [[ -n ${CI_PHASE_FILE:-} ]]; then printf '%s\n' "$1" >"$CI_PHASE_FI
 phase pair-identity
 trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
 python3 -B scripts/legacy-resources/evidence.py verify pair legacy-evidence/handoff.json
+# Rebind the exact validated producer APK to a real Dalvik primary class_def.
+python3 -B scripts/legacy-resources/hiwear_primary_dex.py pair/app-debug-androidTest.apk |
+    tee legacy-evidence/hiwear-primary-dex.json
 cp pair/subject.json legacy-evidence/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 phase host-setup
