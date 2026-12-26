@@ -29,6 +29,14 @@ public final class DebugWarningPolicy {
                 && expectedPackage.contentEquals(rootPackage);
     }
 
+    /** In-process top-level window tree ownership: target package, attached, and this window holds input focus. */
+    public static boolean isOwnedRootWindow(String rootPackage, String expectedPackage,
+                                            boolean attached, boolean focused) {
+        return expectedPackage != null && !expectedPackage.isEmpty()
+                && attached && focused
+                && rootPackage != null && expectedPackage.contentEquals(rootPackage);
+    }
+
     /**
      * Active-window root already comes from the system's active window. If getWindows() lists that
      * window id, it must be a normal application window; a missing list entry (accessibility cache

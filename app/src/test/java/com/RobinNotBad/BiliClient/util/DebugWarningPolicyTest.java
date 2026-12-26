@@ -28,6 +28,15 @@ public class DebugWarningPolicyTest {
                 1, 1, true, true, -1, -1, PKG, PKG));
     }
 
+    @Test public void inProcessRootWindowRequiresTargetPackageAttachedAndFocused() {
+        assertTrue(DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, true, true));
+        assertFalse("unfocused window must not be clicked", DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, true, false));
+        assertFalse("detached window must not be clicked", DebugWarningPolicy.isOwnedRootWindow(PKG, PKG, false, true));
+        assertFalse("other package must not be clicked", DebugWarningPolicy.isOwnedRootWindow("android", PKG, true, true));
+        assertFalse(DebugWarningPolicy.isOwnedRootWindow(null, PKG, true, true));
+        assertFalse(DebugWarningPolicy.isOwnedRootWindow(PKG, "wrong", true, true));
+    }
+
     @Test public void buttonAndMessageMustShareExactWindowAndExactLabels() {
         String msg = DebugWarningPolicy.WARNING_MESSAGE;
         assertTrue(DebugWarningPolicy.isActiveRootOwned(42, 1, 1));
