@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -117,20 +118,51 @@ public final class KuwoApi {
         return current;
     }
 
+    /**
+     * 下载器取消/超时用的请求控制：把正在执行的 OkHttp Call 暴露给调用方，
+     * 取消时调用 {@link Call#cancel()} 能立刻打断阻塞中的连接/读取（不必等读超时）。
+     */
+    public interface RequestControl {
+        boolean isCancelled();
+
+        void attach(Call call);
+    }
+
     private static String get(String url, String userAgent, String referer) throws IOException {
+        return get(url, userAgent, referer, null);
+    }
+
+    private static String get(String url, String userAgent, String referer, RequestControl control)
+            throws IOException {
         Request.Builder builder = new Request.Builder().url(url).header("User-Agent", userAgent);
         if (referer != null) builder.header("Referer", referer);
-        try (Response response = client().newCall(builder.build()).execute()) {
+        Call call = client().newCall(builder.build());
+        if (control != null) {
+            if (control.isCancelled()) {
+                call.cancel();
+                throw new IOException("已取消");
+            }
+            control.attach(call);
+        }
+        try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new IOException("HTTP " + response.code());
             }
             return response.body().string();
+        } catch (IOException e) {
+            if (control != null && control.isCancelled()) throw new IOException("已取消");
+            throw e;
         }
     }
 
     private static JSONObject getJson(String url, String userAgent, String referer)
             throws IOException, JSONException {
         return new JSONObject(get(url, userAgent, referer));
+    }
+
+    private static JSONObject getJson(String url, String userAgent, String referer,
+                                      RequestControl control) throws IOException, JSONException {
+        return new JSONObject(get(url, userAgent, referer, control));
     }
 
     // ==================== 搜索 ====================
@@ -524,11 +556,19 @@ public final class KuwoApi {
      */
     public static DownloadLink getDownloadLink(long rid, int bitrate, String format)
             throws IOException, JSONException {
+        return getDownloadLink(rid, bitrate, format, null);
+    }
+
+    /** 同 {@link #getDownloadLink(long, int, String)}，支持取消/打断进行中的取流请求。 */
+    public static DownloadLink getDownloadLink(long rid, int bitrate, String format,
+                                               RequestControl control)
+            throws IOException, JSONException {
         if (rid <= 0) throw new IOException("无效的歌曲 ID");
         if (format == null || format.trim().isEmpty()) throw new IOException("无效的音质格式");
         String fmt = format.trim();
         IOException lastMismatch = null;
         for (int attempt = 0; attempt < 3; attempt++) {
+            if (control != null && control.isCancelled()) throw new IOException("已取消");
             long user = RANDOM.nextInt() & 0xFFFFFFFFL;
             if (user == 0) user = 1;
             String userStr = Long.toString(user);
@@ -546,7 +586,7 @@ public final class KuwoApi {
                     .addQueryParameter("br", bitrate + "k" + fmt)
                     .addQueryParameter("format", fmt)
                     .build();
-            JSONObject root = getJson(url.toString(), UA_MOBI, REFERER_KUWO);
+            JSONObject root = getJson(url.toString(), UA_MOBI, REFERER_KUWO, control);
             int code = root.optInt("code", -1);
             if (code != 200) {
                 throw new IOException("酷我接口错误: code=" + code + ", msg=" + root.optString("msg", ""));

@@ -8,6 +8,10 @@ import android.content.Context;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import com.RobinNotBad.BiliClient.model.KuwoSong;
+
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -22,6 +26,22 @@ import java.util.List;
 /** 酷我下载索引单测：JSON 往返、缺失文件过滤与损坏索引容错（不联网）。 */
 @RunWith(RobolectricTestRunner.class)
 public class KuwoDownloadManagerTest {
+
+    private File journalFile;
+
+    @Before
+    public void setUp() {
+        Context context = ApplicationProvider.getApplicationContext();
+        KuwoDownloadManager.resetStateForTests();
+        journalFile = new File(KuwoDownloadManager.baseDir(context), "pending_downloads.json");
+        if (journalFile.exists()) assertTrue(journalFile.delete());
+    }
+
+    @After
+    public void tearDown() {
+        KuwoDownloadManager.resetStateForTests();
+        if (journalFile != null && journalFile.exists()) journalFile.delete();
+    }
 
     private static KuwoDownloadManager.DownloadedSong song(long id, String path) {
         KuwoDownloadManager.DownloadedSong song = new KuwoDownloadManager.DownloadedSong();
@@ -144,5 +164,80 @@ public class KuwoDownloadManagerTest {
         // 未在下载列表中的 id 取消返回 false，不抛异常
         assertFalse(KuwoDownloadManager.cancelDownload(999999999L));
         assertTrue(KuwoDownloadManager.activeTasks().isEmpty());
+    }
+
+    @Test
+    public void interruptedTaskSurvivesRestartAsRetryableFailure() {
+        Context context = ApplicationProvider.getApplicationContext();
+        KuwoSong song = new KuwoSong();
+        song.id = 1001L;
+        song.name = "测试歌曲";
+        song.artist = "测试歌手";
+        song.coverUrl = "https://example.invalid/cover.jpg";
+        KuwoDownloadManager.ActiveTask task = new KuwoDownloadManager.ActiveTask(song.id);
+        task.song = song;
+        task.name = song.name;
+        task.artist = song.artist;
+        task.cache = true;
+        task.qualityKey = "320.mp3";
+        task.label = "320K MP3";
+        // 模拟上次进程在下载途中被杀：日志里留着 active=true 的任务
+        assertTrue(KuwoDownloadManager.writeJournalForTests(context, task, true, ""));
+
+        KuwoDownloadManager.resetStateForTests();
+        List<KuwoDownloadManager.ActiveTask> failed = KuwoDownloadManager.failedTasks(context);
+        assertEquals(1, failed.size());
+        KuwoDownloadManager.ActiveTask restored = failed.get(0);
+        assertTrue(restored.failed);
+        assertTrue(restored.interrupted);
+        assertEquals("下载中断", restored.status);
+        assertTrue(restored.error.contains("中断"));
+        assertEquals("320K MP3", restored.label);
+        assertEquals("320.mp3", restored.qualityKey);
+        assertTrue(restored.cache);
+        // 不会出现在进行中列表里堵住队列/被重复执行
+        assertTrue(KuwoDownloadManager.activeTasks().isEmpty());
+        assertFalse(KuwoDownloadManager.isDownloading(song.id));
+
+        // 重启后已归一为失败记录：再次重启仍可看到并可移除
+        KuwoDownloadManager.resetStateForTests();
+        List<KuwoDownloadManager.ActiveTask> again = KuwoDownloadManager.failedTasks(context);
+        assertEquals(1, again.size());
+        assertFalse(again.get(0).interrupted);
+        assertEquals("下载失败", again.get(0).status);
+        assertTrue(KuwoDownloadManager.dismissFailed(context, song.id));
+        assertFalse(KuwoDownloadManager.dismissFailed(context, song.id));
+
+        KuwoDownloadManager.resetStateForTests();
+        assertTrue(KuwoDownloadManager.failedTasks(context).isEmpty());
+    }
+
+    @Test
+    public void persistedFailureKeepsReasonAndQualityForRetry() {
+        Context context = ApplicationProvider.getApplicationContext();
+        KuwoSong song = new KuwoSong();
+        song.id = 1002L;
+        song.name = "失败歌曲";
+        song.artist = "歌手";
+        KuwoDownloadManager.ActiveTask task = new KuwoDownloadManager.ActiveTask(song.id);
+        task.song = song;
+        task.name = song.name;
+        task.artist = song.artist;
+        task.cache = false;
+        task.qualityKey = "128.mp3";
+        task.label = "128K MP3";
+        task.error = "HTTP 403";
+        assertTrue(KuwoDownloadManager.writeJournalForTests(context, task, false, task.error));
+
+        KuwoDownloadManager.resetStateForTests();
+        List<KuwoDownloadManager.ActiveTask> failed = KuwoDownloadManager.failedTasks(context);
+        assertEquals(1, failed.size());
+        KuwoDownloadManager.ActiveTask restored = failed.get(0);
+        assertTrue(restored.failed);
+        assertFalse(restored.interrupted);
+        assertEquals("HTTP 403", restored.error);
+        assertEquals("128K MP3", restored.label);
+        assertEquals("128.mp3", restored.qualityKey);
+        assertFalse(restored.cache);
     }
 }
