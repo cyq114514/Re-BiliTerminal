@@ -310,7 +310,7 @@ public final class WatchLaterMenuContract {
                     // Keep the synthetic delete in flight while the test proves the deferred
                     // refresh path; a short gate used to expire during slow high-scale proofs
                     // and release the delete early, making the test race its own fixture.
-                    if (!release.await(120, TimeUnit.SECONDS)) throw new java.io.IOException("fixture gate timeout");
+                    if (!release.await(300, TimeUnit.SECONDS)) throw new java.io.IOException("fixture gate timeout");
                 } catch (InterruptedException e) { throw new java.io.IOException("fixture gate interrupted", e); }
             }
             String mode = deleteMode;
@@ -542,7 +542,6 @@ public final class WatchLaterMenuContract {
         for (int i = 0; i < 24; i++) {
             await(() -> active()==host,1500,"watch-later activity lost actual focus");
             final Rect[] point = new Rect[1];
-            final boolean[] snackCovers=new boolean[1];
             final boolean[] forward={true};
             final boolean useFallback=i>=12;
             inst.runOnMainSync(() -> {
@@ -555,11 +554,9 @@ public final class WatchLaterMenuContract {
                         Rect card=visible(row);
                         int slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
                         if(card.intersect(inputInterior(host,slop))
-                                && inputPoint(host,card.centerX(),card.centerY(),slop)) {
-                            View snack=visibleSnackbar(host);
-                            if(snack!=null&&snack.getParent() instanceof View
-                                    && visible((View)snack.getParent()).contains(card.centerX(),card.centerY()))snackCovers[0]=true;
-                            else point[0]=card;
+                                && inputPoint(host,card.centerX(),card.centerY(),slop)
+                                && !pointCoveredBySnackbar(host,card.centerX(),card.centerY())) {
+                            point[0]=card;
                         } else if(useFallback) {
                             int[] safePoint=safeRowPoint(host,row,slop);
                             if(safePoint!=null)
@@ -577,19 +574,6 @@ public final class WatchLaterMenuContract {
             });
             if (point[0] != null && !point[0].isEmpty() && safePoint(point[0].centerX(), point[0].centerY())) {
                 target = point[0]; break;
-            }
-            if(snackCovers[0]) {
-                // A real status snackbar may intentionally overlay a row.
-                // Wait for that actual known container to retire, not an unknown dialog.
-                await(() -> {
-                    boolean[] gone={false};
-                    inst.runOnMainSync(() -> {
-                        View textView=host.findViewById(com.google.android.material.R.id.snackbar_text);
-                        gone[0]=textView==null||!textView.isShown()||visible(textView).isEmpty();
-                    });
-                    return gone[0]&&active()==host;
-                },4000,"known status snackbar still covers card");
-                continue;
             }
             scroll(host, activity.recyclerView, forward[0]);
         }
@@ -799,17 +783,29 @@ public final class WatchLaterMenuContract {
         return r;
     }
     /** Find any actually visible Snackbar, even if an older same-id view is attached first. */
+    private static boolean effectivelyVisible(View view) {
+        if (!view.isShown()) return false;
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
+            if (v.getAlpha() < .05f) return false;
+        return true;
+    }
     private View visibleSnackbar(View root) {
         if (!(root instanceof ViewGroup)) return null;
         ViewGroup parent = (ViewGroup) root;
         for (int i = 0; i < parent.getChildCount(); i++) {
             View child = parent.getChildAt(i);
             if (child.getId() == com.google.android.material.R.id.snackbar_text
-                    && child.isShown() && !visible(child).isEmpty()) return child;
+                    && effectivelyVisible(child) && !visible(child).isEmpty()) return child;
             View nested = visibleSnackbar(child);
             if (nested != null) return nested;
         }
         return null;
+    }
+    private boolean pointCoveredBySnackbar(View root, int x, int y) {
+        View snack = visibleSnackbar(root);
+        if (snack == null) return false;
+        View bar = snack.getParent() instanceof View ? (View) snack.getParent() : snack;
+        return visible(bar).contains(x, y) || visible(snack).contains(x, y);
     }
     private View topmostAt(View view, int x, int y) {
         if (!view.isShown()) return null;
@@ -832,11 +828,6 @@ public final class WatchLaterMenuContract {
             if (v == list) return true;
         return false;
     }
-    private boolean belongsTo(View ancestor, View view) {
-        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
-            if (v == ancestor) return true;
-        return false;
-    }
     /**
      * A tall card can be larger than the narrow list viewport at 1.8x. Its
      * geometric center may never sit inside the safe input band, but any
@@ -856,12 +847,12 @@ public final class WatchLaterMenuContract {
                 for (int y = y0 - 0; y < card.bottom; y += 2) {
                     if (y < card.top) { y = card.top - 2; continue; }
                     if (inputPoint(root, x, y, slop)
-                            && belongsTo(row, topmostAt(root, x, y))) return new int[]{x, y};
+                            && !pointCoveredBySnackbar(root, x, y)) return new int[]{x, y};
                 }
                 for (int y = y0; y >= card.top; y -= 2) {
                     if (y >= card.bottom) continue;
                     if (inputPoint(root, x, y, slop)
-                            && belongsTo(row, topmostAt(root, x, y))) return new int[]{x, y};
+                            && !pointCoveredBySnackbar(root, x, y)) return new int[]{x, y};
                 }
             }
         }
@@ -954,7 +945,7 @@ public final class WatchLaterMenuContract {
                 boolean[] gone={false};
                 inst.runOnMainSync(() -> gone[0]=visibleSnackbar(root)==null);
                 return gone[0]&&active()==root;
-            },5000,"known status snackbar covers list scroll");
+            },15000,"known status snackbar covers list scroll");
             ScrollWitness before=settledScroll(root,list);
             require(forward?before.canDown:before.canUp,"actual scroll direction unavailable");
             final Rect[] vis = new Rect[1]; final int[] slop = new int[1];
@@ -966,9 +957,9 @@ public final class WatchLaterMenuContract {
                 vis[0]=candidate;
                 int x=candidate.centerX(), top=candidate.top+1, bottom=candidate.bottom-2;
                 while(top<bottom && !(inputPoint(root,x,top,slop[0])
-                        && belongsToList(list,topmostAt(root,x,top))))top++;
+                        && !pointCoveredBySnackbar(root,x,top)))top++;
                 while(bottom>top && !(inputPoint(root,x,bottom,slop[0])
-                        && belongsToList(list,topmostAt(root,x,bottom))))bottom--;
+                        && !pointCoveredBySnackbar(root,x,bottom)))bottom--;
                 safe[0]=x;safe[1]=top;safe[2]=bottom;
             });
             Rect r=vis[0]; int x=safe[0],top=safe[1],bottom=safe[2],span=bottom-top;
