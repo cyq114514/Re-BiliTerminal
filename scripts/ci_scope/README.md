@@ -41,3 +41,12 @@ Only the first 128 KiB of diagnostics are examined (reported as partial when
 capped); raw excerpts and Git stderr are not printed or uploaded. A stale or
 unverifiable subject stops *before* the whitespace check and is not classified
 as a product regression.
+
+
+### 调度与审计基线（2026-12-26，UTC+8 12:30 截止的 24h）
+
+- 升级前：556 次 workflow；135 次 failure、242 success、79 cancelled、91 skipped、4 in progress、5 action required。上一窗口 274 次中 62 次 failure。按事件与仓库身份筛选的 main push 是 7 成功、1 取消、0 失败；不能将 fork 的同名 main 当作上游 main。
+- 106/135 次失败集中在 #266、#261、#265 三条候选线上。26 次 advisory 红包含 22 次事件/实际双亲不一致、2 次 main 后续移动，另 2 次未归因。旧说明不证明每一个 parent mismatch 都能取到双份一号父链证据。预期最多可重分类这 24 次；若缺失/过深/不相关/checkout 或 head 错误，仍红。此数不是修复后的实测速率。
+- 一个拆分后的 advisory MATCH 多一个宿主 job/checkout 和一份短期身份回执；不启动额外模拟器。91 次历史 watch 跳过不是 91 次设备开销节省。仅把并发取消的键改用真实 PR 合并 ref/分支 ref，同一 PR 连推仍会取消旧轮；不同 fork 同名分支、push 和 PR 不再误取消。后两者测试对象可能不同，不能只凭名称复用产物。
+- 本轮不把所有 Draft 直接降为 L1。现有合并前最新 main/PR head 串行核验是维护约定，不能假设已是强制门禁；GitHub 的路径过滤、空/跳过 job、历史审核分支的 base 与合并树并不总等价。等候选身份、就绪触发、实际套件证据和合并门均受验证后，再试行：Draft L1+宿主；Ready、显式候选、公共/未知影响按完整相关矩阵；base/head 变动必须重新验收，发布不走 Draft 捷径。预检最多三条，合并始终串行。
+- 评估上线后同一个 24h 窗口：分开报告真实 main push/PR/schedule、元数据 SUPERSEDED/UNVERIFIABLE、设备判定及未执行、重复诊断、runner 秒数与真实账单分钟（取不到记未知）。本地测试不能当成线上运行或真机通过。
