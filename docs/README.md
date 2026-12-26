@@ -130,3 +130,4 @@
 - 站点（`site/`）与文档（`docs/`）存在同源内容，当前**靠手工同步**（如更新日志快照），改动时两边都要看。
   崩溃控制台自 2026-11-27 起已收敛为单一源文件 `site/console.html`，`docs/crash-console.html` 只做跳转。
 - 版本事实以 `app/build.gradle`（versionName/versionCode）与 `git tag` 为准；`site/assets/site.js` 里的兜底版本号只是离线预览用的旧快照。
+- [HiWear 公告功能对照与设备验收](modules/hiwear-announcements.md)

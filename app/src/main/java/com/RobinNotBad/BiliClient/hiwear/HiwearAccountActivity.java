@@ -299,8 +299,9 @@ public final class HiwearAccountActivity extends BaseActivity {
     private void download(HiwearAttachmentCatalog.Attachment attachment){
         if(!available())return;
         long token=begin("正在保存 "+attachment.name+"…");
+        long started=android.os.SystemClock.elapsedRealtime();
         foreground.save(attachment,(bytes,total)->{
-            if(live(token)){message="正在保存："+formatBytes(bytes)+(total>0?" / "+formatBytes(total):"");updateStatus();}
+            if(live(token)){message=progressText(started,bytes,total);updateStatus();}
         },(ok,msg,tfa,file)->{
             if(!live(token))return;
             busy=false;message=msg;updateControls();refreshHistory();
@@ -328,6 +329,12 @@ public final class HiwearAccountActivity extends BaseActivity {
         MaterialButton b=new MaterialButton(this);b.setText(text);b.setAllCaps(false);b.setTextSize(12);b.setSingleLine(false);b.setEllipsize(null);
         parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
     }
+    public static String progressText(long started,long bytes,long total) {
+        long ms = Math.max(1,android.os.SystemClock.elapsedRealtime()-started);
+        return "正在保存：" + (total>0 ? bytes*100/total+"%" : "进度未知") + " · " +
+                formatBytes(bytes*1000/ms)+"/s\n"+formatBytes(bytes)+" / "+formatBytes(total);
+    }
+
     private static String formatBytes(long bytes){
         if(bytes<0)return "大小未知";
         if(bytes==0)return "0 B";

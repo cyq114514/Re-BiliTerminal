@@ -83,6 +83,32 @@ final class HiwearAccountClient {
         catch (JSONException | IOException failed) { throw new IOException("已退出本机；服务端退出未确认"); }
     }
 
+    // Q100 #264: likePost toggles. Recheck the exact signed-in floor before writing once.
+    HiwearForeground.Reaction reaction(HiwearSessions.Handle owner, HiwearAttachmentCatalog.Notice n,
+                                      HiwearForeground.Reaction previous, HiwearCallSlot slot) throws IOException {
+        if (!owner.signedIn() || slot.cancelled() || (previous != null &&
+                (previous.owner != owner || previous.post != n.post))) throw new IOException();
+        try {
+            JSONObject params = new JSONObject().put("topicId", n.topic)
+                    .put("startNum", n.floor).put("lastNum", n.floor);
+            JSONObject data = HiwearAttachmentCatalog.verifiedPost(post(owner, "getThread", params, slot), n);
+            if (!owner.signedIn() || slot.cancelled() || !(data.opt("isLiked") instanceof Boolean)
+                    || (!data.getBoolean("isLiked") && !Boolean.TRUE.equals(data.opt("canLike"))))
+                throw new IOException();
+            if (previous != null) {
+                if (data.getBoolean("isLiked") != previous.liked) throw new IOException();
+                params = new JSONObject().put("postId", Long.toString(n.post));
+                if (!previous.liked) params.put("reactionId", 1);
+                data = post(owner, previous.liked ? "unlikePost" : "likePost", params, slot);
+                if (!Boolean.TRUE.equals(data.opt("result")) || !(data.opt("isLiked") instanceof Boolean)
+                        || data.getBoolean("isLiked") == previous.liked) throw new IOException();
+            }
+            if (!owner.signedIn() || slot.cancelled() || !(data.opt("likeCount") instanceof Integer)
+                    || data.getInt("likeCount") < 0) throw new IOException();
+            return new HiwearForeground.Reaction(owner,n.post,data.getBoolean("isLiked"),data.getInt("likeCount"));
+        } catch (JSONException error) { throw new IOException(); }
+    }
+
     private JSONObject post(CookieJar jar, String method, JSONObject params,HiwearCallSlot slot) throws IOException, JSONException {
         Request r = new Request.Builder().url("https://bbs.hiwear.net/forumcopilot.php")
                 .header("Accept", "application/json").post(RequestBody.create(JSON,

@@ -29,8 +29,8 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * Manual, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
- * No shared Bilibili client, credentials, cookie storage, automatic check or trust override.
+ * Anonymous, read-only portion of Q100's HiWear announcement proposal (#264).
+ * No shared Bilibili client, credentials, cookie storage, account actions or trust override.
  */
 public final class HiwearAnnouncementApi {
     public static final String ENDPOINT = "https://bbs.hiwear.net/forumcopilot.php";
@@ -45,6 +45,7 @@ public final class HiwearAnnouncementApi {
     static final int MAX_BYTES_PER_RESPONSE = 128 * 1024;
     static final int MAX_POST_CHARS = 8192;
     static final int MAX_RESULTS = 6;
+
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
     private static volatile OkHttpClient client;
@@ -86,8 +87,10 @@ public final class HiwearAnnouncementApi {
     public static final class Result {
         public final List<HiwearAnnouncement> announcements;
         public final boolean limited;
+        public final int earlierThrough;
 
-        Result(List<HiwearAnnouncement> announcements, boolean limited) {
+        Result(List<HiwearAnnouncement> announcements, boolean limited, int earlierThrough) {
+            this.earlierThrough = earlierThrough;
             this.announcements = Collections.unmodifiableList(announcements);
             this.limited = limited;
         }
@@ -100,20 +103,33 @@ public final class HiwearAnnouncementApi {
         return false;
     }
 
-    /** Must be invoked by the explicit load button on a background worker. */
+    /** Anonymous worker shared with opt-in home checks. */
     public static Result fetch(Cancellation stop) throws IOException, JSONException {
         stop.check();
         if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException("busy");
+        try { return fetch(client(),stop); }
+        finally { IN_FLIGHT.set(false); }
+    }
+
+    public static Result history(Cancellation stop, int through) throws IOException, JSONException {
+        stop.check();
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException("busy");
         try {
-            return fetch(client(), stop);
+            return fetch(client(), stop, through);
         } finally {
             IN_FLIGHT.set(false);
         }
     }
 
     static Result fetch(OkHttpClient transport, Cancellation stop) throws IOException, JSONException {
-        JSONObject first = request(transport, stop, 1, 1);
-        int total = first.getInt("totalPostNum");
+        Result all = fetch(transport, stop, 0);
+        if (all.announcements.size() <= MAX_RESULTS) return all;
+        return new Result(new ArrayList<>(all.announcements.subList(0, MAX_RESULTS)), true, all.earlierThrough);
+    }
+
+    static Result fetch(OkHttpClient transport, Cancellation stop, int through) throws IOException, JSONException {
+        JSONObject first = through == 0 ? request(transport, stop, 1, 1) : null;
+        int total = first == null ? through : first.getInt("totalPostNum");
         // Invalid protocol must not become an empty successful page or unbounded arithmetic.
         if (total < 1 || total > 10000000) throw new IOException("invalid page bounds");
         List<HiwearAnnouncement> result = new ArrayList<>();
@@ -123,7 +139,7 @@ public final class HiwearAnnouncementApi {
         for (int page = 0; page < MAX_PAGES && end > 0; page++) {
             stop.check();
             int start = Math.max(1, end - PAGE_SIZE + 1);
-            JSONObject data = total == 1 ? first : request(transport, stop, start, end);
+            JSONObject data = total == 1 && first != null ? first : request(transport, stop, start, end);
             JSONArray posts = data.getJSONArray("posts");
             if (posts.length() > PAGE_SIZE || posts.length() == 0) throw new IOException("invalid page");
             for (int i = 0; i < posts.length(); i++) {
@@ -144,6 +160,8 @@ public final class HiwearAnnouncementApi {
                 if (!item.formatValid || !item.hasContent()) continue;
                 item.postId = id;
                 item.authorName = author;
+                item.likeCount = Math.max(0, post.optInt("likeCount", 0));
+                item.downloadLinks = com.RobinNotBad.BiliClient.hiwear.NoticeLinks.extract(content);
                 item.floor = post.optInt("position", 0);
                 result.add(item);
             }
@@ -155,10 +173,10 @@ public final class HiwearAnnouncementApi {
             int floor = Integer.compare(b.floor, a.floor);
             return floor != 0 ? floor : Long.compare(b.postId, a.postId);
         });
-        limited |= end > 0 || result.size() > MAX_RESULTS;
-        if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));
+        limited |= end > 0;
+
         stop.check();
-        return new Result(result, limited);
+        return new Result(result, limited, end);
     }
 
     private static JSONObject request(OkHttpClient transport, Cancellation stop, int start, int end)

@@ -19,7 +19,9 @@ import java.lang.ref.WeakReference;
 /** Dedicated manual announcement page. It never loads or opens another page just on lifecycle events. */
 public final class HiwearAnnouncementActivity extends BaseActivity {
     private TextView loadButton;
-    private TextView body;
+    private TextView body, toggle;
+    private NoticeDialog dialog;
+    private HiwearAnnouncementApi.Result shown;
     private LinearLayout attachmentActions;
     // Main-thread ownership; old results cannot deliver to a newer load or hidden page.
     private HiwearAnnouncementApi.Cancellation current;
@@ -72,7 +74,20 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
         findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
                 startActivity(HiwearAccountActivity.open(this)));
-        loadButton.setOnClickListener(v -> beginLoad());
+        loadButton.setOnClickListener(v -> beginLoad(0));
+        toggle = findViewById(R.id.hiwear_auto_check);
+        toggle.setOnClickListener(v -> {
+            HiwearChecks.toggle(this);
+            updateToggle();
+        });
+        updateToggle();
+    }
+
+    private void updateToggle() {
+        android.content.SharedPreferences prefs = HiwearChecks.local(this);
+        toggle.setText(prefs.getBoolean("enabled",false) ? "关闭首页自动检查与弹窗" :
+                (prefs.getInt("failures",0)>=NoticePolicy.LIMIT ? "连续失败，已暂停 · 重新开启" :
+                        "开启首页自动检查与弹窗（当前关闭）"));
     }
 
     @Override protected void onStart() {
@@ -82,6 +97,7 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
 
     @Override protected void onStop() {
         visible = false;
+        if (dialog != null) dialog.dismiss();
         HiwearAnnouncementApi.Cancellation old = current;
         current = null;
         if (old != null) {
@@ -95,22 +111,24 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         super.onStop();
     }
 
-    private void beginLoad() {
+    private void beginLoad(int cursor) {
         if (!visible || current != null || isFinishing() || isDestroyed()) return;
         HiwearAnnouncementApi.Cancellation request = new HiwearAnnouncementApi.Cancellation();
         current = request;
+        shown = null;
+        findViewById(R.id.hiwear_announcement_scroll).scrollTo(0,0);
         loadButton.setEnabled(false);
         body.setText("正在加载公开公告…");
         attachmentActions.removeAllViews();
         final WeakReference<HiwearAnnouncementActivity> host = new WeakReference<>(this);
-        CenterThreadPool.run(() -> fetchAndDeliver(host, request));
+        CenterThreadPool.run(() -> fetchAndDeliver(host, request, cursor));
     }
 
     private static void fetchAndDeliver(WeakReference<HiwearAnnouncementActivity> host,
-                                        HiwearAnnouncementApi.Cancellation request) {
+                                        HiwearAnnouncementApi.Cancellation request, int cursor) {
         HiwearAnnouncementApi.Result result = null;
         try {
-            result = HiwearAnnouncementApi.fetch(request);
+            result = HiwearAnnouncementApi.history(request,cursor);
         } catch (Exception ignored) {
             // No response content, addresses, or server exceptions in logs/UI.
         }
@@ -124,27 +142,55 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             page.loadButton.setText("刷新公告");
             if (response == null) {
                 page.body.setText("公告加载失败。请检查网络后手动重试。");
+                if (cursor > 0) page.action("重试加载更早公告", () -> page.beginLoad(cursor));
                 return;
             }
-            StringBuilder text = new StringBuilder();
-            if (response.limited) text.append("仅显示有限范围内的近期公告。\n\n");
-            if (response.announcements.isEmpty()) text.append("查阅范围内没有符合格式的公告。");
-            for (HiwearAnnouncement item : response.announcements) {
-                if (text.length() > 0) text.append("\n\n");
-                text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
-                        .append("\n").append(item.toDetailText());
-            }
-            page.body.setText(text);
-            page.attachmentActions.removeAllViews();
-            for(HiwearAnnouncement item:response.announcements){
-                if(!HiwearAccountActivity.canOpenNotice(item))continue;
-                MaterialButton action=new MaterialButton(page);
-                action.setAllCaps(false);action.setTextSize(12);
-                action.setSingleLine(false);action.setEllipsize(null);
-                action.setText("查看公告附件 · "+item.number);
-                action.setOnClickListener(v->page.startActivity(HiwearAccountActivity.openNotice(page,item)));
-                page.attachmentActions.addView(action,new LinearLayout.LayoutParams(-1,-2));
-            }
+            if (cursor == 0) HiwearChecks.success(page);
+            page.updateToggle();
+            page.shown = response;
+            page.render();
         });
+    }
+
+    private void action(String label, Runnable run) {
+        MaterialButton b = new MaterialButton(this);
+        b.setAllCaps(false);
+        b.setSingleLine(false);
+        b.setEllipsize(null);
+        b.setTextSize(12);
+        b.setText(label);
+        b.setOnClickListener(v -> run.run());
+        attachmentActions.addView(b, new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    private void render() {
+        if (shown == null) return;
+        attachmentActions.removeAllViews();
+        java.util.Set<String> read = HiwearChecks.read();
+        int unread = 0;
+        for (HiwearAnnouncement item : shown.announcements)
+            if (!read.contains(NoticePolicy.key(item))) unread++;
+        StringBuilder text = new StringBuilder("本页历史公告 · 未读 ").append(unread);
+        if (shown.limited) text.append("\n仅显示有限范围内的公告。");
+        if (shown.announcements.isEmpty()) text.append("\n查阅范围内没有符合格式的公告。");
+        else {
+            HiwearAnnouncement first = shown.announcements.get(0);
+            text.append("\n\n").append(first.displayTitle()).append("\n论坛作者：").append(first.authorName)
+                    .append("\n").append(first.toDetailText());
+        }
+        body.setText(text);
+        for (HiwearAnnouncement item : shown.announcements) {
+            boolean seen = read.contains(NoticePolicy.key(item));
+            action((seen ? "已读" : "未读")+" · "+item.displayTitle()+" · "+item.number+" · "+item.likeCount+" 赞", () -> {
+                if (!visible || !hasWindowFocus() || (dialog != null && dialog.isShowing())) return;
+                dialog = new NoticeDialog(this,item,false);
+                dialog.setOnDismissListener(d -> { dialog = null; if (visible) render(); });
+                dialog.show();
+            });
+            if (HiwearAccountActivity.canOpenNotice(item))
+                action("查看公告附件 · "+item.number, () -> startActivity(HiwearAccountActivity.openNotice(this,item)));
+        }
+        int earlier = shown.earlierThrough;
+        if (earlier > 0) action("加载更早公告", () -> beginLoad(earlier));
     }
 }

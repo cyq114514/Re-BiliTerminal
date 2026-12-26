@@ -117,6 +117,7 @@ public class RecommendActivity extends RefreshMainActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        noticeChecks.resume(this);
         applyRecommendationLayout();
         //封面卡片样式由 VideoCardAdapter 的实时 SP 监听自动刷新，无需在 onResume 手动同步
         //自动检查更新：推荐页是新版默认首页，回到这里时触发
@@ -204,5 +205,18 @@ public class RecommendActivity extends RefreshMainActivity {
                 recyclerView.post(() -> setRefreshing(false));
             });
         });
+    }
+
+    @Override protected void onPause() {
+        noticeChecks.pause();
+        super.onPause();
+    }
+
+    private final com.RobinNotBad.BiliClient.activity.announcement.HiwearChecks noticeChecks =
+            new com.RobinNotBad.BiliClient.activity.announcement.HiwearChecks();
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        noticeChecks.focus(this, focused);
     }
 }

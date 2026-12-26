@@ -18,6 +18,8 @@ public class HiwearAnnouncement {
     public String authorName = "";
     /** 楼层序号（1 为首楼）。 */
     public int floor;
+    public int likeCount;
+    public java.util.List<String> downloadLinks = java.util.Collections.emptyList();
 
     /** 是否严格匹配公告格式（含「【公告】标题」行且带「公告编号」），不匹配的不算公告。 */
     public boolean formatValid;

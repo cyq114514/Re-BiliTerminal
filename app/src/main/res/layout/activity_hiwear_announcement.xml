@@ -84,6 +84,21 @@
                 android:minHeight="40dp"
                 android:textAllCaps="false"
                 android:textSize="12sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hiwear_auto_check"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="40dp"
+                android:singleLine="false"
+                android:textAllCaps="false"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12sp"
+                android:text="开启后，进入或返回首页时匿名检查，最新有效未读公告会弹出。成功后间隔 6 小时，失败后等待 30 分钟，连续失败 5 次暂停。手动加载不受限制。" />
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
 </RelativeLayout>

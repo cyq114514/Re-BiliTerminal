@@ -70,6 +70,11 @@ final class HiwearAttachmentCatalog {
     }
 
     static List<Attachment> parse(JSONObject response,Notice n,HiwearSessions.Handle h)throws JSONException,IOException {
+        JSONObject p = verifiedPost(response,n);
+        return attachments(p,h);
+    }
+
+    static JSONObject verifiedPost(JSONObject response, Notice n) throws IOException, JSONException {
         if(!Boolean.TRUE.equals(response.opt("result")))throw new IOException("公告附件查询被拒绝");
         JSONArray posts=response.optJSONArray("posts");
         if(posts==null || posts.length()!=1)throw new IOException("公告身份已变更");
@@ -81,6 +86,10 @@ final class HiwearAttachmentCatalog {
         if(content.length()>8192)throw new IOException("公告内容过长");
         HiwearAnnouncement parsed=HiwearAnnouncementParser.parse(n.topic,"",content,p.optLong("timestamp",0L));
         if(!parsed.formatValid || !parsed.hasContent() || !n.number.equals(parsed.number))throw new IOException("公告编号已变更");
+        return p;
+    }
+
+    private static List<Attachment> attachments(JSONObject p, HiwearSessions.Handle h) throws IOException, JSONException {
         JSONArray attachments=p.optJSONArray("attachments");
         if(attachments==null)return Collections.emptyList();
         if(attachments.length()>MAX_ATTACHMENTS)throw new IOException("附件数量超出限制");

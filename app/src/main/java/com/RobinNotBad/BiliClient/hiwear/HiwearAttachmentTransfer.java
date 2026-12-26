@@ -76,12 +76,26 @@ final class HiwearAttachmentTransfer {
     /** Only a positively identified forum attachment; arbitrary body links never receive credentials. */
     File save(Job job, HiwearSessions.Handle h, long attachmentId, String href, String displayName,
               long expectedBytes,String expectedMime,File privateDir,ProgressSink progress) throws IOException {
+        return stream(job,h,attachmentId,href,displayName,expectedBytes,expectedMime,privateDir,progress,false);
+    }
+
+    OkHttpClient publicTransport() { return base; }
+
+    File savePublic(Job job, HiwearSessions.Handle h, String href, File dir, ProgressSink sink) throws IOException {
+        HttpUrl source = NoticeLinks.source(href);
+        if (source == null) throw new IOException("不支持此下载来源");
+        return stream(job,h,1,href,NoticeLinks.filename(source),0,"",dir,sink,true);
+    }
+
+    private File stream(Job job, HiwearSessions.Handle h, long attachmentId, String href, String displayName,
+              long expectedBytes,String expectedMime,File privateDir,ProgressSink progress,boolean anonymous) throws IOException {
         job.start(); job.check(h);
         String fallback="attachment-"+attachmentId;
         if (attachmentId<=0 || expectedBytes<0 || expectedBytes>maxBytes || privateDir==null)
             throw new IOException("附件信息无效");
         HttpUrl u = href==null || href.isEmpty() ? HiwearSessions.ORIGIN.resolve("/attachments/"+attachmentId+"/") : HttpUrl.parse(href);
-        if (!permitted(u,attachmentId)) throw new IOException("不支持此附件地址");
+        HttpUrl origin = u;
+        if (!anonymous && !permitted(u,attachmentId)) throw new IOException("不支持此附件地址");
         String name = filename(displayName,fallback);
         File dir=privateDir.getCanonicalFile();
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("保存目录不可用");
@@ -95,7 +109,7 @@ final class HiwearAttachmentTransfer {
             partial.delete();
         File tmp=File.createTempFile("hiwear-", ".part", staging);
         // Only first-party attachment paths receive this isolated cookie jar.
-        OkHttpClient transport=base.newBuilder().cookieJar(h.attachmentJar()).build();
+        OkHttpClient transport=anonymous ? publicTransport() : base.newBuilder().cookieJar(h.attachmentJar()).build();
         try {
             Set<HttpUrl> seen = new HashSet<>();
             for(int hop=0; hop<=REDIRECT_LIMIT; hop++) {
@@ -109,7 +123,7 @@ final class HiwearAttachmentTransfer {
                     if(status==301 || status==302 || status==303 || status==307 || status==308) {
                         String loc=res.header("Location");
                         HttpUrl next=loc==null?null:u.resolve(loc);
-                        if(hop==REDIRECT_LIMIT || !permitted(next,attachmentId)) throw new IOException("附件重定向失败");
+                        if(hop==REDIRECT_LIMIT || !(anonymous ? NoticeLinks.redirect(origin,next) : permitted(next,attachmentId))) throw new IOException("附件重定向失败");
                         u=next; continue;
                     }
                     ResponseBody b=res.body();
