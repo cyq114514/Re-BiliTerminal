@@ -96,6 +96,16 @@ class WatchLaterStandard(unittest.TestCase):
             .replace("INSTRUMENTATION_RESULT: stream=\nOK","INSTRUMENTATION_RESULT: stream=\n\nTime: 794.307\n\nOK"))
         self.assertEqual(VERIFY.verify_standard(DEVICE,historical,self.folder)["status"],"PASS")
 
+    def test_runner_elapsed_time_grouping(self):
+        # Round watch API 30 reported this elapsed time after 89 tests.
+        def timed(value):
+            return self.transcript.replace("OK (62 tests)", "Time: "+value+"\n\nOK (62 tests)")
+
+        self.assertEqual(VERIFY.verify_standard(DEVICE,timed("1,146.824"),self.folder)["status"],"PASS")
+        for invalid in ("1,14.824", "1,146,82", "1,,146", "1,146.824 FAILED", "1,146\nTime: 1"):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                VERIFY.terminal_subject(timed(invalid))
+
     def test_missing_retrieval_or_bad_present_png_never_passes(self):
         name=sorted(self.names)[0]+".png"
         path=self.folder/name

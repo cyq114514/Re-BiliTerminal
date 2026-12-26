@@ -102,7 +102,8 @@ def terminal_subject(text):
     # The genuine InstrumentationResultPrinter stream has optional elapsed
     # time followed by the JUnit success count. Error/stack/aborted text and
     # any other protocol or trailing data are not a successful terminal.
-    if summary and re.fullmatch(r"Time: [0-9]+(?:\.[0-9]+)?", summary[0]):
+    # JUnit may group elapsed seconds in thousands on long emulator runs.
+    if summary and re.fullmatch(r"Time: (?:[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)(?:\.[0-9]+)?", summary[0]):
         summary.pop(0)
     count = re.fullmatch(r"OK \(([1-9][0-9]*) tests?\)", summary[0]) if len(summary) == 1 else None
     check(count is not None, "Watch Later runner did not report a unique successful test summary")
