@@ -8,6 +8,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "scripts/ci_emulator"
+sys.path.insert(0, str(HERE))
+from preflight import failure_receipt
+
 STUB = r"""#!/usr/bin/env python3
 import os,sys
 from pathlib import Path
@@ -73,6 +76,34 @@ class PreflightTests(unittest.TestCase):
             data=json.loads(receipts[0].read_text()) if receipts else None
             trace=(d/"trace").read_text() if (d/"trace").exists() else ""
             return ran,data,trace
+
+    def test_read_actual_failure_receipts_and_reject_contradictions(self):
+        with TemporaryDirectory() as tmp:
+            def read(receipt):
+                path = Path(tmp) / "emulator-preflight-emulator-5554-attempt1.json"
+                path.write_text(json.dumps(receipt))
+                return failure_receipt(tmp, sha="a"*40, run="42", run_attempt="1",
+                                       serial="emulator-5554", api="19", expected_abi="x86")
+
+            for case in ("unknown", "wrong-api", "dirty", "wrong-abi", "uid", "both", "rootfailed"):
+                ran, r, _ = self.probe(case, CI_EXPECTED_ABI="x86")
+                self.assertNotEqual(ran.returncode, 0)
+                self.assertEqual(read(r)["classification"], r["category"], case)
+                if case == "both":
+                    self.assertIsNone(read(dict(r, blocked_signal="error: device offline")))
+                    self.assertIsNone(read({k:v for k,v in r.items() if k != "blocked_signal"}))
+            event = r["retries"][0]
+            for key in r:
+                self.assertIsNone(read({k:v for k,v in r.items() if k != key}), key)
+            for patch in (dict(rc=True), dict(rc=0), dict(rc=2), dict(retries=[]),
+                          dict(retries=[event,event]), dict(observed_api="28"),
+                          dict(phase="get-state"), dict(observed_abi=None), dict(expected_abi=None)):
+                self.assertIsNone(read(dict(r, **patch)), patch)
+            for patch in (dict(attempt=True), dict(attempt=2), dict(first_rc=False),
+                          dict(second_rc=0), dict(second_rc=None), dict(first_signal=[]),
+                          dict(reason="ADB_OFFLINE"), dict(first_signal="error: device offline")):
+                self.assertIsNone(read(dict(r, retries=[dict(event, **patch)])), patch)
+            self.assertIsNotNone(read(dict(r, rc=None, retries=[dict(event, second_rc=None)])))
 
     def test_use_actual_api19_shell_v1_and_21_28_without_presuming_device_test(self):
         for api in ("19","21","28","30"):

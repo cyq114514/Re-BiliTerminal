@@ -35,12 +35,16 @@ printf 'native framebuffer from wm=%s\n' "$actual_size"
 # A 160 physical density is insufficient when an override is present. Do not
 # force a configuration change on a fresh guest already at the expected DPI.
 effective_density() {
-    local report pattern
-    report=$(a shell wm density | tr -d '\r' |
-        sed '/^WARNING: linker: libdvm[.]so has text relocations[.] This is wasting memory and is a security risk[.] Please fix[.]$/d') || return 1
-    pattern=$'^Physical density: ([1-9][0-9]{1,3})(\nOverride density: ([1-9][0-9]{1,3}))?$'
-    [[ "$report" =~ $pattern ]] || return 1
-    printf '%s\n' "${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}"
+    a shell wm density | python3 -c '
+import re, sys
+raw = sys.stdin.buffer.read().replace(b"\r\n", b"\n")
+warning = b"WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix."
+data = b"\n".join(line for line in raw.split(b"\n") if line != warning)
+match = re.fullmatch(rb"Physical density: ([1-9][0-9]{1,3})(?:\nOverride density: ([1-9][0-9]{1,3}))?\n?", data)
+if not match:
+    sys.exit(1)
+print(int(match[2] or match[1]))
+'
 }
 initial_density=$(effective_density) || { echo "::error::ambiguous initial DPI"; exit 1; }
 if [[ $initial_density != 160 ]]; then

@@ -221,6 +221,10 @@ class RecommendationDensityTest(unittest.TestCase):
         for before, after, ok, writes in (
                 (native, "", True, 0), (fixed, "", True, 0),
                 (warning + "\r\n" + native, "", True, 0),
+                (native + "\r\nOverride density: 160\r", "", True, 0),
+                ("Physical density: 1\r60", "", False, 0),
+                (wrong, "Physical density: 320\nOverride density: 1\r60", False, 1),
+                (native + "\r\r", "", False, 0),
                 (wrong, fixed, True, 1), (wrong, wrong, False, 1),
                 (wrong + "\nOverride density: 160", "", False, 0),
                 ("", "", False, 0), ("unexpected\n" + native, "", False, 0),

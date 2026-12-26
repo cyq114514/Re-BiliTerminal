@@ -177,7 +177,8 @@ class CachePilotTests(unittest.TestCase):
             current={"schema":1,"preflight_only":True,"preflight":"FAILURE","device_checks":"NOT_RUN",
                      "merge_authorized":False,"preflight_attempt":"1","sha":sha,"run":"17","run_attempt":"2",
                      "serial":"emulator-5554","expected_api":"26","expected_abi":"x86","phase":"abi",
-                     "category":"DEVICE_IDENTITY","untrusted":"FORBIDDEN_MARKER"}
+                     "category":"DEVICE_IDENTITY","observed_api":"26","observed_abi":None,
+                     "retries":[],"rc":None}
             receipt=preflight/"emulator-preflight-emulator-5554-attempt1.json"
             def report(data):
                 receipt.write_text(json.dumps(data))
@@ -191,7 +192,8 @@ class CachePilotTests(unittest.TestCase):
             self.assertEqual(good["preflight_failure"],{"classification":"DEVICE_IDENTITY","phase":"abi",
                              "device_checks":"NOT_RUN","automatic_test_retry":False})
             self.assertIsNone(good["executed_methods"])
-            for bad in (dict(current,run="16"),dict(current,run_attempt="1"),
+            for bad in (dict(current,untrusted="FORBIDDEN_MARKER"),dict(current,observed_abi="x86"),
+                        dict(current,run="16"),dict(current,run_attempt="1"),
                         dict(current,serial="emulator-5556"),dict(current,phase="bogus"),
                         dict(current,preflight_attempt="2"),dict(current,expected_abi="arm64-v8a")):
                 self.assertNotIn("preflight_failure",report(bad))

@@ -145,6 +145,10 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
                 if second.returncode == 0:
                     return second.stdout
                 print(f"::error::{reason} attempt=2 max_attempts=2; refusing to install/launch", file=sys.stderr)
+            elif reason and receipt["retries"]:
+                # Preserve only the allowlisted terminal signal when get-state
+                # already consumed the budget before a distinct root failure.
+                receipt["blocked_signal"] = signal
             raise Failure("INFRASTRUCTURE_TRANSPORT_CONFIRMED" if reason else
                           "INFRASTRUCTURE_TRANSPORT_UNVERIFIED", phase, proc.returncode)
         return proc.stdout
@@ -252,6 +256,86 @@ PHASES_FOR_CATEGORY = {
 }
 
 
+FAILURE_FIELDS = frozenset({
+    "schema", "preflight_only", "device_checks", "merge_authorized", "retries", "serial",
+    "expected_api", "observed_api", "expected_abi", "observed_abi", "preflight_attempt",
+    "sha", "run", "run_attempt", "preflight", "category", "phase", "rc",
+})
+RETRY_FIELDS = frozenset({"attempt", "phase", "first_rc", "first_signal", "reason"})
+POST_ROOT = {"root-wait", "after-root", "after-root-qemu", "after-root-sdk", "after-root-abi", "root-id"}
+
+
+def failed_rc(value):
+    return type(value) is int and -64 <= value <= 255 and value != 0
+
+
+def valid_failure(r, api, abi):
+    """Mirror the producer's ordered observations and its single retry budget."""
+    phase, category = r["phase"], r["category"]
+    confirmed = category == "INFRASTRUCTURE_TRANSPORT_CONFIRMED"
+    transport = category == "INFRASTRUCTURE_TRANSPORT_UNVERIFIED"
+    # Only a second transient at root can exhaust a prior get-state retry.
+    exhausted = confirmed and phase == "root" and "blocked_signal" in r
+    if set(r) != (FAILURE_FIELDS | {"blocked_signal"} if exhausted else FAILURE_FIELDS):
+        return False
+    rc, retries = r["rc"], r["retries"]
+    if (not isinstance(retries, list) or len(retries) > 1
+            or abi not in (None, "x86", "x86_64", "armeabi-v7a", "arm64-v8a")
+            or r["expected_abi"] != abi or (phase in {"abi", "after-root-abi"} and abi is None)):
+        return False
+    # Before selection the producer has no pinned serial, so such a receipt
+    # cannot match the current invocation's named file.
+    if phase not in ADB_PHASES | {"after-root"}:
+        return False
+    observed = r["observed_api"]
+    # Both pinned serial reads share the same phase name.
+    after_root = phase in POST_ROOT or (phase == "serial" and observed is not None)
+    if after_root or phase in {"abi", "packages", "root"}:
+        if observed != api:
+            return False
+    elif observed is not None:
+        if not (phase == "sdk" and category == "DEVICE_IDENTITY" and observed != api
+                and isinstance(observed, str) and re.fullmatch(r"[1-9][0-9]", observed)):
+            return False
+    if r["observed_abi"] != (abi if after_root or phase in {"packages", "root"} else None):
+        return False
+    if transport:
+        # A successful get-state command can still return a non-device state.
+        if not failed_rc(rc) and not (phase == "get-state" and rc is None):
+            return False
+    elif not confirmed and rc is not None:
+        return False
+    if not retries:
+        return not confirmed
+    event = retries[0]
+    if not isinstance(event, dict) or not RETRY_FIELDS <= event.keys():
+        return False
+    origin = event["phase"]
+    reason = TRANSIENT.get((origin, event["first_signal"]))
+    if (reason is None or event["reason"] != reason or not failed_rc(event["first_rc"])
+            or type(event["attempt"]) is not int or event["attempt"] != 1):
+        return False
+    if "second_rc" not in event:
+        # root's intermediate wait can fail before the second command starts.
+        return set(event) == RETRY_FIELDS and origin == "root" and phase == "root-wait"
+    if set(event) != RETRY_FIELDS | {"second_rc"}:
+        return False
+    second = event["second_rc"]
+    if second is None or failed_rc(second):
+        # The producer records the first command's rc on repeated failure and
+        # null on an exception during the second command.
+        return (confirmed and not exhausted and phase == origin
+                and (rc is None if second is None else failed_rc(rc) and rc == event["first_rc"]))
+    if type(second) is not int or second != 0:
+        return False
+    if confirmed:
+        return (exhausted and origin == "get-state" and failed_rc(rc)
+                and (phase, r["blocked_signal"]) in TRANSIENT)
+    if origin == "root":
+        return after_root
+    return phase != "get-state" or (rc is None and (transport or category == "DEVICE_IDENTITY"))
+
+
 def failure_receipt(folder, *, sha, run, run_attempt, serial, api, expected_abi=None):
     """Require an exact current invocation; emit only reconstructed fixed values."""
     if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
@@ -283,14 +367,14 @@ def failure_receipt(folder, *, sha, run, run_attempt, serial, api, expected_abi=
                 or r.get("device_checks") != "NOT_RUN" or r.get("merge_authorized") is not False
                 or r.get("sha") != sha or r.get("run") != run or r.get("run_attempt") != run_attempt
                 or r.get("serial") != serial or r.get("expected_api") != api
-                or (expected_abi is not None and r.get("expected_abi") != expected_abi)
                 or r.get("preflight_attempt") != "1"
                 or not isinstance(r.get("category"), str) or not isinstance(r.get("phase"), str)
-                or r["phase"] not in PHASES_FOR_CATEGORY.get(r["category"], set())):
+                or r["phase"] not in PHASES_FOR_CATEGORY.get(r["category"], set())
+                or not valid_failure(r, api, expected_abi)):
             return None
         return {"classification": r["category"], "phase": r["phase"],
                 "device_checks": "NOT_RUN", "automatic_test_retry": False}
-    except (OSError, UnicodeError, ValueError, TypeError):
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
         return None
 
 

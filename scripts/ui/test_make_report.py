@@ -59,12 +59,17 @@ class ReportGateTest(unittest.TestCase):
         receipt={"schema":1,"preflight_only":True,"preflight":"FAILURE","device_checks":"NOT_RUN",
                  "merge_authorized":False,"sha":"a"*40,"expected_api":"19","serial":"emulator-5554",
                  "run":"17","run_attempt":"2","preflight_attempt":"1","phase":"get-state",
+                 "expected_abi":None,"observed_abi":None,"observed_api":None,"rc":1,
+                 "retries":[{"attempt":1,"phase":"get-state","first_rc":1,"second_rc":1,
+                             "first_signal":"error: device offline","reason":"ADB_OFFLINE"}],
                  "category":"INFRASTRUCTURE_TRANSPORT_CONFIRMED"}
         args=("--commit","a"*40,"--api","19")
         _,status=self.run_report(None,999,args,receipt)
         self.assertEqual((status["failure_classification"],status["device_execution"]),
                          ("INFRASTRUCTURE_TRANSPORT_CONFIRMED","NOT_RUN"))
-        for bad in (dict(receipt,sha="b"*40),dict(receipt,preflight="READY_FOR_FENCE"),
+        for bad in ({k:v for k,v in receipt.items() if k not in {"rc","retries","observed_api"}},
+                    dict(receipt,observed_api="28",rc=0,retries=[]),dict(receipt,retries=[]),
+                    dict(receipt,sha="b"*40),dict(receipt,preflight="READY_FOR_FENCE"),
                     dict(receipt,category="ARBITRARY_PRIVATE_MESSAGE"),dict(receipt,merge_authorized=True),
                     dict(receipt,run="16"),dict(receipt,run_attempt="1"),dict(receipt,serial="emulator-5556"),
                     dict(receipt,phase="packages"),dict(receipt,expected_api="21"),dict(receipt,preflight_attempt="2")):
