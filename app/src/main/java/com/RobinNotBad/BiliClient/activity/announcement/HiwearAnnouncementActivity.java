@@ -3,6 +3,9 @@ package com.RobinNotBad.BiliClient.activity.announcement;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import android.widget.LinearLayout;
+import com.google.android.material.button.MaterialButton;
+import com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
@@ -17,6 +20,7 @@ import java.lang.ref.WeakReference;
 public final class HiwearAnnouncementActivity extends BaseActivity {
     private TextView loadButton;
     private TextView body;
+    private LinearLayout attachmentActions;
     // Main-thread ownership; old results cannot deliver to a newer load or hidden page.
     private HiwearAnnouncementApi.Cancellation current;
     private boolean visible;
@@ -27,6 +31,13 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // The Wear keyboard can consume Back after returning from a credential
+        // editor even when no keyboard is visible. This read-only window has
+        // no editors. The separate account Activity still owns its normal IME.
+        if (android.os.Build.VERSION.SDK_INT >= 21
+                && getPackageManager().hasSystemFeature("android.hardware.type.watch")) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        }
         setContentView(R.layout.activity_hiwear_announcement);
         setPageName("公告");
         setTopbarExit();
@@ -40,7 +51,10 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         // final on a forced-round phone; recompute explicitly after layout and request
         // another pass so the first composition never loses the edge padding.
         scroll.post(() -> {
-            if (profile == null || !profile.roundUi) return;
+            if (profile == null || (!profile.roundUi && !profile.deviceRound)) return;
+            // The new account and per-notice attachment buttons also need trailing travel
+            // when the user chooses square styling on a physically round display.
+            if(profile.deviceRound && !profile.roundUi)scroll.setClipToPadding(false);
             int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
             int inset = com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(
                     profile.widthPx, profile.heightPx,
@@ -62,6 +76,9 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         });
         loadButton = findViewById(R.id.hiwear_announcement_load);
         body = findViewById(R.id.hiwear_announcement_body);
+        attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
+        findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
+                startActivity(HiwearAccountActivity.open(this)));
         loadButton.setOnClickListener(v -> beginLoad());
     }
 
@@ -91,6 +108,7 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
         current = request;
         loadButton.setEnabled(false);
         body.setText("正在加载公开公告…");
+        attachmentActions.removeAllViews();
         final WeakReference<HiwearAnnouncementActivity> host = new WeakReference<>(this);
         CenterThreadPool.run(() -> fetchAndDeliver(host, request));
     }
@@ -124,6 +142,16 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                         .append("\n").append(item.toDetailText());
             }
             page.body.setText(text);
+            page.attachmentActions.removeAllViews();
+            for(HiwearAnnouncement item:response.announcements){
+                if(!HiwearAccountActivity.canOpenNotice(item))continue;
+                MaterialButton action=new MaterialButton(page);
+                action.setAllCaps(false);action.setTextSize(12);
+                action.setSingleLine(false);action.setEllipsize(null);
+                action.setText("查看公告附件 · "+item.number);
+                action.setOnClickListener(v->page.startActivity(HiwearAccountActivity.openNotice(page,item)));
+                page.attachmentActions.addView(action,new LinearLayout.LayoutParams(-1,-2));
+            }
         });
     }
 }

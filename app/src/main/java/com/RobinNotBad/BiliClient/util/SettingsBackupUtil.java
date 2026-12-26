@@ -65,7 +65,7 @@ public final class SettingsBackupUtil {
      * （{@code activity_setting_backup.xml}），而 account_list 嵌套了每个账号的完整
      * 凭据（cookies/refresh_token/access_key/csrf）、bili_ticket 是风控票据、
      * privacy_lock_password_hash 是密码哈希——漏掉任何一个都让承诺落空（审查 P1）。
-     * 本清单只影响默认导出；includeCookie=true 路径仍会写出全部键，供用户换机迁移。
+     * 本清单只影响默认导出；includeCookie=true 路径仍可迁移原有哔哩账号凭据；设备同意与 HiWear 本机凭据除外。
      *
      * <p>维护约束：新增凭据类 SP 键必须同步加入本清单，由
      * {@code SettingsBackupTypesTest.defaultExportExcludesAllCredentialKeys} 钉死。
@@ -100,7 +100,7 @@ public final class SettingsBackupUtil {
             JSONObject types = new JSONObject();
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
-                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || isHiwearDeviceOnly(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 if (!includeCookie && isSensitive(key)) continue;
                 Object v = e.getValue();
                 //记下真实类型，导入时按它恢复；否则 1.0f 的 dpi 会被还原成 Integer 并在
@@ -176,6 +176,11 @@ public final class SettingsBackupUtil {
             SharedPreferences sp = SharedPreferencesUtil.getSharedPreferences();
             if (sp == null) return -1;
             JSONObject types = root.optJSONObject(TYPES_KEY);
+            if (types != null) {
+                // Old/imported metadata must not smuggle device-only login fields into the snapshot.
+                java.util.Iterator<String> typeKeys = types.keys();
+                while (typeKeys.hasNext()) if (isHiwearDeviceOnly(typeKeys.next())) typeKeys.remove();
+            }
             SharedPreferences.Editor ed = sp.edit();
             final boolean hasCatalog = root.has("third_sources_v1");
             if (hasCatalog) {
@@ -195,6 +200,7 @@ public final class SettingsBackupUtil {
             while (keys.hasNext()) {
                 String key = keys.next();
                 if (TYPES_KEY.equals(key) || SNAPSHOT_KEY.equals(key)) continue;
+                if (isHiwearDeviceOnly(key)) { skipped++; continue; }
                 //测31：没有对应项（当前版本不读写）的键直接跳过
                 if (!isValidKey(key)) {
                     skipped++;
@@ -427,9 +433,15 @@ public final class SettingsBackupUtil {
             "bangumi_follow_", "first_", "tutorial_pager_", "tutorial_ver_", "l"
     };
 
+    // HiWear session, device trust and account identity are never transferable, even in
+    // an explicit Bilibili account backup. Also covers values left by preview builds.
+    private static boolean isHiwearDeviceOnly(String key) {
+        return key != null && key.startsWith("hiwear_login_");
+    }
+
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */
     static boolean isValidKey(String key) {
-        if (key == null || CrashReportUtil.isDeviceConsentKey(key)) return false;
+        if (key == null || isHiwearDeviceOnly(key) || CrashReportUtil.isDeviceConsentKey(key)) return false;
         if (SettingSchema.rule(key) != null || VALID_EXACT_KEYS.contains(key) || isSensitive(key)) return true;
         for (String p : VALID_KEY_PREFIXES) if (key.startsWith(p)) return true;
         return false;
@@ -481,7 +493,7 @@ public final class SettingsBackupUtil {
             for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                 String key = e.getKey();
                 Object v = e.getValue();
-                if (SNAPSHOT_KEY.equals(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
+                if (SNAPSHOT_KEY.equals(key) || isHiwearDeviceOnly(key) || CrashReportUtil.isDeviceConsentKey(key)) continue;
                 SettingSchema.Rule rule = SettingSchema.rule(key);
                 if (rule != null) {
                     Object normalized = rule.normalize(key, v);

@@ -379,6 +379,15 @@ final class OfflineFeedDeviceEvidence {
         return glyph(activity,text,shown,shown,viewport,true);
     }
 
+    /** Stage2 supplies the same attached physical display geometry as its
+     * actual viewport, scroll planning and compositor receipts. Other callers
+     * retain the existing resource-clamped profile and layout contract. */
+    static EntryTarget completeTextGlyph(Activity a,TextView text,ScreenProfile.Profile physical) {
+        Rect shown=new Rect();
+        if(physical==null||!a.hasWindowFocus()||!screenBounds(text,shown))return null;
+        return glyph(a,text,shown,shown,shown,true,physical);
+    }
+
     private static void drawGlyphTile(Bitmap tile,int left,int top,TextView title,android.text.Layout layout,
                                       float sx,float sy) {
         Canvas canvas=new Canvas(tile);
@@ -440,13 +449,12 @@ final class OfflineFeedDeviceEvidence {
     /** A phone at 1.8x can fit both sort labels, yet its full-width MaterialButton is >200k
      * pixels. Scan the complete original Layout in small strips; never approximate it by
      * a text bounding box, crop an obscured glyph to fit, or allocate the whole large row. */
-    private static EntryTarget tiledCompleteGlyph(Activity a,TextView title,android.text.Layout layout,
-            Rect card,Rect shown,Rect list,int[] origin,int w,int h,float sx,float sy) {
+    private static EntryTarget tiledCompleteGlyph(TextView title,android.text.Layout layout,
+            Rect card,Rect shown,Rect list,int[] origin,int w,int h,float sx,float sy,ScreenProfile.Profile profile) {
         if(w>65536||(long)w*h>4000000)return null;
         int stripHeight=Math.min(h,Math.max(1,65536/w));
         Bitmap strip=Bitmap.createBitmap(w,stripHeight,Bitmap.Config.ARGB_8888);
         int[] rgba=new int[w*stripHeight];Rect ink=new Rect();
-        ScreenProfile.Profile profile=ScreenProfile.current(a);
         try{
             for(int top=0;top<h;top+=stripHeight){
                 int rows=Math.min(h-top,stripHeight);
@@ -475,6 +483,9 @@ final class OfflineFeedDeviceEvidence {
     }
 
     private static EntryTarget glyph(Activity a,TextView title,Rect cardRect,Rect titleRect,Rect listRect,boolean requireAll){
+        return glyph(a,title,cardRect,titleRect,listRect,requireAll,ScreenProfile.current(a));
+    }
+    private static EntryTarget glyph(Activity a,TextView title,Rect cardRect,Rect titleRect,Rect listRect,boolean requireAll,ScreenProfile.Profile profile){
         android.text.Layout layout=title.getLayout();
         if(layout==null||layout.getLineCount()<1)return null;
         if(requireAll&&layout.getLineEnd(layout.getLineCount()-1)<layout.getText().length())return null;
@@ -487,15 +498,14 @@ final class OfflineFeedDeviceEvidence {
         int w=Math.round(title.getWidth()*sx),h=Math.round(title.getHeight()*sy);
         if(w<8||h<8||alpha<.55f)return null;
         int[] origin=new int[2];title.getLocationOnScreen(origin);
-        if((long)w*h>200000)return requireAll?tiledCompleteGlyph(a,title,layout,cardRect,titleRect,listRect,origin,w,h,sx,sy):null;
+        if((long)w*h>200000)return requireAll?tiledCompleteGlyph(title,layout,cardRect,titleRect,listRect,origin,w,h,sx,sy,profile):null;
         Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             // TEST-ONLY transparent glyph template from actual scaled Layout; never exported as a screenshot.
             drawGlyphTile(template,0,0,title,layout,sx,sy);
             int[] raw=new int[w*h];template.getPixels(raw,0,w,0,0,w,h);
             Rect ink=new Rect();boolean any=false;int allInk=0,visibleInk=0;
-            // Display/profile geometry is invariant within this one main-thread layout snapshot.
-            ScreenProfile.Profile profile=ScreenProfile.current(a);
+            // Geometry is frozen in this main-thread layout snapshot.
             for(int y=0;y<h;y++)for(int x=0;x<w;x++)if((raw[y*w+x]>>>24)>=96){
                 int px=origin[0]+x,py=origin[1]+y;
                 allInk++;

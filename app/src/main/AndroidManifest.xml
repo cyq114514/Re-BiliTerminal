@@ -691,6 +691,11 @@
             android:label="公告"
             android:screenOrientation="locked" />
         <activity
+            android:name=".hiwear.HiwearAccountActivity"
+            android:exported="false"
+            android:label="HiWear 账号"
+            android:screenOrientation="locked" />
+        <activity
             android:name=".activity.settings.UpdateLogActivity"
             android:exported="false"
             android:label="历史更新日志"

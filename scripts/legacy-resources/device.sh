@@ -4,16 +4,23 @@ set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 case ${API:?} in
   19) image=default; profile='Nexus One'; ram=512 ;;
-  21) image=default; profile='Nexus One'; ram=768 ;;
+  # API 21 stopped answering even run-as reads during the second account
+  # profile at 768 MiB. Keep the same image, display, suites and deadlines.
+  21) image=default; profile='Nexus One'; ram=1536 ;;
   28) image=android-wear; profile=wearos_square; ram=1536 ;;
   *) exit 2 ;;
 esac
 mkdir legacy-evidence
+current_suite=none
+last_suite=none
 # Fixed phase identifiers only; record before the command and leave normal failures intact.
-phase() { if [[ -n ${CI_PHASE_FILE:-} ]]; then printf '%s\n' "$1" >"$CI_PHASE_FILE"; fi; }
+phase() { legacy_phase=$1; if [[ -n ${CI_PHASE_FILE:-} ]]; then printf '%s\n' "$1" >"$CI_PHASE_FILE"; fi; }
 phase pair-identity
 trap 'printf "Failed at line %s (API %s)\n" "$LINENO" "$API" >legacy-evidence/failure.txt' ERR
 python3 -B scripts/legacy-resources/evidence.py verify pair legacy-evidence/handoff.json
+# Rebind the exact validated producer APK to a real Dalvik primary class_def.
+python3 -B scripts/legacy-resources/hiwear_primary_dex.py pair/app-debug-androidTest.apk |
+    tee legacy-evidence/hiwear-primary-dex.json
 cp pair/subject.json legacy-evidence/
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 phase host-setup
@@ -35,6 +42,19 @@ if [[ $API == 19 ]]; then
     printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >>"$config"
     args=(-skin 240x240 -dpi-device 160)
 fi
+# API19/21 default (Nexus One) images actually booted with Environment state
+# removed even though both app permissions were granted. Provision only the
+# fresh hosted AVD's disposable card, not the app's backup path or permissions.
+if (( API == 19 || API == 21 )); then
+    config="$ANDROID_AVD_HOME/legacy-resources.avd/config.ini"
+    sed -Ei '/^hw\.sdCard[[:space:]]*=/d' "$config"
+    printf '%s\n' 'hw.sdCard=yes' >>"$config"
+    sd_image="$ANDROID_AVD_HOME/legacy-fixture-sdcard.img"
+    [[ ! -e $sd_image ]]
+    mksdcard 128M "$sd_image"
+    [[ -s $sd_image ]]
+    args+=(-sdcard "$sd_image")
+fi
 export ANDROID_SERIAL=emulator-5554
 phase boot
 adb start-server
@@ -55,6 +75,66 @@ has_menu_shot() {
     path="files/$directory/$shot.b64"
     listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
         [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
+}
+# On a failed Stage2 run preserve only the fixed synthetic fixture files that actually
+# exist. This does not produce any success receipt or replace the original runner status.
+copy_hiwear_failure() {
+    mkdir -p legacy-evidence/hiwear-account-diagnostics
+    local shape scale variant shot diag tmp suffix stem
+    for scale in 100 180; do
+        for shape in square round; do
+            stem="hiwear-account-$shape-$scale"
+            diag="$stem-diagnostics.txt"
+            tmp="legacy-evidence/hiwear-account-diagnostics/$diag.tmp"
+            if timeout 12 adb shell run-as "$app" cat "files/hiwear-account/$diag" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
+                [[ $(wc -c <"$tmp") -le 131072 ]]; then
+                mv "$tmp" "legacy-evidence/hiwear-account-diagnostics/$diag"
+            else
+                rm -f "$tmp"
+            fi
+            for variant in first-failure remember trust remember-on provider challenge trust-on history-file history; do
+                for suffix in -first ""; do
+                    [[ $variant != first-failure || -z $suffix ]] || continue
+                    shot="$stem-$variant$suffix.png"
+                    if [[ ! -s "legacy-evidence/$shot" ]] && has_menu_shot "$shot" hiwear-account; then
+                        copy_menu_shot "$shot" hiwear-account || printf 'HiWear partial diagnostic unavailable: %s\n' "$shot" >&2
+                    fi
+                done
+            done
+        done
+    done
+}
+copy_hiwear_marker_failure() {
+    local scale shape stage stem tmp
+    for scale in 100 180; do
+        for shape in square round; do
+            stem="hiwear-$shape-$scale"
+            tmp="legacy-evidence/$stem-back-diagnostics.txt.tmp"
+            if timeout 12 adb shell run-as "$app" cat "files/hiwear-manual/$stem-back-diagnostics.txt" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                grep -Fxq "HIWEAR_BACK_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
+                [[ $(wc -c <"$tmp") -le 65536 ]]; then
+                mv "$tmp" "legacy-evidence/$stem-back-diagnostics.txt"
+            else
+                rm -f "$tmp"
+            fi
+            for stage in loaded bottom; do
+                stem="hiwear-$shape-$scale-$stage"
+                tmp="legacy-evidence/$stem-marker-diagnostics.txt.tmp"
+                if timeout 12 adb shell run-as "$app" cat "files/hiwear-manual/$stem-marker-diagnostics.txt" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                    grep -Fxq "HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale stage=$stage" "$tmp" &&
+                    [[ $(wc -c <"$tmp") -le 16384 ]]; then
+                    mv "$tmp" "legacy-evidence/$stem-marker-diagnostics.txt"
+                    if has_menu_shot "$stem-first-failure.png" hiwear-manual; then
+                        copy_menu_shot "$stem-first-failure.png" hiwear-manual ||
+                            printf 'HiWear marker failure PNG unavailable: %s\n' "$stem" >&2
+                    fi
+                else
+                    rm -f "$tmp"
+                fi
+            done
+        done
+    done
 }
 # Actual API28 test-only key refresh diagnostics use the same private test-app directory.
 # Keep raw bytes as text; absence, remote stderr/false zero or unexpected content
@@ -96,20 +176,47 @@ qookie_shots() {
 cleanup() {
     rc=$?
     trap - EXIT
+    # Only optional diagnostics share this hard wall-clock budget; the actual
+    # suites, their mandatory receipts and restoration stay in the parent.
+    collect_optional() {
+        # The outer timeout owns our process group. Inner timeouts must not
+        # create separate groups that survive the common deadline.
+        timeout() { command timeout --foreground "$@"; }
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_manual_started:-0} == 1 ]]; then
+        printf 'start %s\n' hiwear-manual >>legacy-evidence/optional-track.txt
+        copy_hiwear_marker_failure || printf 'HiWear marker diagnostics incomplete\\n' >&2
+        printf 'end %s\n' hiwear-manual >>legacy-evidence/optional-track.txt
+    fi
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_account_started:-0} == 1 ]]; then
+        printf 'start %s\n' hiwear-account >>legacy-evidence/optional-track.txt
+        copy_hiwear_failure || printf 'HiWear diagnostic copy incomplete\n' >&2
+        # Existing exporter errors only; do not save raw log payload/paths. The
+        # synthetic failure's rc and all required receipts remain unchanged.
+        timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
+            python3 -B scripts/legacy-resources/hiwear_backup_diag.py > legacy-evidence/hiwear-backup-error-category.txt || :
+        timeout 20 adb shell "logcat -d -v brief 'HIWEAR-SINK:I' 'ActivityManager:E' '*:S'" |
+            python3 -B scripts/legacy-resources/hiwear_sink_diag.py > legacy-evidence/hiwear-sink-diagnostics.txt || :
+        printf 'end %s\n' hiwear-account >>legacy-evidence/optional-track.txt
+    fi
     # Diagnostic only after the original API19 instrumented HUD failure, before
     # disposing this exact guest. No raw log/window output, replay, or result change.
     if (( rc != 0 )) && [[ $API == 19 && -n ${app:-} ]]; then
+        printf 'start %s\n' qookie-focus >>legacy-evidence/optional-track.txt
         python3 -B scripts/legacy-resources/qookie-focus-diagnostic.py ||
             printf 'Qookie focus diagnostic unavailable.\n' >&2
+        printf 'end %s\n' qookie-focus >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        printf 'start %s\n' qookie-frames >>legacy-evidence/optional-track.txt
         while IFS= read -r -u 3 shot; do
             if has_menu_shot "$shot" qookie-geometry; then
                 copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
             fi
         done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
+        printf 'end %s\n' qookie-frames >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        printf 'start %s\n' sort >>legacy-evidence/optional-track.txt
         for scale in 100 180; do
             for target in audio music; do
                 for stage in entry before after recreated readiness-failure; do
@@ -120,18 +227,22 @@ cleanup() {
                 done
             done
         done
+        printf 'end %s\n' sort >>legacy-evidence/optional-track.txt
     fi
     # Optional diagnostic only: the test writes this on a clean emulator only when
     # the active window belongs to the synthetic app. Never hide the original exit.
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        printf 'start %s\n' menu >>legacy-evidence/optional-track.txt
         local shot="menu-media-readiness-failure.png"
         if has_menu_shot "$shot" menu-glyphs; then
             if ! copy_menu_shot "$shot"; then
                 printf 'Readiness screenshot could not be copied.\n' >&2
             fi
         fi
+        printf 'end %s\n' menu >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        printf 'start %s\n' codename >>legacy-evidence/optional-track.txt
         for phase in 100 180; do
             local diagnostic="codename-$phase-readiness-failure.png"
             if has_menu_shot "$diagnostic" settings-acceptance; then
@@ -139,6 +250,7 @@ cleanup() {
                     printf 'Codename diagnostic image could not be copied: %s\n' "$diagnostic" >&2
             fi
         done
+        printf 'end %s\n' codename >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} && -n ${watch_prefix:-} ]]; then
         for stage in opened crown option0 option1 option2 option3 cancel confirm cancelled failed success malformed reread http-failed missing-failed null-failed deferred repeated failure; do
@@ -152,6 +264,7 @@ cleanup() {
         done
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        printf 'start %s\n' rotary >>legacy-evidence/optional-track.txt
         for tier in detail comment general; do
             for suffix in '' -label -reopened -unreachable -label-unreachable -reopened-unreachable -ime-done -ime-cancel -ime-unavailable -cancel-editor -cancel-editor-unreachable; do
                 local rotary="rotary-legacy-$tier$suffix.png"
@@ -160,14 +273,46 @@ cleanup() {
                 fi
             done
         done
+        printf 'end %s\n' rotary >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ $API == 28 && -n ${app:-} ]]; then
+        printf 'start %s\n' ime-trace >>legacy-evidence/optional-track.txt
         local trace_spec
         for trace_spec in detail:cancel detail:done comment:done general:done; do
             local trace_tier=${trace_spec%:*} trace_mode=${trace_spec#*:}
             local trace_file="rotary-legacy-$trace_tier-ime-refresh-$trace_mode.txt"
             if [[ ! -s "legacy-evidence/$trace_file" ]]; then
                 copy_ime_refresh_trace "$trace_tier" "$trace_mode" || :
+            fi
+        done
+        printf 'end %s\n' ime-trace >>legacy-evidence/optional-track.txt
+    fi
+    }
+    if (( rc != 0 )) && [[ -n ${app:-} ]]; then
+        # Record evidence of the original failure *before* any optional ADB call.
+        printf 'LEGACY_FIRST_FAILURE api=%s phase=%s current=%s last_verified=%s rc=%s\n' \
+            "$API" "${legacy_phase:-unknown}" "${current_suite:-none}" "${last_suite:-none}" "$rc" \
+            | tee legacy-evidence/first-failure-stage.txt >&2 || :
+        if [[ ${current_suite:-} =~ ^hiwear-manual-(100|180)$ ]]; then
+            python3 -B scripts/legacy-resources/hiwear_boundary.py "legacy-evidence/$current_suite.txt" || :
+        fi
+        : >legacy-evidence/optional-track.txt || :
+        export API app rc hiwear_manual_started hiwear_account_started
+        export -f collect_optional has_menu_shot copy_menu_shot copy_hiwear_failure \
+            copy_hiwear_marker_failure qookie_shots copy_ime_refresh_trace
+        optional_rc=0
+        timeout --kill-after=2 50 bash -c 'set -uo pipefail; collect_optional' || optional_rc=$?
+        # Finish means the family's probes returned, not that every optional file existed.
+        for family in hiwear-manual hiwear-account qookie-focus qookie-frames sort menu codename rotary ime-trace; do
+            case "$family" in
+                hiwear-manual) [[ ${hiwear_manual_started:-0} == 1 ]] || continue ;;
+                hiwear-account) [[ ${hiwear_account_started:-0} == 1 ]] || continue ;;
+                qookie-focus) [[ $API == 19 ]] || continue ;;
+                ime-trace) [[ $API == 28 ]] || continue ;;
+            esac
+            if ! grep -Fxq "end $family" legacy-evidence/optional-track.txt; then
+                printf 'OPTIONAL_NOT_COLLECTED_OR_INCOMPLETE family=%s collector_rc=%s\n' "$family" "$optional_rc" \
+                    | tee -a legacy-evidence/optional-status.txt >&2 || :
             fi
         done
     fi
@@ -197,6 +342,11 @@ phase isolation
 bash scripts/ci-isolate-emulator.sh | tee legacy-evidence/isolation.txt
 grep -Fx "Verified clean offline emulator ($ANDROID_SERIAL); loopback fixture port: 0" legacy-evidence/isolation.txt
 phase guest-setup
+# BEGIN HIWEAR DISPOSABLE STORAGE PREFLIGHT
+if (( API == 19 || API == 21 )); then
+    bash scripts/legacy-resources/disposable_sd.sh
+fi
+# END HIWEAR DISPOSABLE STORAGE PREFLIGHT
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$key" 0; done
 adb shell svc power stayon true
 adb shell settings put system screen_off_timeout 1800000
@@ -216,6 +366,8 @@ run_suite() {
     local suite=$1 scale=$2 out="legacy-evidence/$1-$2.txt"
     # The suite and scale are fixed host inputs, not guest/exception text.
     printf "Legacy device API=%s suite=%s scale=%s\n" "$API" "$suite" "$scale"
+    current_suite="$suite-$scale"
+    printf 'LEGACY_SUITE_BEGIN %s\n' "$current_suite"
     if (( API == 28 )); then
         # Match the proven settings runner; never send MENU to the foreground Wear shell.
         adb shell input keyevent 224
@@ -226,13 +378,27 @@ run_suite() {
         if (( API >= 21 )); then adb shell input keyevent 224; fi
         adb shell input keyevent 82
     fi
-    local budget=130
+    local budget=${3:-130}
     if [[ $suite == hiwear-manual ]]; then budget=360; fi
     if [[ $suite == watch-later-* ]]; then budget=180; fi
     # The rotary suite now independently verifies nine genuine screenshot pairs
     # (label/editor per tier and three reopened values). Preserve all other budgets.
     if [[ $suite == rotary-sensitivity ]]; then budget=260; fi
+    # Preserve the last observed phase even if the guest stops answering adb.
+    # Only fixed test stage names may leave logcat. No raw account data.
+    local observer=
+    if [[ $API == 21 && $suite == hiwear-account ]]; then
+        timeout -k 2 "$budget" bash -c '
+            adb logcat -T 1 -v raw -s HiWearPhase:I "*:S" |
+            tr -d "\r" | grep --line-buffered -Ex "phase=[a-z0-9-]{1,48}" |
+            head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
+        observer=$!
+    fi
     timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ -n $observer ]]; then
+        kill "$observer" 2>/dev/null || :
+        wait "$observer" 2>/dev/null || :
+    fi
     if [[ $API == 21 && $suite == hiwear-manual && $scale == 100 ]]; then
         # Numeric-only sidecar from this clean guest. Never interpreted as a test result.
         timeout 5 adb shell run-as "$app" cat files/hiwear-manual/bottom-square-100.txt </dev/null 2>/dev/null \
@@ -246,25 +412,55 @@ run_suite() {
         # payloads or exception text. These are hints, not runner evidence.
         grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
-    return "$proof_rc"
+    if (( proof_rc != 0 )); then return "$proof_rc"; fi
+    last_suite=$current_suite
+    current_suite=between-suites
+    printf 'LEGACY_SUITE_VERIFIED %s\n' "$last_suite"
 }
 phase device-exercise
 run_suite legacy-resources 100
+hiwear_manual_started=1
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180
+# Existing settings backup API needs the app's existing legacy storage permission only in
+# this isolated test APK. Private download/SAF code requests no storage permission.
+if (( API >= 23 )); then
+    adb shell pm grant "$app" android.permission.READ_EXTERNAL_STORAGE
+    adb shell pm grant "$app" android.permission.WRITE_EXTERNAL_STORAGE
+fi
+hiwear_account_started=1
+run_suite hiwear-account 100 360
+run_suite hiwear-account 180 360
+for scale in 100 180; do
+    for shape in square round; do
+        for stage in remember trust remember-on provider challenge trust-on history-file history; do
+            for suffix in -first ""; do
+                current_suite="account-frame-$shape-$scale-$stage$suffix"
+                copy_menu_shot "hiwear-account-$shape-$scale-$stage$suffix.png" hiwear-account
+            done
+        done
+        current_suite="account-receipt-$shape-$scale"
+        account_receipt="legacy-evidence/hiwear-account-$shape-$scale.txt"
+        timeout 12 adb shell run-as "$app" cat "files/hiwear-account/hiwear-account-$shape-$scale.txt" </dev/null | tr -d '\r' > "$account_receipt"
+        python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames legacy-evidence "$account_receipt" "legacy-evidence/hiwear-account-$scale.txt" "$shape" "$scale" legacy 0
+    done
+done
 for scale in 100 180; do
     for shape in square round; do
         for stage in entry before loaded bottom; do
             for suffix in -first ""; do
+                current_suite="manual-frame-$shape-$scale-$stage$suffix"
                 # One shared deadline per original file, including any second read.
                 timeout 12 python3 -B scripts/legacy-resources/evidence_transfer.py "$app" "$API" "$shape" "$scale" \
                     "$stage$suffix" </dev/null
             done
         done
+        current_suite="manual-receipt-$shape-$scale"
         python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
     done
 done
+current_suite=qookie-frame-transfer
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
 for width in 240 320; do

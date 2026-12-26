@@ -42,4 +42,6 @@
     <cache-path
         name="update_apk"
         path="update/" />
+    <!-- Explicit per-file HiWear share only; never maps the no_backup credential directory. -->
+    <files-path name="hiwear_downloads" path="HiWearDownloads/" />
 </paths>

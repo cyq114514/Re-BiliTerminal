@@ -14,6 +14,9 @@ on:
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/Hiwear*.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/**/Hiwear*.java'
       - 'app/src/main/res/layout/activity_hiwear_announcement.xml'
+      - 'app/src/main/res/layout/activity_hiwear_account.xml'
+      - 'app/src/main/res/xml/file_paths.xml'
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/hiwear/Hiwear*.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyResourcesAcceptance.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterFilterDrag.java'
@@ -25,7 +28,10 @@ on:
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyWearRotaryIme.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/RotaryFixtureImeService.java'
       - 'app/src/androidTest/AndroidManifest.xml'
+      - 'app/src/androidTest/hiwear-main-dex.pro'
       - 'app/src/androidTest/res/xml/rotary_fixture_ime.xml'
+      - 'app/src/androidTest/res/xml/hiwear_fixture_ime.xml'
+      - 'app/src/androidTest/res/values*/hiwear_fixture.xml'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingUIActivity.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/RotaryScrollHelper.java'
       - 'app/src/main/res/layout/activity_setting_ui.xml'
@@ -92,6 +98,8 @@ jobs:
           mkdir pair
           cp app/build/outputs/apk/debug/app-debug.apk pair/
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/
+          # Actual APK class_defs, not a source/string-pool existence check.
+          python3 -B scripts/legacy-resources/hiwear_primary_dex.py pair/app-debug-androidTest.apk
           python3 -B scripts/legacy-resources/evidence.py build pair
       - uses: actions/upload-artifact@v4
         id: upload_pair
