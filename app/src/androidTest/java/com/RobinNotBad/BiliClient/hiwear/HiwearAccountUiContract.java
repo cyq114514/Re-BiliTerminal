@@ -161,6 +161,8 @@ public final class HiwearAccountUiContract {
                 fixtureIme=Api30.prepare(runner,visual);fixtureIme.activate();
             }
             main(()->{
+                require(android.view.WindowManager.LayoutParams.mayUseInputMethod(page.getWindow().getAttributes().flags),
+                        "credential window must still own editor input");
                 require(ScreenProfile.isRoundUi(page)=="round".equals(shape),"actual screen profile");
                 require(Math.abs(page.getResources().getDisplayMetrics().density-physical*scale)<=physical*scale*.025f,"actual scaled context");
                 require(!(page.getCurrentFocus() instanceof EditText),"initial screen must not focus a credential editor");

@@ -201,6 +201,10 @@ final class HiwearManualAnnouncementContract {
             require(!page.isFinishing(), "manual page must remain visible");
             awaitOwnedWindow(page);
             onMain(() -> {
+                if(Build.VERSION.SDK_INT>=21 && page.getPackageManager().hasSystemFeature("android.hardware.type.watch")){
+                    require(!android.view.WindowManager.LayoutParams.mayUseInputMethod(page.getWindow().getAttributes().flags),
+                            "read-only Wear announcement must not target the keyboard");
+                }
                 require(ScreenProfile.isRoundUi(page) == "round".equals(shape), "actual selected layout");
                 float observed = page.getResources().getDisplayMetrics().density;
                 require(Math.abs(observed - physicalDensity * scale) <= physicalDensity * scale * .025f,

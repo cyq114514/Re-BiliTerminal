@@ -31,6 +31,13 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // The Wear keyboard can consume Back after returning from a credential
+        // editor even when no keyboard is visible. This read-only window has
+        // no editors. The separate account Activity still owns its normal IME.
+        if (android.os.Build.VERSION.SDK_INT >= 21
+                && getPackageManager().hasSystemFeature("android.hardware.type.watch")) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        }
         setContentView(R.layout.activity_hiwear_announcement);
         setPageName("公告");
         setTopbarExit();
