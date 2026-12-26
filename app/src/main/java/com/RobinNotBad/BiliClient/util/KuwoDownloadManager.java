@@ -480,6 +480,8 @@ public final class KuwoDownloadManager {
         int code = OUTCOME_FAILED;
         String error = "";
         String successText = null;
+        /** 已在 downloadNow 的 LOCK 临界区内完成文件改名、索引落盘与 TASKS 移除 */
+        boolean committed;
     }
 
     private static void runTask(ActiveTask task) {
@@ -510,7 +512,10 @@ public final class KuwoDownloadManager {
                     persistLocked(task.app);
                 }
             } else if (outcome.code == OUTCOME_OK) {
-                if (current) {
+                if (outcome.committed) {
+                    // 文件与索引已在 downloadNow 的 LOCK 内提交并移出 TASKS，这里只负责完成提示
+                    toastSuccess = outcome.successText != null;
+                } else if (current) {
                     TASKS.remove(task.id);
                     persistLocked(task.app);
                     toastSuccess = outcome.successText != null;
@@ -880,13 +885,6 @@ public final class KuwoDownloadManager {
                             task.speedBps = task.meter.update(SystemClock.elapsedRealtime(), bytes);
                         }
                     }, check);
-                    synchronized (LOCK) {
-                        task.activeCall = null;
-                        task.status = "保存中";
-                        task.speedBps = 0;
-                    }
-                    if (task.cancelRequested) throw new IOException("已取消");
-                    if (!part.renameTo(target)) throw new IOException("保存文件失败");
                     DownloadedSong downloaded = new DownloadedSong();
                     downloaded.id = song.id;
                     downloaded.name = song.name;
@@ -896,35 +894,76 @@ public final class KuwoDownloadManager {
                     downloaded.bitrate = bitrate;
                     downloaded.format = ext;
                     downloaded.label = labelFor(song, bitrate, format);
-                    downloaded.filePath = target.getAbsolutePath();
-                    downloaded.sizeBytes = target.length();
-                    synchronized (KuwoDownloadManager.class) {
-                        File index = indexFile(app);
-                        List<DownloadedSong> all = loadIndex(index);
-                        Iterator<DownloadedSong> iterator = all.iterator();
-                        while (iterator.hasNext()) {
-                            DownloadedSong old = iterator.next();
-                            if (old != null && old.id == song.id) {
-                                if (old.filePath != null && !old.filePath.equals(downloaded.filePath)) {
-                                    File oldFile = new File(old.filePath);
-                                    if (oldFile.exists()) oldFile.delete();
+
+                    // 测试钩子放在锁外调用，允许钩子里调用 cancelDownload（其内部也要抢 LOCK）。
+                    BeforeCommitHookForTests hook = beforeCommitHookForTests;
+                    if (hook != null) hook.beforeCommit(task.id);
+
+                    // 取消与文件提交互斥：cancelDownload 也在 LOCK 内写 cancelRequested 并移出 TASKS。
+                    // 检查取消 + part 改名 + 写索引 + 移出 TASKS 必须在同一临界区完成，杜绝
+                    // 「检查后取消又提交文件」或「文件已改名但索引未写/任务状态悬置」。
+                    synchronized (LOCK) {
+                        if (task.cancelRequested || TASKS.get(task.id) != task || runningTask != task
+                                || Thread.currentThread().isInterrupted()) {
+                            throw new IOException("已取消");
+                        }
+                        task.activeCall = null;
+                        task.status = "保存中";
+                        task.speedBps = 0;
+                        if (!part.renameTo(target)) throw new IOException("保存文件失败");
+                        downloaded.filePath = target.getAbsolutePath();
+                        downloaded.sizeBytes = target.length();
+                        List<File> obsolete = new ArrayList<>();
+                        try {
+                            synchronized (KuwoDownloadManager.class) {
+                                File index = indexFile(app);
+                                List<DownloadedSong> all = loadIndex(index);
+                                Iterator<DownloadedSong> iterator = all.iterator();
+                                while (iterator.hasNext()) {
+                                    DownloadedSong old = iterator.next();
+                                    if (old != null && old.id == song.id) {
+                                        if (old.filePath != null
+                                                && !old.filePath.equals(downloaded.filePath)) {
+                                            obsolete.add(new File(old.filePath));
+                                        }
+                                        iterator.remove();
+                                    }
                                 }
-                                iterator.remove();
+                                all.add(0, downloaded);
+                                if (!saveIndex(index, all)) {
+                                    throw new IOException("保存下载索引失败");
+                                }
+                            }
+                        } catch (Exception indexFailure) {
+                            // 回滚本次新提交的文件，避免磁盘有文件但索引未记录
+                            target.delete();
+                            throw indexFailure instanceof IOException ? (IOException) indexFailure
+                                    : new IOException("保存下载索引失败: " + indexFailure.getMessage());
+                        }
+                        TASKS.remove(task.id);
+                        persistLocked(app);
+                        // 新索引已生效后再清理旧路径文件与旧歌词 sidecar
+                        for (File oldFile : obsolete) {
+                            try {
+                                if (oldFile.exists()) oldFile.delete();
+                                LyricProvider.deleteLocalSidecarForMedia(oldFile.getAbsolutePath());
+                            } catch (Throwable ignored) {
                             }
                         }
-                        all.add(0, downloaded);
-                        saveIndex(index, all);
+                        out.code = OUTCOME_OK;
+                        out.committed = true;
+                        out.successText = task.verb + "完成：" + song.name + "（" + downloaded.label + "）"
+                                + (publicDest ? "，已保存到公共 Music" : "");
+                        return out;
                     }
-                    out.code = OUTCOME_OK;
-                    out.successText = task.verb + "完成：" + song.name + "（" + downloaded.label + "）"
-                            + (publicDest ? "，已保存到公共 Music" : "");
-                    return out;
                 } catch (Exception e) {
+                    boolean removed;
                     synchronized (LOCK) {
                         task.activeCall = null;
+                        removed = TASKS.get(task.id) != task;
                     }
                     if (part.exists()) part.delete();
-                    if (task.cancelRequested) {
+                    if (task.cancelRequested || removed) {
                         out.code = OUTCOME_CANCELLED;
                         return out;
                     }
@@ -1126,8 +1165,16 @@ public final class KuwoDownloadManager {
 
     // ==================== 测试辅助（仅包内单测使用） ====================
 
+    interface BeforeCommitHookForTests {
+        void beforeCommit(long taskId) throws Exception;
+    }
+
+    /** 仅单测注入：在文件提交临界区（LOCK）之前调用，用于确定性模拟「取消与提交同时到达」。 */
+    static volatile BeforeCommitHookForTests beforeCommitHookForTests;
+
     /** 清空内存任务状态并允许重新从磁盘载入（单测隔离用，生产代码不调用）。 */
     static void resetStateForTests() {
+        beforeCommitHookForTests = null;
         Call call = null;
         synchronized (LOCK) {
             for (ActiveTask task : TASKS.values()) {

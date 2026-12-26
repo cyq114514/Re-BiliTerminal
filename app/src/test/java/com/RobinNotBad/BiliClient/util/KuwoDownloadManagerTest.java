@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.util;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -15,6 +16,10 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.util.ReflectionHelpers;
+
+import com.RobinNotBad.BiliClient.BiliTerminal;
+import com.RobinNotBad.BiliClient.api.KuwoApi;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,6 +27,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 /** 酷我下载索引单测：JSON 往返、缺失文件过滤与损坏索引容错（不联网）。 */
 @RunWith(RobolectricTestRunner.class)
@@ -266,6 +281,182 @@ public class KuwoDownloadManagerTest {
         } finally {
             index.delete();
             new java.io.File(index.getAbsolutePath() + ".tmp").delete();
+        }
+    }
+
+    // ---------- 取消与文件提交竞态（合成媒体字节 + 假 HTTP 客户端，全程零外网） ----------
+
+    private interface ActionWithException { void run() throws Exception; }
+
+    private void withSyntheticMp3Source(ActionWithException body) throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        Context oldContext = BiliTerminal.context;
+        Object oldClient = ReflectionHelpers.getStaticField(KuwoApi.class, "sClient");
+        BiliTerminal.context = context;
+        byte[] fakeMp3 = new byte[16 * 1024];
+        for (int i = 0; i < fakeMp3.length; i++) fakeMp3[i] = (byte) (i & 0x7F);
+        fakeMp3[0] = 'I'; fakeMp3[1] = 'D'; fakeMp3[2] = '3';
+        OkHttpClient fake = new OkHttpClient.Builder()
+                .followRedirects(false).followSslRedirects(false)
+                .addInterceptor(chain -> {
+                    Request req = chain.request();
+                    String host = req.url().host();
+                    if ("mobi.kuwo.cn".equals(host)) {
+                        return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(200).message("OK")
+                                .body(ResponseBody.create(MediaType.parse("application/json"),
+                                        "{\"code\":200,\"data\":{\"bitrate\":128,\"format\":\"mp3\","
+                                                + "\"url\":\"https://cdn.kuwo.cn/synthetic-128.mp3\"}}"))
+                                .build();
+                    }
+                    if ("cdn.kuwo.cn".equals(host)) {
+                        return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(200).message("OK")
+                                .body(ResponseBody.create(MediaType.parse("audio/mpeg"), fakeMp3))
+                                .build();
+                    }
+                    throw new AssertionError("unexpected network host: " + host);
+                }).build();
+        ReflectionHelpers.setStaticField(KuwoApi.class, "sClient", fake);
+        try {
+            body.run();
+        } finally {
+            KuwoDownloadManager.beforeCommitHookForTests = null;
+            KuwoDownloadManager.resetStateForTests();
+            ReflectionHelpers.setStaticField(KuwoApi.class, "sClient", oldClient);
+            BiliTerminal.context = oldContext;
+        }
+    }
+
+    private static KuwoSong songForDownload(long id) {
+        KuwoSong song = new KuwoSong();
+        song.id = id;
+        song.name = "合成歌曲" + id;
+        song.artist = "测试歌手";
+        song.qualities = new ArrayList<>();
+        return song;
+    }
+
+    private static boolean indexHas(long id) {
+        Context context = ApplicationProvider.getApplicationContext();
+        for (KuwoDownloadManager.DownloadedSong d : KuwoDownloadManager.list(context)) {
+            if (d != null && d.id == id) return true;
+        }
+        return false;
+    }
+
+    private static boolean failedHas(long id) {
+        Context context = ApplicationProvider.getApplicationContext();
+        for (KuwoDownloadManager.ActiveTask t : KuwoDownloadManager.failedTasks(context)) {
+            if (t != null && t.id == id) return true;
+        }
+        return false;
+    }
+
+    @Test public void cancelBeforeCommitLeavesNoFileIndexOrFailedRecord() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        final long id = 710000000L + Math.abs(System.nanoTime() % 100000L);
+        File target = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        target.delete();
+        final boolean[] cancelOk = {false};
+        final AtomicReference<Thread> worker = new AtomicReference<>();
+        KuwoDownloadManager.beforeCommitHookForTests = taskId -> {
+            worker.set(Thread.currentThread());
+            // 从独立线程取消并 join，避免 worker 自己 interrupt 自己
+            Thread canceller = new Thread(() -> cancelOk[0] = KuwoDownloadManager.cancelDownload(id));
+            canceller.start();
+            canceller.join(3000L);
+        };
+        try {
+            withSyntheticMp3Source(() -> {
+                KuwoDownloadManager.download(context, songForDownload(id), "128.mp3");
+                // 等 worker 进入钩子并完成取消后退出整个 runTask
+                long deadline = System.currentTimeMillis() + 5000L;
+                while (worker.get() == null && System.currentTimeMillis() < deadline) {
+                    Thread.yield();
+                }
+                Thread w = worker.get();
+                assertTrue("worker thread never reached commit hook", w != null);
+                w.join(6000L);
+                assertFalse("worker did not finish in time", w.isAlive());
+            });
+            assertTrue(cancelOk[0]);
+            assertFalse("cancelled task must not commit target file", target.exists());
+            assertFalse("cancelled task must not appear in completed index", indexHas(id));
+            assertFalse(KuwoDownloadManager.isDownloading(id));
+            assertFalse(failedHas(id));
+        } finally {
+            target.delete();
+            KuwoDownloadManager.delete(context, id);
+        }
+    }
+
+    @Test public void cancelAfterCommitReturnsFalseAndKeepsCommittedFileAndIndex() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        final long id = 720000000L + Math.abs(System.nanoTime() % 100000L);
+        File target = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+        target.delete();
+        final AtomicReference<Thread> worker = new AtomicReference<>();
+        KuwoDownloadManager.beforeCommitHookForTests = taskId -> worker.set(Thread.currentThread());
+        try {
+            withSyntheticMp3Source(() -> {
+                KuwoDownloadManager.download(context, songForDownload(id), "128.mp3");
+                long deadline = System.currentTimeMillis() + 5000L;
+                while (worker.get() == null && System.currentTimeMillis() < deadline) Thread.yield();
+                Thread w = worker.get();
+                assertTrue(w != null);
+                w.join(6000L);
+                assertFalse(w.isAlive());
+            });
+            assertTrue(target.isFile());
+            assertTrue(indexHas(id));
+            assertFalse("已提交完成的任务不能被取消掉界面记录", KuwoDownloadManager.cancelDownload(id));
+            assertTrue("取消已完成任务不得删文件", target.isFile());
+            assertTrue(indexHas(id));
+        } finally {
+            KuwoDownloadManager.delete(context, id);
+            target.delete();
+        }
+    }
+
+    @Test public void concurrentCancelAndCommitAlwaysObeyAtomicInvariant() throws Exception {
+        final Context context = ApplicationProvider.getApplicationContext();
+        for (int i = 0; i < 15; i++) {
+            final long id = 730000000L + i * 1009L + Math.abs(System.nanoTime() % 1000L);
+            File target = new File(KuwoDownloadManager.baseDir(context), id + ".mp3");
+            target.delete();
+            final CyclicBarrier barrier = new CyclicBarrier(2);
+            final AtomicReference<Thread> worker = new AtomicReference<>();
+            KuwoDownloadManager.beforeCommitHookForTests = taskId -> {
+                worker.set(Thread.currentThread());
+                barrier.await(3, TimeUnit.SECONDS);
+            };
+            final boolean[] cancelResult = {false};
+            try {
+                withSyntheticMp3Source(() -> {
+                    KuwoDownloadManager.download(context, songForDownload(id), "128.mp3");
+                    barrier.await(3, TimeUnit.SECONDS);
+                    cancelResult[0] = KuwoDownloadManager.cancelDownload(id);
+                    Thread w = worker.get();
+                    assertTrue(w != null);
+                    w.join(6000L);
+                    assertFalse("worker stuck", w.isAlive());
+                });
+                boolean fileThere = target.isFile();
+                boolean indexThere = indexHas(id);
+                assertFalse(KuwoDownloadManager.isDownloading(id));
+                if (cancelResult[0]) {
+                    assertFalse("cancel returned true but file was committed on iter " + i, fileThere);
+                    assertFalse("cancel returned true but index entry committed on iter " + i, indexThere);
+                } else {
+                    assertTrue("cancel returned false (committed) but file missing on iter " + i, fileThere);
+                    assertTrue("cancel returned false but index entry missing on iter " + i, indexThere);
+                }
+            } finally {
+                KuwoDownloadManager.beforeCommitHookForTests = null;
+                KuwoDownloadManager.delete(context, id);
+                target.delete();
+            }
         }
     }
 }
