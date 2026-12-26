@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -54,27 +57,31 @@ public final class FailureWindowWitness {
         }
     }
 
+    private static boolean defined(int value){return value>=0&&value<Integer.MAX_VALUE;}
+    private static String bounds(Rect r){return r.left+","+r.top+","+r.right+","+r.bottom;}
+
     private static final class Local {
         Activity activity;
         View decor, target;
         IBinder token, childToken;
         int decorId=-1, targetId=-1, targetResourceId=-1;
+        Rect decorBounds=new Rect();
         boolean current, activityFocus, decorFocus, targetFocus, attached, targetAttached,
                 shown, targetShown, finishing, destroyed, sameRoot, sameTarget;
         boolean owns() {
             return current&&activityFocus&&decorFocus&&targetFocus&&attached&&targetAttached&&shown&&targetShown
                     &&!finishing&&!destroyed&&sameRoot&&sameTarget&&token!=null&&token==childToken
-                    &&decorId>=0&&decorId==targetId;
+                    &&defined(decorId)&&decorId==targetId&&!decorBounds.isEmpty();
         }
         boolean same(Local other) {
             return other!=null&&activity==other.activity&&decor==other.decor&&target==other.target
-                    &&token==other.token&&decorId==other.decorId;
+                    &&token==other.token&&decorId==other.decorId&&decorBounds.equals(other.decorBounds);
         }
         String receipt() {
             return "activityIdentity="+System.identityHashCode(activity)+" decorIdentity="+System.identityHashCode(decor)
                     +" targetIdentity="+System.identityHashCode(target)+" tokenIdentity="+System.identityHashCode(token)
                     +" childTokenIdentity="+System.identityHashCode(childToken)+" targetId="+targetResourceId
-                    +" localWindowId="+decorId+" targetWindowId="+targetId+" currentInstanceResumed="+current
+                    +" localWindowId="+decorId+" targetWindowId="+targetId+" localBounds="+bounds(decorBounds)+" currentInstanceResumed="+current
                     +" activityFocus="+activityFocus+" decorFocus="+decorFocus+" targetFocus="+targetFocus
                     +" attached="+attached+" targetAttached="+targetAttached+" shown="+shown+" targetShown="+targetShown
                     +" finishing="+finishing+" destroyed="+destroyed+" sameRoot="+sameRoot+" sameTarget="+sameTarget;
@@ -88,6 +95,8 @@ public final class FailureWindowWitness {
             s.current=current.matches();s.finishing=a.isFinishing();s.destroyed=a.isDestroyed();
             s.activityFocus=a.hasWindowFocus();s.decorFocus=s.decor.hasWindowFocus();s.attached=s.decor.isAttachedToWindow();
             s.shown=s.decor.isShown();s.token=s.decor.getWindowToken();s.decorId=windowId(s.decor);
+            int[] xy=new int[2];s.decor.getLocationOnScreen(xy);
+            s.decorBounds.set(xy[0],xy[1],xy[0]+s.decor.getWidth(),xy[1]+s.decor.getHeight());
             if(target!=null){
                 s.targetResourceId=target.getId();
                 s.targetAttached=target.isAttachedToWindow();s.targetShown=target.isShown();
@@ -109,13 +118,17 @@ public final class FailureWindowWitness {
     }
 
     private static final class Root {
-        int id=-1,type=-1;boolean present,fresh,app,visible,active,focused;
+        int id=-1,type=-1,actualId=-1;boolean present,fresh,app,visible,active,focused;
+        Rect nodeBounds=new Rect(),actualBounds=new Rect();
         boolean owns(Local s) {
-            return present&&fresh&&app&&visible&&s!=null&&s.owns()&&id==s.decorId
-                    &&(Build.VERSION.SDK_INT<21||type==1&&active&&focused);
+            return present&&fresh&&app&&visible&&s!=null&&s.owns()&&defined(id)&&id==s.decorId
+                    &&!nodeBounds.isEmpty()&&s.decorBounds.contains(nodeBounds)
+                    &&(Build.VERSION.SDK_INT<21||type==1&&active&&focused&&defined(actualId)&&actualId==id
+                    &&actualBounds.equals(s.decorBounds)&&actualBounds.contains(nodeBounds));
         }
         String receipt() {
-            return "registryPresent="+present+" registryWindowId="+id+" registryType="+type
+            return "registryPresent="+present+" registryWindowId="+id+" registryActualWindowId="+actualId
+                    +" registryNodeBounds="+bounds(nodeBounds)+" registryActualBounds="+bounds(actualBounds)+" registryType="+type
                     +" registrySamePackage="+app+" registryFresh="+fresh+" registryVisible="+visible
                     +" registryActive="+active+" registryFocused="+focused;
         }
@@ -129,7 +142,7 @@ public final class FailureWindowWitness {
             try {
                 r.present=true;r.fresh=n.refresh();r.id=n.getWindowId();
                 r.app=n.getPackageName()!=null&&expected.getPackageName().contentEquals(n.getPackageName());
-                r.visible=n.isVisibleToUser();
+                r.visible=n.isVisibleToUser();n.getBoundsInScreen(r.nodeBounds);
                 if(Build.VERSION.SDK_INT>=21)Window21.read(n,r);
                 return r;
             }finally{n.recycle();}
@@ -143,7 +156,7 @@ public final class FailureWindowWitness {
     private static final class Window21 {
         static void read(AccessibilityNodeInfo n,Root r){
             android.view.accessibility.AccessibilityWindowInfo w=n.getWindow();
-            if(w!=null)try{r.type=w.getType();r.active=w.isActive();r.focused=w.isFocused();}
+            if(w!=null)try{r.actualId=w.getId();w.getBoundsInScreen(r.actualBounds);r.type=w.getType();r.active=w.isActive();r.focused=w.isFocused();}
             finally{w.recycle();}
         }
     }
@@ -205,12 +218,21 @@ public final class FailureWindowWitness {
                         if(!destination.exists()&&!pending.exists()){
                             boolean saved;
                             try{
+                                MessageDigest sha=MessageDigest.getInstance("SHA-256");
                                 try(FileOutputStream raw=new FileOutputStream(pending);
-                                    Base64OutputStream out=new Base64OutputStream(raw,Base64.NO_WRAP)){
-                                    saved=bitmap.compress(Bitmap.CompressFormat.PNG,100,out);
+                                    Base64OutputStream out=new Base64OutputStream(raw,Base64.NO_WRAP);
+                                    DigestOutputStream bytes=new DigestOutputStream(out,sha)){
+                                    saved=bitmap.compress(Bitmap.CompressFormat.PNG,100,bytes);
                                 }
                                 capture="FRAME_SAVE_FAILED";
-                                if(saved&&pending.renameTo(destination))capture="OWNED_FAILURE_DIAGNOSTIC";
+                                if(saved&&pending.renameTo(destination)){
+                                    StringBuilder hex=new StringBuilder(64);
+                                    for(byte v:sha.digest()){
+                                        int part=v&255;hex.append(Character.forDigit(part>>>4,16)).append(Character.forDigit(part&15,16));
+                                    }
+                                    detail.append(" pngSha256=").append(hex);
+                                    capture="OWNED_FAILURE_DIAGNOSTIC";
+                                }
                             }finally{if(pending.exists())pending.delete();}
                         }
                     }
