@@ -1425,6 +1425,9 @@ public final class WatchLaterMenuContract {
             throw new AssertionError(failure.getMessage()+"; "+confirmationGeometry(owner,label),failure);
         }
         long deadline=SystemClock.uptimeMillis()+5500;
+        // Wear may still be transitioning its input window after the button
+        // first renders. Require continuous identical samples before one tap.
+        long stableSince=0;
         ConfirmationTapWitness previous=null,stable=null;
         double[] quality=null;
         do{
@@ -1440,7 +1443,11 @@ public final class WatchLaterMenuContract {
                 double[] score=before.pixels.score(frame);
                 boolean valid=active()==owner&&before.same(after)&&score[0]>=.45&&score[1]>=20;
                 if(valid&&previous!=null&&previous.same(before)){
-                    stable=after;quality=score;break;
+                    if(SystemClock.uptimeMillis()-stableSince>=450){
+                        stable=after;quality=score;break;
+                    }
+                }else{
+                    stableSince=SystemClock.uptimeMillis();
                 }
                 previous=valid?after:null;
             }finally{frame.recycle();}
