@@ -219,9 +219,8 @@ public final class FailureWindowWitness {
                             boolean saved;
                             try{
                                 MessageDigest sha=MessageDigest.getInstance("SHA-256");
-                                try(FileOutputStream raw=new FileOutputStream(pending);
-                                    Base64OutputStream out=new Base64OutputStream(raw,Base64.NO_WRAP);
-                                    DigestOutputStream bytes=new DigestOutputStream(out,sha)){
+                                try(DigestOutputStream bytes=new DigestOutputStream(new Base64OutputStream(
+                                        new FileOutputStream(pending),Base64.NO_WRAP),sha)){
                                     saved=bitmap.compress(Bitmap.CompressFormat.PNG,100,bytes);
                                 }
                                 capture="FRAME_SAVE_FAILED";
