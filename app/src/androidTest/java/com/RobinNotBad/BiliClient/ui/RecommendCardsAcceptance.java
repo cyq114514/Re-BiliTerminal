@@ -354,13 +354,37 @@ final class RecommendCardsAcceptance {
         return pixels;
     }
 
+    // Cover labels are white on a dark shade. Require both departing and arriving
+    // ink at matching physical pixels. A full square framebuffer on Wear includes
+    // corners outside the glass, and a background change alone proves nothing.
+    private static boolean visibleMotion(int left, int top, int width, boolean round,
+                                         int[] priorInk, int[] ink, int[] priorScreen, int[] screen) {
+        int brighter = 0, darker = 0;
+        for (int p = 0; p < screen.length; p++) {
+            int dx = left + p % width - 120, dy = top + p / width - 120;
+            if (round && dx * dx + dy * dy > 116 * 116) continue;
+            int local = whiteInk(ink[p]) - whiteInk(priorInk[p]);
+            int shown = ((screen[p] >> 8) & 255) - ((priorScreen[p] >> 8) & 255);
+            if (local >= 32 && shown >= 12) brighter++;
+            if (local <= -32 && shown <= -12) darker++;
+            if (brighter >= 4 && darker >= 4) return true;
+        }
+        return false;
+    }
+
+    private static int whiteInk(int pixel) {
+        return ((pixel >> 8) & 255) * (pixel >>> 24) / 255;
+    }
+
     // Keep the local draw assertion and require a change in the same visible screen region.
     // Never restart a finite marquee or count a replacement row/window as movement.
     private final class CoverMotion {
         final RecommendActivity feed;
         final TextView[] labels = new TextView[2];
         final Rect[] regions = new Rect[2];
-        final Bitmap[] initial = new Bitmap[2], visible = new Bitmap[2];
+        final int[][] initial = new int[2][], visible = new int[2][];
+        final String[] content = new String[2];
+        android.os.IBinder token;
         final boolean[] overflow = new boolean[2], moved = new boolean[2];
         final long start = SystemClock.uptimeMillis();
         int samples;
@@ -369,21 +393,20 @@ final class RecommendCardsAcceptance {
             this.feed = feed;
             ui(() -> {
                 View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+                token = feed.getWindow().getDecorView().getWindowToken();
                 labels[0] = row.findViewById(R.id.text_title);
                 labels[1] = row.findViewById(R.id.text_upname);
                 for (int n = 0; n < labels.length; n++) {
                     TextView text = labels[n];
                     regions[n] = region(text);
-                    initial[n] = textFrame(text);
+                    content[n] = text.getText().toString();
                     int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
                     overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
                     if (overflow[n]) require(text.isSelected()
                             && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
                 }
             });
-            Bitmap screen = i.getUiAutomation().takeScreenshot();
-            require(screen != null, "missing initial cover screen");
-            try { sample(screen); } finally { screen.recycle(); }
+            capture().recycle();
         }
 
         Rect region(TextView text) {
@@ -404,27 +427,62 @@ final class RecommendCardsAcceptance {
             return bounds;
         }
 
+        void checkOwner(int n) {
+            View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+            TextView text = labels[n];
+            require(row != null && row.findViewById(text.getId()) == text
+                    && token != null && text.getWindowToken() == token
+                    && content[n].contentEquals(text.getText()) && regions[n].equals(region(text)),
+                    "cover label changed owner, content or position " + n);
+        }
+
+        Bitmap capture() {
+            ui(() -> { for (int n = 0; n < labels.length; n++) checkOwner(n); });
+            Bitmap screen = i.getUiAutomation().takeScreenshot();
+            require(screen != null, "missing cover screen");
+            try {
+                sample(screen);
+                return screen;
+            } catch (RuntimeException | Error failure) {
+                screen.recycle();
+                throw failure;
+            }
+        }
+
+        int[] pixels(Bitmap image, Rect r, int x, int y) {
+            int[] values = new int[r.width() * r.height()];
+            image.getPixels(values, 0, r.width(), x, y, r.width(), r.height());
+            return values;
+        }
+
         void sample(Bitmap screen) {
-            require(screen != null && screen.getWidth() == 240 && screen.getHeight() == 240, "missing cover screen");
-            ui(() -> {
-                View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
-                for (int n = 0; n < labels.length; n++) {
-                    TextView text = labels[n];
-                    Rect r = regions[n];
-                    require(row != null && row.findViewById(text.getId()) == text && r.equals(region(text)),
-                            "cover label changed owner or position " + n);
-                    if (!overflow[n] || moved[n]) continue;
-                    Bitmap crop = Bitmap.createBitmap(screen, r.left, r.top, r.width(), r.height());
-                    if (visible[n] == null) {
-                        visible[n] = crop;
-                    } else {
+            require(screen.getWidth() == 240 && screen.getHeight() == 240, "missing cover screen");
+            Bitmap readable = screen.copy(Bitmap.Config.ARGB_8888, false);
+            require(readable != null, "unreadable cover screen");
+            try {
+                ui(() -> {
+                    for (int n = 0; n < labels.length; n++) {
+                        checkOwner(n);
+                        if (!overflow[n] || moved[n]) continue;
+                        TextView text = labels[n];
+                        Rect r = regions[n];
+                        int[] xy = new int[2];
+                        text.getLocationOnScreen(xy);
+                        int[] shown = pixels(readable, r, r.left, r.top);
                         Bitmap frame = textFrame(text);
-                        moved[n] = !frame.sameAs(initial[n]) && !crop.sameAs(visible[n]);
-                        frame.recycle();
-                        crop.recycle();
+                        try {
+                            int[] ink = pixels(frame, r, r.left - xy[0], r.top - xy[1]);
+                            if (visible[n] == null) {
+                                visible[n] = shown;
+                                initial[n] = ink;
+                            } else {
+                                moved[n] = visibleMotion(r.left, r.top, r.width(), wearFixture,
+                                        initial[n], ink, visible[n], shown);
+                            }
+                        } finally { frame.recycle(); }
                     }
-                }
-            });
+                });
+            } finally { readable.recycle(); }
             samples++;
         }
 
@@ -433,8 +491,7 @@ final class RecommendCardsAcceptance {
             while (((overflow[0] && !moved[0]) || (overflow[1] && !moved[1]))
                     && SystemClock.uptimeMillis() + 200 < until) {
                 SystemClock.sleep(200);
-                Bitmap screen = i.getUiAutomation().takeScreenshot();
-                try { sample(screen); } finally { if (screen != null) screen.recycle(); }
+                capture().recycle();
             }
             for (int n = 0; n < labels.length; n++) {
                 stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]
@@ -443,10 +500,6 @@ final class RecommendCardsAcceptance {
             }
         }
 
-        void recycle() {
-            for (Bitmap frame : initial) if (frame != null) frame.recycle();
-            for (Bitmap frame : visible) if (frame != null) frame.recycle();
-        }
     }
 
     private void verifyScrolledTap(RecyclerView list, int scale, int mode, boolean round) {
@@ -645,21 +698,14 @@ final class RecommendCardsAcceptance {
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 if (mode == 1) stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll));
                 CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
-                try {
-                    i.waitForIdleSync(); SystemClock.sleep(150);
-                    Bitmap shot = i.getUiAutomation().takeScreenshot();
-                    require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
-                    File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
-                    try {
-                        try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
-                            require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
-                        }
-                        if (motion != null) motion.sample(shot);
-                    } finally { shot.recycle(); }
-                    if (motion != null) motion.verify(scale);
-                } finally {
-                    if (motion != null) motion.recycle();
-                }
+                i.waitForIdleSync(); SystemClock.sleep(150);
+                Bitmap shot = motion == null ? i.getUiAutomation().takeScreenshot() : motion.capture();
+                require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
+                File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
+                try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
+                    require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
+                } finally { shot.recycle(); }
+                if (motion != null) motion.verify(scale);
                 verifyScrolledTap(feed.recyclerView, scale, mode, wearFixture);
             }
         }
