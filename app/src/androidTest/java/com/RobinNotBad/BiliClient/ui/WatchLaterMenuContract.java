@@ -94,6 +94,7 @@ public final class WatchLaterMenuContract {
     private final AtomicReference<String> observedReadFailure = new AtomicReference<>("");
     private volatile CountDownLatch blocked, release;
     private volatile String lastFilter = "";
+    private String lastConfirmationTouch="not yet issued";
     private final MessageWitness messages = new MessageWitness();
     public static final class MessageWitness {
         final AtomicInteger playFailed = new AtomicInteger(), deleteFailed = new AtomicInteger();
@@ -382,16 +383,17 @@ public final class WatchLaterMenuContract {
         View confirm = confirm(menu,A);
         readable(confirm, cancelText,true); readable(confirm,"移除",true);
         proof(confirm, "confirm", "移除", cancelText);
-        tap(confirm, readable(confirm, cancelText, true));
-        await(() -> active() == menu, 5000, "cancel must reveal same original menu");
+        tapConfirmation(confirm,cancelText);
+        awaitConfirmation(() -> active() == menu, 5000, "cancel must reveal same original menu",confirm,menu);
         require(deletes.get() == 0 && listReady(3), "cancel unexpectedly deleted row");
         menuProof(menu,"cancelled");
         stage("cancelled");
         // Do the original valid code -500 failure and valid code 0 success first.
         // This means an old-product negative can actually reach the user's stale-menu bug.
         confirm = confirm(menu,A);
-        tap(confirm, readable(confirm, "移除", true));
-        await(() -> deletes.get() == 1 && messages.deleteFailed.get() == 1 && active() == menu, 5500, "failure must retain exact original menu");
+        tapConfirmation(confirm,"移除");
+        awaitConfirmation(() -> deletes.get() == 1 && messages.deleteFailed.get() == 1 && active() == menu,
+                5500,"failure must retain exact original menu",confirm,menu);
         require(listReady(3) && reads.get() == initialReads, "failed deletion changed list or reloaded");
         menuProof(menu,"failed");
         stage("failed");
@@ -399,10 +401,10 @@ public final class WatchLaterMenuContract {
         readFailure.set("server");
         confirm = confirm(menu,A);
         final View removalConfirm = confirm;
-        tap(confirm, readable(confirm, "移除", true));
-        await(() -> deletes.get() == 2 && reads.get() >= initialReads+1 && listReady(2) && active() == host
+        tapConfirmation(confirm,"移除");
+        awaitConfirmation(() -> deletes.get() == 2 && reads.get() >= initialReads+1 && listReady(2) && active() == host
                 && !attached(menu) && !attached(removalConfirm),
-                7500, "successful remove must retire exact owning menu and refresh list");
+                7500, "successful remove must retire exact owning menu and refresh list",removalConfirm,menu);
         requireRemaining(initialReads+1,filter,"server");
         readable(host,SECOND,true);
         proof(host,"success",SECOND);
@@ -430,9 +432,9 @@ public final class WatchLaterMenuContract {
             deleteMode=mode;
             int expectedDelete=deletes.get()+1, expectedFailure=messages.deleteFailed.get()+1;
             confirm=confirm(secondMenu,B);
-            tap(confirm, readable(confirm,"移除",true));
-            await(() -> deletes.get()==expectedDelete && messages.deleteFailed.get()==expectedFailure
-                    && active()==secondMenu,5500,"invalid delete must keep same owning menu: "+mode);
+            tapConfirmation(confirm,"移除");
+            awaitConfirmation(() -> deletes.get()==expectedDelete && messages.deleteFailed.get()==expectedFailure
+                    && active()==secondMenu,5500,"invalid delete must keep same owning menu: "+mode,confirm,secondMenu);
             require(listReady(2) && reads.get()==reread && rowExists(B) && rowExists(C), "invalid delete mutated list");
             menuProof(secondMenu,mode+"-failed");
             stage(mode+"-failed");
@@ -440,9 +442,9 @@ public final class WatchLaterMenuContract {
         deleteMode="success";
         blocked = new CountDownLatch(1); release = new CountDownLatch(1);
         confirm = confirm(secondMenu,B);
-        tap(confirm, readable(confirm, "移除", true));
-        require(blocked.await(4, TimeUnit.SECONDS), "second real delete did not start");
-        await(() -> active() == secondMenu, 4500, "second confirmation must close");
+        tapConfirmation(confirm,"移除");
+        require(blocked.await(4, TimeUnit.SECONDS), "second real delete did not start; "+lastConfirmationTouch);
+        awaitConfirmation(() -> active() == secondMenu, 4500, "second confirmation must close",confirm,secondMenu);
         back(secondMenu);
         await(() -> active() == host && !attached(secondMenu), 5000, "user Back closes only original menu");
         physicalLongPress(C);
@@ -469,10 +471,10 @@ public final class WatchLaterMenuContract {
         View lastMenu = openRow(C);
         confirm = confirm(lastMenu,C);
         final View lastConfirm = confirm;
-        tap(confirm, readable(confirm, "移除", true));
-        await(() -> reads.get() == reread+2 && filter.equals(lastFilter)
+        tapConfirmation(confirm,"移除");
+        awaitConfirmation(() -> reads.get() == reread+2 && filter.equals(lastFilter)
                 && listReady(0) && active() == host && !attached(lastMenu) && !attached(lastConfirm),
-                7500, "legitimate code0 empty list");
+                7500, "legitimate code0 empty list",lastConfirm,lastMenu);
         final boolean[] empty = new boolean[1];
         inst.runOnMainSync(() -> empty[0] = activity.emptyView.isShown()
                 && "稍后再看是空的~".contentEquals(activity.emptyView.getText()));
@@ -758,53 +760,124 @@ public final class WatchLaterMenuContract {
         return present[0];
     }
 
+    private HorizontalScrollView filterStrip(TextView view){
+        for(View parent=view;parent!=null;parent=parent.getParent() instanceof View?(View)parent.getParent():null)
+            if(parent instanceof HorizontalScrollView)return (HorizontalScrollView)parent;
+        return null;
+    }
+
+    private int measuredHorizontalRange(HorizontalScrollView strip){
+        if(strip.getChildCount()!=1)return 0;
+        return Math.max(0,strip.getChildAt(0).getWidth()
+                -(strip.getWidth()-strip.getPaddingLeft()-strip.getPaddingRight()));
+    }
+
+    /** Full glyph readability remains mandatory. A real safe clickable point
+     * may be off the exact glyph center on the curved edge. */
+    private Rect filterHit(View root,TextView label,Rect glyph,int slop){
+        if(glyph==null||glyph.isEmpty()||!label.isClickable()||!label.isEnabled())return null;
+        if(inputPoint(root,glyph.centerX(),glyph.centerY(),slop)
+                &&!pointCoveredBySnackbar(root,glyph.centerX(),glyph.centerY())
+                &&belongsTo(label,topmostAt(root,glyph.centerX(),glyph.centerY())))return glyph;
+        Rect area=new Rect(glyph);
+        if(!area.intersect(visible(label))||!area.intersect(inputInterior(root,slop)))return null;
+        for(int y=area.top;y<area.bottom;y+=2)
+            for(int x=area.left;x<area.right;x+=2)
+                if(inputPoint(root,x,y,slop)&&!pointCoveredBySnackbar(root,x,y)
+                        &&belongsTo(label,topmostAt(root,x,y)))return new Rect(x,y,x+1,y+1);
+        return null;
+    }
+
+    private void settledFilter(View root,HorizontalScrollView strip) throws Exception{
+        int[] previous={Integer.MIN_VALUE,0};
+        await(()->{
+            if(active()!=root)return false;
+            boolean[] stable={false};
+            inst.runOnMainSync(()->{
+                if(!strip.isAttachedToWindow()||!strip.isShown()||strip.getRootView()!=root)return;
+                int x=strip.getScrollX(),range=measuredHorizontalRange(strip);
+                if(x<0||x>range){previous[0]=Integer.MIN_VALUE;previous[1]=0;return;}
+                previous[1]=x==previous[0]?previous[1]+1:0;
+                previous[0]=x;stable[0]=previous[1]>=2;
+            });
+            return stable[0];
+        },2500,"actual filter horizontal viewport did not settle");
+    }
+
     private Rect readableFilter(View root,String label) throws Exception {
+        String lastGeometry="";
         for(int attempt=0;attempt<12;attempt++){
             await(() -> active()==root,1500,"filter owner");
             final Rect[] found={null};
             final HorizontalScrollView[] strip={null};
             final int[] coords=new int[4];
             final boolean[] direction={false},canScroll={false};
+            final String[] geometry={""};
             inst.runOnMainSync(() -> {
                 TextView v=findText(root.findViewById(R.id.filterBar),label);
                 require(v!=null && v.isClickable(),"missing filter action "+label);
-                found[0]=fullText(v);
-                int touchSlop=ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
-                if(found[0]!=null && inputPoint(root,found[0].centerX(),found[0].centerY(),touchSlop)
-                        && belongsTo(v,topmostAt(root,found[0].centerX(),found[0].centerY())))return;
-                found[0]=null;
-                View parent=v;
-                while(parent.getParent() instanceof View && !(parent instanceof HorizontalScrollView))
-                    parent=(View)parent.getParent();
-                if(!(parent instanceof HorizontalScrollView))return;
-                strip[0]=(HorizontalScrollView)parent;
-                Rect bounds=paddedViewport(parent);
+                Rect glyph=fullText(v);
+                int slop=ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
+                found[0]=filterHit(root,v,glyph,slop);
+                if(found[0]!=null)return;
+                HorizontalScrollView owner=filterStrip(v);
                 int[] xy=new int[2];v.getLocationOnScreen(xy);
+                geometry[0]="label="+label+" at="+xy[0]+","+xy[1]+" size="+v.getWidth()+"x"+v.getHeight()
+                        +" glyph="+glyph+" visible="+visible(v)+" lines="+(v.getLayout()==null?-1:v.getLayout().getLineCount())
+                        +" slop="+slop+" round="+round+" physical="+physical.widthPixels+"x"+physical.heightPixels;
+                if(owner==null){geometry[0]+=" no-scroll-owner";return;}
+                strip[0]=owner;
+                Rect bounds=paddedViewport(owner);
                 int delta=xy[0]+v.getWidth()/2-bounds.centerX();
                 direction[0]=delta>=0;
-                canScroll[0]=strip[0].canScrollHorizontally(direction[0]?1:-1);
-                int slop=ViewConfiguration.get(parent.getContext()).getScaledTouchSlop();
-                if(!bounds.intersect(inputInterior(root,slop)))return;
-                int y=bounds.centerY(),left=bounds.left+1,right=bounds.right-2;
-                while(left<right&&!inputPoint(root,left,y,slop))left++;
-                while(right>left&&!inputPoint(root,right,y,slop))right--;
-                if(right-left<=slop+3)return;
-                int distance=Math.min(right-left,Math.max(slop+3,Math.abs(delta)+slop));
-                int start=direction[0]?right:left,end=start+(direction[0]?-distance:distance);
-                if(!scrollPathOwned(root,strip[0],start,y,end,y,slop))return;
-                coords[0]=start;coords[1]=end;coords[2]=y;coords[3]=strip[0].getScrollX();
+                int range=measuredHorizontalRange(owner),offset=owner.getScrollX();
+                int remaining=direction[0]?range-offset:offset;
+                canScroll[0]=remaining>0&&offset>=0&&offset<=range;
+                geometry[0]+=" strip="+owner.getWidth()+"x"+owner.getHeight()
+                        +" padded="+bounds+" childWidth="+(owner.getChildCount()==1?owner.getChildAt(0).getWidth():-1)
+                        +" offset="+offset+" range="+range+" frameworkCan="+owner.canScrollHorizontally(direction[0]?1:-1)
+                        +" remaining="+remaining+" forward="+direction[0]+" delta="+delta;
+                if(!canScroll[0]||!bounds.intersect(inputInterior(root,slop)))return;
+                int bestSpan=0,bestY=0,bestStart=0,bestEnd=0;
+                // Search the real padded/masked strip for a complete safe
+                // directed path; do not try blind repeated drags at a clipped edge.
+                for(int off=0;off<=bounds.height()/2;off+=2){
+                    int[] ys=off==0?new int[]{bounds.centerY()}:new int[]{bounds.centerY()-off,bounds.centerY()+off};
+                    for(int y:ys){
+                        if(y<bounds.top||y>=bounds.bottom)continue;
+                        int left=bounds.left+1,right=bounds.right-2;
+                        while(left<right&&(!inputPoint(root,left,y,slop)
+                                ||!belongsTo(owner,topmostAt(root,left,y))))left++;
+                        while(right>left&&(!inputPoint(root,right,y,slop)
+                                ||!belongsTo(owner,topmostAt(root,right,y))))right--;
+                        int span=right-left;
+                        if(span<=slop+3||span<=bestSpan)continue;
+                        int distance=Math.min(span,Math.max(slop+3,Math.min(remaining,Math.abs(delta))+slop));
+                        int start=direction[0]?right:left,end=start+(direction[0]?-distance:distance);
+                        if(!scrollPathOwned(root,owner,start,y,end,y,slop))continue;
+                        bestSpan=span;bestY=y;bestStart=start;bestEnd=end;
+                        if(distance>=remaining+slop)break;
+                    }
+                    if(bestSpan>0&&Math.abs(bestStart-bestEnd)>=remaining+slop)break;
+                }
+                geometry[0]+=" path="+bestStart+","+bestY+"->"+bestEnd+","+bestY+" span="+bestSpan;
+                if(bestSpan<=slop+3)return;
+                coords[0]=bestStart;coords[1]=bestEnd;coords[2]=bestY;coords[3]=offset;
             });
+            lastGeometry=geometry[0];
             if(found[0]!=null)return found[0];
             require(strip[0]!=null && coords[0]!=coords[1] && canScroll[0],
-                    "full actual filter label unreachable: "+label);
+                    "full actual filter label unreachable: "+label+" "+lastGeometry);
             long down=SystemClock.uptimeMillis();boolean pending=false;
             try{
                 final boolean[] same={false};
-                inst.runOnMainSync(()->same[0]=strip[0].getScrollX()==coords[3]
-                        &&strip[0].canScrollHorizontally(direction[0]?1:-1)
-                        &&scrollPathOwned(root,strip[0],coords[0],coords[2],coords[1],coords[2],
-                        ViewConfiguration.get(strip[0].getContext()).getScaledTouchSlop()));
-                require(active()==root&&same[0],"filter swipe exact owner, geometry and before offset");
+                inst.runOnMainSync(()->{
+                    int x=strip[0].getScrollX(),range=measuredHorizontalRange(strip[0]);
+                    same[0]=x==coords[3]&&(direction[0]?x<range:x>0)
+                            &&scrollPathOwned(root,strip[0],coords[0],coords[2],coords[1],coords[2],
+                            ViewConfiguration.get(strip[0].getContext()).getScaledTouchSlop());
+                });
+                require(active()==root&&same[0],"filter swipe exact owner, geometry and before offset: "+lastGeometry);
                 pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;
                 for(int i=1;i<=5;i++){
                     SystemClock.sleep(35);
@@ -819,14 +892,13 @@ public final class WatchLaterMenuContract {
                 throw failure;
             }
             inst.waitForIdleSync();
-            await(() -> {
-                boolean[] moved={false};
-                inst.runOnMainSync(()->moved[0]=strip[0].isAttachedToWindow()&&strip[0].getRootView()==root
-                        &&(direction[0]?strip[0].getScrollX()>coords[3]:strip[0].getScrollX()<coords[3]));
-                return active()==root && moved[0];
-            },2000,"actual horizontal filter swipe did not move");
+            settledFilter(root,strip[0]);
+            final boolean[] moved={false};
+            inst.runOnMainSync(()->moved[0]=strip[0].isAttachedToWindow()&&strip[0].getRootView()==root
+                    &&(direction[0]?strip[0].getScrollX()>coords[3]:strip[0].getScrollX()<coords[3]));
+            require(active()==root&&moved[0],"actual horizontal filter swipe did not move: "+lastGeometry);
         }
-        throw new AssertionError("full actual filter label unreachable: "+label);
+        throw new AssertionError("full actual filter label unreachable: "+label+" "+lastGeometry);
     }
 
     private Rect readable(View root, String label, boolean scrolling) throws Exception {
@@ -1268,6 +1340,134 @@ public final class WatchLaterMenuContract {
                 +" before="+before.receipt()+" after="+after.receipt());
         capture(root,"crown");
     }
+    private static final class ConfirmationTapWitness {
+        final View owner;
+        final TextView button;
+        final Rect glyph;
+        final OfflineFeedDeviceEvidence.EntryTarget pixels;
+        ConfirmationTapWitness(View owner,TextView button,Rect glyph,OfflineFeedDeviceEvidence.EntryTarget pixels){
+            this.owner=owner;this.button=button;this.glyph=new Rect(glyph);this.pixels=pixels;
+        }
+        boolean same(ConfirmationTapWitness x){
+            return x!=null&&owner==x.owner&&button==x.button&&glyph.equals(x.glyph)&&pixels.same(x.pixels);
+        }
+    }
+
+    private ConfirmationTapWitness confirmationTapWitness(View owner,String label){
+        ConfirmationTapWitness[] result={null};
+        inst.runOnMainSync(()->{
+            TextView button=findText(owner,label);
+            if(!owner.isAttachedToWindow()||!owner.hasWindowFocus()||button==null
+                    ||!button.isAttachedToWindow()||button.getRootView()!=owner||!button.isEnabled()
+                    ||!button.isClickable()||!effectivelyVisible(button))return;
+            Rect glyph=fullText(button);
+            if(glyph==null)return;
+            int x=glyph.centerX(),y=glyph.centerY();
+            if(!inputPoint(owner,x,y,ViewConfiguration.get(button.getContext()).getScaledTouchSlop())
+                    ||pointCoveredBySnackbar(owner,x,y)||!belongsTo(button,topmostAt(owner,x,y)))return;
+            Rect viewport=visible(button);
+            for(View ancestor=button;ancestor.getParent() instanceof View;){
+                ancestor=(View)ancestor.getParent();
+                if(ancestor instanceof ScrollView||ancestor instanceof RecyclerView||ancestor instanceof HorizontalScrollView)
+                    if(!viewport.intersect(paddedViewport(ancestor)))return;
+            }
+            OfflineFeedDeviceEvidence.EntryTarget pixels=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(activity,owner,button,viewport);
+            if(pixels!=null)result[0]=new ConfirmationTapWitness(owner,button,glyph,pixels);
+        });
+        return result[0];
+    }
+
+    private String confirmationGeometry(View owner,String label){
+        String[] detail={""};
+        inst.runOnMainSync(()->{
+            TextView button=findText(owner,label);
+            Rect glyph=button==null?null:fullText(button);
+            detail[0]="owner="+System.identityHashCode(owner)+" focused="+owner.hasWindowFocus()
+                    +" attached="+owner.isAttachedToWindow()+" label="+label+" glyph="+glyph
+                    +" button="+(button==null?"missing":System.identityHashCode(button)+" clickable="+button.isClickable()
+                    +" enabled="+button.isEnabled()+" shown="+button.isShown()+" visible="+visible(button))
+                    +" hit="+(glyph==null?"none":hitChain(owner,button,glyph.centerX(),glyph.centerY()));
+        });
+        return detail[0];
+    }
+
+    /** Confirm the exact new dialog and real rendered/touchable positive or
+     * negative button twice before issuing ONE touch. Do not retry a failed
+     * destructive action or assume a layout text node received the click. */
+    private void tapConfirmation(View owner,String label) throws Exception{
+        lastConfirmationTouch="no gesture issued for owner="+System.identityHashCode(owner)+" label="+label;
+        try{readable(owner,label,true);}
+        catch(AssertionError failure){
+            throw new AssertionError(failure.getMessage()+"; "+confirmationGeometry(owner,label),failure);
+        }
+        long deadline=SystemClock.uptimeMillis()+5500;
+        ConfirmationTapWitness previous=null,stable=null;
+        double[] quality=null;
+        do{
+            await(()->active()==owner,1500,"actual confirmation owner before rendered button proof");
+            ConfirmationTapWitness before=confirmationTapWitness(owner,label);
+            if(before==null){previous=null;SystemClock.sleep(100);continue;}
+            Bitmap frame=inst.getUiAutomation().takeScreenshot();
+            if(frame==null){previous=null;SystemClock.sleep(110);continue;}
+            try{
+                require(frame.getWidth()==physical.widthPixels&&frame.getHeight()==physical.heightPixels,
+                        "confirmation button physical screenshot resolution");
+                ConfirmationTapWitness after=confirmationTapWitness(owner,label);
+                double[] score=before.pixels.score(frame);
+                boolean valid=active()==owner&&before.same(after)&&score[0]>=.45&&score[1]>=20;
+                if(valid&&previous!=null&&previous.same(before)){
+                    stable=after;quality=score;break;
+                }
+                previous=valid?after:null;
+            }finally{frame.recycle();}
+            SystemClock.sleep(110);
+        }while(SystemClock.uptimeMillis()<deadline);
+        require(stable!=null,"no two stable actual clickable confirmation glyph frames: "+confirmationGeometry(owner,label));
+        ConfirmationTapWitness fresh=confirmationTapWitness(owner,label);
+        require(active()==owner&&stable.same(fresh),"confirmation button changed immediately before DOWN: "+confirmationGeometry(owner,label));
+        int x=stable.glyph.centerX(),y=stable.glyph.centerY();
+        lastConfirmationTouch=confirmationGeometry(owner,label)+" score="+quality[0]+" contrast="+quality[1]
+                +" before deletes="+deletes.get()+" reads="+reads.get()+" failures="+messages.deleteFailed.get();
+        long down=SystemClock.uptimeMillis();boolean pending=false;
+        try{
+            // The same actual target was just sampled and rendered; ensure
+            // focus/owner remains current immediately before physical input.
+            require(active()==owner&&stable.same(confirmationTapWitness(owner,label)),
+                    "confirmation tap owner/target changed before DOWN: "+lastConfirmationTouch);
+            pointer(down,MotionEvent.ACTION_DOWN,x,y);pending=true;
+            SystemClock.sleep(55);
+            await(()->active()==owner,700,"actual confirmation owner before UP");
+            final boolean[] same={false};
+            final TextView expected=stable.button;
+            inst.runOnMainSync(()->same[0]=expected.isAttachedToWindow()&&expected.isClickable()&&expected.isEnabled()
+                    &&expected.getRootView()==owner&&findText(owner,label)==expected&&visible(expected).contains(x,y)
+                    &&inputPoint(owner,x,y,ViewConfiguration.get(expected.getContext()).getScaledTouchSlop())
+                    &&belongsTo(expected,topmostAt(owner,x,y)));
+            require(same[0],"confirmation button moved or changed during the single press: "+lastConfirmationTouch);
+            pointer(down,MotionEvent.ACTION_UP,x,y);pending=false;
+        }catch(Exception|Error failure){
+            if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,y);}
+            catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
+            throw failure;
+        }
+        inst.waitForIdleSync();
+        lastConfirmationTouch+=" after single DOWN/UP deletes="+deletes.get()+" reads="+reads.get()
+                +" failures="+messages.deleteFailed.get()+" active="+System.identityHashCode(active());
+    }
+
+    private void awaitConfirmation(Condition condition,long timeout,String reason,View confirm,View menu) throws Exception{
+        try{await(condition,timeout,reason);}
+        catch(AssertionError failure){
+            String state;
+            try{View actual=active();state="active="+System.identityHashCode(actual)
+                    +" confirm="+System.identityHashCode(confirm)+" confirmAttached="+attached(confirm)
+                    +" menu="+System.identityHashCode(menu)+" menuAttached="+attached(menu)
+                    +" deletes="+deletes.get()+" reads="+reads.get()+" failures="+messages.deleteFailed.get();}
+            catch(Exception|Error diagnostic){state="owner state unavailable: "+diagnostic.getClass().getSimpleName();}
+            throw new AssertionError(reason+"; "+state+"; "+lastConfirmationTouch,failure);
+        }
+    }
+
     private void tap(View root, Rect r) throws Exception {
         await(() -> active() == root, 1500, "actual tap owner");
         final boolean[] safe=new boolean[1];

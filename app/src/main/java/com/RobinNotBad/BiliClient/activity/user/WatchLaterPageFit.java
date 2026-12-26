@@ -107,9 +107,16 @@ final class WatchLaterPageFit {
     }
 
     private static final class FilterBand {
-        final int left,right,top,cap;
-        FilterBand(int left,int right,int top,int cap) {
-            this.left=left;this.right=right;this.top=top;this.cap=cap;
+        final int left,right,top,cap,height;
+        final boolean overflow;
+        FilterBand(int left,int right,int top,int cap,int height,boolean overflow) {
+            this.left=left;this.right=right;this.top=top;this.cap=cap;this.height=height;
+            this.overflow=overflow;
+        }
+        boolean betterThan(FilterBand previous,int originalTop) {
+            return previous==null||WatchLaterLayoutGeometry.preferFilterBand(
+                    top-originalTop,height,cap,overflow,previous.top-originalTop,
+                    previous.height,previous.cap,previous.overflow);
         }
     }
 
@@ -157,7 +164,9 @@ final class WatchLaterPageFit {
             label.setEllipsize(null);
             label.setMinWidth(px(36));
             label.setMinimumWidth(px(36));
-            label.setPadding(px(6),label.getPaddingTop(),px(6),label.getPaddingBottom());
+            // Existing horizontal label padding is sufficient. Adding 6dp
+            // per side here created artificial overflow even on a native 1x
+            // round screen. Preserve the real label, padding and touch floor.
         }
         widest=0;
         for(int i=0;i<filters.getChildCount();i++){
@@ -180,8 +189,14 @@ final class WatchLaterPageFit {
             }
         }
         FilterBand best=null;
+        int slop=ViewConfiguration.get(activity).getScaledTouchSlop();
+        int visualRadius=RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1;
+        // The actual gesture must have a positive usable span after both
+        // slop/inset margins. On a circle reserve that input-safe radius, not
+        // just the visual chord touching the physical edge.
+        int gestureRadius=Math.max(1,visualRadius-slop-1);
         for(int cap=maxCap;cap>=minCap;cap=Math.max(minCap,cap-step)){
-            int tallest=0,required=0;
+            int tallest=0,required=0,totalWidth=0;
             for(int i=0;i<filters.getChildCount();i++){
                 View view=filters.getChildAt(i);
                 if(!(view instanceof TextView)||view.getVisibility()!=View.VISIBLE)continue;
@@ -191,51 +206,73 @@ final class WatchLaterPageFit {
                         View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
                 tallest=Math.max(tallest,label.getMeasuredHeight());
                 required=Math.max(required,width);
+                totalWidth+=width;
             }
             int height=tallest+filters.getPaddingTop()+filters.getPaddingBottom();
-            int[] safe=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),height,
-                    left,right,required,window.left,window.top,window.right,window.bottom,
-                    physical.widthPixels/2,physical.heightPixels/2,
-                    RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-1,round);
-            if(safe!=null){
-                FilterBand band=new FilterBand(safe[0],safe[1],safe[2],cap);
-                // Keep the filter at its existing Y if at all possible. A
-                // smaller real wrapping width is preferable to displacing the
-                // list below; only move into a lower safe band if necessary.
-                if(best==null||band.top<best.top)best=band;
-                if(band.top==xy[1])break;
+            // If every measured label fits together, keep the original native
+            // LinearLayout, just allocate real label widths instead of equally
+            // sized marquee cells; there is no reason to add a scroll owner.
+            int[] whole=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),height,
+                    left,right,totalWidth,window.left,window.top,window.right,window.bottom,
+                    physical.widthPixels/2,physical.heightPixels/2,visualRadius,round);
+            if(whole!=null){
+                FilterBand band=new FilterBand(whole[0],whole[1],whole[2],cap,height,false);
+                if(band.betterThan(best,xy[1]))best=band;
+                if(band.top==xy[1]&&cap==widest)break;
             }
+            int[] safe=WatchLaterLayoutGeometry.filterBand(xy[0],xy[1],filters.getWidth(),height,
+                    left,right,Math.max(required,3*slop+8),window.left,window.top,window.right,window.bottom,
+                    physical.widthPixels/2,physical.heightPixels/2,gestureRadius,round);
+            if(safe!=null){
+                int available=filters.getWidth()-safe[0]-safe[1];
+                FilterBand band=new FilterBand(safe[0],safe[1],safe[2],cap,height,totalWidth>available);
+                if(band.betterThan(best,xy[1]))best=band;
+            }
+            // Compare actual top displacement PLUS measured row height, not
+            // displacement alone. An earlier one-glyph-wide cap forced a tall
+            // logical circle to show an extremely narrow five-line filter.
             if(cap==minCap)break;
         }
         if(best==null){
-            // A physical display which cannot contain even one actual touch row
-            // is not assumed safe. Keep the widest available bounded, wrapped
-            // labels; the real fixture must not report a passing clipped band.
-            best=new FilterBand(left,right,xy[1],Math.max(1,maxCap));
+            // No feasible measured safe band: retain a bounded natural strip
+            // without claiming success. Its exact viewport/label diagnostics
+            // remain a failing genuine device gate if content is unreachable.
+            best=new FilterBand(left,right,xy[1],Math.max(1,maxCap),oldHeight,true);
         }
 
-        ViewGroup parent=(ViewGroup)filters.getParent();
-        int index=parent.indexOfChild(filters);
-        ViewGroup.LayoutParams outer=filters.getLayoutParams();
-        parent.removeViewAt(index);
-        HorizontalScrollView strip=new HorizontalScrollView(activity);
-        strip.setHorizontalScrollBarEnabled(false);
-        strip.setFillViewport(true);
-        strip.setClipToPadding(true);
-        strip.setPadding(best.left,Math.max(0,best.top-xy[1]),best.right,0);
-        filters.setPadding(0,filters.getPaddingTop(),0,filters.getPaddingBottom());
-        parent.addView(strip,index,outer);
-        filters.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        int shift=Math.max(0,best.top-xy[1]);
         for(int i=0;i<filters.getChildCount();i++){
             View view=filters.getChildAt(i);
             if(!(view instanceof TextView))continue;
             TextView label=(TextView)view;
             LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)label.getLayoutParams();
             lp.width=Math.min(best.cap,naturalLabelWidth(label));
-            lp.weight=0;
+            // If all content fits, distribute spare space while keeping the
+            // label's measured full width as the minimum, not equal weights.
+            lp.weight=best.overflow?0:1;
             label.setLayoutParams(lp);
         }
+        if(!best.overflow){
+            filters.setPadding(best.left,filters.getPaddingTop()+shift,best.right,filters.getPaddingBottom());
+            return;
+        }
+        ViewGroup parent=(ViewGroup)filters.getParent();
+        int index=parent.indexOfChild(filters);
+        ViewGroup.LayoutParams outer=filters.getLayoutParams();
+        parent.removeViewAt(index);
+        HorizontalScrollView strip=new HorizontalScrollView(activity);
+        strip.setHorizontalScrollBarEnabled(false);
+        // KitKat fillViewport compared child's natural width with the *outer*
+        // width before measuring it to the smaller padded viewport. A small
+        // genuine overflow then became zero scroll range and clipped the last
+        // glyph. Preserve the natural width for every genuine overflow.
+        strip.setFillViewport(false);
+        strip.setClipToPadding(true);
+        strip.setPadding(best.left,shift,best.right,0);
+        filters.setPadding(0,filters.getPaddingTop(),0,filters.getPaddingBottom());
+        parent.addView(strip,index,outer);
+        filters.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
         strip.addView(filters);
     }
 

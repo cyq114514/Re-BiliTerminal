@@ -53,6 +53,17 @@ final class WatchLaterLayoutGeometry {
         return rowWidth-minLeft-minRight>=widest?new int[]{minLeft,minRight,top}:null;
     }
 
+    /** Preserve useful viewport height, not an earlier but much taller,
+     * severely wrapped filter. At equal cost prefer complete in-place labels
+     * and the wider actual label cap. All candidates are already safe bands. */
+    static boolean preferFilterBand(int shift,int height,int cap,boolean overflow,
+                                    int oldShift,int oldHeight,int oldCap,boolean oldOverflow) {
+        int used=shift+height,oldUsed=oldShift+oldHeight;
+        if(used!=oldUsed)return used<oldUsed;
+        if(overflow!=oldOverflow)return !overflow;
+        return cap>oldCap;
+    }
+
     /** Return a safe Y or -1 when the actual measured text box cannot fit. */
     static int emptyTop(int frameTop,int frameBottom,int centerX,int width,int height,
                         int circleX,int circleY,int radius,boolean round) {

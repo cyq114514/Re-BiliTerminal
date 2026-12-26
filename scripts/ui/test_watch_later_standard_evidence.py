@@ -241,5 +241,46 @@ class WatchLaterLegacyViewportSource(unittest.TestCase):
                 self.check_viewport(bad)
 
 
+class WatchLaterFilterAndConfirmationSource(unittest.TestCase):
+    """Exact compatibility/fixture guard; the actual Android behaviors still require device CI."""
+
+    @staticmethod
+    def check_filter(source):
+        code=re.sub(r"//[^\n]*","",source)
+        if "strip.setFillViewport(false);" not in code or "strip.setFillViewport(true);" in code:
+            raise AssertionError("KitKat narrow-overflow filter lost its natural width")
+        if not all(x in code for x in ("if(!best.overflow)", "lp.weight=best.overflow?0:1;",
+                                      "band.betterThan(best,xy[1])", "gestureRadius")):
+            raise AssertionError("filter safe measured no-overflow vs overflow policy missing")
+
+    @staticmethod
+    def check_confirmation(source):
+        method=source.split("private void tapConfirmation(View owner,String label)",1)[1].split(
+            "private void awaitConfirmation(",1)[0]
+        if (method.count("pointer(down,MotionEvent.ACTION_DOWN")!=1
+                or method.count("pointer(down,MotionEvent.ACTION_UP")!=1
+                or "previous.same(before)" not in method or "before.same(after)" not in method
+                or "stable.same(fresh)" not in method or "belongsTo(expected,topmostAt(owner,x,y))" not in method
+                or "before.pixels.score(frame)" not in method):
+            raise AssertionError("destructive confirmation must prove real stable same target before one gesture")
+
+    def test_filter_native_width_and_confirmation_single_touch_guards(self):
+        root=UI.parent.parent
+        filter_source=(root/"app/src/main/java/com/RobinNotBad/BiliClient/activity/user/WatchLaterPageFit.java").read_text(encoding="utf-8")
+        fixture=(root/"app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java").read_text(encoding="utf-8")
+        self.check_filter(filter_source)
+        self.check_confirmation(fixture)
+        for invalid in (filter_source.replace("strip.setFillViewport(false);","strip.setFillViewport(true);"),
+                        filter_source.replace("if(!best.overflow)","if(false)"),
+                        filter_source.replace("lp.weight=best.overflow?0:1;","lp.weight=0;")):
+            with self.assertRaises(AssertionError):self.check_filter(invalid)
+        for invalid in (fixture.replace("previous.same(before)","true"),
+                        fixture.replace("stable.same(fresh)","true"),
+                        fixture.replace("belongsTo(expected,topmostAt(owner,x,y))","true"),
+                        fixture.replace("pointer(down,MotionEvent.ACTION_DOWN,x,y);pending=true;",
+                                        "pointer(down,MotionEvent.ACTION_DOWN,x,y);pointer(down,MotionEvent.ACTION_DOWN,x,y);pending=true;")):
+            with self.assertRaises(AssertionError):self.check_confirmation(invalid)
+
+
 if __name__=="__main__":
     unittest.main()

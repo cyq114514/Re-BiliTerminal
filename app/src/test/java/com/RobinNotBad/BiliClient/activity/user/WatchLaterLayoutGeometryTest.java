@@ -41,6 +41,35 @@ public class WatchLaterLayoutGeometryTest {
                 0,0,240,240,120,120,119,false));
     }
 
+    @Test public void naturalFilterWidthsAndMinimumConsumedBandBeatOneGlyphWrap() {
+        // API19 small overflow: 220px of actual unequal labels can fit in
+        // the 224px padded square; three equal 100px cells cannot.
+        assertNotNull(WatchLaterLayoutGeometry.filterBand(0,50,240,39,8,8,220,
+                0,0,240,240,120,120,119,false));
+        assertNull(WatchLaterLayoutGeometry.filterBand(0,50,240,39,8,8,300,
+                0,0,240,240,120,120,119,false));
+        // Native round 384px (normal scale): fit three natural label widths
+        // together at the current top rather than introducing needless overflow.
+        int[] whole=WatchLaterLayoutGeometry.filterBand(0,84,384,56,16,16,280,
+                0,0,384,384,192,192,191,true);
+        assertNotNull(whole);assertEquals(84,whole[2]);assertTrue(384-whole[0]-whole[1]>=280);
+        // Forced round preview on a tall 480x800 device: the centered circle
+        // still applies, but advancing a little earlier to fit a one-glyph
+        // cap can cost much more vertical height than a complete natural row.
+        int[] narrow=WatchLaterLayoutGeometry.filterBand(0,60,480,146,10,10,40,
+                0,0,480,800,240,400,239,true);
+        int[] natural=WatchLaterLayoutGeometry.filterBand(0,60,480,58,10,10,140,
+                0,0,480,800,240,400,239,true);
+        assertNotNull(narrow);assertNotNull(natural);
+        assertTrue(natural[2]>narrow[2]);
+        assertTrue(WatchLaterLayoutGeometry.preferFilterBand(natural[2]-60,58,140,true,
+                narrow[2]-60,146,40,true));
+        assertFalse(WatchLaterLayoutGeometry.preferFilterBand(narrow[2]-60,146,40,true,
+                natural[2]-60,58,140,true));
+        assertTrue(WatchLaterLayoutGeometry.preferFilterBand(0,50,140,false,0,50,140,true));
+        assertTrue(WatchLaterLayoutGeometry.preferFilterBand(10,50,140,true,10,50,100,true));
+    }
+
     @Test public void roundEmptyStateUsesActualSafeChordNotOnlyHeight() {
         // The original native round high-zoom message spans the lower circle,
         // although its line height alone is less than the measured parent.
