@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -1614,6 +1615,67 @@ public class DownloadService extends Service {
         });
     }
 
+    // AU 缓存入队：同一把锁串行化「查重 + 插入 + 启动」，并在 SQLite 事务中落库，
+    // 防止快速连点两个后台任务都查不到旧行而插入重复缓存记录。
+    private static final Object AU_AUDIO_LOCK = new Object();
+
+    static final class AuAudioReservation {
+        final long existingId;
+        final String existingState;
+        final boolean inserted;
+
+        AuAudioReservation(long existingId, String existingState, boolean inserted) {
+            this.existingId = existingId;
+            this.existingState = existingState;
+            this.inserted = inserted;
+        }
+    }
+
+    /** 原子查重并预留 AU 缓存行：已有记录返回最新 id/state，否则在同一事务内插入一行。 */
+    static AuAudioReservation reserveAuAudioRow(SQLiteDatabase database, long auid,
+                                                 String title, String cover) {
+        if (database == null || auid <= 0) return new AuAudioReservation(-1L, "", false);
+        synchronized (AU_AUDIO_LOCK) {
+            database.beginTransaction();
+            try {
+                long existingId = -1L;
+                String existingState = "";
+                Cursor cursor = null;
+                try {
+                    cursor = database.rawQuery("select id,state from download where aid=? and cid=0"
+                                    + " order by id desc limit 1",
+                            new String[]{String.valueOf(auid)});
+                    if (cursor != null && cursor.moveToFirst()) {
+                        existingId = cursor.getLong(0);
+                        existingState = cursor.getString(1) == null ? "" : cursor.getString(1);
+                    }
+                } finally {
+                    if (cursor != null) cursor.close();
+                }
+                if (existingId > 0) {
+                    database.setTransactionSuccessful();
+                    return new AuAudioReservation(existingId, existingState, false);
+                }
+                ContentValues values = new ContentValues();
+                values.put("type", "video_single");
+                values.put("state", "none");
+                values.put("aid", auid);
+                values.put("cid", 0L);
+                values.put("qn", 0);
+                values.put("title", title == null ? "" : title);
+                values.put("child", "");
+                values.put("cover", GlideUtil.url(cover));
+                values.put("download_type", "au_audio");
+                values.put("audio_url", "");
+                long id = database.insertOrThrow("download", null, values);
+                database.setTransactionSuccessful();
+                return new AuAudioReservation(id, "none", true);
+            } finally {
+                database.endTransaction();
+            }
+        }
+    }
+
     /**
      * 缓存 B 站 au 音频条目：与视频「仅音频」共用同一缓存方案
      * （{@code audio.m4a} + cover.png + lyrics.json），完成后可在缓存/听歌模式页导出 MP3。
@@ -1622,62 +1684,41 @@ public class DownloadService extends Service {
      * @param auid  音频 auid（写库到 aid，cid=0）
      * @param cover 封面地址
      */
-    public static void startDownloadAuAudio(String title, long auid, String cover) {
+    public static void startDownloadAuAudio(final String title, final long auid, final String cover) {
         if (auid <= 0) return;
         CenterThreadPool.run(() -> {
-            Cursor cursor = null;
             try {
                 SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-                long existingId = -1L;
-                String existingState = "";
-                cursor = database.rawQuery("select id,state from download where aid=? and cid=0"
-                                + " order by id desc limit 1",
-                        new String[]{String.valueOf(auid)});
-                if (cursor != null && cursor.moveToFirst()) {
-                    existingId = cursor.getLong(0);
-                    existingState = cursor.getString(1) == null ? "" : cursor.getString(1);
-                }
-                if (cursor != null) {
-                    cursor.close();
-                    cursor = null;
-                }
-                File cached = DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, null,
-                        auid, 0, 0, true, "");
-                boolean cachedDone = new File(cached, "audio.m4a").isFile()
-                        && !new File(cached, ".DOWNLOADING").exists();
-                if (existingId > 0) {
+                synchronized (AU_AUDIO_LOCK) {
+                    File cached = DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, null,
+                            auid, 0, 0, true, "");
+                    boolean cachedDone = new File(cached, "audio.m4a").isFile()
+                            && !new File(cached, ".DOWNLOADING").exists();
                     if (cachedDone) {
                         MsgUtil.showMsg("该音频已缓存");
                         return;
                     }
-                    if ("error".equals(existingState)) {
-                        // 旧失败记录不再阻断重新缓存：改走重试队列（requeue + 启动/排队）
-                        retry(existingId);
+                    AuAudioReservation reservation = reserveAuAudioRow(database, auid, title, cover);
+                    if (!reservation.inserted) {
+                        if ("error".equals(reservation.existingState)) {
+                            // 旧失败记录不再阻断重新缓存：改走重试队列（requeue + 启动/排队）
+                            retry(reservation.existingId);
+                            return;
+                        }
+                        if (!started) {
+                            // 服务未运行（进程重启/被系统回收）留下的 none/downloading 僵尸行：
+                            // 用户再次点缓存时重新入队并启动服务，而不是只提示"已在队列中"
+                            retry(reservation.existingId);
+                            return;
+                        }
+                        MsgUtil.showMsg("该音频已在缓存队列中");
                         return;
                     }
-                    if (!started) {
-                        // 服务未运行（进程重启/被系统回收）留下的 none/downloading 僵尸行：
-                        // 用户再次点缓存时重新入队并启动服务，而不是只提示"已在队列中"
-                        retry(existingId);
-                        return;
-                    }
-                    MsgUtil.showMsg("该音频已在缓存队列中");
-                    return;
+                    MsgUtil.showMsg("已加入音频缓存");
+                    start(-1);
                 }
-                if (cachedDone) {
-                    MsgUtil.showMsg("该音频已缓存");
-                    return;
-                }
-                database.execSQL(
-                        "insert into download(type,state,aid,cid,qn,title,child,cover,download_type,audio_url) values(?,?,?,?,?,?,?,?,?,?)",
-                        new Object[]{"video_single", "none", auid, 0L, 0,
-                                title == null ? "" : title, "", GlideUtil.url(cover), "au_audio", ""});
-                MsgUtil.showMsg("已加入音频缓存");
-                start(-1);
             } catch (Exception e) {
                 MsgUtil.err(e);
-            } finally {
-                if (cursor != null) cursor.close();
             }
         });
     }
