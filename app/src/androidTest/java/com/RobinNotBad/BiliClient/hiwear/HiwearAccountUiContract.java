@@ -63,6 +63,8 @@ public final class HiwearAccountUiContract {
     private final java.util.List<String> receipts=new java.util.ArrayList<>();
     private final HiwearAccountVisualEvidence visual;
     private int shotWidth,shotHeight;
+    private final Rect entryViewport=new Rect();
+    private int inputWindow=-1;
     private final AtomicReference<Boolean> keepSeen=new AtomicReference<>(),trustSeen=new AtomicReference<>();
     private HiwearSessions sessions;
     private ExecutorService worker;
@@ -121,6 +123,7 @@ public final class HiwearAccountUiContract {
                 return new HiwearForeground(sessions,new HiwearAccountClient(fixture),new HiwearAttachmentTransfer(fixture),
                         new HiwearAttachmentCatalog(fixture),downloadRoot,worker,new Handler(Looper.getMainLooper())::post);
             });
+            if(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21)verifyLegacyExternalStorage();
             baseline=densityProbe();
             require(baseline.metrics==(int)(physical*160*beforeScale)&&baseline.config==baseline.metrics,"actual baseline density");
             require(reads.get()==0 && opens.get()==0,"density witness does not access forum/account");
@@ -344,6 +347,7 @@ public final class HiwearAccountUiContract {
             else consecutive[0]=0;
             return consecutive[0]>=2;
         });
+        entryViewport.set(before);
     }
     private void loginFields()throws Exception{
         input(R.id.hiwear_login_name,"fixture");input(R.id.hiwear_login_password,"sample");
@@ -353,18 +357,26 @@ public final class HiwearAccountUiContract {
         input(R.id.hiwear_otp,"123456");
     }
     private void input(int id,String text)throws Exception{
+        inputWindow=-1;
         tap(page,()->page.findViewById(id));
         // Direct real tap is verified; this assigns synthetic fixture input, not a real IME acceptance claim.
+        final EditText[] editor={null};
         main(()->{
-            EditText field=page.findViewById(id);require(field.hasFocus(),"actual field tap focused input");
+            EditText field=editor[0]=page.findViewById(id);require(field.hasFocus(),"actual field tap focused input");
             require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
                     !=android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
                     "initial-only IME override relinquished at actual editor focus");
             field.setText(text);
-            Object service=page.getSystemService(Context.INPUT_METHOD_SERVICE);
-            if(service instanceof android.view.inputmethod.InputMethodManager)
-                ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(field.getWindowToken(),0);
-        });runner.waitForIdleSync();SystemClock.sleep(120);
+            if(!HiwearAccountVisualEvidence.wearEditorWitness(page)){
+                Object service=page.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if(service instanceof android.view.inputmethod.InputMethodManager)
+                    ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(field.getWindowToken(),0);
+            }
+        });runner.waitForIdleSync();
+        if(HiwearAccountVisualEvidence.wearEditorWitness(page)){
+            require(inputWindow>=0&&!entryViewport.isEmpty(),"genuine previous editor touch and entry viewport");
+            visual.awaitWearEditorHidden(page,editor[0],scrollId(page),entryViewport,inputWindow);
+        }else SystemClock.sleep(120);
     }
     private Response accountWire(Interceptor.Chain c)throws IOException{
         Request r=c.request();
@@ -437,6 +449,35 @@ public final class HiwearAccountUiContract {
             .body(ResponseBody.create(MediaType.parse("application/json"),payload.toString())).build();}
     private static Response bytes(Request r,ResponseBody body){return new Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
             .header("Content-Type","application/octet-stream").header("Content-Disposition","attachment").body(body).build();}
+    /** Independent target-app UID preflight on the disposable API19/21 card.
+     * Do not pre-create, reroute or change the permissions of the canonical
+     * backup directory; actual backup exports below remain required. */
+    private void verifyLegacyExternalStorage()throws Exception{
+        visual.stage("legacy-storage-preflight");
+        File root=android.os.Environment.getExternalStorageDirectory();
+        String state=android.os.Environment.getExternalStorageState();
+        int read=context.checkCallingOrSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE),
+                write=context.checkCallingOrSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        visual.backupDiagnostic("app-storage-preflight mounted="+android.os.Environment.MEDIA_MOUNTED.equals(state)
+                +" state="+state+" readPerm="+read+" writePerm="+write+" root="+dirFlags(root));
+        require(android.os.Environment.MEDIA_MOUNTED.equals(state)&&root.isDirectory()&&root.canWrite()&&
+                read==android.content.pm.PackageManager.PERMISSION_GRANTED&&write==android.content.pm.PackageManager.PERMISSION_GRANTED,
+                "legacy disposable external storage truly mounted and granted");
+        File marker=File.createTempFile("hiwear-fixture-storage-",".probe",root);
+        Throwable primary=null;
+        try{
+            try(FileOutputStream stream=new FileOutputStream(marker)){stream.write(new byte[]{72,87});stream.flush();stream.getFD().sync();}
+            try(FileInputStream stream=new FileInputStream(marker)){
+                require(stream.read()==72&&stream.read()==87&&stream.read()==-1,"actual app UID external storage readback");
+            }
+        }catch(Throwable error){primary=error;rethrow(error);}
+        finally{
+            try{require(marker.delete()&&!marker.exists(),"remove only actual app UID disposable storage probe");}
+            catch(Throwable failure){if(primary!=null)primary.addSuppressed(failure);else rethrow(failure);}
+        }
+        visual.backupDiagnostic("app-storage-preflight mounted=true writeReadCleanup=true");
+        android.util.Log.i("HIWEAR-STORAGE","API "+Build.VERSION.SDK_INT+" actual app UID mounted read/write/delete verified");
+    }
     private String dirFlags(File file){
         if(file==null)return "none";
         try{return file.exists()+"/"+file.isDirectory()+"/"+file.canWrite();}catch(RuntimeException inaccessible){return "error:"+inaccessible.getClass().getSimpleName();}
@@ -650,7 +691,7 @@ public final class HiwearAccountUiContract {
     private void tap(Activity a,Find finder)throws Exception{
         diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
         visual.stage("tap-resource-"+view.getId());
-        if(view instanceof EditText)visual.focusEditor(a,(EditText)view,scrollId(a));
+        if(view instanceof EditText)inputWindow=visual.focusEditor(a,(EditText)view,scrollId(a));
         else visual.tap(a,view,scrollId(a));
     }
     private String saveOriginal(Bitmap b,String name)throws Exception{

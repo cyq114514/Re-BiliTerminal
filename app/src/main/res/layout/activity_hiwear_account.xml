@@ -74,7 +74,7 @@
                 android:textSize="12sp"
                 android:singleLine="true"
                 android:saveEnabled="false" />
-            <CheckBox
+            <com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox
                 android:id="@+id/hiwear_remember"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -82,7 +82,7 @@
                 android:textSize="12sp"
                 android:checked="false"
                 android:saveEnabled="false" />
-            <CheckBox
+            <com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox
                 android:id="@+id/hiwear_trust"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

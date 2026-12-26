@@ -5,8 +5,14 @@ import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Looper;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.ResultReceiver;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -16,6 +22,8 @@ import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.view.inputmethod.InputMethodManager;
+import com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.R;
 
@@ -32,6 +40,10 @@ public final class HiwearAccountVisualEvidence {
     private final java.util.ArrayDeque<String> trace=new java.util.ArrayDeque<>();
     private String stage="start",lastOwner="";
     private boolean failedCaptured;
+    private Activity lastEditorOwner;
+    private EditText lastEditor;
+    private IBinder lastEditorToken;
+    private int lastEditorWindow=-1;
     public void stage(String stage){this.stage=stage;note("phase "+stage);}
     public void backupDiagnostic(String diagnostic){note("backup-diagnostic "+diagnostic);}
     public void exportDiagnostic(String diagnostic){note("export-diagnostic "+diagnostic);}
@@ -180,9 +192,80 @@ public final class HiwearAccountVisualEvidence {
         }
         throw new AssertionError("no stable focused attached density-only probe");
     }
+    static final class PointerWindow {
+        final boolean exact,ime,clear;final String geometry;
+        PointerWindow(boolean exact,boolean ime,boolean clear,String geometry){
+            this.exact=exact;this.ime=ime;this.clear=clear;this.geometry=geometry;
+        }
+    }
+    // BEGIN HIWEAR WINDOW PATH (host-tested exact source)
+    static boolean windowPathClear(int ownerLayer,int otherLayer,boolean sameOwner,boolean ime,
+            boolean knownBounds,boolean overlaps){
+        if(sameOwner)return !ime&&knownBounds;
+        if(ime)return false;
+        if(otherLayer<ownerLayer)return true;
+        return knownBounds&&!overlaps;
+    }
+    static boolean hiddenResultAccepted(boolean submitted,int result){
+        // InputMethodManager.RESULT_UNCHANGED_HIDDEN=1, RESULT_HIDDEN=3.
+        return submitted&&(result==1||result==3);
+    }
+    // END HIWEAR WINDOW PATH
+    public static boolean wearEditorWitness(Activity a){
+        return Build.VERSION.SDK_INT>=21&&(Build.VERSION.SDK_INT==28||
+                a.getPackageManager().hasSystemFeature("android.hardware.type.watch")||ScreenProfile.current(a).deviceRound);
+    }
     @androidx.annotation.RequiresApi(21)
     private static final class Api21{
         static boolean clip(ScrollView v){return v.getClipToPadding();}
+        /** Fresh interactive registry; an active app root can coexist with a
+         * full-screen handwriting IME. Only inspect the exact application's
+         * root; other windows contribute identity/type/layer/bounds, not text. */
+        static PointerWindow pointer(Instrumentation r,Activity a,int id,Rect path){
+            UiAutomation automation=r.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
+            if(info==null||id<0||id==Integer.MAX_VALUE)return new PointerWindow(false,false,false,"registry unavailable");
+            int prior=info.flags,flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=null;
+            try{
+                if((prior&flag)==0){info.flags=prior|flag;automation.setServiceInfo(info);}
+                windows=automation.getWindows();
+                if(windows==null||windows.isEmpty())return new PointerWindow(false,false,false,"registry empty");
+                int active=0,focused=0,owners=0,ownerLayer=Integer.MIN_VALUE;boolean exactRoot=false,ime=false;
+                Rect ownerBounds=new Rect();StringBuilder geometry=new StringBuilder();
+                java.util.HashSet<Integer> ids=new java.util.HashSet<>();boolean unique=true;
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                    int type=w.getType();if(w.isActive())active++;if(w.isFocused())focused++;
+                    ime|=type==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+                    unique&=w.getId()>=0&&w.getId()<Integer.MAX_VALUE&&ids.add(w.getId());
+                    Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+                    if(geometry.length()<1800)geometry.append(w.getId()).append(':').append(type).append(':')
+                        .append(w.getLayer()).append(':').append(w.isActive()).append(':').append(w.isFocused()).append(':')
+                        .append(bounds.toShortString()).append(';');
+                    if(w.getId()!=id)continue;
+                    owners++;ownerLayer=w.getLayer();ownerBounds.set(bounds);
+                    if(!w.isActive()||!w.isFocused()||type!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
+                    AccessibilityNodeInfo root=w.getRoot();
+                    if(root!=null)try{
+                        exactRoot=root.refresh()&&root.isVisibleToUser()&&root.getWindowId()==id&&
+                            a.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName());
+                    }finally{root.recycle();}
+                }
+                boolean exact=unique&&owners==1&&active==1&&focused==1&&exactRoot&&!ownerBounds.isEmpty();
+                boolean clear=exact&&!ime&&path!=null&&!path.isEmpty()&&ownerBounds.contains(path);
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                    Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+                    boolean same=w.getId()==id;
+                    clear&=windowPathClear(ownerLayer,w.getLayer(),same,
+                            w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD,
+                            !bounds.isEmpty(),path!=null&&Rect.intersects(bounds,path));
+                }
+                return new PointerWindow(exact,ime,clear,geometry.toString());
+            }finally{
+                if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();
+                if((prior&flag)==0){info.flags=prior;automation.setServiceInfo(info);}
+            }
+        }
         static boolean exact(Instrumentation r,Activity a,int id,StringBuilder observed){
             UiAutomation automation=r.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
@@ -218,6 +301,23 @@ public final class HiwearAccountVisualEvidence {
         }
         throw new AssertionError("no exact active account/announcement window");
     }
+    private static Rect pointPath(int x,int y){return new Rect(x,y,x+1,y+1);}
+    private boolean clearPointerNow(Activity a,int owner,Rect path){
+        if(!wearEditorWitness(a))return true;
+        PointerWindow w=Api21.pointer(runner,a,owner,path);
+        ownerNote("pointer-window exact="+w.exact+" ime="+w.ime+" clear="+w.clear+" path="+path.toShortString()+" registry="+w.geometry);
+        return w.clear&&decorWindow(a)==owner;
+    }
+    private void awaitClearPointer(Activity a,int owner,Rect path){
+        if(!wearEditorWitness(a))return;
+        long end=SystemClock.uptimeMillis()+6500;boolean prior=false;
+        while(SystemClock.uptimeMillis()<end){
+            boolean clear=ownedWindow(a)==owner&&clearPointerNow(a,owner,path);
+            if(clear&&prior)return;
+            prior=clear;SystemClock.sleep(90);
+        }
+        throw new AssertionError("no exact own Wear touch path clear of interactive overlays");
+    }
     private Rect viewport(Activity a,int scrollId){
         Rect[] r={null};main(()->r[0]=OfflineFeedDeviceEvidence.gestureArea(a,scrollId));
         require(r[0]!=null&&!r[0].isEmpty(),"actual gesture-safe account viewport");return r[0];
@@ -238,11 +338,11 @@ public final class HiwearAccountVisualEvidence {
                     !OfflineFeedDeviceEvidence.screenBounds(scroll,viewport)||!viewport.intersect(frame)||
                     !viewport.intersect(0,0,w,h))viewport.setEmpty();
         }
+        ScreenProfile.Profile proofProfile(float density){
+            return physicalProofProfile(w,h,density,nativeRound,logicalRound);
+        }
         boolean inside(int x,int y){
-            if(!viewport.contains(x,y))return false;
-            if(!nativeRound&&!logicalRound)return true;
-            int radius=Math.min(w,h)/2-2;long dx=(long)x-w/2,dy=(long)y-h/2;
-            return radius>0 && dx*dx+dy*dy<=(long)radius*radius;
+            return viewport.contains(x,y)&&physicalInkInside(w,h,nativeRound,logicalRound,x,y);
         }
         boolean fits(Rect r,int x,int y){
             return !r.isEmpty() && r.contains(x,y) && inside(x,y) &&
@@ -251,6 +351,18 @@ public final class HiwearAccountVisualEvidence {
         boolean same(Surface b){return b!=null&&w==b.w&&h==b.h&&nativeRound==b.nativeRound&&
                 logicalRound==b.logicalRound&&viewport.equals(b.viewport);}
     }
+    // BEGIN HIWEAR PHYSICAL GLYPH GEOMETRY (host-tested exact source)
+    static ScreenProfile.Profile physicalProofProfile(int width,int height,float density,boolean nativeRound,boolean logicalRound){
+        return ScreenProfile.of(width,height,density,nativeRound,
+                nativeRound||logicalRound?ScreenProfile.MODE_ROUND:ScreenProfile.MODE_SQUARE,true);
+    }
+    static boolean physicalInkInside(int w,int h,boolean nativeRound,boolean logicalRound,int x,int y){
+        if(w<=0||h<=0||x<0||y<0||x>=w||y>=h)return false;
+        if(!nativeRound&&!logicalRound)return true;
+        int radius=Math.min(w,h)/2-2;long dx=(long)x-w/2,dy=(long)y-h/2;
+        return radius>0&&dx*dx+dy*dy<=(long)radius*radius;
+    }
+    // END HIWEAR PHYSICAL GLYPH GEOMETRY
     private static boolean childOf(View child,View scroll){
         if(scroll==null)return false;
         for(View v=child;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)if(v==scroll)return true;
@@ -263,24 +375,109 @@ public final class HiwearAccountVisualEvidence {
         return (((CompoundButton)keep).isChecked()?1:0)|(((CompoundButton)trust).isChecked()?2:0);
     }
     private int consents(Activity a){int[] bits={-1};main(()->bits[0]=consentsOnMain(a));return bits[0];}
+    /** Actual compact native button bounds/state plus a temporary drawable mask.
+     * The mask is merely a template; it is never saved as a screenshot. The
+     * complete label AND compact outline/tick must match original compositor
+     * pixels in the same two frames. Wide Material controls remain unchanged. */
+    private static final class IndicatorSnapshot {
+        final OfflineFeedDeviceEvidence.EntryTarget all,check;
+        final Rect interior;final boolean checked;
+        IndicatorSnapshot(OfflineFeedDeviceEvidence.EntryTarget all,OfflineFeedDeviceEvidence.EntryTarget check,Rect interior,boolean checked){
+            this.all=all;this.check=check;this.interior=interior;this.checked=checked;
+        }
+        boolean same(IndicatorSnapshot b){return b!=null&&checked==b.checked&&interior.equals(b.interior)&&
+                all.same(b.all)&&(check==null?b.check==null:check.same(b.check));}
+        boolean painted(Bitmap frame){
+            double[] whole=all.score(frame);
+            if(whole[0]<.45||whole[1]<20)return false;
+            if(checked){
+                double[] tick=check.score(frame);
+                return tick[0]>=.45&&tick[1]>=20;
+            }
+            // An unchecked icon must not merely match the outline while a
+            // visible checkmark remains inside. Use actual interior pixels.
+            int lo=255,hi=0;
+            for(int y=interior.top;y<interior.bottom;y++)for(int x=interior.left;x<interior.right;x++){
+                int pixel=frame.getPixel(x,y),l=(((pixel>>16)&255)+2*((pixel>>8)&255)+(pixel&255))/4;
+                lo=Math.min(lo,l);hi=Math.max(hi,l);
+            }
+            return hi-lo<Math.max(16,whole[1]*.65);
+        }
+    }
+    private static IndicatorSnapshot compactIndicator(HiwearConsentCheckBox box,Surface surf){
+        Drawable d=box.getButtonDrawable();
+        require(d!=null,"actual native consent indicator");
+        Rect local=new Rect(d.getBounds()),visible=new Rect();
+        if(local.isEmpty()||local.width()>box.getWidth()/5+1||local.width()<8||local.height()<8||
+                !OfflineFeedDeviceEvidence.screenBounds(box,visible))return null;
+        float sx=1,sy=1;
+        for(View v=box;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null){
+            if(v.getRotation()!=0||v.getRotationX()!=0||v.getRotationY()!=0)return null;
+            sx*=v.getScaleX();sy*=v.getScaleY();
+        }
+        int[] origin=new int[2];box.getLocationOnScreen(origin);
+        Rect actual=new Rect(origin[0]+Math.round(local.left*sx),origin[1]+Math.round(local.top*sy),
+                origin[0]+Math.round(local.right*sx),origin[1]+Math.round(local.bottom*sy));
+        if(actual.width()<8||actual.height()<8||!visible.contains(actual)||!surf.fits(actual,actual.centerX(),actual.centerY()))return null;
+        Bitmap mask=Bitmap.createBitmap(actual.width(),actual.height(),Bitmap.Config.ARGB_8888);
+        int[] alpha=new int[actual.width()*actual.height()];
+        try{
+            // Preserve the live drawable's exact original bounds and state.
+            d.setBounds(0,0,local.width(),local.height());
+            Canvas c=new Canvas(mask);c.scale(actual.width()/(float)local.width(),actual.height()/(float)local.height());d.draw(c);
+            mask.getPixels(alpha,0,actual.width(),0,0,actual.width(),actual.height());
+        }finally{d.setBounds(local);mask.recycle();}
+        for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
+        Rect inner=new Rect(actual);inner.inset(Math.max(1,actual.width()*3/10),Math.max(1,actual.height()*3/10));
+        if(inner.isEmpty())return null;
+        int[] tick=new int[inner.width()*inner.height()];int ink=0;
+        for(int y=0;y<inner.height();y++)for(int x=0;x<inner.width();x++){
+            int a=alpha[(inner.top-actual.top+y)*actual.width()+inner.left-actual.left+x];tick[y*inner.width()+x]=a;
+            if(a>=96)ink++;
+        }
+        boolean checked=box.isChecked();
+        require(checked?ink>=4:ink==0,"native compact tick mask follows actual checked state");
+        OfflineFeedDeviceEvidence.EntryTarget whole=new OfflineFeedDeviceEvidence.EntryTarget(actual,actual,actual,actual,alpha);
+        OfflineFeedDeviceEvidence.EntryTarget mark=checked?new OfflineFeedDeviceEvidence.EntryTarget(inner,inner,inner,inner,tick):null;
+        return new IndicatorSnapshot(whole,mark,inner,checked);
+    }
     private Snapshot snapshot(Activity a,TextView t,int scrollId,boolean clickable){
         Snapshot[] value={null};
         main(()->{
             if(!t.isShown()||!t.isAttachedToWindow()||!childOf(t,a.findViewById(scrollId))||
                     (clickable&&(!t.isEnabled()||!t.isClickable())))return;
             Surface surface=new Surface(a,scrollId);
-            OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeTextGlyph(a,t);
-            if(glyph!=null&&surface.fits(glyph.ink,glyph.x,glyph.y))
-                value[0]=new Snapshot(glyph,t instanceof CompoundButton?(((CompoundButton)t).isChecked()?1:0):-1,surface,consentsOnMain(a));
+            OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeTextGlyph(a,t,
+                    surface.proofProfile(t.getResources().getDisplayMetrics().density));
+            if(glyph!=null&&surface.fits(glyph.ink,glyph.x,glyph.y)){
+                IndicatorSnapshot indicator=null;
+                if(t instanceof HiwearConsentCheckBox){
+                    HiwearConsentCheckBox box=(HiwearConsentCheckBox)t;
+                    AccessibilityNodeInfo node=box.createAccessibilityNodeInfo();
+                    require(node!=null,"actual native checkable consent node");
+                    try{require(node.isCheckable()&&node.isChecked()==box.isChecked()&&node.isClickable()&&
+                            node.getText()!=null&&box.getText().toString().contentEquals(node.getText()),
+                            "single native consent label and checked accessibility semantics");}
+                    finally{node.recycle();}
+                    if(box.usesCompactIndicator()){
+                        indicator=compactIndicator(box,surface);
+                        if(indicator==null)return;
+                    }
+                }
+                value[0]=new Snapshot(glyph,t instanceof CompoundButton?(((CompoundButton)t).isChecked()?1:0):-1,
+                        surface,consentsOnMain(a),indicator);
+            }
         });
         return value[0];
     }
     private static final class Snapshot {
         final OfflineFeedDeviceEvidence.EntryTarget target;final int checked,consents;final Surface surface;
-        Snapshot(OfflineFeedDeviceEvidence.EntryTarget target,int checked,Surface surface,int consents){
-            this.target=target;this.checked=checked;this.surface=surface;this.consents=consents;
+        final IndicatorSnapshot indicator;
+        Snapshot(OfflineFeedDeviceEvidence.EntryTarget target,int checked,Surface surface,int consents,IndicatorSnapshot indicator){
+            this.target=target;this.checked=checked;this.surface=surface;this.consents=consents;this.indicator=indicator;
         }
-        boolean same(Snapshot next){return next!=null&&checked==next.checked&&consents==next.consents&&surface.same(next.surface)&&target.same(next.target);}
+        boolean same(Snapshot next){return next!=null&&checked==next.checked&&consents==next.consents&&surface.same(next.surface)&&
+                target.same(next.target)&&(indicator==null?next.indicator==null:indicator.same(next.indicator));}
     }
     public static final class Proof implements AutoCloseable{
         private final Snapshot snapshot;
@@ -313,8 +510,12 @@ public final class HiwearAccountVisualEvidence {
                             Snapshot after=snapshot(a,view,scrollId,clickable);double[] score=now.target.score(frame);
                             require(consents(a)==expectedConsents&&now.consents==expectedConsents&&
                                     (after==null||after.consents==expectedConsents),"both consents unchanged after each real frame");
-                            boolean good=frame.getWidth()==now.surface.w&&frame.getHeight()==now.surface.h&&now.same(after)&&owner==ownedWindow(a)&&score[0]>=.45&&score[1]>=20;
-                            if(!good)note("painted score="+score[0]+","+score[1]+" stable="+now.same(after)+" owner="+owner);
+                            boolean dimensions=frame.getWidth()==now.surface.w&&frame.getHeight()==now.surface.h;
+                            boolean icon=now.indicator==null||(dimensions&&now.indicator.painted(frame));
+                            boolean good=dimensions&&now.same(after)&&owner==ownedWindow(a)&&score[0]>=.45&&score[1]>=20&&icon;
+                            if(now.indicator!=null)note("compact actual indicator="+now.indicator.all.ink.toShortString()+
+                                    " checked="+now.indicator.checked+" compositor="+icon);
+                            if(!good)note("painted score="+score[0]+","+score[1]+" stable="+now.same(after)+" owner="+owner+" indicator="+icon);
                             if(good&&oldWindow==owner&&prior!=null&&now.same(prior)&&oldScore!=null&&oldFrame!=null){
                                 int[] scroll={0};main(()->scroll[0]=((ScrollView)a.findViewById(scrollId)).getScrollY());
                                 Proof proof=new Proof(a,owner,scroll[0],now,oldFrame,frame,oldScore,score);
@@ -356,8 +557,7 @@ public final class HiwearAccountVisualEvidence {
             Rect area=viewport(a,scrollId);int[] delta={0};String[] inkDiag={""};
             main(()->{
                 Surface surf=new Surface(a,scrollId);
-                ScreenProfile.Profile geometry=ScreenProfile.of(surf.w,surf.h,ScreenProfile.current(a).density,
-                        surf.nativeRound,surf.nativeRound||surf.logicalRound?ScreenProfile.MODE_ROUND:ScreenProfile.MODE_SQUARE,true);
+                ScreenProfile.Profile geometry=surf.proofProfile(view.getResources().getDisplayMetrics().density);
                 OfflineFeedDeviceEvidence.InkShift shift=OfflineFeedDeviceEvidence.scrollTargetInk(view,area,geometry);
                 int[] pos=new int[2];view.getLocationOnScreen(pos);
                 int target=pos[1]+view.getHeight()/2-area.centerY();
@@ -374,6 +574,10 @@ public final class HiwearAccountVisualEvidence {
     public void tap(Activity a,TextView view,int scrollId){
         try(Proof proof=reveal(a,view,scrollId,true)){
             require(proof.window==awaitOwner(a)&&proof.snapshot.same(snapshot(a,view,scrollId,true)),"exact drawn label at real touch");
+            Rect path=pointPath(proof.x,proof.y);
+            awaitClearPointer(a,proof.window,path);
+            require(proof.snapshot.same(snapshot(a,view,scrollId,true))&&clearPointerNow(a,proof.window,path),
+                    "same actual drawn label and unobstructed real touch path");
             int bit=view.getId()==R.id.hiwear_remember?1:view.getId()==R.id.hiwear_trust?2:0;
             int initial=consents(a);
             note("tap point="+proof.x+","+proof.y+" consent-before="+initial+" clicked-bit="+bit);
@@ -397,20 +601,132 @@ public final class HiwearAccountVisualEvidence {
         return hit[0];
     }
     /** Fixture text input focuses through an actual touch, but makes no IME/hint glyph claim. */
-    public void focusEditor(Activity a,EditText edit,int scrollId){
+    public int focusEditor(Activity a,EditText edit,int scrollId){
         for(int drag=0;drag<36;drag++){
             int id=awaitOwner(a);Rect area=viewport(a,scrollId),hit=editorHit(a,edit,scrollId);
             if(hit!=null&&ownedWindow(a)==id&&hit.equals(editorHit(a,edit,scrollId))){
-                int initial=consents(a);
+                Rect path=pointPath(hit.centerX(),hit.centerY());
+                awaitClearPointer(a,id,path);
+                require(ownedWindow(a)==id&&hit.equals(editorHit(a,edit,scrollId))&&clearPointerNow(a,id,path),
+                        "same exact visible editor and unobstructed real touch point");
+                int initial=consents(a);IBinder[] token={null};main(()->token[0]=edit.getWindowToken());
+                require(token[0]!=null,"actual attached own editor token");
+                lastEditorOwner=a;lastEditor=edit;lastEditorToken=token[0];lastEditorWindow=id;
                 tapAt(hit.centerX(),hit.centerY());
                 require(consents(a)==initial,"editor focus must not change consent");
-                return;
+                return id;
             }
             int[] center={0};main(()->{int[] p=new int[2];edit.getLocationOnScreen(p);center[0]=p[1]+edit.getHeight()/2;});
             note("editor drag="+drag+" "+geometry(a,edit,scrollId));
             int d=center[0]-area.centerY();physicalScroll(a,scrollId,Math.abs(d)<12?(d<0?-16:16):d);
         }
         throw new AssertionError("actual editor focus point not reached");
+    }
+    private boolean sameEditor(Activity a,EditText edit,int window,Rect expected,boolean full){
+        boolean[] valid={false};main(()->{
+            View decor=a.getWindow().getDecorView();Rect now=new Rect();decor.getWindowVisibleDisplayFrame(now);
+            valid[0]=lastEditorOwner==a&&lastEditor==edit&&lastEditorWindow==window&&lastEditorToken!=null&&
+                    !a.isFinishing()&&!a.isDestroyed()&&edit.isAttachedToWindow()&&edit.getRootView()==decor&&
+                    edit.getWindowToken()==lastEditorToken&&edit.hasFocus()&&a.getCurrentFocus()==edit&&
+                    (!full||(a.hasWindowFocus()&&expected.equals(now)));
+        });return valid[0];
+    }
+    private static final class HideRequest {
+        final java.util.concurrent.atomic.AtomicInteger result=new java.util.concurrent.atomic.AtomicInteger(-1);
+        boolean submitted;
+    }
+    private HideRequest requestOwnHide(Activity a,EditText edit,int window,Rect expected){
+        require(sameEditor(a,edit,window,expected,false),"same genuine own editor token for IME hide");
+        HideRequest request=new HideRequest();
+        main(()->{
+            require(edit.isAttachedToWindow()&&edit.getWindowToken()==lastEditorToken&&a.getCurrentFocus()==edit,
+                    "same editor immediately before own-token IME hide");
+            Object service=a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            require(service instanceof InputMethodManager,"actual platform input-method manager");
+            ResultReceiver result=new ResultReceiver(new Handler(Looper.getMainLooper())){
+                @Override protected void onReceiveResult(int code,Bundle data){request.result.set(code);}
+            };
+            request.submitted=((InputMethodManager)service).hideSoftInputFromWindow(lastEditorToken,0,result);
+        });
+        note("own-token IME hide submitted="+request.submitted);return request;
+    }
+    private OfflineFeedDeviceEvidence.EntryTarget ownMarker(Activity a,int scrollId){
+        OfflineFeedDeviceEvidence.EntryTarget[] answer={null};
+        main(()->{
+            Surface s=new Surface(a,scrollId);
+            Rect window=new Rect();a.getWindow().getDecorView().getWindowVisibleDisplayFrame(window);
+            // Fixed non-secret page labels only. The actual field text is never
+            // rendered into a diagnostic marker or exported as proof.
+            for(int id:new int[]{R.id.pageName,R.id.hiwear_account_status,R.id.hiwear_account_privacy,
+                    R.id.hiwear_remember,R.id.hiwear_trust,R.id.hiwear_login,R.id.hiwear_challenge_title,
+                    R.id.hiwear_verify,R.id.hiwear_cancel,R.id.hiwear_query,R.id.hiwear_refresh_files}){
+                View v=a.findViewById(id);if(!(v instanceof TextView)||!v.isShown()||!v.isAttachedToWindow())continue;
+                OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeTextGlyph(a,(TextView)v,
+                        s.proofProfile(v.getResources().getDisplayMetrics().density));
+                if(glyph!=null&&window.contains(glyph.ink)){answer[0]=glyph;return;}
+            }
+        });return answer[0];
+    }
+    /** The stock Wear handwriting surface can cover all pixels while the
+     * app's root and visible-window rectangle still appear active (H raw API28).
+     * A real same-token hide result, fresh no-IME registry and TWO stable own
+     * compositor label frames are prerequisites for any subsequent pointer.
+     * Never touch a foreign window or retry an injected gesture. */
+    public void awaitWearEditorHidden(Activity a,EditText edit,int scrollId,Rect expected,int owner){
+        require(wearEditorWitness(a)&&!expected.isEmpty(),"actual Wear fixture entry viewport");
+        int initial=consents(a);HideRequest request=requestOwnHide(a,edit,owner,expected);
+        long end=SystemClock.uptimeMillis()+10000,stableSince=0;
+        boolean lateHide=false;
+        OfflineFeedDeviceEvidence.EntryTarget prior=null;
+        while(SystemClock.uptimeMillis()<end){
+            require(consents(a)==initial,"IME dismissal cannot change either consent");
+            Rect path=viewportForWindow(a,scrollId);
+            PointerWindow observed=Api21.pointer(runner,a,owner,path);
+            int result=request.result.get();
+            ownerNote("IME-hide observed result="+result+" submitted="+request.submitted+" lateHide="+lateHide+
+                    " exact="+observed.exact+" ime="+observed.ime+" clear="+observed.clear+" registry="+observed.geometry);
+            // A single second legitimate hide is allowed only for an actual
+            // late appearing input-method window and the same owned field/token.
+            if(!lateHide&&observed.ime&&(!request.submitted||result>=0)&&sameEditor(a,edit,owner,expected,false)){
+                lateHide=true;request=requestOwnHide(a,edit,owner,expected);
+                prior=null;stableSince=0;SystemClock.sleep(90);continue;
+            }
+            if(hiddenResultAccepted(request.submitted,result)&&observed.exact&&!observed.ime&&ownedWindow(a)==owner&&
+                    sameEditor(a,edit,owner,expected,true)){
+                OfflineFeedDeviceEvidence.EntryTarget now=ownMarker(a,scrollId);
+                // Only the actually observed marker's ink must be clear here:
+                // an unrelated system strip elsewhere is not a keyboard and
+                // cannot authorize or veto an as-yet unchosen next touch.
+                // Each real subsequent DOWN independently proves its own path.
+                PointerWindow beforeMarker=now==null?null:Api21.pointer(runner,a,owner,now.ink);
+                Bitmap frame=now==null||beforeMarker==null||!beforeMarker.clear?null:OfflineFeedDeviceEvidence.capture(runner,a);
+                boolean good=false;
+                if(frame!=null)try{
+                    double[] score=now.score(frame);
+                    OfflineFeedDeviceEvidence.EntryTarget after=ownMarker(a,scrollId);
+                    PointerWindow fresh=Api21.pointer(runner,a,owner,now.ink);
+                    Surface[] physical={null};main(()->physical[0]=new Surface(a,scrollId));
+                    good=now.same(after)&&fresh.clear&&ownedWindow(a)==owner&&sameEditor(a,edit,owner,expected,true)&&
+                            score[0]>=.45&&score[1]>=20&&frame.getWidth()==physical[0].w&&frame.getHeight()==physical[0].h;
+                    note("IME-hide real own marker score="+score[0]+","+score[1]+" current="+good);
+                    if(good&&prior!=null&&now.same(prior)&&SystemClock.uptimeMillis()-stableSince>=300){
+                        require(consents(a)==initial,"IME hidden evidence consent unchanged");
+                        android.util.Log.i("HIWEAR-IME","actual owned input window="+owner+" hiddenResult="+result+
+                                " lateHide="+lateHide+" unobstructed own compositor pairs=true");
+                        return;
+                    }
+                }finally{frame.recycle();}
+                if(good){
+                    if(prior==null||!now.same(prior))stableSince=SystemClock.uptimeMillis();
+                    prior=now;
+                }else{prior=null;stableSince=0;}
+            }else{prior=null;stableSince=0;}
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("Wear IME not genuinely hidden with same owned compositor and touch path");
+    }
+    private Rect viewportForWindow(Activity a,int scrollId){
+        Rect[] path={new Rect()};main(()->path[0]=OfflineFeedDeviceEvidence.gestureArea(a,scrollId));return path[0];
     }
     // BEGIN HIWEAR PHYSICAL STROKE (host-tested exact source)
     static int[] measuredStroke(int lo,int hi,int wanted,int slop,boolean direction){
@@ -459,6 +775,8 @@ public final class HiwearAccountVisualEvidence {
         require(points!=null,"actual stroke has post-interception MOVE distance");
         note("stroke plan from="+from+" to="+to+" moves="+java.util.Arrays.toString(points));
         require(surf.inside(x,from)&&surf.inside(x,to)&&area.contains(x,from)&&area.contains(x,to),"actual stroke endpoints");
+        Rect strokePath=new Rect(x,Math.min(from,to),x+1,Math.max(from,to)+1);
+        awaitClearPointer(a,owner,strokePath);
         // Accessibility-window lookup may block; recapture the actual attached
         // viewport/region and scroll identity immediately before the DOWN event.
         int[] consentBefore={-1};boolean[] fresh={false};
@@ -472,7 +790,7 @@ public final class HiwearAccountVisualEvidence {
                     now.canScrollVertically(wanted>0?1:-1)&&now.getScrollY()==prior[0];
             consentBefore[0]=consentsOnMain(a);
         });
-        require(fresh[0],"physical scroll geometry/owner changed before DOWN");
+        require(fresh[0]&&clearPointerNow(a,owner,strokePath),"physical scroll geometry/owner/path changed before DOWN");
         long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,from);
         for(int y:points){SystemClock.sleep(24);event(down,MotionEvent.ACTION_MOVE,x,y);}
         // Same tested no-fling real stroke as Stage1: stationary final event and hold.
