@@ -191,21 +191,24 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="30dp"
-            android:paddingTop="28dp"
+            android:paddingLeft="18dp"
+            android:paddingRight="18dp"
+            android:paddingTop="24dp"
             android:paddingBottom="40dp"
             android:visibility="gone">
 
-            <!-- 新旧两层叠放：滚动歌词时旧层滑出、新层滑入，避免整块文字硬切 -->
-            <FrameLayout
+            <!-- 保留双层歌词过渡；按实际折行分别定位，不让动画位移改变排版中心。
+                 视口裁切外围上下文，避免遮挡页签；聚焦句仍可由手势/表冠选择。 -->
+            <com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame
+                android:id="@+id/lyricBox"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content">
+                android:layout_height="match_parent">
 
                 <TextView
                     android:id="@+id/lyricLine"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
+                    android:gravity="center_horizontal|top"
                     android:lineSpacingExtra="6dp"
                     android:textColor="@color/text_gray"
                     android:textSize="15sp" />
@@ -214,13 +217,13 @@
                     android:id="@+id/lyricLineOld"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
+                    android:gravity="center_horizontal|top"
                     android:importantForAccessibility="no"
                     android:lineSpacingExtra="6dp"
                     android:textColor="@color/text_gray"
                     android:textSize="15sp"
                     android:visibility="gone" />
-            </FrameLayout>
+            </com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame>
         </LinearLayout>
 
         <!-- 页面3：更多（圆屏居中滚轮列表；表冠滚动、点按执行、右滑返回） -->

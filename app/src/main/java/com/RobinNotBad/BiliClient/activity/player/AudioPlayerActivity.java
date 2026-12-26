@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.PorterDuff;
+import android.graphics.Rect;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -27,7 +28,9 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.ViewTreeObserver;
 import android.view.animation.AccelerateDecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.SeekBar;
@@ -36,6 +39,7 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
+import com.RobinNotBad.BiliClient.ui.widget.FocusedLyricFrame;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
@@ -126,6 +130,11 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private TextView crownHint;
     /** 圆屏歌词当前居中行：用于判断滚动方向并驱动滑入动效 */
     private int roundLyricCenter = -1;
+    private FocusedLyricFrame roundLyricFrame;
+    // Exact offsets of the logical lyric within the two styled text layers.
+    // A logical lyric may itself contain newlines, so counting newline characters
+    // from the preceding lyrics would select the wrong span.
+    private int roundFocusStart, roundFocusEnd;
     private final RoundPlayerUi.LyricSwipe lyricSwipe = new RoundPlayerUi.LyricSwipe();
     private float lyricSwipeLastY = 0f;
     private boolean lyricSwipeTracking = false;
@@ -152,10 +161,30 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     private int lockPadLeft, lockPadTop, lockPadRight, lockPadBottom;
     private boolean lockPaddingCleared = false;
 
-    //封面播放态：轻微呼吸（scale 1.0↔1.02），暂停即停；不引入旋转/位移
+    // 保留原封面呼吸；仅圆屏播放页新增匀速旋转。不可见时取消 animator，不挂后台帧回调。
+    private static final int COVER_SPIN_MS = 12000;
     private View coverCard;
     private ObjectAnimator coverBreathe;
-    private boolean coverBreatheRunning = false;
+    private boolean coverBreatheRunning;
+    private ObjectAnimator coverSpin;
+    private boolean coverMotionDisposed;
+    private final Rect coverVisibleRect = new Rect();
+    private ViewTreeObserver coverVisibilityObserver;
+    private final ViewTreeObserver.OnGlobalLayoutListener coverLayoutListener =
+            this::syncCoverPlayingState;
+    private final ViewTreeObserver.OnScrollChangedListener coverScrollListener =
+            this::syncCoverPlayingState;
+    private final View.OnAttachStateChangeListener coverAttachListener = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {
+            observeCoverVisibility();
+            syncCoverPlayingState();
+        }
+
+        @Override public void onViewDetachedFromWindow(View view) {
+            removeCoverVisibilityObserver();
+            updateCoverPlayingState(false);
+        }
+    };
 
     /** 锁屏页电量：只在锁屏期间注册，和播放器页同一套粘性广播口径，不轮询 */
     private final BroadcastReceiver lockBatteryReceiver = new BroadcastReceiver() {
@@ -471,7 +500,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
                 if (!roundMode) {
-                    AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                    //保留原有的播放操作保护：非圆屏下当前恒为 true，但避免以后扩展条件时漏判
+                    if (playActionsAllowed()) {
+                        AudioPlayerService.seekTo(AudioPlayerActivity.this, bar.getProgress());
+                    }
                     return;
                 }
                 int target = bar.getProgress();
@@ -488,6 +520,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         });
 
         if (roundMode) initRoundUi();
+        if (coverCard != null) {
+            coverCard.addOnAttachStateChangeListener(coverAttachListener);
+            observeCoverVisibility();
+        }
         AudioPlayerService.addListener(this);
         refreshUi();
         handler.postDelayed(refreshRunnable, 1000);
@@ -1172,7 +1208,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         } else {
             lockOverlay.setAlpha(1f);
         }
-        //锁屏期间不需要封面呼吸，停掉并可省一点绘制
+        //锁屏期间停止封面动效，留住旋转角度并省去绘制
         updateCoverPlayingState(false);
         startLockKeepAlive();
     }
@@ -1299,37 +1335,100 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         handler.postDelayed(lockDriftRunnable, 60000);
     }
 
-    /** 封面播放态：轻微呼吸（1.0↔1.02），关闭界面动画时完全静止 */
+    private void observeCoverVisibility() {
+        if (coverCard == null || !coverCard.isAttachedToWindow() || !roundResumed || coverMotionDisposed) return;
+        ViewTreeObserver observer = coverCard.getViewTreeObserver();
+        if (observer == coverVisibilityObserver || !observer.isAlive()) return;
+        removeCoverVisibilityObserver();
+        coverVisibilityObserver = observer;
+        observer.addOnGlobalLayoutListener(coverLayoutListener);
+        observer.addOnScrollChangedListener(coverScrollListener);
+    }
+
+    private void removeCoverVisibilityObserver() {
+        if (coverVisibilityObserver != null && coverVisibilityObserver.isAlive()) {
+            coverVisibilityObserver.removeOnGlobalLayoutListener(coverLayoutListener);
+            coverVisibilityObserver.removeOnScrollChangedListener(coverScrollListener);
+        }
+        coverVisibilityObserver = null;
+    }
+
+    private void syncCoverPlayingState() {
+        updateCoverPlayingState(AudioPlayerService.isPlaying());
+    }
+
+    /** Only a foreground, focused player displaying visible artwork may animate it. */
     private void updateCoverPlayingState(boolean playing) {
         if (coverCard == null) return;
-        boolean shouldBreathe = playing && !lockScreenActive
-                && !isFinishing() && !isDestroyed()
-                && DesignTokens.duration(1800) > 0;
-        if (!shouldBreathe) {
+        boolean shouldAnimate = playing && roundResumed && !coverMotionDisposed
+                && hasWindowFocus() && !lockScreenActive && !isFinishing() && !isDestroyed()
+                && (!roundMode || (roundPage == 0 && pagePlay != null && pagePlay.getAlpha() > 0f))
+                && coverCard.isAttachedToWindow() && coverCard.isShown() && coverCard.getAlpha() > 0f
+                && coverCard.getWindowVisibility() == View.VISIBLE
+                && coverCard.getLocalVisibleRect(coverVisibleRect) && !coverVisibleRect.isEmpty();
+        // In particular, hidden scroll/layout events do not query system motion
+        // settings (which may call into the Settings provider on old devices).
+        int breatheDuration = shouldAnimate ? DesignTokens.duration(1800) : 0;
+        if (breatheDuration <= 0) {
             if (coverBreathe != null && coverBreatheRunning) coverBreathe.cancel();
             coverBreatheRunning = false;
             coverCard.setScaleX(1f);
             coverCard.setScaleY(1f);
+            stopCoverSpin();
             return;
         }
-        if (coverBreatheRunning) return;
-        if (coverBreathe == null) {
-            PropertyValuesHolder sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.02f);
-            PropertyValuesHolder sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.02f);
-            coverBreathe = ObjectAnimator.ofPropertyValuesHolder(coverCard, sx, sy);
-            coverBreathe.setDuration(DesignTokens.duration(1800));
-            coverBreathe.setRepeatCount(ValueAnimator.INFINITE);
-            coverBreathe.setRepeatMode(ValueAnimator.REVERSE);
-            coverBreathe.setInterpolator(new AccelerateDecelerateInterpolator());
+        if (!coverBreatheRunning) {
+            if (coverBreathe == null) {
+                PropertyValuesHolder sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.02f);
+                PropertyValuesHolder sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.02f);
+                coverBreathe = ObjectAnimator.ofPropertyValuesHolder(coverCard, sx, sy);
+                coverBreathe.setRepeatCount(ValueAnimator.INFINITE);
+                coverBreathe.setRepeatMode(ValueAnimator.REVERSE);
+                coverBreathe.setInterpolator(new AccelerateDecelerateInterpolator());
+            }
+            coverBreathe.setDuration(breatheDuration);
+            coverBreathe.start();
+            coverBreatheRunning = true;
         }
-        coverBreathe.start();
-        coverBreatheRunning = true;
+        if (roundMode) startCoverSpin();
+    }
+
+    private void startCoverSpin() {
+        int duration = DesignTokens.duration(COVER_SPIN_MS);
+        if (duration <= 0) {
+            stopCoverSpin();
+            return;
+        }
+        if (coverSpin != null && coverSpin.isStarted() && coverSpin.getDuration() == duration) return;
+        stopCoverSpin();
+        // Cancel, rather than pause an infinite animator: old Android must not retain a
+        // hidden animation callback. Restart from the actual displayed angle, not from zero.
+        float angle = coverCard.getRotation() % 360f;
+        if (coverSpin == null) {
+            coverSpin = ObjectAnimator.ofFloat(coverCard, View.ROTATION, angle, angle + 360f);
+            coverSpin.setInterpolator(new LinearInterpolator());
+            coverSpin.setRepeatCount(ValueAnimator.INFINITE);
+            coverSpin.setRepeatMode(ValueAnimator.RESTART);
+        } else {
+            coverSpin.setFloatValues(angle, angle + 360f);
+        }
+        coverSpin.setDuration(duration);
+        coverSpin.start();
+    }
+
+    private void stopCoverSpin() {
+        if (coverSpin == null || !coverSpin.isStarted()) return;
+        float angle = coverCard.getRotation();
+        coverSpin.cancel();
+        coverCard.setRotation(angle);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         roundResumed = true;
+        observeCoverVisibility();
+        syncCoverPlayingState();
         updateAudioEffectText();
         if (roundMode) applyRoundTheme();
     }
@@ -1358,19 +1457,19 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
     @Override
     protected void onStop() {
         if (lockScreenActive) stopLockKeepAlive();
-        if (coverBreathe != null && coverBreatheRunning) {
-            coverBreathe.cancel();
-            coverBreatheRunning = false;
-            if (coverCard != null) {
-                coverCard.setScaleX(1f);
-                coverCard.setScaleY(1f);
-            }
-        }
+        roundResumed = false;
+        removeCoverVisibilityObserver();
+        updateCoverPlayingState(false);
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        coverMotionDisposed = true;
+        removeCoverVisibilityObserver();
+        if (coverCard != null) coverCard.removeOnAttachStateChangeListener(coverAttachListener);
+        updateCoverPlayingState(false);
+        coverSpin = null;
         if (fineGainDialog != null) fineGainDialog.dismiss();
         if (fastLoadTip != null) {
             fastLoadTip.dismiss();
@@ -1413,6 +1512,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         tabRow = findViewById(R.id.tabRow);
         pagePlay = findViewById(R.id.pagePlay);
         pageLyric = findViewById(R.id.pageLyric);
+        roundLyricFrame = findViewById(R.id.lyricBox);
         pageMore = findViewById(R.id.pageMore);
         crownHint = findViewById(R.id.crownHint);
         View volumeRoot = findViewById(R.id.volumeOverlay);
@@ -1490,6 +1590,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             lyricSwipeTracking = false;
             lyricSwipeConsumed = false;
         }
+        updateCoverPlayingState(focused && AudioPlayerService.isPlaying());
     }
 
     @Override protected void onPause() {
@@ -1498,6 +1599,8 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricFocus.endTouch(SystemClock.uptimeMillis());
         lyricSwipeTracking = false;
         lyricSwipeConsumed = false;
+        removeCoverVisibilityObserver();
+        updateCoverPlayingState(false);
         super.onPause();
     }
 
@@ -1519,6 +1622,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (volumeOverlay != null) volumeOverlay.dismissNow();
         if (previous == target) {
             applyRoundPageImmediate(target);
+            syncCoverPlayingState();
             if (roundMode && target == 1) updateRoundLyrics(AudioPlayerService.getPositionMs());
             return;
         }
@@ -1542,6 +1646,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             setRoundTabRowVisible(true, true);
             setRoundTabSelection(target);
         }
+        syncCoverPlayingState();
         if (roundMode && target == 1) updateRoundLyrics(AudioPlayerService.getPositionMs());
     }
 
@@ -1900,6 +2005,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
                 lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
                 lyricLine.setTextColor(ThemeManager.getOnSurfaceVariant());
                 lyricLine.setText(msg);
+                roundFocusStart = 0;
+                roundFocusEnd = msg.length();
+                roundLyricFrame.setFocusRange(lyricLine, roundFocusStart, roundFocusEnd);
             }
             return;
         }
@@ -1922,6 +2030,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int from = Math.max(0, center - 3);
         int to = Math.min(size - 1, center + 3);
+        int focusStart = 0, focusEnd = 0;
         for (int i = from; i <= to; i++) {
             if (i > from) sb.append('\n');
             int d = Math.abs(i - center);
@@ -1932,6 +2041,10 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
             int start = sb.length();
             sb.append(lines.get(i).text);
             int end = sb.length();
+            if (i == center) {
+                focusStart = start;
+                focusEnd = end;
+            }
             if (end > start) {
                 sb.setSpan(new AbsoluteSizeSpan(Math.round(sizeSp * density)), start, end,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -1945,6 +2058,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         if (animateOld) {
             lyricLineOld.animate().cancel();
             lyricLineOld.setText(lyricLine.getText());
+            roundLyricFrame.setFocusRange(lyricLineOld, roundFocusStart, roundFocusEnd);
             lyricLineOld.setTextSize(TypedValue.COMPLEX_UNIT_PX, lyricLine.getTextSize());
             lyricLineOld.setTextColor(lyricLine.getCurrentTextColor());
             lyricLineOld.setVisibility(View.VISIBLE);
@@ -1957,6 +2071,9 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         lyricLine.setTextColor(onSurfaceVariant);
         lyricLine.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.round(15f * density));
         lyricLine.setText(sb);
+        roundFocusStart = focusStart;
+        roundFocusEnd = focusEnd;
+        roundLyricFrame.setFocusRange(lyricLine, roundFocusStart, roundFocusEnd);
         RoundPlayerUi.animateLyricSwap(lyricLine, animateOld ? lyricLineOld : null, delta);
     }
 

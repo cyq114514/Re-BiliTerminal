@@ -27,14 +27,15 @@ public class HiwearAnnouncementApiTest {
     @Test
     public void whitelistAcceptsTheSixAnnouncementAuthors() {
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("Qcumber100"));
-        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("qcumber100"));
-        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("  QCUMBER100  "));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("你滴勋宗"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("紫色空灵_伊莲"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("zisekongling"));
-        assertTrue(HiwearAnnouncementApi.isAllowedAuthor("ZiseKongLing"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("一只毛子球"));
         assertTrue(HiwearAnnouncementApi.isAllowedAuthor("跃迁信绪"));
+        // 与论坛用户名逐字一致才算白名单（防大小写/空白变体冒充）
+        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("qcumber100"));
+        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("  QCUMBER100  "));
+        assertTrue(!HiwearAnnouncementApi.isAllowedAuthor("ZiseKongLing"));
     }
 
     @Test

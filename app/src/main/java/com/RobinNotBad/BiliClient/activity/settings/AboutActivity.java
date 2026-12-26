@@ -16,14 +16,11 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
-import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
-import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.GlideUtil;
-import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
@@ -47,7 +44,6 @@ public class AboutActivity extends BaseActivity {
     private static final String STATE_UPDATE_LOG_EXPANDED = "about_update_log_expanded";
     private boolean updateLogExpanded;
     /** 公告入口防重入：请求期间重复点击不再并发拉取/叠加打开多个页面。 */
-    private boolean announcementLoading;
     int eggClick_authorWords = 0, eggClick_toUncle = 0, eggClick_Dev = 0;
 
     @Override
@@ -121,11 +117,12 @@ public class AboutActivity extends BaseActivity {
                 findViewById(R.id.check_update_entry).setOnClickListener(v ->
                         startActivity(new Intent(this, UpdateActivity.class)));
 
-                //查看公告（出处是 HiWear 公告帖，点开时现拉）
-                findViewById(R.id.hiwear_announcement_entry).setOnClickListener(v -> openAnnouncement());
             } catch (PackageManager.NameNotFoundException e) {
                 e.printStackTrace();
             }
+
+            findViewById(R.id.hiwear_announcement_entry).setOnClickListener(v ->
+                    startActivity(new Intent(this, com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity.class)));
 
             //版本代号彩蛋入口：当前版本没有登记代号时整张卡隐藏
             bindCodenameCard();
@@ -173,16 +170,14 @@ public class AboutActivity extends BaseActivity {
             }
 
             //维护者卡片：不打包静态头像，打开页面时从B站实时拉取昵称与头像；
-            //点击进入其空间详情页。cyq114514、qcumber100 与紫色空灵三张卡片共用同一套绑定逻辑。
+            //点击进入其空间详情页。cyq114514、qcumber100、紫色空灵与跃迁信绪共用同一套绑定逻辑。
             bindMaintainerCard(R.id.cyq_card, R.id.cyqAvatar, R.id.cyqName, 3493117674130401L);
             bindMaintainerCard(R.id.qcumber_card, R.id.qcumberAvatar, R.id.qcumberName, 675069750L);
             bindMaintainerCard(R.id.zise_card, R.id.ziseAvatar, R.id.ziseName, 591904067L);
+            bindMaintainerCard(R.id.yueqianxinxu_card, R.id.yueqianxinxu_avatar,
+                    R.id.yueqianxinxu_name, 3493286641666133L);
             bindMaintainerCard(R.id.ijk_contributor_card, R.id.ijkContributorAvatar,
                     R.id.ijkContributorName, 245882644L);
-
-            findViewById(R.id.yueqianxinxu_card).setOnClickListener(v ->
-                    com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
-                            "https://github.com/yueqianxinxu"));
 
             findViewById(R.id.github_repo_card).setOnClickListener(v ->
                     com.RobinNotBad.BiliClient.util.LinkUrlUtil.handleWebURL(this,
@@ -259,31 +254,6 @@ public class AboutActivity extends BaseActivity {
             scrollView.requestFocus();
         });
 
-    }
-
-    /** 手动查看公告：现拉 HiWear 公告帖，成功用文本页展示，失败给提示。 */
-    private void openAnnouncement() {
-        if (announcementLoading) return;
-        announcementLoading = true;
-        CenterThreadPool.run(() -> {
-            try {
-                HiwearAnnouncement announcement = HiwearAnnouncementApi.fetchLatest();
-                runOnUiThread(() -> {
-                    announcementLoading = false;
-                    if (isFinishing() || isDestroyed()) return;
-                    HiwearAnnouncementManager.recordFetchSuccess();
-                    HiwearAnnouncementManager.markRead(announcement);
-                    MsgUtil.showText(announcement);
-                });
-            } catch (Exception e) {
-                Log.e("announcement", "公告加载失败", e);
-                runOnUiThread(() -> {
-                    announcementLoading = false;
-                    if (isFinishing() || isDestroyed()) return;
-                    MsgUtil.showMsg("公告加载失败，请检查网络");
-                });
-            }
-        });
     }
 
     private void showWolfSslLicense() {

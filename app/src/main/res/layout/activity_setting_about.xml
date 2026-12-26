@@ -425,39 +425,61 @@
                     </com.google.android.material.card.MaterialCardView>
 
 
-                    <!-- GitHub-only contributor; does not request a Bilibili profile. -->
+                    <!-- 分支贡献者（跃迁信绪 / yueqianxinxu，UID 3493286641666133）：与紫色空灵同一套内嵌卡片，头像/昵称实时拉取 -->
                     <com.google.android.material.card.MaterialCardView
                         android:id="@+id/yueqianxinxu_card"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:clickable="true"
-                        android:focusable="true">
+                        android:layout_marginTop="4dp">
 
-                        <LinearLayout
+                        <androidx.constraintlayout.widget.ConstraintLayout
                             android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:paddingStart="8dp"
-                            android:paddingTop="6dp"
-                            android:paddingEnd="8dp"
-                            android:paddingBottom="6dp">
+                            android:layout_height="wrap_content">
+
+                            <ImageView
+                                android:id="@+id/yueqianxinxu_avatar"
+                                android:layout_width="0dp"
+                                android:layout_height="0dp"
+                                android:layout_marginStart="8dp"
+                                android:adjustViewBounds="true"
+                                app:layout_constraintBottom_toBottomOf="parent"
+                                app:layout_constraintDimensionRatio="1:1"
+                                app:layout_constraintHeight_percent="0.7"
+                                app:layout_constraintStart_toStartOf="parent"
+                                app:layout_constraintTop_toTopOf="parent" />
 
                             <TextView
                                 android:id="@+id/yueqianxinxu_name"
-                                android:layout_width="match_parent"
+                                android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="@string/about_yueqianxinxu_name" />
+                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="2dp"
+                                android:layout_marginBottom="1dp"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:text="@string/about_yueqianxinxu_name"
+                                app:layout_constraintBottom_toTopOf="@+id/yueqianxinxu_role"
+                                app:layout_constraintStart_toEndOf="@id/yueqianxinxu_avatar"
+                                app:layout_constraintTop_toTopOf="@id/yueqianxinxu_avatar" />
 
-                            <TextView
+                            <com.RobinNotBad.BiliClient.ui.widget.MarqueeTextView
                                 android:id="@+id/yueqianxinxu_role"
-                                android:layout_width="match_parent"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_marginTop="1dp"
+                                android:layout_marginBottom="2dp"
                                 android:alpha="0.7"
+                                android:singleLine="true"
                                 android:text="@string/about_yueqianxinxu_role"
-                                android:textSize="11sp" />
+                                android:textSize="11sp"
+                                app:layout_constraintBottom_toBottomOf="@+id/yueqianxinxu_avatar"
+                                app:layout_constraintEnd_toEndOf="parent"
+                                app:layout_constraintStart_toEndOf="@id/yueqianxinxu_avatar"
+                                app:layout_constraintTop_toBottomOf="@+id/yueqianxinxu_name" />
 
-                        </LinearLayout>
+                        </androidx.constraintlayout.widget.ConstraintLayout>
+
                     </com.google.android.material.card.MaterialCardView>
 
                     <com.google.android.material.card.MaterialCardView
@@ -1107,14 +1129,17 @@
 
                     <TextView
                         android:id="@+id/hiwear_announcement_entry"
-                        android:layout_height="wrap_content"
                         android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
                         android:gravity="center"
-                        android:padding="4dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:paddingLeft="16dp"
+                        android:paddingRight="16dp"
                         android:textSize="12sp"
-                        android:text="查看公告 >"
-                        android:textColor="@color/bili_pink"
-                        android:layout_gravity="center" />
+                        android:text="手动查看 HiWear 公告 >"
+                        android:textColor="@color/bili_pink" />
 
                     <TextView
                         android:id="@+id/check_update_entry"

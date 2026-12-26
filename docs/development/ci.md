@@ -107,6 +107,16 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 `scripts/check-tests.sh` 已把其中可自动检查的部分变成 `checks` job 的硬失败项。
 
+### 3.2 KitKat 启动基础设施的一次自动重试
+
+`indexed-dash-compat.yml` 的 API19 AU/CORE 分片由 `scripts/dash-core-qa/kitkat-os-retry.py` 执行。
+只有当前分片产物里存在逐字节匹配的 `OS_INFRA_FAILURE: android.process.acore` 标记时
+（AOSP KitKat ContactsProvider 的 PhotoStore 目录创建竞态，发生在 APK 安装之前），
+才把失败分片归档到 `dash-core-qa-device/kitkat-os-retry/<shard>-attempt1`，并在同一步内
+对同一端口换一个全新 guest（`-wipe-data`）重试恰好一次。第二次仍失败、没有该标记或
+标记内容不符时按原失败结束；最终门禁仍要求 AU/CORE 都 success。该例外只覆盖这个
+环境崩溃，不适用于业务断言失败，也不允许 `continue-on-error` 或扩大重试次数。
+
 ## 4. 多屏幕 UI 冒烟（已接入）
 
 `ui-smoke` 已接入云端 AVD：圆屏手表 / 小屏手机 / 标准手机 / 方屏手表，真实运行
@@ -251,3 +261,9 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 1. 首次真实 PR 后确认 PR 触发链路与 `paths-ignore`（本次只验证了 main push）。
 2. 视需要补 P2 纯逻辑测试与增量 lint（见 `testing.md` §7）。
 3. 满足 `ci.md` §4 的接入条件后再评估 Emulator nightly；真机回归仍按模块清单执行。
+
+
+### Legacy 失败回执（不是 PASS 或重跑许可）
+
+`Legacy resource and Vinland compatibility` 的设备 job 在已检出的候选上失败时，尽可能随原始产物保存 `legacy-evidence/triage.json`。它只记录经过校验的 SHA、run/attempt、API、固定阶段及分类，不收集远端响应、私密路径或额外系统日志。交接、下载、SDK/AVD、隔离和安装阶段未开始设备断言，记 **NOT_RUN**。设备断言开始后的错误（含截图、超时和清理）一律 **UNVERIFIED**，不可仅凭阶段名判为产品/夹具问题：需结合原始断言、截图和同一候选复核。取消、checkout/runner 强制结束或上传故障可能没有回执；缺失不是通过。不依靠异常文本猜测外部服务错误。
+首次 ADB root 遇到已知启动期 transport closed 时，现有一次性重试保留脱敏的首错标记；其他错误不重试。无产品断言、安装、UI 测试或工作流因此自动重跑。任何诊断均不影响失败退出码。

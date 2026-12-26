@@ -9,7 +9,10 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -17,7 +20,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import okhttp3.Call;
+import okhttp3.CookieJar;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
@@ -61,21 +67,27 @@ public final class HiwearAnnouncementApi {
     /** 安全上限，防止接口 totalPostNum 异常导致死循环；正常公告帖远小于 2000 楼。 */
     private static final int MAX_PAGES = 40;
 
+    // 手动只读公告页（关于页入口）的有界读取口径：1 次元数据 + 最多 3 页尾部，最多展示 6 条。
+    static final int MANUAL_PAGE_SIZE = 20;
+    static final int MANUAL_MAX_PAGES = 3;
+    static final int MAX_BYTES_PER_RESPONSE = 128 * 1024;
+    static final int MAX_POST_CHARS = 8192;
+    static final int MAX_RESULTS = 6;
+
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 12) BiliTerminal";
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
 
     private static volatile OkHttpClient client;
 
     private HiwearAnnouncementApi() {
     }
 
-    /** 作者是否在公告发布者名单内（忽略大小写与首尾空白）。 */
+    /** 作者是否在公告发布者名单内：与论坛用户名逐字一致，避免大小写/空白变体冒充。 */
     public static boolean isAllowedAuthor(String authorName) {
-        if (authorName == null) return false;
-        String name = authorName.trim();
-        if (name.isEmpty()) return false;
+        if (authorName == null || authorName.isEmpty()) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS) {
-            if (allowed.equalsIgnoreCase(name)) return true;
+            if (allowed.equals(authorName)) return true;
         }
         return false;
     }
@@ -495,6 +507,183 @@ public final class HiwearAnnouncementApi {
             if (responseBody == null) throw new IOException("公告接口无响应内容");
             return new JSONObject(responseBody.string());
         }
+    }
+
+    // ---------------------------------------------------------------- 手动只读公告页兼容接口
+
+    /** 手动只读加载的取消令牌（UI 线程只标状态，socket 取消放到工作线程）。 */
+    public static final class Cancellation {
+        private volatile boolean cancelled;
+        private volatile Call call;
+
+        /** Only marks state: safe on UI thread. */
+        public void markCancelled() {
+            cancelled = true;
+        }
+
+        /** Call only off the UI thread: socket/TLS cancellation can block. */
+        public void cancelTransport() {
+            Call running = call;
+            if (running != null) {
+                try {
+                    running.cancel();
+                } catch (RuntimeException ignored) {
+                    // The cancellation flag still prevents any result or next page.
+                }
+            }
+        }
+
+        void check() throws IOException {
+            if (cancelled || Thread.currentThread().isInterrupted()) throw new IOException("cancelled");
+        }
+
+        void attach(Call running) throws IOException {
+            call = running;
+            if (cancelled) {
+                running.cancel();
+                check();
+            }
+        }
+
+        void detach() {
+            call = null;
+        }
+    }
+
+    /** 手动只读页的有界结果（最多 {@value #MAX_RESULTS} 条近期公告）。 */
+    public static final class Result {
+        public final List<HiwearAnnouncement> announcements;
+        public final boolean limited;
+
+        Result(List<HiwearAnnouncement> announcements, boolean limited) {
+            this.announcements = Collections.unmodifiableList(announcements);
+            this.limited = limited;
+        }
+    }
+
+    /** 手动只读加载：匿名、有界、可取消（不携带任何账号 Cookie）。 */
+    public static Result fetch(Cancellation stop) throws IOException, JSONException {
+        stop.check();
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException("busy");
+        try {
+            return fetch(client(), stop);
+        } finally {
+            IN_FLIGHT.set(false);
+        }
+    }
+
+    static Result fetch(OkHttpClient transport, Cancellation stop) throws IOException, JSONException {
+        JSONObject first = request(transport, stop, 1, 1);
+        int total = first.getInt("totalPostNum");
+        // Invalid protocol must not become an empty successful page or unbounded arithmetic.
+        if (total < 1 || total > 10000000) throw new IOException("invalid page bounds");
+        List<HiwearAnnouncement> result = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        boolean limited = false;
+        int end = total;
+        for (int page = 0; page < MANUAL_MAX_PAGES && end > 0; page++) {
+            stop.check();
+            int start = Math.max(1, end - MANUAL_PAGE_SIZE + 1);
+            JSONObject data = total == 1 ? first : request(transport, stop, start, end);
+            JSONArray posts = data.getJSONArray("posts");
+            if (posts.length() > MANUAL_PAGE_SIZE || posts.length() == 0) throw new IOException("invalid page");
+            for (int i = 0; i < posts.length(); i++) {
+                stop.check();
+                JSONObject post = posts.getJSONObject(i);
+                if (post.optBoolean("isDeleted", false)) continue;
+                String author = post.optString("authorName", "");
+                if (!isAllowedAuthor(author)) continue;
+                long id = post.optLong("id", 0L);
+                if (id <= 0 || !seen.add(id)) continue;
+                String content = post.optString("content", "");
+                if (content.length() > MAX_POST_CHARS) {
+                    limited = true;
+                    continue;
+                }
+                HiwearAnnouncement item = HiwearAnnouncementParser.parse(
+                        ANNOUNCEMENT_TOPIC_ID, "", content, post.optLong("timestamp", 0L));
+                if (!item.formatValid || !item.hasContent()) continue;
+                item.postId = id;
+                item.authorName = author;
+                item.floor = post.optInt("position", 0);
+                result.add(item);
+            }
+            end = start - 1;
+        }
+        Collections.sort(result, (a, b) -> {
+            int time = Long.compare(b.timestamp, a.timestamp);
+            if (time != 0) return time;
+            int floor = Integer.compare(b.floor, a.floor);
+            return floor != 0 ? floor : Long.compare(b.postId, a.postId);
+        });
+        limited |= end > 0 || result.size() > MAX_RESULTS;
+        if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));
+        stop.check();
+        return new Result(result, limited);
+    }
+
+    private static JSONObject request(OkHttpClient transport, Cancellation stop, int start, int end)
+            throws IOException, JSONException {
+        stop.check();
+        JSONObject parameters = new JSONObject();
+        parameters.put("topicId", ANNOUNCEMENT_TOPIC_ID);
+        parameters.put("startNum", start);
+        parameters.put("lastNum", end);
+        JSONObject body = new JSONObject();
+        body.put("method", "getThread");
+        body.put("params", parameters);
+        Request query = new Request.Builder().url(ENDPOINT)
+                .post(RequestBody.create(JSON, body.toString()))
+                .header("Accept", "application/json")
+                .header("User-Agent", "Re-BiliTerminal (manual announcement)")
+                .build();
+        Call call = transport.newCall(query);
+        try {
+            stop.attach(call);
+            try (Response response = call.execute()) {
+                // Refusals, redirects, malformed payloads: fail once; never try a different interface.
+                if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+                ResponseBody responseBody = response.body();
+                if (responseBody == null || responseBody.contentLength() > MAX_BYTES_PER_RESPONSE)
+                    throw new IOException("oversize or empty response");
+                byte[] buffer = new byte[4096];
+                ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+                try (InputStream in = responseBody.byteStream()) {
+                    int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        stop.check();
+                        if (count > MAX_BYTES_PER_RESPONSE - out.size()) throw new IOException("oversize response");
+                        out.write(buffer, 0, count);
+                    }
+                }
+                stop.check();
+                JSONObject json = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+                if (!Boolean.TRUE.equals(json.opt("result"))) throw new IOException("request refused");
+                return json;
+            }
+        } finally {
+            stop.detach();
+        }
+    }
+
+    static OkHttpClient.Builder anonymousClientBuilder() {
+        return new OkHttpClient.Builder()
+                .cookieJar(CookieJar.NO_COOKIES)
+                .followRedirects(false).followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                // The pinned OkHttp 3.12 still follows HTTP 503 Retry-After: 0 even when
+                // connection retry is disabled. Stop refusals below RetryAndFollowUp.
+                .addNetworkInterceptor(chain -> {
+                    Response response = chain.proceed(chain.request());
+                    if (!response.isSuccessful()) {
+                        int code = response.code();
+                        response.close();
+                        throw new IOException("HTTP " + code);
+                    }
+                    return response;
+                })
+                .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS);
     }
 
     private static OkHttpClient client() {

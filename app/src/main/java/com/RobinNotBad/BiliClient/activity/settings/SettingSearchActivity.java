@@ -230,7 +230,7 @@ public class SettingSearchActivity extends BaseActivity {
         ui(list, "自定义字体", R.id.btn_ui_font_pick, "");
         ui(list, "恢复系统字体", R.id.btn_ui_font_reset, "");
         ui(list, "启用表冠适配", R.id.switch_rotary, "旋钮");
-        ui(list, "表冠灵敏度", R.id.rotary_sensitivity_slider, "表冠");
+        ui(list, "表冠灵敏度", R.id.rotary_sensitivity_container, "表冠 速度 页面 详情 评论 通用");
         ui(list, "顶栏渐隐黑", R.id.switch_titlebar_fade, "");
         ui(list, "时间居中", R.id.switch_time_center, "");
         ui(list, "点击弹窗外部关闭", R.id.switch_dialog_outside, "");

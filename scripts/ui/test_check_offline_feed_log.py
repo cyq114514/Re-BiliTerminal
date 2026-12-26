@@ -2,12 +2,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import struct
+import zlib
 import sys
 import tempfile
 import textwrap
 import unittest
 from check_offline_feed_log import audit as audit_capture, READY as READY_MARKER, BEGIN, END, DRAIN as DRAIN_MARKER
-from verify_short_hidden_receipts import verify as verify_hidden_receipts
+from verify_short_hidden_receipts import verify as verify_hidden_receipts, verify_artifacts as verify_hidden_artifacts, expected_pixels
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE_ID = "Ab12Cd"
@@ -19,6 +21,35 @@ MP4_SEEK = "OFFLINE_SEEK format=MP4 before=2200 requested=14000 landed=13700 clo
 TS_SEEK = "OFFLINE_SEEK format=TS before=2600 requested=14000 landed=13900 clock=advanced"
 HIDDEN_ARM = "OFFLINE_HIDDEN_CONTROL_ARM seek=real nativeSame=true naturalHide=true elapsedMs=3810 earlyShownMs=550"
 HIDDEN_TOUCH = "OFFLINE_HIDDEN_CONTROL_TOUCH overlap=true realReveal=1 visiblePause=true visibleResume=true nativeSame=true clock=advanced"
+HIDDEN_GEOMETRY = "OFFLINE_HIDDEN_HIT_GEOMETRY rawHidden=Rect(0, 40 - 240, 240) actualVideo=Rect(0, 30 - 240, 210) point=120,120"
+VIDEO = (0, 30, 240, 210)
+
+
+def hidden_visual(shape):
+    radius = 118 if shape == "round" else 0
+    red, black = expected_pixels(VIDEO, radius)
+    return (f"OFFLINE_HIDDEN_CONTROL_VISUAL frames=2 sameOwner=true fullRegion=true width=240 height=240 "
+            f"radius={radius} video=0,30,240,210 red={red} black={black} bad=0 firstMs=3900 secondMs=4100 budget=6000")
+
+
+def hidden_fixture_png(fault="none"):
+    # Synthetic host-only file, never real visual evidence. RGB, no external decoder dependency.
+    data = bytearray()
+    for y in range(240):
+        data.append(0)
+        for x in range(240):
+            color = (254, 0, 0) if 30 <= y < 210 else (0, 0, 0)
+            if fault == "stale" and 48 <= x < 160 and 153 <= y < 160:
+                color = (255, 100, 150)  # stale visible seek track
+            if fault == "back" and 70 <= x < 82 and 22 <= y < 29:
+                color = (245, 245, 245)  # stale Back outside video but within circle
+            if fault == "occluded" and 50 <= x < 200 and 90 <= y < 150:
+                color = (24, 24, 24)  # modal covers the red native video
+            data.extend(color)
+    def chunk(kind, value):
+        return struct.pack(">I", len(value)) + kind + value + struct.pack(">I", zlib.crc32(kind+value))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 240, 240, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
 
 
 def status2(line):
@@ -107,9 +138,10 @@ class OfflineFeedLogTest(unittest.TestCase):
                     self.assertIn("audit: exit 1; see offline-feed-path-audit.json", report.read_text())
 
     def test_hidden_control_receipts_require_actual_paired_order_and_bounds(self):
-        good = "".join(map(status2, (TS_SEEK, MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK)))
+        visual = hidden_visual("round")
+        good = "".join(map(status2, (TS_SEEK, MP4_SEEK, HIDDEN_ARM, HIDDEN_GEOMETRY, visual, HIDDEN_TOUCH, TS_SEEK)))
         verify_hidden_receipts(good)
-        verify_hidden_receipts("".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_TOUCH, TS_SEEK))))
+        verify_hidden_receipts("".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_GEOMETRY, visual, HIDDEN_TOUCH, TS_SEEK))))
         bad = (
             good.replace(status2(MP4_SEEK), ""),
             good.replace(status2(HIDDEN_ARM), HIDDEN_ARM + "\n"),
@@ -132,12 +164,91 @@ class OfflineFeedLogTest(unittest.TestCase):
             good.replace(MP4_SEEK, MP4_SEEK.replace("landed=13700", "landed=2201")),
             good.replace(HIDDEN_TOUCH, HIDDEN_TOUCH+" unexpected"),
             good.replace(status2(HIDDEN_TOUCH), "INSTRUMENTATION_STATUS: stream=\n"+HIDDEN_TOUCH+"\n"),
+            good.replace(status2(visual), ""),
+            good + status2(visual),
+            good.replace(status2(HIDDEN_GEOMETRY), ""),
+            good + status2(HIDDEN_GEOMETRY),
+            good.replace(visual, visual.replace("frames=2", "frames=1")),
+            good.replace(visual, visual.replace("secondMs=4100", "secondMs=6001")),
+            good.replace(visual, visual.replace("secondMs=4100", "secondMs=3901")),
+            good.replace(visual, visual.replace("bad=0", "bad=1")),
+            good.replace(visual, visual.replace("video=0,30,240,210", "video=0,31,240,210")),
+            good.replace(status2(visual) + status2(HIDDEN_TOUCH), status2(HIDDEN_TOUCH) + status2(visual)),
         )
         for transcript in bad:
             with self.subTest(transcript=bad.index(transcript)):
                 with self.assertRaises(ValueError):
                     verify_hidden_receipts(transcript)
 
+    def test_hidden_pixels_reject_stale_occluded_letterbox_and_missing_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for shape in ("square", "round"):
+                path = Path(tmp) / ("short-result-offline-" + shape)
+                path.write_text("".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_GEOMETRY,
+                                                       hidden_visual(shape), HIDDEN_TOUCH, TS_SEEK)))
+                                + f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 19\n"
+                                + "INSTRUMENTATION_CODE: -1\n")
+                first = Path(str(path) + "-controls-hidden-overlap-first.png")
+                second = Path(str(path) + "-controls-hidden-overlap.png")
+                first.write_bytes(hidden_fixture_png())
+                second.write_bytes(hidden_fixture_png())
+                verify_hidden_artifacts(path)
+                # The legacy coarse red vote would pass these actual visual overlays.
+                for fault in ("stale", "back", "occluded"):
+                    with self.subTest(shape=shape, fault=fault):
+                        second.write_bytes(hidden_fixture_png(fault))
+                        with self.assertRaises(ValueError):
+                            verify_hidden_artifacts(path)
+                        second.write_bytes(hidden_fixture_png())
+                        first.write_bytes(hidden_fixture_png(fault))
+                        with self.assertRaises(ValueError):
+                            verify_hidden_artifacts(path)
+                        first.write_bytes(hidden_fixture_png())
+                second.write_bytes(hidden_fixture_png()[:-12])
+                with self.assertRaises(ValueError):
+                    verify_hidden_artifacts(path)
+                second.unlink()
+                with self.assertRaises(OSError):
+                    verify_hidden_artifacts(path)
+    def test_hidden_artifact_terminal_rejects_late_paired_receipts_and_bad_order(self):
+        # Real raw ADB grammar, correct genuine-shaped PNGs; only terminal ordering
+        # changes. Previously receipt-only verification accepted these stale statuses.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "short-result-offline-round"
+            visual = hidden_visual("round")
+            body = "".join(map(status2, (MP4_SEEK, HIDDEN_ARM, HIDDEN_GEOMETRY, visual, HIDDEN_TOUCH, TS_SEEK)))
+            mark = "INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed round SDK 19\n"
+            code = "INSTRUMENTATION_CODE: -1\n"
+            for suffix in ("-controls-hidden-overlap-first.png", "-controls-hidden-overlap.png"):
+                Path(str(path) + suffix).write_bytes(hidden_fixture_png())
+            path.write_text(body + mark + code)
+            verify_hidden_artifacts(path)
+            split = mark.replace("stream=PASS", "stream=\nPASS")
+            path.write_text(body + split + code)
+            verify_hidden_artifacts(path)
+            hostile = [
+                # Every receipt's exact paired envelope remains valid and in order,
+                # but the result was prematurely emitted before all proof finished.
+                body.replace(status2(visual), mark + status2(visual)) + code,
+                body.replace(status2(HIDDEN_TOUCH), mark + status2(HIDDEN_TOUCH)) + code,
+                body.replace(status2(TS_SEEK), mark + status2(TS_SEEK)) + code,
+                body.replace(status2(visual), split + status2(visual)) + code,
+                body + mark + mark + code,
+                body + "PASS offline-cache-feed round SDK 19\n" + mark + code,
+                body + code + mark,
+                body + mark + code + code,
+                body + mark + code + status2(HIDDEN_TOUCH),
+                body + mark + "INSTRUMENTATION_CODE: 0\n",
+                body + mark.replace("round", "square") + code,
+                body + mark.replace("SDK 19", "SDK 28") + code,
+                body + code,
+                body + mark,
+            ]
+            for i, transcript in enumerate(hostile):
+                with self.subTest(i=i):
+                    path.write_text(transcript)
+                    with self.assertRaises(ValueError):
+                        verify_hidden_artifacts(path)
     def test_api21_aggregate_rejects_missing_or_mismatched_fresh_shards(self):
         # Execute the actual workflow's final host gate on synthetic receipts, not a duplicate validator.
         lines = (ROOT / ".github/workflows/short-video-legacy.yml").read_text().splitlines()
@@ -145,7 +256,8 @@ class OfflineFeedLogTest(unittest.TestCase):
         begin = lines.index("        run: |", start) + 1
         end = next(i for i in range(begin, len(lines)) if lines[i].startswith("      - name:"))
         gate = textwrap.dedent("\n".join(lines[begin:end]))
-        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "zero-native", "hidden-control", "repeated-hidden-control", "seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm", "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code"):
+        for fault in ("none", "outcome", "apk", "fixture", "identity", "screen", "terminal", "geometry", "marker", "zero-native", "hidden-control", "repeated-hidden-control", "seek", "arm", "early-arm", "repeated-arm", "out-of-order-arm", "early-shown", "malformed-paired", "orphan-arm", "wrong-arm-code", "stale-visual", "occluded-visual", "missing-visual-png",
+                      "late-visual", "late-touch", "late-ts", "duplicate-result", "wrong-order-terminal"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 def put(name, value):
@@ -163,9 +275,12 @@ class OfflineFeedLogTest(unittest.TestCase):
                         put(prefix + f"-{phase}-screen.txt", screen)
                     base = "short-result-offline-" + shape
                     put(base, f"OFFLINE_GEOMETRY width=240 height=240 density=288 round={str(shape == 'round').lower()}\n"
-                              + status2(MP4_SEEK) + status2(HIDDEN_ARM) + status2(HIDDEN_TOUCH) + status2(TS_SEEK)
+                              + status2(MP4_SEEK) + status2(HIDDEN_ARM) + status2(HIDDEN_GEOMETRY) + status2(hidden_visual(shape))
+                              + status2(HIDDEN_TOUCH) + status2(TS_SEEK)
                               + f"INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed {shape} SDK 21\n"
                               "INSTRUMENTATION_CODE: -1\n")
+                    (d / (base + "-controls-hidden-overlap-first.png")).write_bytes(hidden_fixture_png())
+                    (d / (base + "-controls-hidden-overlap.png")).write_bytes(hidden_fixture_png())
                     put(base + "-path-audit.json", json.dumps(audit(
                         [READY, BEGIN, 'ijkmp_set_data_source(url="ijkmediadatasource:42")', END, DRAIN], "ok")))
                 env = dict(os.environ, RUNNER_TEMP=temp, SQUARE="success", ROUND="success")
@@ -209,6 +324,26 @@ class OfflineFeedLogTest(unittest.TestCase):
                     elif fault == "orphan-arm": source = source.replace(arm, HIDDEN_ARM+"\n")
                     else: source = source.replace(arm, arm.replace("STATUS_CODE: 2", "STATUS_CODE: -2"))
                     put(name, source)
+                elif fault in ("late-visual", "late-touch", "late-ts", "duplicate-result", "wrong-order-terminal"):
+                    name = "short-result-offline-round"
+                    source = (d/name).read_text()
+                    result = "INSTRUMENTATION_RESULT: stream=PASS offline-cache-feed round SDK 21\n"
+                    terminal = "INSTRUMENTATION_CODE: -1\n"
+                    if fault.startswith("late-"):
+                        line = {"late-visual": hidden_visual("round"), "late-touch": HIDDEN_TOUCH,
+                                "late-ts": TS_SEEK}[fault]
+                        source = source.replace(result, "").replace(status2(line), result + status2(line))
+                    elif fault == "duplicate-result":
+                        source = source.replace(result, result+result)
+                    else:
+                        source = source.replace(result+terminal, terminal+result)
+                    put(name, source)
+                elif fault in ("stale-visual", "occluded-visual", "missing-visual-png"):
+                    target = d / "short-result-offline-round-controls-hidden-overlap.png"
+                    if fault == "missing-visual-png":
+                        target.unlink()
+                    else:
+                        target.write_bytes(hidden_fixture_png("stale" if fault == "stale-visual" else "occluded"))
                 elif fault == "marker":
                     put("short-result-offline-round-path-audit.json", json.dumps(audit([READY, BEGIN, END, READY, BEGIN, END, DRAIN], "ok")))
                 proc = subprocess.run(["bash", "-c", gate], env=env, cwd=ROOT, capture_output=True, timeout=10)

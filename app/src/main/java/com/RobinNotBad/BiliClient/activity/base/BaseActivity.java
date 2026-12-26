@@ -32,6 +32,8 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.Lifecycle;
+import androidx.fragment.app.Fragment;
+import androidx.viewpager.widget.ViewPager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -39,6 +41,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.cast.CastRemoteActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
 import com.RobinNotBad.BiliClient.cast.CastSession;
+import com.RobinNotBad.BiliClient.adapter.viewpager.ViewPagerFragmentAdapter;
 import com.RobinNotBad.BiliClient.event.SnackEvent;
 import com.RobinNotBad.BiliClient.event.NetworkRestoredEvent;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
@@ -778,7 +781,11 @@ public class BaseActivity extends AppCompatActivity {
                 rotaryPixels.reset();
                 return true;
             }
-            int percent = RotaryScrollHelper.sensitivityPercent();
+            // The final actual scroll owner (including a valid terminal target) determines
+            // the tier. Only #260's page-owned, nonzero movement may advance pagination.
+            RotaryScrollHelper.RotaryPage page = RotaryScrollHelper.pageOfScrollTarget(
+                    target, currentRotaryPage(root));
+            int percent = RotaryScrollHelper.sensitivityPercent(page);
             float delta = RotaryScrollHelper.rotaryDeltaPx(ev, this, percent / 100f);
             int dy = rotaryPixels.take(editor != null ? editor : root, target, percent, delta);
             if (dy == 0) return true;
@@ -802,6 +809,37 @@ public class BaseActivity extends AppCompatActivity {
 
     /** Observes one nonzero, page-owned crown movement (or its selected terminal target). */
     protected void onRotaryTargetScrolled(View target, int dy) {
+    }
+
+    /** Classify the selected scope, not another attached/resumed off-screen fragment. */
+    private RotaryScrollHelper.RotaryPage currentRotaryPage(View selectedRoot) {
+        for (Fragment f : getSupportFragmentManager().getFragments()) {
+            if (f != null && selectedRoot != null && f.getView() == selectedRoot
+                    && f.getClass().getName().endsWith(".reply.ReplyFragment")) {
+                return RotaryScrollHelper.RotaryPage.COMMENT;
+            }
+        }
+        return RotaryScrollHelper.pageOf(this);
+    }
+
+    /**
+     * These detail screens keep multiple pager fragments attached. The current item is
+     * authoritative even during loading or at its scroll boundary. Never use pager itself
+     * as a fallback because that would include off-screen siblings.
+     */
+    @Nullable
+    protected final View selectedPagerRotaryScope(@Nullable ViewPager pager, @Nullable View loading) {
+        View tutorial = findViewById(R.id.text_tutorial_pager);
+        if (tutorial != null && tutorial.getVisibility() == View.VISIBLE) return tutorial;
+        if (pager != null && pager.getAdapter() instanceof ViewPagerFragmentAdapter) {
+            ViewPagerFragmentAdapter adapter = (ViewPagerFragmentAdapter) pager.getAdapter();
+            Fragment current = adapter.getFragment(pager.getCurrentItem());
+            View page = current != null ? current.getView() : null;
+            if (page != null && page.isShown()) return page;
+        }
+        // Every detail pager uses activity_simple_viewpager (with a non-scrolling loading view).
+        // A temporarily unattached fragment must not hand the crown to another tab.
+        return loading != null ? loading : findViewById(R.id.pageName);
     }
 
     /** 若页面主动限定表冠范围，只搜索此子树，到列表边界时也不滚动其他子页。 */
@@ -832,7 +870,7 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) rotaryPixels.reset();
+        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) rotaryPixels.reset();
         if (handleQuickPanelDismissGesture(ev)) return true;
         // The opening detector never saw the held DOWN; do not give it a stray MOVE/UP
         // which could reopen the panel using the previous fling's DOWN as its origin.
@@ -952,6 +990,7 @@ public class BaseActivity extends AppCompatActivity {
                     }
                     @Override
                     public void onDismiss() {
+                        rotaryPixels.reset();
                         //面板收起动画结束后自行 GONE，这里无需再改 DecorView
                     }
                 });

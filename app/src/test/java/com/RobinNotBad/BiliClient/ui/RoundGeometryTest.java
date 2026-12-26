@@ -83,6 +83,20 @@ public class RoundGeometryTest {
     }
 
     @Test
+    public void verticalInsetCentresBandOnTallForcedRoundScreens() {
+        // A rectangular phone previewing the round layout has a centred circle;
+        // the safe band must account for the unused top/bottom letterbox too.
+        int width = 618;
+        int height = RoundGeometry.maxHeightForWidth(1080, 1920, width);
+        int inset = RoundGeometry.verticalInsetForWidth(1080, 1920, width);
+        assertEquals(885, height);
+        // Rounding the half-difference up preserves the old square-watch
+        // values and keeps the integer band fully inside the circle.
+        assertEquals((1920 - height + 1) / 2, inset);
+        assertTrue(RoundGeometry.maxCornerDepth(1080, 1920, width, 1920 - 2 * inset) <= 0f);
+    }
+
+    @Test
     public void maxCornerDepthIsPositiveOnlyWhenCornerOutside() {
         android.graphics.Rect inside = new android.graphics.Rect(100, 100, 200, 200);
         assertTrue(RoundGeometry.maxCornerDepth(inside, 192, 192, 192) < 0f);

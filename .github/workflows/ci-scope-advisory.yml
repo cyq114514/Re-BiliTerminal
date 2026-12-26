@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scope:
-    name: Scope plan (advisory only)
+  identity:
+    name: Frozen event identity (metadata only)
+    outputs:
+      status: ${{ steps.subject.outputs.status }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -23,21 +25,33 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify event, ordered merge parents and current main before diff
+      - name: Classify frozen event and actual ordered parents
         id: subject
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SUBJECT_OUTPUT: ${{ runner.temp }}/ci-scope-subject.json
         run: python3 -B scripts/ci_scope/plan.py --check-subject
-      - name: Preserve unverified candidate identity (no product verdict)
-        if: ${{ failure() && steps.subject.outcome == 'failure' }}
+      - name: Preserve identity receipt (no product verdict)
+        if: ${{ !cancelled() && steps.subject.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ci-scope-unverified-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-scope-subject-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-scope-subject.json
           if-no-files-found: error
           retention-days: 7
+  scope:
+    name: Scope plan (advisory only)
+    needs: identity
+    if: needs.identity.outputs.status == 'MATCH'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
       - name: Check candidate diff whitespace
         id: whitespace
         env:
