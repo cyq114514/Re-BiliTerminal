@@ -3,7 +3,7 @@ package com.RobinNotBad.BiliClient.service;
 import com.RobinNotBad.BiliClient.util.CompletedDownload;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 
-/** Per-attempt owner for DASH. Stopping preserves checkpoints; deleting also invalidates publication. */
+/** Per-attempt owner for DASH and AU audio. Stopping preserves checkpoints; deleting also invalidates publication. */
 final class DashQueueTransfer implements CompletedDownload.Active {
     final long id;
     private final CompletedDownload.Active running;
