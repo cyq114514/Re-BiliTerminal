@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.service;
 
+import com.RobinNotBad.BiliClient.api.KuwoApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.HttpTrace;
 import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
@@ -76,10 +77,9 @@ public final class DashPlaybackProxy implements Closeable {
 
     /** Kuwo single-file stream: OkHttp handles TLS, sends kuwo Referer (never B-site Cookie/Referer). */
     public static DashPlaybackProxy kuwoSingleFile(String url) throws IOException {
-        HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
-        if (parsed == null) throw new IOException("酷我流地址无效");
-        if (!parsed.isHttps()) parsed = parsed.newBuilder().scheme("https").build();
-        return new DashPlaybackProxy(parsed.toString(), null, 0, null, null, true, true);
+        HttpUrl safe = KuwoApi.safeStreamUrl(url);
+        if (safe == null) throw new IOException("酷我流地址不安全或无效");
+        return new DashPlaybackProxy(safe.toString(), null, 0, null, null, true, true);
     }
 
     // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
@@ -95,48 +95,8 @@ public final class DashPlaybackProxy implements Closeable {
      * no http downgrade, no cross-domain open redirect and no loopback/private targets.
      */
     static HttpUrl kuwoTrustedRedirect(HttpUrl origin, String location) {
-        if (origin == null || location == null) return null;
-        HttpUrl target = origin.resolve(location);
-        if (target == null || !target.isHttps()) return null;
-        if (target.port() != 443 && target.port() != origin.port()) return null;
-        String host = target.host().toLowerCase(java.util.Locale.US);
-        if (isLocalOrPrivateHost(host)) return null;
-        if (host.equals("kuwo.cn") || host.endsWith(".kuwo.cn")) return target;
-        String parent = parentDomainOf(origin.host());
-        if (parent != null && (host.equals(parent) || host.endsWith("." + parent))) return target;
-        return null;
-    }
-
-    private static String parentDomainOf(String rawHost) {
-        if (rawHost == null || rawHost.indexOf(':') >= 0) return null;
-        String h = rawHost.toLowerCase(java.util.Locale.US);
-        String[] parts = h.split("\\.");
-        if (parts.length < 2) return h;
-        int n = parts.length;
-        String lastTwo = parts[n - 2] + "." + parts[n - 1];
-        if ((("com").equals(parts[n - 2]) || "net".equals(parts[n - 2]) || "org".equals(parts[n - 2]))
-                && "cn".equals(parts[n - 1]) && n >= 3) {
-            return parts[n - 3] + "." + lastTwo;
-        }
-        return lastTwo;
-    }
-
-    private static boolean isLocalOrPrivateHost(String host) {
-        if (host == null || host.isEmpty() || "localhost".equals(host)) return true;
-        if (host.indexOf(':') >= 0 || host.startsWith("127.") || host.startsWith("10.")
-                || host.startsWith("192.168.") || host.startsWith("169.254.")
-                || host.equals("0.0.0.0")) return true;
-        if (host.startsWith("172.")) {
-            int dot = host.indexOf('.', 3);
-            if (dot > 3) {
-                try {
-                    int second = Integer.parseInt(host.substring(3, dot));
-                    if (second >= 16 && second <= 31) return true;
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        }
-        return false;
+        // 与下载器共用同一套 URL/重定向安全策略（KuwoApi.safeStreamRedirect），避免两处白名单漂移
+        return KuwoApi.safeStreamRedirect(origin, location);
     }
 
     java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {

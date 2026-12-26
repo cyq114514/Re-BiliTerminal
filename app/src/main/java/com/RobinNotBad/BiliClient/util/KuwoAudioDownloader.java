@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 import okhttp3.Call;
+import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -128,50 +129,71 @@ public final class KuwoAudioDownloader {
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw new IOException("无法创建目录: " + parent);
         }
-        Request request = new Request.Builder()
-                .url(link.url)
-                .header("User-Agent", "Mozilla/5.0")
-                .header("Referer", "https://www.kuwo.cn/")
-                .build();
-        // 绑定线程上的 NetworkCallScope（若有）：取消 scope 会直接取消本 OkHttp Call。
-        Call call = NetworkCallScope.scopedCall(KuwoApi.httpClient(), request);
-        if (cancel != null) {
-            if (isCancelled(cancel)) {
-                call.cancel();
-                throw new IOException("已取消");
-            }
-            cancel.attach(call);
-        }
+        HttpUrl current = KuwoApi.safeStreamUrl(link.url);
+        if (current == null) throw new IOException("下载链接不安全或无效");
         byte[] head = new byte[4];
         int headLen = 0;
         long offset = 0L;
-        try (Response response = call.execute()) {
-            if (isCancelled(cancel)) throw new IOException("已取消");
-            if (!response.isSuccessful() || response.body() == null) {
-                throw new IOException("HTTP " + response.code());
-            }
-            long total = response.body().contentLength();
-            // 先回报一次 (0, total)，让界面在首包到达前就能显示总大小
-            if (progress != null) progress.onProgress(0L, total);
-            try (InputStream in = response.body().byteStream();
-                 FileOutputStream out = new FileOutputStream(target)) {
-                byte[] buffer = new byte[64 * 1024];
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    if (isCancelled(cancel)) throw new IOException("已取消");
-                    if (n == 0) continue;
-                    if (cipher != null) cipher.decrypt(buffer, 0, n, offset);
-                    for (int i = 0; i < n && headLen < 4; i++) head[headLen++] = buffer[i];
-                    out.write(buffer, 0, n);
-                    offset += n;
-                    if (progress != null) progress.onProgress(offset, total);
+        try {
+            // 手动跟随重定向（客户端已关自动跳转）：逐跳校验 https/443/公网域与跳转白名单，拒绝降级和跨域跳转。
+            for (int hop = 0; ; hop++) {
+                Request request = new Request.Builder()
+                        .url(current)
+                        .header("User-Agent", "Mozilla/5.0")
+                        .header("Referer", "https://www.kuwo.cn/")
+                        .build();
+                Call call = NetworkCallScope.scopedCall(KuwoApi.httpClient(), request);
+                if (isCancelled(cancel)) {
+                    call.cancel();
+                    throw new IOException("已取消");
                 }
-                out.getFD().sync();
-            }
-            if (offset <= 0) throw new IOException("下载内容为空");
-            String outExt = KuwoApi.decryptedExtension(format);
-            if (!hasExpectedAudioHeader(outExt, head, headLen)) {
-                throw new IOException("音频容器校验失败: " + outExt);
+                if (cancel != null) cancel.attach(call);
+                Response response = call.execute();
+                try {
+                    if (isCancelled(cancel)) throw new IOException("已取消");
+                    if (response.isRedirect()) {
+                        HttpUrl next = KuwoApi.safeStreamRedirect(current, response.header("Location"));
+                        if (next == null) throw new IOException("拒绝不安全的下载重定向");
+                        if (hop >= 3) throw new IOException("下载重定向次数过多");
+                        current = next;
+                        continue;
+                    }
+                    if (!response.isSuccessful() || response.body() == null) {
+                        throw new IOException("HTTP " + response.code());
+                    }
+                    long total = response.body().contentLength();
+                    // 先回报一次 (0, total)，让界面在首包到达前就能显示总大小
+                    if (progress != null) progress.onProgress(0L, total);
+                    try (InputStream in = response.body().byteStream();
+                         FileOutputStream out = new FileOutputStream(target)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            if (isCancelled(cancel)) throw new IOException("已取消");
+                            if (n == 0) continue;
+                            if (cipher != null) cipher.decrypt(buffer, 0, n, offset);
+                            for (int i = 0; i < n && headLen < 4; i++) head[headLen++] = buffer[i];
+                            out.write(buffer, 0, n);
+                            offset += n;
+                            if (progress != null) progress.onProgress(offset, total);
+                        }
+                        // 写完落盘后再查一次取消与长度一致性，防止取消在收尾阶段漏过。
+                        if (isCancelled(cancel)) throw new IOException("已取消");
+                        out.getFD().sync();
+                    }
+                    if (isCancelled(cancel)) throw new IOException("已取消");
+                    if (offset <= 0) throw new IOException("下载内容为空");
+                    if (total >= 0L && offset != total) {
+                        throw new IOException("下载字节数不完整: " + offset + "/" + total);
+                    }
+                    String outExt = KuwoApi.decryptedExtension(format);
+                    if (!hasExpectedAudioHeader(outExt, head, headLen)) {
+                        throw new IOException("音频容器校验失败: " + outExt);
+                    }
+                    return;
+                } finally {
+                    response.close();
+                }
             }
         } catch (RuntimeException e) {
             target.delete();

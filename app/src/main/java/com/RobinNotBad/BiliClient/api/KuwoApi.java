@@ -106,9 +106,11 @@ public final class KuwoApi {
         synchronized (KuwoApi.class) {
             current = sClient;
             if (current == null) {
+                // 禁用 OkHttp 自动跳转：自动 followSslRedirects 会允许 https->http 降级，
+                // 也无法在跟跳前拦截跨域开放跳转与内网地址。统一由 executeSafeGet / 下载器手动逐跳校验。
                 current = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-                        .followRedirects(true)
-                        .followSslRedirects(true)
+                        .followRedirects(false)
+                        .followSslRedirects(false)
                         .connectTimeout(10, TimeUnit.SECONDS)
                         .readTimeout(15, TimeUnit.SECONDS)
                         .writeTimeout(15, TimeUnit.SECONDS)
@@ -135,33 +137,166 @@ public final class KuwoApi {
 
     private static String get(String url, String userAgent, String referer, RequestControl control)
             throws IOException {
-        Request.Builder builder = new Request.Builder().url(url).header("User-Agent", userAgent);
-        if (referer != null) builder.header("Referer", referer);
-        // 绑定当前线程 withCallScope 的 NetworkCallScope：scope 取消时立即 Call.cancel() 打断阻塞读。
-        Call call = NetworkCallScope.scopedCall(client(), builder.build());
-        try {
-            if (isCancelled(control)) {
-                call.cancel();
-                throw new IOException("已取消");
+        try (Response response = executeSafeGet(url, userAgent, referer, control)) {
+            if (!response.isSuccessful() || response.body() == null) {
+                throw new IOException("HTTP " + response.code());
             }
-            if (control != null) control.attach(call);
-            try (Response response = call.execute()) {
-                if (!response.isSuccessful() || response.body() == null) {
-                    throw new IOException("HTTP " + response.code());
-                }
-                String body = response.body().string();
-                if (isCancelled(control)) throw new IOException("已取消");
-                return body;
-            }
-        } catch (IOException e) {
+            String body = response.body().string();
             if (isCancelled(control)) throw new IOException("已取消");
-            throw e;
+            return body;
+        }
+    }
+
+    /**
+     * 手动安全 GET（最多 3 次跳转）：每跳只走 https + 443 + 公网域名/IP，跳转目标必须在同根域或酷我域内。
+     * 返回的 Response 由调用方负责关闭（不在非重定向分支关闭它）。
+     */
+    private static Response executeSafeGet(String url, String userAgent, String referer,
+                                           RequestControl control) throws IOException {
+        HttpUrl current = safeStreamUrl(url);
+        if (current == null) throw new IOException("请求地址不安全或无效");
+        for (int hop = 0; hop <= 3; hop++) {
+            if (isCancelled(control)) throw new IOException("已取消");
+            Request.Builder builder = new Request.Builder().url(current).header("User-Agent", userAgent);
+            if (referer != null) builder.header("Referer", referer);
+            // 绑定当前线程 withCallScope 的 NetworkCallScope：scope 取消时立即 Call.cancel() 打断阻塞读。
+            Call call = NetworkCallScope.scopedCall(client(), builder.build());
+            if (control != null) control.attach(call);
+            Response response = null;
+            try {
+                response = call.execute();
+                if (isCancelled(control)) throw new IOException("已取消");
+                if (response.isRedirect()) {
+                    String location = response.header("Location");
+                    HttpUrl next = safeStreamRedirect(current, location);
+                    if (next == null) {
+                        throw new IOException("拒绝不安全的请求重定向");
+                    }
+                    response.close();
+                    response = null;
+                    current = next;
+                    continue;
+                }
+                Response done = response;
+                response = null;
+                return done;
+            } catch (IOException | RuntimeException e) {
+                if (isCancelled(control)) throw new IOException("已取消");
+                throw e;
+            } finally {
+                if (response != null) response.close();
+            }
+        }
+        throw new IOException("请求重定向次数过多");
+    }
+
+    private static byte[] getBytes(String url, String userAgent, String referer,
+                                   RequestControl control) throws IOException {
+        try (Response response = executeSafeGet(url, userAgent, referer, control)) {
+            if (!response.isSuccessful() || response.body() == null) {
+                throw new IOException("HTTP " + response.code());
+            }
+            byte[] bytes = response.body().bytes();
+            if (isCancelled(control)) throw new IOException("已取消");
+            return bytes;
         }
     }
 
     private static boolean isCancelled(RequestControl control) {
         return (control != null && control.isCancelled())
                 || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted();
+    }
+
+    // ==================== 下载/流媒体 URL 与重定向安全策略 ====================
+
+    /**
+     * 校验公网 CDN 主机名：拒绝 localhost/单标签内网名、IPv6 字面量与常见私网/环回/链路本地/CGNAT/组播 IPv4。
+     * 纯字符串判断不做 DNS 查询，结果确定可用于 JVM 单测。
+     */
+    public static boolean isSafePublicCdnHost(String rawHost) {
+        if (rawHost == null) return false;
+        String host = rawHost.toLowerCase(Locale.US);
+        if (host.isEmpty() || host.indexOf(':') >= 0 || host.startsWith(".") || host.endsWith(".")
+                || host.contains("..")) return false;
+        if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".local")) return false;
+        if (host.indexOf('.') < 0) return false;
+        if (host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
+            String[] parts = host.split("\\.");
+            int[] octets = new int[4];
+            try {
+                for (int i = 0; i < 4; i++) {
+                    octets[i] = Integer.parseInt(parts[i]);
+                    if (octets[i] < 0 || octets[i] > 255) return false;
+                }
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            int a = octets[0], b = octets[1];
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return false;
+            if (a == 172 && b >= 16 && b <= 31) return false;
+            if (a == 192 && (b == 168 || b == 0)) return false;
+            if (a == 169 && b == 254) return false;
+            if (a == 100 && b >= 64 && b <= 127) return false;
+            return true;
+        }
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    /** 把接口返回的 http(s) 下载/流媒体直链规范为 https，并要求 443 与公网 CDN 主机。 */
+    public static HttpUrl safeStreamUrl(String raw) {
+        if (raw == null) return null;
+        HttpUrl url = HttpUrl.parse(raw.trim());
+        if (url == null) return null;
+        if (!url.isHttps()) url = url.newBuilder().scheme("https").build();
+        if (!url.isHttps() || url.port() != 443 || !isSafePublicCdnHost(url.host())) return null;
+        return url;
+    }
+
+    /**
+     * 下载/播放流重定向白名单：拒绝 http 降级、非 443 端口、内网/环回目标与跨域开放跳转。
+     * 允许：完全相同主机名、同在 kuwo.cn 域内的跳转、或同安全父域的子域（正确处理 co.uk/com.cn 等多段后缀）。
+     */
+    public static HttpUrl safeStreamRedirect(HttpUrl origin, String location) {
+        if (origin == null || location == null) return null;
+        if (!isSafePublicCdnHost(origin.host())) return null;
+        HttpUrl target = origin.resolve(location);
+        if (target == null || !target.isHttps() || target.port() != 443
+                || !isSafePublicCdnHost(target.host())) return null;
+        String from = origin.host().toLowerCase(Locale.US);
+        String to = target.host().toLowerCase(Locale.US);
+        if (to.equals(from)) return target;
+        if (isKuwoDomain(from) && isKuwoDomain(to)) return target;
+        String parent = parentDomainOf(from);
+        if (parent != null && (to.equals(parent) || to.endsWith("." + parent))) return target;
+        return null;
+    }
+
+    private static boolean isKuwoDomain(String host) {
+        return host.equals("kuwo.cn") || host.endsWith(".kuwo.cn");
+    }
+
+    private static String parentDomainOf(String rawHost) {
+        if (rawHost == null || rawHost.indexOf(':') >= 0) return null;
+        String[] parts = rawHost.toLowerCase(Locale.US).split("\\.");
+        int n = parts.length;
+        if (n < 2) return null;
+        String suffix2 = parts[n - 2] + "." + parts[n - 1];
+        if (isMultiPartPublicSuffix(suffix2)) {
+            return n >= 3 ? parts[n - 3] + "." + suffix2 : null;
+        }
+        return suffix2;
+    }
+
+    private static boolean isMultiPartPublicSuffix(String suffix2) {
+        String[] multi = {"com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+                "co.uk", "co.jp", "com.au", "co.kr", "com.br"};
+        for (String m : multi) if (m.equals(suffix2)) return true;
+        return false;
     }
 
     private static JSONObject getJson(String url, String userAgent, String referer)
@@ -613,7 +748,9 @@ public final class KuwoApi {
             if (linkUrl.isEmpty()) throw new IOException("下载链接为空");
             DownloadLink link = new DownloadLink();
             // 接口返回的 CDN 直链可能是 http://，统一改 https，避免 Android 9+ 明文策略拦截
-            link.url = httpsUrl(linkUrl);
+            HttpUrl safeLink = safeStreamUrl(linkUrl);
+            if (safeLink == null) throw new IOException("下载链接不安全或无效: host=" + url.host());
+            link.url = safeLink.toString();
             if (isEncryptedFormat(fmt)) {
                 String rawEkey = data.optString("ekey", "");
                 if (!rawEkey.isEmpty()) {
@@ -971,16 +1108,7 @@ public final class KuwoApi {
         String plain = "user=12345,web,web,web&requester=localhost&req=1&rid=MUSIC_" + rid + "&lrcx=1";
         byte[] param = xorWithYeelion(plain.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         String encoded = okio.ByteString.of(param).base64();
-        Request request = new Request.Builder()
-                .url("https://newlyric.kuwo.cn/newlyric.lrc?" + encoded)
-                .header("User-Agent", UA_BROWSER)
-                .build();
-        try (Response response = client().newCall(request).execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
-                throw new IOException("歌词接口 HTTP " + response.code());
-            }
-            return response.body().bytes();
-        }
+        return getBytes("https://newlyric.kuwo.cn/newlyric.lrc?" + encoded, UA_BROWSER, null, null);
     }
 
     private static byte[] xorWithYeelion(byte[] data) {
