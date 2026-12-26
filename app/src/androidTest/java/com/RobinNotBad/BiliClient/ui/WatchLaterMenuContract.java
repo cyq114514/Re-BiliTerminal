@@ -843,6 +843,19 @@ public final class WatchLaterMenuContract {
     }
     private void scroll(View root, View viewport, boolean forward, int desired) throws Exception {
         require(viewport instanceof RecyclerView,"real scroll owner must be the actual list");
+        // A successful removal shows the app's real status Snackbar over the
+        // bottom of the list. Its window is above the RecyclerView, so a drag
+        // started over it never reaches the list; wait for the known transient
+        // message rather than treating that as a missing scroll response.
+        await(() -> {
+            boolean[] gone={false};
+            inst.runOnMainSync(() -> {
+                View snack=root.findViewById(com.google.android.material.R.id.snackbar_text);
+                gone[0]=snack==null||!snack.isShown()||!(snack.getParent() instanceof View)
+                        ||visible((View)snack.getParent()).isEmpty();
+            });
+            return gone[0]&&active()==root;
+        },5000,"known status snackbar covers list scroll");
         RecyclerView list=(RecyclerView)viewport;
         ScrollWitness before=settledScroll(root,list);
         require(forward?before.canDown:before.canUp,"actual scroll direction unavailable");

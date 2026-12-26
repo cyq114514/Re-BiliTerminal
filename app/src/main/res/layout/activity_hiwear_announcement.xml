@@ -49,7 +49,7 @@
             android:paddingLeft="@dimen/activity_padding_horizontal"
             android:paddingRight="@dimen/activity_padding_horizontal"
             android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:paddingBottom="32dp">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/hiwear_announcement_load"
