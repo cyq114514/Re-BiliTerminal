@@ -148,4 +148,29 @@ public class SettingSchemaTest {
         assertFalse(CrashReportUtil.isEnabled());
         assertTrue(Float.isNaN(prefs.getFloat("dpi", 0)));
     }
+
+    @Test public void wordByWordLyricSwitchDefaultsOnAndAppearsInAudioSection() {
+        assertEquals("true", SettingSchema.defaultText(SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD, "false"));
+        assertEquals(Boolean.TRUE, SettingSchema.rule(SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD).normalize(
+                SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD, true));
+        assertFalse(SharedPreferencesUtil.isSet(SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD));
+        assertTrue(SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD,
+                SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD_DEFAULT));
+
+        java.util.List<com.RobinNotBad.BiliClient.model.SettingSection> sections =
+                com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity
+                        .buildSections(ApplicationProvider.getApplicationContext());
+        boolean inAudioSection = false;
+        boolean foundSwitch = false;
+        for (com.RobinNotBad.BiliClient.model.SettingSection section : sections) {
+            if ("title".equals(section.type)) {
+                inAudioSection = "音量与音频".equals(section.name);
+            } else if (inAudioSection && SharedPreferencesUtil.AUDIO_LYRIC_WORD_BY_WORD.equals(section.id)) {
+                foundSwitch = true;
+                assertEquals("switch", section.type);
+                assertEquals("true", section.defaultValue);
+            }
+        }
+        assertTrue(foundSwitch);
+    }
 }

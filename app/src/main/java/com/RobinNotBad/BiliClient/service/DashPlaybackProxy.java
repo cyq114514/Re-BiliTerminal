@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.service;
 
+import com.RobinNotBad.BiliClient.api.KuwoApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.util.HttpTrace;
 import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
@@ -45,14 +46,11 @@ public final class DashPlaybackProxy implements Closeable {
     private final List<HttpUrl> video, audio;
     private final long duration;
     private final boolean anonymous;
+    private final boolean kuwo;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector())
-            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
-            .build();
+    private final OkHttpClient client;
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -73,6 +71,13 @@ public final class DashPlaybackProxy implements Closeable {
         return new DashPlaybackProxy(selected, null, 0, alternatives, null, true);
     }
 
+    /** Kuwo single-file stream: OkHttp handles TLS, sends kuwo Referer (never B-site Cookie/Referer). */
+    public static DashPlaybackProxy kuwoSingleFile(String url) throws IOException {
+        HttpUrl safe = KuwoApi.safeStreamUrl(url);
+        if (safe == null) throw new IOException("酷我流地址不安全或无效");
+        return new DashPlaybackProxy(safe.toString(), null, 0, null, null, true, true);
+    }
+
     // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
     // An explicit alternative selected from playurl is not permission for that host to pick new destinations.
     static HttpUrl trustedRedirect(HttpUrl origin, String location) {
@@ -81,14 +86,42 @@ public final class DashPlaybackProxy implements Closeable {
                 ? target : null;
     }
 
+    /**
+     * Kuwo redirects: HTTPS only, same parent domain (or kuwo.cn) as the resolved CDN URL,
+     * no http downgrade, no cross-domain open redirect and no loopback/private targets.
+     */
+    static HttpUrl kuwoTrustedRedirect(HttpUrl origin, String location) {
+        // 与下载器共用同一套 URL/重定向安全策略（KuwoApi.safeStreamRedirect），避免两处白名单漂移
+        return KuwoApi.safeStreamRedirect(origin, location);
+    }
+
     java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {
+        if (kuwo) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("User-Agent", NetWorkUtil.USER_AGENT_WEB);
+            headers.put("Referer", "https://www.kuwo.cn/");
+            return headers;
+        }
         return anonymous ? PlayerApi.anonymousMediaHeaders() : PlayerApi.mediaHeadersFor(origin.toString());
     }
 
     private DashPlaybackProxy(String video, String audio, long duration,
                               List<String> videos, List<String> audios, boolean anonymous) throws IOException {
+        this(video, audio, duration, videos, audios, anonymous, false);
+    }
+
+    private DashPlaybackProxy(String video, String audio, long duration,
+                              List<String> videos, List<String> audios, boolean anonymous,
+                              boolean kuwo) throws IOException {
         this.video = candidates(video, videos);
+        this.kuwo = kuwo;
         this.anonymous = anonymous;
+        // 酷我播放代理与下载器共用同一个受保护客户端：禁用系统代理、严格 DNS 实际地址校验与同一套跳转策略
+        this.client = kuwo ? KuwoApi.httpClient() : NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false).followSslRedirects(false)
+                .dns(new NetWorkUtil.Inet4Selector())
+                .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
+                .build();
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
         server = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
@@ -249,7 +282,8 @@ public final class DashPlaybackProxy implements Closeable {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = trustedRedirect(url, location);
+                    HttpUrl next = kuwo ? kuwoTrustedRedirect(url, location)
+                            : trustedRedirect(url, location);
                     if (next == null) break;
                     url = next;
                 } finally {

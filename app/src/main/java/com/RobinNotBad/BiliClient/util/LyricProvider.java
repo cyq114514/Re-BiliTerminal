@@ -8,6 +8,7 @@ import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.Subtitle;
 import com.RobinNotBad.BiliClient.model.SubtitleLink;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,6 +40,8 @@ public final class LyricProvider {
     public static class Line {
         public long timeMs;
         public String text = "";
+        /** 逐字时间片段（ELRC 来源才有；null 或空表示只有行级时间） */
+        public List<LrcParser.WordSpan> words;
     }
 
     public static class Lyrics {
@@ -77,17 +80,34 @@ public final class LyricProvider {
     private LyricProvider() {
     }
 
+    /** 后台任务取消检查：代际失效或线程被中断时返回 true。 */
+    public interface CancelCheck {
+        boolean isCancelled();
+    }
+
+    private static boolean isCancelled(CancelCheck cancel) {
+        return (cancel != null && cancel.isCancelled()) || Thread.currentThread().isInterrupted();
+    }
+
     /**
      * 取歌词（带缓存）。失败返回空对象，不抛异常。
      *
      * @param durationMs 当前音频时长，用于在网易云搜索结果里挑最匹配的一首；0 表示未知
      */
     public static Lyrics load(Context context, VideoCard item, int durationMs) {
-        if (item == null) return new Lyrics();
+        return load(context, item, durationMs, null);
+    }
+
+    /**
+     * 可取消版本：切歌/退出后不再启动第三方查询、不写缓存也不写本地歌词。
+     */
+    public static Lyrics load(Context context, VideoCard item, int durationMs, CancelCheck cancel) {
+        if (item == null || isCancelled(cancel)) return new Lyrics();
         //离线优先：下载时落盘的歌词不受 24h TTL 限制，也不依赖网络（2026-11-21 反馈：
         //听歌模式缓存音频后，离线时歌词没了）
         Lyrics local = readLocal(item);
         if (local != null && !local.isEmpty()) return local;
+        if (isCancelled(cancel)) return new Lyrics();
         if (item.cid <= 0 && !hasLocalPath(item)) return new Lyrics();
 
         if (item.cid > 0) {
@@ -97,20 +117,23 @@ public final class LyricProvider {
                 return cached;
             }
         }
+        if (isCancelled(cancel)) return new Lyrics();
 
         java.util.concurrent.Future<Lyrics> biliFuture = item.cid > 0
                 ? POOL.submit(() -> loadFromBiliSubtitle(item)) : null;
         Lyrics lyrics = await(biliFuture, BILI_TIMEOUT_MS);
-        if (lyrics == null && biliFuture != null && !biliFuture.isDone()) {
+        if (lyrics == null && biliFuture != null && !biliFuture.isDone() && !isCancelled(cancel)) {
             lyrics = await(biliFuture, 500);
         }
         cancel(biliFuture);
+        if (isCancelled(cancel)) return new Lyrics();
         if ((lyrics == null || lyrics.isEmpty()) && neteaseEnabled()) {
             java.util.concurrent.Future<Lyrics> netease =
                     POOL.submit(() -> loadFromNetease(item, durationMs));
             lyrics = await(netease, NETEASE_TIMEOUT_MS);
             cancel(netease);
         }
+        if (isCancelled(cancel)) return new Lyrics();
         if (lyrics == null) lyrics = new Lyrics();
         if (!lyrics.isEmpty()) {
             writeCache(context, item.cid, lyrics);
@@ -149,6 +172,9 @@ public final class LyricProvider {
         if (future == null) return null;
         try {
             return future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Throwable t) {
             return null;
         }
@@ -375,9 +401,14 @@ public final class LyricProvider {
         return item.cid > 0 ? "c" + item.cid : "p" + (item.localPath == null ? "" : item.localPath);
     }
 
-    /** 与 media 文件同目录的 lyrics.json；非本地条目返回 null */
+    /**
+     * 本地歌词文件位置；非本地条目返回 null。
+     * B 站下载缓存是每条目独立文件夹，沿用目录 lyrics.json；酷我下载多首共目录（私有/公共 Music），
+     * 改用与音频文件一一对应的 {@code <文件名>.lyrics.json} sidecar，绝不共用目录歌词文件。
+     */
     private static File localFile(VideoCard item) {
         if (!hasLocalPath(item)) return null;
+        if ("kuwo".equals(item.audioSource)) return new File(item.localPath + ".lyrics.json");
         File folder = new File(item.localPath).getParentFile();
         return folder == null ? null : new File(folder, "lyrics.json");
     }
@@ -419,36 +450,94 @@ public final class LyricProvider {
      */
     public static Lyrics readLocal(VideoCard item) {
         File file = localFile(item);
-        if (file == null || !file.exists()) return null;
+        if (file == null || !file.exists() || item == null || item.localPath == null) return null;
+        boolean kuwo = "kuwo".equals(item.audioSource);
         try {
-            return parseJson(FileUtil.readString(file));
+            String raw = FileUtil.readString(file);
+            String mediaName = new File(item.localPath).getName();
+            return parseJson(raw, mediaName, kuwo);
         } catch (Throwable t) {
             return null;
         }
     }
 
-    /** 把歌词写到缓存条目的文件夹（与 media 同级），供离线读取；已存在则不覆盖 */
-    public static void writeLocal(VideoCard item, Lyrics lyrics) {
+    /** 把歌词写到该曲目对应的歌词文件；已存在则不覆盖。酷我写按文件名隔离的 sidecar，并记录 media 文件名。 */
+    public static synchronized void writeLocal(VideoCard item, Lyrics lyrics) {
         File file = localFile(item);
-        if (file != null && !file.exists()) writeJson(file, lyrics);
+        String mediaName = hasLocalPath(item) ? new File(item.localPath).getName() : null;
+        if (file != null && !file.exists()) writeJson(file, lyrics, mediaName);
     }
 
-    public static void writeLocal(File folder, Lyrics lyrics) {
+    public static synchronized void writeLocal(File folder, Lyrics lyrics) {
         if (folder == null) return;
         File file = new File(folder, "lyrics.json");
         if (file.exists()) return;   // 离线优先：已有的本地歌词不被后来的网络结果覆盖
-        writeJson(file, lyrics);
+        writeJson(file, lyrics, null);
+    }
+
+    /** 删除与酷我音频文件一一对应的歌词 sidecar（不碰目录级共享 lyrics.json）。 */
+    static synchronized void deleteLocalSidecarForMedia(String mediaPath) {
+        if (mediaPath == null || mediaPath.isEmpty()) return;
+        try {
+            File sidecar = new File(mediaPath + ".lyrics.json");
+            if (sidecar.exists()) sidecar.delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 导出改名后把该曲 sidecar 原子写入新音频路径，并把 JSON 的 media 更新为新文件 basename；
+     * 仅在旧 sidecar 确属旧文件且写入成功后删除旧 sidecar，保证每曲独立且不串歌。
+     */
+    static synchronized boolean migrateLocalSidecarForExport(String oldMediaPath, String newMediaPath) {
+        if (oldMediaPath == null || newMediaPath == null || oldMediaPath.equals(newMediaPath)) return false;
+        File oldSidecar = new File(oldMediaPath + ".lyrics.json");
+        if (!oldSidecar.isFile()) return false;
+        File destSidecar = new File(newMediaPath + ".lyrics.json");
+        if (destSidecar.exists()) return false;
+        File temp = new File(destSidecar.getAbsolutePath() + ".tmp");
+        try {
+            String raw = FileUtil.readString(oldSidecar);
+            JSONObject root = new JSONObject(raw);
+            String oldName = new File(oldMediaPath).getName();
+            String stored = root.optString("media", "");
+            if (!stored.isEmpty() && !stored.equals(oldName)) return false;
+            root.put("media", new File(newMediaPath).getName());
+            File parent = destSidecar.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(temp), "UTF-8")) {
+                writer.write(root.toString());
+                writer.flush();
+            }
+            if (!temp.renameTo(destSidecar)) {
+                temp.delete();
+                return false;
+            }
+            oldSidecar.delete();
+            return true;
+        } catch (Throwable t) {
+            if (temp.exists()) temp.delete();
+            return false;
+        }
     }
 
     private static void writeCache(Context context, long cid, Lyrics lyrics) {
         if (cid <= 0) return;   // 本地条目没有 cid，只写 lyrics.json
-        writeJson(cacheFile(context, cid), lyrics);
+        writeJson(cacheFile(context, cid), lyrics, null);
     }
 
     private static Lyrics parseJson(String raw) {
+        return parseJson(raw, null, false);
+    }
+
+    private static Lyrics parseJson(String raw, String expectedMediaName, boolean requireMediaTag) {
         if (raw == null || raw.isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(raw);
+            String storedMedia = root.optString("media", "");
+            if (requireMediaTag && storedMedia.isEmpty()) return null;
+            if (!storedMedia.isEmpty() && expectedMediaName != null
+                    && !storedMedia.equals(expectedMediaName)) return null;
             JSONArray array = root.optJSONArray("lines");
             if (array == null) return null;
             Lyrics lyrics = new Lyrics();
@@ -459,6 +548,16 @@ public final class LyricProvider {
                 Line line = new Line();
                 line.timeMs = item.optLong("t", 0);
                 line.text = item.optString("x", "");
+                JSONArray w = item.optJSONArray("w");
+                if (w != null && w.length() > 0) {
+                    List<LrcParser.WordSpan> words = new ArrayList<>();
+                    for (int j = 0; j < w.length(); j++) {
+                        JSONArray span = w.optJSONArray(j);
+                        if (span == null) continue;
+                        words.add(new LrcParser.WordSpan(span.optLong(0), span.optLong(1), span.optString(2, "")));
+                    }
+                    if (!words.isEmpty()) line.words = words;
+                }
                 if (!line.text.isEmpty()) lyrics.lines.add(line);
             }
             return lyrics;
@@ -467,33 +566,43 @@ public final class LyricProvider {
         }
     }
 
-    private static void writeJson(File file, Lyrics lyrics) {
+    private static synchronized void writeJson(File file, Lyrics lyrics, String mediaName) {
         if (file == null || lyrics == null || lyrics.lines.isEmpty()) return;
-        OutputStreamWriter writer = null;
+        File temp = new File(file.getAbsolutePath() + ".tmp");
         try {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             JSONObject root = new JSONObject();
             root.put("source", lyrics.source);
+            if (mediaName != null && !mediaName.isEmpty()) root.put("media", mediaName);
             JSONArray array = new JSONArray();
             for (Line line : lyrics.lines) {
                 JSONObject item = new JSONObject();
                 item.put("t", line.timeMs);
                 item.put("x", line.text);
+                if (line.words != null && !line.words.isEmpty()) {
+                    JSONArray words = new JSONArray();
+                    for (LrcParser.WordSpan w : line.words) {
+                        if (w == null) continue;
+                        JSONArray span = new JSONArray();
+                        span.put(w.startMs);
+                        span.put(w.endMs);
+                        span.put(w.text);
+                        words.put(span);
+                    }
+                    if (words.length() > 0) item.put("w", words);
+                }
                 array.put(item);
             }
             root.put("lines", array);
-            writer = new OutputStreamWriter(new FileOutputStream(file), "UTF-8");
-            writer.write(root.toString());
-            writer.flush();
-        } catch (Throwable ignored) {
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (Throwable ignored) {
-                }
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(temp), "UTF-8")) {
+                writer.write(root.toString());
+                writer.flush();
             }
+            // 先完整关闭再同目录原子替换，避免崩溃留下半个 JSON 导致本地歌词解析失败。
+            if (!temp.renameTo(file)) temp.delete();
+        } catch (Throwable ignored) {
+            temp.delete();
         }
     }
 }

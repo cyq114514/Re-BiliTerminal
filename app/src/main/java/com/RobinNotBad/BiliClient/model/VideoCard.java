@@ -37,6 +37,10 @@ public class VideoCard implements Parcelable, Serializable {
     public String sourceOriginal = "";  // 原名 / 别名，用于「用原名再搜一次」
     //本地媒体文件绝对路径（1.3.3 反馈：缓存的音频用听歌模式听）；非空 = 音频队列直读文件，不走取流
     public String localPath = "";
+    // ↓↓↓ 第三方音频源（type="audio" 且 audioSource="kuwo"）：仍走听歌模式 / AudioPlayerService 队列。
+    // 不复用 cid/localPath 等字段：cid 仍是 0，表示没有 B 站分页/续播；aid 存酷我数字 rid。
+    public String audioSource = "";    // 空串 = B 站 au；"kuwo" = 酷我音乐
+    public String audioQualities = ""; // 酷我明文品质键，逗号分隔（如 "2000.flac,320.mp3"）
 
     public VideoCard(String title, String upName, String view, String cover, long aid, String bvid, String type) {
         this.title = title;
@@ -94,6 +98,8 @@ public class VideoCard implements Parcelable, Serializable {
         sourceSubjectId = in.readString();
         sourceOriginal = in.readString();
         localPath = in.readString();
+        audioSource = in.readString();
+        audioQualities = in.readString();
     }
 
     public static final Creator<VideoCard> CREATOR = new Creator<>() {
@@ -137,5 +143,7 @@ public class VideoCard implements Parcelable, Serializable {
         parcel.writeString(sourceSubjectId);
         parcel.writeString(sourceOriginal);
         parcel.writeString(localPath);
+        parcel.writeString(audioSource);
+        parcel.writeString(audioQualities);
     }
 }

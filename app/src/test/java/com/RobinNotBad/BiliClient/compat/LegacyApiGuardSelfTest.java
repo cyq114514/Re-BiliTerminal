@@ -103,6 +103,16 @@ public class LegacyApiGuardSelfTest {
         assertHasToken("class F { void a(android.content.Context c) { c.getExternalMediaDirs(); } }", ".getExternalMediaDirs(");
         assertHasToken("class F { void a(android.view.View v) { v.setBackgroundTintList(null); } }", ".setBackgroundTintList(");
         assertHasToken("class F { void a(android.content.Context c) { c.getSystemService(android.app.NotificationManager.class); } }", ".getSystemService(Class)");
+        assertHasToken("class F { void a(android.os.Handler h, Runnable r) { h.hasCallbacks(r); } }", ".hasCallbacks(");
+    }
+
+    @Test
+    public void handlerCompatHasCallbacksIsAllowed() {
+        assertNoViolation("import androidx.core.os.HandlerCompat; class F { void a(android.os.Handler h, Runnable r) {"
+                + " if (!HandlerCompat.hasCallbacks(h, r)) h.postDelayed(r, 100L); } }");
+        // API29 已有公开实现，但项目 minSdk 19：无 SDK 守卫的直调仍必须被标记
+        assertHasToken("class F { void a(android.os.Handler h, Runnable r) { if (false) h.hasCallbacks(r); } }",
+                ".hasCallbacks(");
     }
 
     @Test
