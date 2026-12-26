@@ -109,6 +109,7 @@ public final class HiwearAccountActivity extends BaseActivity {
         cancel=findViewById(R.id.hiwear_cancel);query=findViewById(R.id.hiwear_query);refresh=findViewById(R.id.hiwear_refresh_files);
         challenge=findViewById(R.id.hiwear_challenge);providers=findViewById(R.id.hiwear_providers);
         attachments=findViewById(R.id.hiwear_attachment_list);history=findViewById(R.id.hiwear_history_list);
+        if(state==null)prepareInitialFocus(scroll);
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
         password.setFilters(new InputFilter[]{new InputFilter.LengthFilter(512)});
         otp.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
@@ -129,6 +130,32 @@ public final class HiwearAccountActivity extends BaseActivity {
         query.setOnClickListener(v->queryAttachments());
         refresh.setOnClickListener(v->refreshHistory());
         updateControls();
+    }
+
+    /** Viewing notices or saved files must not open a credential editor's IME before
+     * the user's own interaction. Only this new page's initial focus is affected.
+     * Once the user focuses any editor, restore the window's original input policy. */
+    private void prepareInitialFocus(ViewGroup scroll) {
+        final int originalMode=getWindow().getAttributes().softInputMode;
+        getWindow().setSoftInputMode((originalMode & ~android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        int previous=scroll.getDescendantFocusability();
+        scroll.setFocusableInTouchMode(true);
+        scroll.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        try{scroll.requestFocus();}finally{scroll.setDescendantFocusability(previous);}
+        final View.OnFocusChangeListener restoreOnEditing=new View.OnFocusChangeListener(){
+            @Override public void onFocusChange(View v,boolean focused){
+                if(!focused)return;
+                // Android's setSoftInputMode(0) clears the explicit override but does
+                // not assign softInputMode. Restore the actual attribute as well,
+                // including the normal unspecified (0) case, before dispatch.
+                getWindow().getAttributes().softInputMode=originalMode;
+                getWindow().setSoftInputMode(originalMode);
+                name.setOnFocusChangeListener(null);password.setOnFocusChangeListener(null);otp.setOnFocusChangeListener(null);
+            }
+        };
+        name.setOnFocusChangeListener(restoreOnEditing);password.setOnFocusChangeListener(restoreOnEditing);
+        otp.setOnFocusChangeListener(restoreOnEditing);
     }
 
     @Override protected void onStart(){

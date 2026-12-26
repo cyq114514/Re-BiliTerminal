@@ -68,7 +68,7 @@ final class HiwearManualAnnouncementContract {
     private final CountDownLatch inFlight = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
     private final java.util.List<String> receipts=new java.util.ArrayList<>();
-    private String caseTag;
+    private String caseTag,markerPaintDiagnostic="not attempted";
     private Activity about;
     private Activity page;
     private Instrumentation.ActivityMonitor monitor;
@@ -559,6 +559,7 @@ final class HiwearManualAnnouncementContract {
             while(SystemClock.uptimeMillis()<until){
                 int id=ownedWindow(a);
                 OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString());
                 if(target!=null){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
                     if(frame!=null){
@@ -566,7 +567,11 @@ final class HiwearManualAnnouncementContract {
                         try{
                             OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
                             double[] score=target.score(frame);
-                            boolean good=target.same(latest)&&ownedWindow(a)==id&&score[0]>=.45&&score[1]>=20;
+                            int after=ownedWindow(a);
+                            boolean good=target.same(latest)&&after==id&&score[0]>=.45&&score[1]>=20;
+                            markerPaintDiagnostic+=" frame="+frame.getWidth()+"x"+frame.getHeight()+
+                                    " afterDecor="+after+" same="+target.same(latest)+" q="+score[0]+","+score[1]+
+                                    " previousSame="+target.same(previous)+" previousDecor="+priorWindow;
                             if(good&&priorWindow==id&&target.same(previous)&&priorScore!=null&&previousFrame!=null){
                                 Painted accepted=new Painted(a,id,target,previousFrame,frame,priorScore,score);
                                 previousFrame=null;retain=true;return accepted;
@@ -576,6 +581,7 @@ final class HiwearManualAnnouncementContract {
                             previous=good?target:null;priorScore=good?score:null;priorWindow=good?id:-1;
                         }finally{if(!retain)frame.recycle();}
                     }else{
+                        markerPaintDiagnostic+=" compositor absent";
                         if(previousFrame!=null)previousFrame.recycle();
                         previousFrame=null;previous=null;priorScore=null;priorWindow=-1;
                     }
@@ -661,8 +667,36 @@ final class HiwearManualAnnouncementContract {
         throw last;
     }
     private void captureMarker(Activity a,String stage,String marker) throws Exception {
-        TextView text=awaitView(a,R.id.hiwear_announcement_body);
+        TextView text=awaitView(a,R.id.hiwear_announcement_body);markerPaintDiagnostic="not attempted";
         try(Painted proof=reveal(a,text,marker)){save(a,stage,proof);}
+        catch(AssertionError failed){
+            // Failure-only trace: do not vary the proven Stage1 glyph/mask thresholds,
+            // or replace any expected receipt with this optional, real compositor PNG.
+            String details=markerPaintDiagnostic;int[] y={-1};Rect shown=new Rect(),window=new Rect(),controls=new Rect();
+            try{
+                onMain(()->{y[0]=scroller(a).getScrollY();OfflineFeedDeviceEvidence.screenBounds(text,shown);
+                    OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.hiwear_announcement_attachment_actions),controls);
+                    a.getWindow().getDecorView().getWindowVisibleDisplayFrame(window);});
+                int before=ownedWindow(a);details+=" viewport="+tryViewport(a)+" body="+shown+" scrollY="+y[0]+
+                        " window="+window+" attachmentControls="+controls+" decorBefore="+before;
+                if(before>=0){
+                    Bitmap bitmap=OfflineFeedDeviceEvidence.capture(runner,a);
+                    if(bitmap!=null)try {
+                        if(ownedWindow(a)==before)saveOriginal(bitmap,"hiwear-"+caseTag+"-"+stage+"-first-failure.png");
+                        else details+=" retired-before-capture";
+                    }finally{bitmap.recycle();}
+                }
+            }catch(Throwable unavailable){failed.addSuppressed(unavailable);details+=" diagnostic="+unavailable.getClass().getSimpleName();}
+            try{
+                File folder=new File(context.getFilesDir(),"hiwear-manual");
+                if(!folder.isDirectory()&&!folder.mkdirs())throw new java.io.IOException("diagnostics dir");
+                try(FileOutputStream out=new FileOutputStream(new File(folder,"hiwear-"+caseTag+"-"+stage+"-marker-diagnostics.txt"))){
+                    out.write(("HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag="+caseTag+" stage="+stage+"\n"+details+"\n")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }catch(Throwable unavailable){failed.addSuppressed(unavailable);}
+            throw failed;
+        }
     }
     private String saveOriginal(Bitmap frame,String name) throws Exception {
         ByteArrayOutputStream png=new ByteArrayOutputStream();

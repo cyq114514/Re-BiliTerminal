@@ -53,6 +53,7 @@ public final class HiwearAccountUiContract {
     private final Instrumentation runner;
     private final Context context;
     private String tag;
+    private View diagnosticTarget;
     private Activity announcement, page;
     private Instrumentation.ActivityMonitor monitor;
     private final AtomicInteger opens=new AtomicInteger(),reads=new AtomicInteger(),writes=new AtomicInteger(),queries=new AtomicInteger(),gets=new AtomicInteger();
@@ -85,6 +86,13 @@ public final class HiwearAccountUiContract {
         final float beforeScale=prior[0] instanceof Float?(Float)prior[0]:1f;
         final HiwearAccountActivity.TestFactory oldFactory=HiwearAccountActivity.testFactory;
         tag=shape+"-"+Math.round(scale*100);
+        // Remove only this fixture profile's named artifacts. A failed rerun must
+        // not upload another run's successful PNGs/summary as partial diagnostics.
+        File evidence=new File(context.getFilesDir(),"hiwear-account");
+        String[] previous=evidence.list();
+        if(previous!=null)for(String name:previous)if(name.equals("hiwear-account-"+tag+".txt")||
+                name.startsWith("hiwear-account-"+tag+"-"))require(new File(evidence,name).delete(),"clear prior own profile evidence");
+        visual.stage("baseline-density");
         String sub="hiwear-account-fixture-"+System.nanoTime();
         privateRoot=new File(HiwearPrivateStore.privateRoot(context),sub);
         downloadRoot=new File(context.getFilesDir(),"HiWearDownloads/"+sub);
@@ -119,6 +127,7 @@ public final class HiwearAccountUiContract {
             require(prefs.edit().putFloat("dpi",scale).putBoolean("player_ui_round",true)
                     .putString("round_ui_mode",shape).putBoolean("ui_rotatory_enable",true).commit(),"set display fixture");
             main(()->BiliTerminal.DPI_FORCE_CHANGE=true);
+            visual.stage("initial-announcement");
             announcement=runner.startActivitySync(new Intent(context,HiwearAnnouncementActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             runner.waitForIdleSync();require(reads.get()==0 && opens.get()==0,"anonymous entry creates no account/requests");
             tap(announcement,()->announcement.findViewById(R.id.hiwear_announcement_load));
@@ -129,10 +138,12 @@ public final class HiwearAccountUiContract {
             main(()->{
                 require(ScreenProfile.isRoundUi(page)=="round".equals(shape),"actual screen profile");
                 require(Math.abs(page.getResources().getDisplayMetrics().density-physical*scale)<=physical*scale*.025f,"actual scaled context");
+                require(!(page.getCurrentFocus() instanceof EditText),"initial screen must not focus a credential editor");
                 require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"separate defaults off");
             });
             shot("remember",()->page.findViewById(R.id.hiwear_remember),0);
             shot("trust",()->page.findViewById(R.id.hiwear_trust),0);
+            main(()->require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"both still off immediately before first explicit tap"));
             // Actual independent consent tap, keyboard fixture values after real field taps.
             tap(page,()->page.findViewById(R.id.hiwear_remember));
             main(()->require(checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"remember only"));
@@ -200,7 +211,7 @@ public final class HiwearAccountUiContract {
             shot("history",()->findText(page,"另存为 · good.bin"),-1);
             explicitExport();
             explicitShare();
-        }catch(Throwable failed){primary=failed;rethrow(failed);}
+        }catch(Throwable failed){primary=failed;diagnose(page!=null?page:announcement,diagnosticTarget,failed);rethrow(failed);}
         finally{
             loginRelease.countDown();downloadRelease.countDown();
             Throwable cleanup=null;
@@ -246,10 +257,10 @@ public final class HiwearAccountUiContract {
                         int actual=BiliTerminal.getFitDisplayContext(context).getResources().getDisplayMetrics().densityDpi;
                         require(actual==(int)(physical*160*beforeScale),"restored fitted density");
                     });
-                    if(expected!=null)rebuilt=densityProbe();
+                    if(expected!=null){visual.stage("restore-density-rebuilt");rebuilt=densityProbe();}
                 }finally{main(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce);}
                 if(expected!=null){
-                    DensityWitness ordinary=densityProbe();
+                    visual.stage("restore-density-ordinary");DensityWitness ordinary=densityProbe();
                     require(rebuilt!=null&&rebuilt.matches(expected)&&ordinary.matches(expected)&&rebuilt.owner!=ordinary.owner,"two actual fresh restored density witnesses");
                 }
                 require(context.getResources().getConfiguration().densityDpi==originalConfig&&
@@ -257,7 +268,7 @@ public final class HiwearAccountUiContract {
                         "original context/metrics/force restored");
             });
             cleanup=attempt(cleanup,()->main(()->BiliTerminal.DPI_FORCE_CHANGE=originalForce));
-            if(cleanup!=null){if(primary!=null)primary.addSuppressed(cleanup);else rethrow(cleanup);}
+            if(cleanup!=null){if(primary!=null)primary.addSuppressed(cleanup);else {diagnose(null,null,cleanup);rethrow(cleanup);}}
         }
         receipt(); // only after real retirement, all fixture cleanup and density restoration
     }
@@ -293,15 +304,34 @@ public final class HiwearAccountUiContract {
         Activity probe=runner.startActivitySync(new Intent(context,HiwearAnnouncementActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Throwable primary=null;
         try{
-            visual.awaitOwner(probe);DensityWitness[] result={null};main(()->result[0]=new DensityWitness(probe));return result[0];
-        }catch(Throwable failed){primary=failed;rethrow(failed);return null;}
+            visual.awaitDensityWitness(probe,R.id.hiwear_announcement_load);DensityWitness[] result={null};main(()->result[0]=new DensityWitness(probe));return result[0];
+        }catch(Throwable failed){primary=failed;diagnose(probe,null,failed);rethrow(failed);return null;}
         finally{Throwable cleanup=attempt(null,()->finishPage(probe));if(cleanup!=null){if(primary!=null)primary.addSuppressed(cleanup);else rethrow(cleanup);}}
+    }
+    private void diagnose(Activity owner,View target,Throwable failure){
+        try{visual.failure(owner,target,owner==null?0:scrollId(owner),tag,failure);}
+        catch(Throwable unavailable){failure.addSuppressed(unavailable);}
     }
     private void openAccount()throws Exception{
         monitor=runner.addMonitor(HiwearAccountActivity.class.getName(),null,false);
+        Rect before=new Rect();main(()->announcement.getWindow().getDecorView().getWindowVisibleDisplayFrame(before));
         tap(announcement,()->findText(announcement,"查看公告附件"));
         page=runner.waitForMonitorWithTimeout(monitor,10000);require(page!=null,"real per-notice account screen opened");
         runner.removeMonitor(monitor);monitor=null;runner.waitForIdleSync();
+        visual.stage("account-entry-ready");diagnosticTarget=null;
+        int[] consecutive={0};
+        waitFor(()->{
+            boolean[] focused={false},nonEditor={false};
+            Rect actual=new Rect();
+            main(()->{
+                page.getWindow().getDecorView().getWindowVisibleDisplayFrame(actual);
+                focused[0]=page.hasWindowFocus();nonEditor[0]=!(page.getCurrentFocus() instanceof EditText);
+            });
+            visual.entryViewport(before,actual,nonEditor[0]);
+            if(focused[0]&&!before.isEmpty()&&actual.equals(before)&&nonEditor[0])consecutive[0]++;
+            else consecutive[0]=0;
+            return consecutive[0]>=2;
+        });
     }
     private void loginFields()throws Exception{
         input(R.id.hiwear_login_name,"fixture");input(R.id.hiwear_login_password,"sample");
@@ -315,6 +345,9 @@ public final class HiwearAccountUiContract {
         // Direct real tap is verified; this assigns synthetic fixture input, not a real IME acceptance claim.
         main(()->{
             EditText field=page.findViewById(id);require(field.hasFocus(),"actual field tap focused input");
+            require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
+                    !=android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
+                    "initial-only IME override relinquished at actual editor focus");
             field.setText(text);
             Object service=page.getSystemService(Context.INPUT_METHOD_SERVICE);
             if(service instanceof android.view.inputmethod.InputMethodManager)
@@ -510,7 +543,8 @@ public final class HiwearAccountUiContract {
         require(result[0] instanceof TextView,"actual label/editor target");return (TextView)result[0];
     }
     private void tap(Activity a,Find finder)throws Exception{
-        TextView view=target(finder);
+        diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
+        visual.stage("tap-resource-"+view.getId());
         if(view instanceof EditText)visual.focusEditor(a,(EditText)view,scrollId(a));
         else visual.tap(a,view,scrollId(a));
     }
@@ -527,9 +561,17 @@ public final class HiwearAccountUiContract {
         }
     }
     private void shot(String stage,Find finder,int expectedChecked)throws Exception{
-        TextView view=target(finder);
+        visual.stage("shot-"+stage);diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
         try(HiwearAccountVisualEvidence.Proof proof=visual.reveal(page,view,scrollId(page),false)){
-            require(proof.checked==expectedChecked,"actual control state in both capture frames");
+            int expectedConsents;
+            switch(stage){
+                case "remember-on":case "provider":case "challenge":expectedConsents=1;break;
+                case "trust-on":expectedConsents=2;break;
+                case "remember":case "trust":case "history-file":case "history":expectedConsents=0;break;
+                default:throw new AssertionError("unknown consent evidence stage");
+            }
+            require(proof.checked==expectedChecked&&proof.consents==expectedConsents,
+                    "actual target and BOTH independent consent states in both capture frames");
             require(proof.window==visual.awaitOwner(page),"same exact screenshot window owner");
             String base="hiwear-account-"+tag+"-"+stage;
             String first=saveOriginal(proof.first,base+"-first.png"),second=saveOriginal(proof.second,base+".png");
@@ -540,7 +582,7 @@ public final class HiwearAccountUiContract {
                     " viewport="+vp.left+","+vp.top+","+vp.right+","+vp.bottom+" point="+proof.x+","+proof.y+" ink="+ink.left+","+ink.top+","+ink.right+","+ink.bottom+
                     " q="+(int)Math.round(proof.firstScore[0]*1000)+","+(int)Math.round(proof.secondScore[0]*1000)+
                     " contrast="+(int)Math.round(proof.firstScore[1])+","+(int)Math.round(proof.secondScore[1])+
-                    " checked="+proof.checked+" scroll="+proof.scroll);
+                    " checked="+proof.checked+" consentMask="+proof.consents+" scroll="+proof.scroll);
         }
     }
     private void receipt()throws Exception{

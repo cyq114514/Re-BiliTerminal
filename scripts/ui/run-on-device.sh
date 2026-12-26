@@ -341,6 +341,20 @@ for shape_scale in square-100 round-180; do
     shape=${shape_scale%-*}; scale=${shape_scale#*-}
     receipt="$REPORT/hiwear-manual/hiwear-$shape_scale.txt"
     adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale.txt" > "$receipt" || HIWEAR_CAPTURE_EXIT=2
+    for marker_stage in loaded bottom; do
+        stem="hiwear-$shape_scale-$marker_stage"
+        diag="$REPORT/hiwear-manual/$stem-marker-diagnostics.txt"
+        if adb exec-out run-as "$PKG" cat "files/hiwear-manual/$stem-marker-diagnostics.txt" >"$diag.tmp" 2>/dev/null &&
+            grep -Fxq "HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale stage=$marker_stage" "$diag.tmp" &&
+            [[ $(wc -c <"$diag.tmp") -le 16384 ]]; then
+            mv "$diag.tmp" "$diag"
+            adb exec-out run-as "$PKG" cat "files/hiwear-manual/$stem-first-failure.png.b64" 2>/dev/null |
+                python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/hiwear-manual/$stem-first-failure.png" ||
+                printf 'HiWear marker failure PNG unavailable: %s\n' "$stem" >&2
+        else
+            rm -f "$diag.tmp"
+        fi
+    done
     for stage in entry before loaded bottom; do
         for suffix in -first ""; do
             name="hiwear-$shape_scale-$stage$suffix.png"
@@ -349,6 +363,23 @@ for shape_scale in square-100 round-180; do
         done
     done
     python3 -B scripts/legacy-resources/evidence.py hiwear-frames "$REPORT/screenshots" "$receipt" "$shape" "$scale" || HIWEAR_CAPTURE_EXIT=2
+    # Failure-only raw geometry/ownership trace and exact compositor capture.
+    # Missing optional diagnostics never count as a pass; required account proofs below
+    # still independently enforce every frame, raw result and original PNG hash.
+    mkdir -p "$REPORT/hiwear-account-diagnostics"
+    diag="hiwear-account-$shape_scale-diagnostics.txt"
+    tmp="$REPORT/hiwear-account-diagnostics/$diag.tmp"
+    if adb exec-out run-as "$PKG" cat "files/hiwear-account/$diag" >"$tmp" 2>/dev/null &&
+        grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$tmp" &&
+        [[ $(wc -c <"$tmp") -le 131072 ]]; then
+        mv "$tmp" "$REPORT/hiwear-account-diagnostics/$diag"
+        name="hiwear-account-$shape_scale-first-failure.png"
+        adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" 2>/dev/null |
+            python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/hiwear-account-diagnostics/$name" ||
+            printf 'HiWear first-failure PNG unavailable: %s\n' "$name" >&2
+    else
+        rm -f "$tmp"
+    fi
     for stage in remember trust remember-on provider challenge trust-on history-file history; do
         for suffix in -first ""; do
             name="hiwear-account-$shape_scale-$stage$suffix.png"

@@ -49,6 +49,57 @@ has_menu_shot() {
     listing=$(timeout 5 adb shell "run-as '$app' sh -c 'if [ -f \"$path\" ]; then echo LEGACY_EVIDENCE_PRESENT; fi'" </dev/null 2>/dev/null | tr -d '\r') &&
         [[ "$listing" == LEGACY_EVIDENCE_PRESENT ]]
 }
+# On a failed Stage2 run preserve only the fixed synthetic fixture files that actually
+# exist. This does not produce any success receipt or replace the original runner status.
+copy_hiwear_failure() {
+    mkdir -p legacy-evidence/hiwear-account-diagnostics
+    local shape scale variant shot diag tmp suffix stem
+    for scale in 100 180; do
+        for shape in square round; do
+            stem="hiwear-account-$shape-$scale"
+            diag="$stem-diagnostics.txt"
+            tmp="legacy-evidence/hiwear-account-diagnostics/$diag.tmp"
+            if timeout 12 adb shell run-as "$app" cat "files/hiwear-account/$diag" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
+                [[ $(wc -c <"$tmp") -le 131072 ]]; then
+                mv "$tmp" "legacy-evidence/hiwear-account-diagnostics/$diag"
+            else
+                rm -f "$tmp"
+            fi
+            for variant in first-failure remember trust remember-on provider challenge trust-on history-file history; do
+                for suffix in -first ""; do
+                    [[ $variant != first-failure || -z $suffix ]] || continue
+                    shot="$stem-$variant$suffix.png"
+                    if [[ ! -s "legacy-evidence/$shot" ]] && has_menu_shot "$shot" hiwear-account; then
+                        copy_menu_shot "$shot" hiwear-account || printf 'HiWear partial diagnostic unavailable: %s\n' "$shot" >&2
+                    fi
+                done
+            done
+        done
+    done
+}
+copy_hiwear_marker_failure() {
+    local scale shape stage stem tmp
+    for scale in 100 180; do
+        for shape in square round; do
+            for stage in loaded bottom; do
+                stem="hiwear-$shape-$scale-$stage"
+                tmp="legacy-evidence/$stem-marker-diagnostics.txt.tmp"
+                if timeout 12 adb shell run-as "$app" cat "files/hiwear-manual/$stem-marker-diagnostics.txt" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
+                    grep -Fxq "HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale stage=$stage" "$tmp" &&
+                    [[ $(wc -c <"$tmp") -le 16384 ]]; then
+                    mv "$tmp" "legacy-evidence/$stem-marker-diagnostics.txt"
+                    if has_menu_shot "$stem-first-failure.png" hiwear-manual; then
+                        copy_menu_shot "$stem-first-failure.png" hiwear-manual ||
+                            printf 'HiWear marker failure PNG unavailable: %s\n' "$stem" >&2
+                    fi
+                else
+                    rm -f "$tmp"
+                fi
+            done
+        done
+    done
+}
 # Actual API28 test-only key refresh diagnostics use the same private test-app directory.
 # Keep raw bytes as text; absence, remote stderr/false zero or unexpected content
 # cannot be a successful diagnostic. Failure cleanup may copy a partial trace.
@@ -89,6 +140,12 @@ qookie_shots() {
 cleanup() {
     rc=$?
     trap - EXIT
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_manual_started:-0} == 1 ]]; then
+        copy_hiwear_marker_failure || printf 'HiWear marker diagnostics incomplete\\n' >&2
+    fi
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_account_started:-0} == 1 ]]; then
+        copy_hiwear_failure || printf 'HiWear diagnostic copy incomplete\n' >&2
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         while IFS= read -r -u 3 shot; do
             if has_menu_shot "$shot" qookie-geometry; then
@@ -206,6 +263,7 @@ run_suite() {
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale"
 }
 run_suite legacy-resources 100
+hiwear_manual_started=1
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180
 # Existing settings backup API needs the app's existing legacy storage permission only in
@@ -214,6 +272,7 @@ if (( API >= 23 )); then
     adb shell pm grant "$app" android.permission.READ_EXTERNAL_STORAGE
     adb shell pm grant "$app" android.permission.WRITE_EXTERNAL_STORAGE
 fi
+hiwear_account_started=1
 run_suite hiwear-account 100 240
 run_suite hiwear-account 180 240
 for scale in 100 180; do

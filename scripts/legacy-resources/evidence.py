@@ -556,6 +556,7 @@ def verify_rotary_receipts(lines, terminal, api):
 
 ACCOUNT_STAGES=("remember","trust","remember-on","provider","challenge","trust-on","history-file","history")
 ACCOUNT_CHECKED=(0,0,1,1,-1,1,-1,-1)
+ACCOUNT_CONSENTS=(0,0,1,1,1,2,0,0)
 
 
 def account_frames(records,shape,scale,expected_native):
@@ -563,24 +564,24 @@ def account_frames(records,shape,scale,expected_native):
     check(shape in ("square","round") and scale in ("100","180"),"unexpected account profile")
     check(len(records)==len(ACCOUNT_STAGES)+1,"missing/repeated account frame or summary")
     frames=[]
-    for row,stage,checked in zip(records,ACCOUNT_STAGES,ACCOUNT_CHECKED):
+    for row,stage,checked,consents in zip(records,ACCOUNT_STAGES,ACCOUNT_CHECKED,ACCOUNT_CONSENTS):
         pattern=(rf"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha=([0-9a-f]{{64}}),([0-9a-f]{{64}})"
                  r" px=([1-9][0-9]*)x([1-9][0-9]*) owner=(-?[1-9][0-9]*) window=([0-9]+)"
                  r" native=([01]) logical=([01]) viewport=([0-9]+),([0-9]+),([0-9]+),([0-9]+) point=([0-9]+),([0-9]+)"
                  r" ink=([0-9]+),([0-9]+),([0-9]+),([0-9]+)"
-                 r" q=([0-9]+),([0-9]+) contrast=([0-9]+),([0-9]+) checked=(-?\d+) scroll=([0-9]+)")
+                 r" q=([0-9]+),([0-9]+) contrast=([0-9]+),([0-9]+) checked=(-?\d+) consentMask=([0-3]) scroll=([0-9]+)")
         m=re.fullmatch(pattern,row)
         check(m is not None,"invalid/out-of-order actual account glyph receipt")
         first,second=m[1],m[2]
         width,height,owner,window=map(int,m.groups()[2:6])
         native,logical=m.groups()[6:8]
         vl,vt,vr,vb,x,y,left,top,right,bottom=map(int,m.groups()[8:18])
-        q1,q2,c1,c2,state,scroll=map(int,m.groups()[18:])
+        q1,q2,c1,c2,state,consentMask,scroll=map(int,m.groups()[18:])
         check(0<=window<2147483647 and width<=2048 and height<=2048 and width*height<=3500000 and
               0<=left<right<=width and 0<=top<bottom<=height and
               8<=(right-left)*(bottom-top)<=200000 and
               450<=q1<=1000 and 450<=q2<=1000 and 20<=c1<=255 and 20<=c2<=255
-              and state==checked,"account glyph geometry/correlation/control state invalid")
+              and state==checked and consentMask==consents,"account glyph geometry/correlation/control state invalid")
         check(native==expected_native and logical==("1" if shape=="round" else "0"),
               "observed native/selected account shapes differ from matrix")
         check(0<=vl<=left<right<=vr<=width and 0<=vt<=top<bottom<=vb<=height and

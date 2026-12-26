@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
-                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED)
+                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -151,12 +151,12 @@ class LegacyEvidence(unittest.TestCase):
         digests=digests or {stage:("f"*64,"f"*64) for stage in ACCOUNT_STAGES}
         logical=int(shape=="round")
         out=[]
-        for i,(stage,state) in enumerate(zip(ACCOUNT_STAGES,ACCOUNT_CHECKED)):
+        for i,(stage,state,consents) in enumerate(zip(ACCOUNT_STAGES,ACCOUNT_CHECKED,ACCOUNT_CONSENTS)):
             owner,window=(111,31) if i<6 else (222,32)
             first,second=digests[stage]
             out.append(f"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha={first},{second} px=240x240 "
                        f"owner={owner} window={window} native={native} logical={logical} "
-                       f"viewport=0,20,240,240 point=120,110 ink=90,90,150,130 q=700,720 contrast=50,45 checked={state} scroll={10*i}")
+                       f"viewport=0,20,240,240 point=120,110 ink=90,90,150,130 q=700,720 contrast=50,45 checked={state} consentMask={consents} scroll={10*i}")
         out.append(f"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
                    "backup=true history=true exported=true sharedChooser=true restored=true width=240 height=240")
         return out
@@ -202,6 +202,7 @@ class LegacyEvidence(unittest.TestCase):
                     good.replace("account-round","account-square"),good.replace("restored=true","restored=false",1),
                     good.replace("px=240x240","px=320x240",1),good.replace("q=700,720","q=44,720",1),
                     good.replace("contrast=50,45","contrast=0,45",1),good.replace("checked=0","checked=1",1),
+                    good.replace("consentMask=0","consentMask=1",1),
                     good.replace("owner=222 window=32","owner=111 window=31"),
                     good.replace("ink=90,90,150,130","ink=220,220,235,235",1),
                     good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 1",1)):
