@@ -17,7 +17,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity;
+import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
+import com.RobinNotBad.BiliClient.service.DownloadService;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.model.AudioQueue;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.service.AudioPlayerService;
@@ -71,6 +74,8 @@ public final class MusicHomeActivity extends InstanceActivity {
                 AudioPlayerService.startSingleAudio(this, query.sid);
                 openPlayer();
             }, query.sid));
+            rows.add(new Row("↓", "缓存 au" + query.sid, "仅限有权保存的免费音频",
+                    () -> confirmCache(query.sid), 0));
         }
         List<VideoCard> matches = new ArrayList<>();
         for (Map.Entry<String, ?> entry : new TreeMap<>(saved).entrySet()) {
@@ -110,7 +115,19 @@ public final class MusicHomeActivity extends InstanceActivity {
         rows.add(new Row("↓", "本地音频", rows.isEmpty() ? "暂无匹配，打开缓存或输入 au 号" : "打开缓存列表",
                 () -> startActivity(new Intent(this, LocalListActivity.class)
                         .putExtra(LocalListActivity.EXTRA_AUDIO_ONLY, true)), 0));
+        rows.add(new Row("≡", "下载管理", "查看进度、取消或重试",
+                () -> startActivity(new Intent(this, DownloadListActivity.class)), 0));
         adapter.notifyDataSetChanged();
+    }
+
+    private void confirmCache(long sid) {
+        new AdaptiveDialog.Builder(this)
+                .setTitle("缓存 au" + sid)
+                .setMessage("请确认有权保存这首音频。将使用网络下载到本地，付费与试听音频不缓存。")
+                .setPositiveButton("开始缓存", (dialog, which) ->
+                        DownloadService.startDownloadAuAudio("音频 au" + sid, sid, ""))
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void openPlayer() {

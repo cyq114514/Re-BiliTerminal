@@ -147,7 +147,39 @@ final class OfflineFeedDeviceEvidence {
         }
     }
 
-    /** Scope interactive-window observation to this physical round-entry drag only. */
+    // On API 30 the native clock can resume before the covering Activity leaves
+    // the accessibility window registry. Track the transition, then restore the
+    // observer before any subsequent frame, ownership or touch assertions.
+    static void finishBlocker(Instrumentation inst, Activity blocker, Activity feed) {
+        if (Build.VERSION.SDK_INT != 30) {
+            main(blocker::finish);
+            return;
+        }
+        try (RoundEntryWindows windows = new RoundEntryWindows(inst)) {
+            main(blocker::finish);
+            assertTrue("covering cache screen did not retire", await(3000, () ->
+                    blocker.isDestroyed() && !blocker.getWindow().getDecorView().isAttachedToWindow()
+                    && feed.hasWindowFocus() && !feed.isFinishing() && !feed.isDestroyed()));
+            long deadline = SystemClock.uptimeMillis() + 3000;
+            do {
+                int owner = PlayerMoreSortTouch.currentWindow(inst, feed);
+                java.util.List<android.view.accessibility.AccessibilityWindowInfo> snapshot = windows.ui.getWindows();
+                try {
+                    for (android.view.accessibility.AccessibilityWindowInfo window : snapshot) {
+                        if (owner >= 0 && window.getId() == owner && window.isActive() && window.isFocused()
+                                && window.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                                && PlayerMoreSortTouch.currentWindow(inst, feed) == owner) return;
+                    }
+                } finally {
+                    for (android.view.accessibility.AccessibilityWindowInfo window : snapshot) window.recycle();
+                }
+                SystemClock.sleep(90);
+            } while (SystemClock.uptimeMillis() < deadline);
+            fail("offline feed did not recover its active application window");
+        }
+    }
+
+    /** Scope interactive-window observation to a round entry drag or cache return. */
     @androidx.annotation.RequiresApi(29)
     private static final class RoundEntryWindows implements AutoCloseable {
         final android.app.UiAutomation ui;

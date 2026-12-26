@@ -20,9 +20,11 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.DownloadListActivity;
 import com.RobinNotBad.BiliClient.activity.video.local.LocalListActivity;
+import com.RobinNotBad.BiliClient.api.AudioApi;
 import com.RobinNotBad.BiliClient.api.BgmApi;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.helper.sql.DownloadSqlHelper;
+import com.RobinNotBad.BiliClient.model.AudioStream;
 import com.RobinNotBad.BiliClient.model.DownloadSection;
 import com.RobinNotBad.BiliClient.model.bgm.BgmSubject;
 import com.RobinNotBad.BiliClient.model.PlayerData;
@@ -42,6 +44,7 @@ import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.LyricProvider;
+import com.RobinNotBad.BiliClient.util.music.LrcParser;
 import com.RobinNotBad.BiliClient.util.MediaMerger;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -207,7 +210,7 @@ public class DownloadService extends Service {
                     section_tmp = getFirst(true);
                     resume = resumeEnabled(section_tmp)
                             ? new Mp4Resume(getCacheDir(), section_tmp.id, this::transferActive) : null;
-                    dash = section_tmp != null && "video_dash".equals(section_tmp.downloadType)
+                    dash = section_tmp != null && (section_tmp.isAuAudio() || "video_dash".equals(section_tmp.downloadType))
                             ? new DashQueueTransfer(section_tmp.id, this::transferActive) : null;
                     currentMp4 = ownedMp4 = resume;
                     currentDash = ownedDash = dash;
@@ -245,6 +248,19 @@ public class DownloadService extends Service {
                         urls_video.add(task.mediaUrl);
                         urls_audio = null;
                         url_danmaku = null;   //第三方没有 cid，落盘分支会跳过字幕与弹幕
+                    } else if (task.isAuAudio()) {
+                        // B 站 au 音频条目：cid=0，不走 playurl，直接按 auid 取音频流，
+                        // 落盘仍走「仅音频」缓存方案（audio.m4a + cover + lyrics）
+                        if (!AuCachePolicy.eligible(task.aid, AudioApi.getSong(task.aid))) {
+                            throw new JSONException("该音频不可缓存");
+                        }
+                        if (!attemptActive(resume, dash)) continue;
+                        AudioStream stream = AudioApi.getStream(task.aid);
+                        if (!AuCachePolicy.accepts(task.aid, stream)) {
+                            throw new JSONException("没有可缓存的完整音频");
+                        }
+                        urls_audio = new ArrayList<>(stream.cdns);
+                        urls_video = null;
                     } else if (task.isAudioOnly()) {
                         PlayerApi.getVideoDash(data);
                         //优先用刚拉取的新链接：数据库里持久化的 URL 数小时就过期，
@@ -359,7 +375,9 @@ public class DownloadService extends Service {
                             // 根据下载类型选择下载内容
                             if (task.isAudioOnly()) {
                                 toastState("下载音频");
-                                result = downFile(urls_audio, new File(path_single, "audio.m4a"), true);
+                                result = downFile(urls_audio, new File(path_single, "audio.m4a"), true,
+                                        null, task, 0, dash);
+                                if (result != NORMAL && !attemptActive(resume, dash)) continue;
                                 if (result != NORMAL) {
                                     failed = true;
                                     exitCode = result;
@@ -483,12 +501,12 @@ public class DownloadService extends Service {
                         continue;
                     }
 
+                    if (!completeSection(task.id, resume, dash)) continue;
                     if (task.isAudioOnly()) {
                         final long duration = mediaDurationMs;
                         final File destination = file_sign.getParentFile();
                         CenterThreadPool.run(() -> saveLyricsToCache(task, destination, duration));
                     }
-                    if (!completeSection(task.id, resume, dash)) continue;
                     latestCacheIntent = cacheIntent(task.isAudioOnly());
                     notifyResult("下载完成", "下载成功：\n" + task.name_short,
                             (int) (task.id % 100) + 100, latestCacheIntent);
@@ -896,10 +914,15 @@ public class DownloadService extends Service {
 
     private int downFile(List<String> urls, File file, boolean fromPlayUrl,
                          Mp4Resume resume, DownloadSection task, long size) throws IOException {
+        return downFile(urls, file, fromPlayUrl, resume, task, size, null);
+    }
+
+    private int downFile(List<String> urls, File file, boolean fromPlayUrl,
+                         Mp4Resume resume, DownloadSection task, long size, DashQueueTransfer owner) throws IOException {
         if (urls == null || urls.isEmpty()) return ERR_NETWORK;
         int lastResult = ERR_NETWORK;
         for (int i = 0; i < urls.size(); i++) {
-            if (!transferActive()) return ERR_UNKNOWN;
+            if (!attemptActive(resume, owner)) return ERR_UNKNOWN;
             MediaSource source = resolveMediaSource(urls.get(i), fromPlayUrl);
             if (source == null) {
                 Logu.w("download", "候选 " + (i + 1) + "/" + urls.size() + " 被域名策略拒绝");
@@ -907,7 +930,7 @@ public class DownloadService extends Service {
             }
             int result;
             if (resume == null) {
-                result = downloadFrom(source, file);
+                result = downloadFrom(source, file, null, owner != null ? owner : this::transferActive);
             } else {
                 if (!resume.get()) return ERR_UNKNOWN;
                 // 备用 CDN 只做整份下载，不覆盖首选源留下的可恢复前缀。
@@ -1148,22 +1171,23 @@ public class DownloadService extends Service {
         return null;
     }
 
-    private int downloadFrom(MediaSource source, File file) throws IOException {
-        return downloadFrom(source, file, null);
-    }
-
     /**
      * @param override 源站白名单请求头（第三方源下载用）：与默认头同名时**替换**而不是追加。
      *                 {@link NetWorkUtil#get(String, ArrayList)} 是用 {@code addHeader} 拼请求的，
      *                 追加会出现重复的 User-Agent/Referer，服务端取哪一个不可控 —— 防盗链站点会直接 403。
      */
     private int downloadFrom(MediaSource source, File file, Map<String, String> override) throws IOException {
+        return downloadFrom(source, file, override, this::transferActive);
+    }
+
+    private int downloadFrom(MediaSource source, File file, Map<String, String> override,
+                             CompletedDownload.Active owner) throws IOException {
         ArrayList<String> headers = buildDownloadHeaders(source.trusted, override);
         String name = file.getName();
         boolean binary = name.endsWith(".mp4") || name.endsWith(".m4a") || name.endsWith(".png");
         try (Response response = NetWorkUtil.get(source.url, headers)) {
             CompletedDownload.Result result = CompletedDownload.save(response, file, binary,
-                    this::transferActive, (done, total) -> percent = total > 0 ? 1f * done / total : 0);
+                    owner, (done, total) -> percent = total > 0 ? 1f * done / total : 0);
             switch (result) {
                 case OK: return NORMAL;
                 case CANCELED: return ERR_UNKNOWN;
@@ -1242,7 +1266,29 @@ public class DownloadService extends Service {
      * 失败静默：没写成时播放侧仍会按联网逻辑再试。
      */
     private void saveLyricsToCache(DownloadSection done, File destination, long durationMs) {
-        if (done == null || done.cid <= 0) return;
+        if (done == null) return;
+        if (done.isAuAudio()) {
+            try {
+                String lrc = AudioApi.getLyric(done.aid);
+                if (lrc != null && !lrc.isEmpty()) {
+                    LyricProvider.Lyrics lyrics = new LyricProvider.Lyrics();
+                    for (LrcParser.Line line : LrcParser.parse(lrc)) {
+                        LyricProvider.Line out = new LyricProvider.Line();
+                        out.timeMs = line.timeMs;
+                        out.text = line.text;
+                        lyrics.lines.add(out);
+                    }
+                    if (!lyrics.lines.isEmpty()) {
+                        lyrics.source = "B站歌词";
+                        LyricProvider.writeLocal(destination, lyrics);
+                    }
+                }
+            } catch (Exception ignored) {
+                // 歌词可选，不影响已完成的缓存。
+            }
+            return;
+        }
+        if (done.cid <= 0) return;
         try {
             VideoCard card = new VideoCard();
             card.aid = done.aid;
@@ -1561,6 +1607,114 @@ public class DownloadService extends Service {
         });
     }
 
+    // AU 缓存入队：同一把锁串行化「查重 + 插入 + 启动」，并在 SQLite 事务中落库，
+    // 防止快速连点两个后台任务都查不到旧行而插入重复缓存记录。
+    private static final Object AU_AUDIO_LOCK = new Object();
+
+    static final class AuAudioReservation {
+        final long existingId;
+        final String existingState;
+        final boolean inserted;
+
+        AuAudioReservation(long existingId, String existingState, boolean inserted) {
+            this.existingId = existingId;
+            this.existingState = existingState;
+            this.inserted = inserted;
+        }
+    }
+
+    /** 原子查重并预留 AU 缓存行：已有记录返回最新 id/state，否则在同一事务内插入一行。 */
+    static AuAudioReservation reserveAuAudioRow(SQLiteDatabase database, long auid,
+                                                 String title, String cover) {
+        if (database == null || auid <= 0) return new AuAudioReservation(-1L, "", false);
+        synchronized (AU_AUDIO_LOCK) {
+            database.beginTransaction();
+            try {
+                long existingId = -1L;
+                String existingState = "";
+                Cursor cursor = null;
+                try {
+                    cursor = database.rawQuery("select id,state from download where aid=? and cid=0"
+                                    + " order by id desc limit 1",
+                            new String[]{String.valueOf(auid)});
+                    if (cursor != null && cursor.moveToFirst()) {
+                        existingId = cursor.getLong(0);
+                        existingState = cursor.getString(1) == null ? "" : cursor.getString(1);
+                    }
+                } finally {
+                    if (cursor != null) cursor.close();
+                }
+                if (existingId > 0) {
+                    database.setTransactionSuccessful();
+                    return new AuAudioReservation(existingId, existingState, false);
+                }
+                ContentValues values = new ContentValues();
+                values.put("type", "video_single");
+                values.put("state", "none");
+                values.put("aid", auid);
+                values.put("cid", 0L);
+                values.put("qn", 0);
+                values.put("title", title == null ? "" : title);
+                values.put("child", "");
+                values.put("cover", GlideUtil.url(cover));
+                values.put("download_type", "au_audio");
+                values.put("audio_url", "");
+                long id = database.insertOrThrow("download", null, values);
+                database.setTransactionSuccessful();
+                return new AuAudioReservation(id, "none", true);
+            } finally {
+                database.endTransaction();
+            }
+        }
+    }
+
+    /**
+     * 缓存 B 站 au 音频条目：与视频「仅音频」共用同一缓存方案
+     * （{@code audio.m4a} + cover.png + lyrics.json），完成后可在听歌模式页查看。
+     *
+     * @param title 标题（目录名）
+     * @param auid  音频 auid（写库到 aid，cid=0）
+     * @param cover 封面地址
+     */
+    public static void startDownloadAuAudio(final String title, final long auid, final String cover) {
+        if (auid <= 0) return;
+        CenterThreadPool.run(() -> {
+            try {
+                SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
+                synchronized (AU_AUDIO_LOCK) {
+                    File cached = DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, null,
+                            auid, 0, 0, true, "");
+                    boolean cachedDone = new File(cached, "audio.m4a").isFile()
+                            && !new File(cached, ".DOWNLOADING").exists();
+                    if (cachedDone) {
+                        MsgUtil.showMsg("该音频已缓存");
+                        return;
+                    }
+                    AuAudioReservation reservation = reserveAuAudioRow(database, auid, title, cover);
+                    if (!reservation.inserted) {
+                        if ("error".equals(reservation.existingState)) {
+                            // 旧失败记录不再阻断重新缓存：改走重试队列（requeue + 启动/排队）
+                            retry(reservation.existingId);
+                            return;
+                        }
+                        if (!started) {
+                            // 服务未运行（进程重启/被系统回收）留下的 none/downloading 僵尸行：
+                            // 用户再次点缓存时重新入队并启动服务，而不是只提示"已在队列中"
+                            retry(reservation.existingId);
+                            return;
+                        }
+                        MsgUtil.showMsg("该音频已在缓存队列中");
+                        return;
+                    }
+                    MsgUtil.showMsg("已加入音频缓存");
+                    start(-1);
+                }
+            } catch (Exception e) {
+                MsgUtil.err(e);
+            }
+        });
+    }
+
     /**
      * 批量加入下载（收藏夹「下载全部」用）。
      *
@@ -1601,7 +1755,10 @@ public class DownloadService extends Service {
             String doneName = "audio_only".equals(downloadType) ? "audio.m4a" : "video.mp4";
             for (VideoCard item : items) {
                 if (maxAdd > 0 && added >= maxAdd) break;
-                if (item == null || item.aid <= 0 || item.cid <= 0 || item.invalid) continue;
+                if (item == null || item.aid <= 0 || item.invalid) continue;
+                boolean auAudio = "audio_only".equals(downloadType) && "audio".equals(item.type)
+                        && item.cid == 0;
+                if (item.cid <= 0 && !auAudio) continue;
                 if (queued(database, item.aid, item.cid)) continue; // fast path before checking files
 
                 File path = DownloadDestination.media(FileUtil.getVideoDownloadPath(), item.title, null,
@@ -1610,7 +1767,7 @@ public class DownloadService extends Service {
                 if (new File(path, doneName).isFile() && !new File(path, ".DOWNLOADING").exists()) continue;
 
                 if (enqueueOfficial(database, officialTask("video_single", item.aid, item.cid, qn,
-                        item.title, "", item.cover, downloadType, null))) {
+                        item.title, "", item.cover, auAudio ? "au_audio" : downloadType, null))) {
                     added++;
                 }
             }
