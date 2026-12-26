@@ -210,5 +210,36 @@ class WatchLaterStandard(unittest.TestCase):
         with self.assertRaises(ValueError):VERIFY.verify_standard(DEVICE,raw+bad,self.folder,fetch)
 
 
+class WatchLaterLegacyViewportSource(unittest.TestCase):
+    """API19 source regression only; actual KitKat touches still require Android CI."""
+
+    @staticmethod
+    def check_viewport(source):
+        method = source.split("private Rect paddedViewport(View view){", 1)[1].split(
+            "private boolean scrollPathOwned", 1)[0]
+        # Only the AndroidX override is allowed. Framework ViewGroup's accessor
+        # appeared in API21, and either test scroll-container branch must retain
+        # the actual padded viewport rather than quietly fall back to global rect.
+        code = re.sub(r"//[^\n]*", "", method)
+        calls = re.findall(r"\(\((\w+)\)view\)\.getClipToPadding\(\)", code)
+        if calls != ["RecyclerView"] or len(re.findall(r"\.\s*getClipToPadding\s*\(",code)) != 1:
+            raise AssertionError("API19 unsafe or missing RecyclerView clip getter")
+        if (":view instanceof ScrollView||view instanceof HorizontalScrollView;" not in method
+                or "if(clipPadding)" not in method
+                or "if(!clip.intersect(inner))clip.setEmpty();" not in method):
+            raise AssertionError("actual scroll viewport padding intersection missing")
+
+    def test_legacy_padded_viewport_api_source_guard_and_negatives(self):
+        file = UI.parent.parent / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java"
+        source = file.read_text(encoding="utf-8")
+        self.check_viewport(source)
+        for bad in (source.replace("((RecyclerView)view).getClipToPadding()", "((ViewGroup)view).getClipToPadding()"),
+                    source.replace(":view instanceof ScrollView||view instanceof HorizontalScrollView;", ":false;"),
+                    source.replace("if(!clip.intersect(inner))clip.setEmpty();", "clip = visible(view);")):
+            self.assertNotEqual(bad, source)
+            with self.assertRaises(AssertionError):
+                self.check_viewport(bad)
+
+
 if __name__=="__main__":
     unittest.main()

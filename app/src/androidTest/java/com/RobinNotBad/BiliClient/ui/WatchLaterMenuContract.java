@@ -921,7 +921,13 @@ public final class WatchLaterMenuContract {
     }
     private Rect paddedViewport(View view){
         Rect clip=visible(view);
-        if(view instanceof ViewGroup&&((ViewGroup)view).getClipToPadding()){
+        // ViewGroup.getClipToPadding() is API 21. AndroidX RecyclerView
+        // implements its own getter on API 19; the real confirmation ScrollView
+        // has default clip-to-padding, and the locally created filter HSV opts in.
+        // Conservatively require the padded rectangle for both scroll views.
+        boolean clipPadding=view instanceof RecyclerView?((RecyclerView)view).getClipToPadding()
+                :view instanceof ScrollView||view instanceof HorizontalScrollView;
+        if(clipPadding){
             int[] xy=new int[2];view.getLocationOnScreen(xy);
             Rect inner=new Rect(xy[0]+view.getPaddingLeft(),xy[1]+view.getPaddingTop(),
                     xy[0]+view.getWidth()-view.getPaddingRight(),xy[1]+view.getHeight()-view.getPaddingBottom());
