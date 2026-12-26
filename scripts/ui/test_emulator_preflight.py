@@ -47,6 +47,8 @@ elif len(b)==2 and b[0]=="shell" and b[1].endswith("; echo "+marker+"$?"):
         if c=="embedded-cr":answer("1\r9")
         if c=="duplicate":answer(os.environ["MOCK_API"]+"\n"+marker+"0")
         answer("21" if c=="wrong-api" else os.environ["MOCK_API"])
+    if cmd=="getprop ro.product.cpu.abi":
+        answer("arm64-v8a" if c=="wrong-abi" else "x86")
     if cmd=="pm list packages":
         if c=="dirty":answer("package:android\npackage:com.RobinNotBad.BiliClient.re.test")
         if c=="fake-success":answer("package:android\nUNTRUSTED")
@@ -113,8 +115,18 @@ class PreflightTests(unittest.TestCase):
         self.assertNotEqual(ran.returncode,0)
         self.assertEqual(r["phase"],"root-id")
 
+    def test_x86_constraint_retained_inside_cache_preflight(self):
+        ok,receipt,trace=self.probe("ok","26",CI_EXPECTED_ABI="x86")
+        self.assertEqual(ok.returncode,0)
+        self.assertEqual(receipt["expected_abi"],"x86")
+        self.assertEqual(receipt["observed_abi"],"x86")
+        bad,receipt,trace=self.probe("wrong-abi","26",CI_EXPECTED_ABI="x86")
+        self.assertNotEqual(bad.returncode,0)
+        self.assertEqual(receipt["phase"],"abi")
+        self.assertNotIn("'root'",trace)
+
     def test_non_hosted_conflicting_expected_sdk_and_physical_serial(self):
-        for opt in ({"GITHUB_ACTIONS":"false"},{"UI_API":"28"},{"ANDROID_SERIAL":"usb-real-device"}):
+        for opt in ({"GITHUB_ACTIONS":"false"},{"UI_API":"28"},{"ANDROID_SERIAL":"usb-real-device"},{"CI_EXPECTED_API":""}):
             ran,r,trace=self.probe("ok",**opt)
             self.assertNotEqual(ran.returncode,0)
             self.assertEqual(trace,"")

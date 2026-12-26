@@ -23,7 +23,7 @@ case "$*" in
       'shell getprop sys.boot_completed; echo REBILI_PREFLIGHT_EXIT=$?')
         echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
       'shell getprop ro.build.version.sdk; echo REBILI_PREFLIGHT_EXIT=$?')
-        echo "${UI_API:-19}"; echo REBILI_PREFLIGHT_EXIT=0 ;;
+        echo "${MOCK_API:-19}"; echo REBILI_PREFLIGHT_EXIT=0 ;;
       'shell pm list packages; echo REBILI_PREFLIGHT_EXIT=$?') echo package:android
         if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi
         echo REBILI_PREFLIGHT_EXIT=0 ;;
@@ -95,19 +95,20 @@ class GuestFenceTest(unittest.TestCase):
 
     def run_cmd(self, cmd, case):
         self.calls.write_text('')
-        # Real runner receipts are write-once; don't mix fake workflow attempts.
-        directory = tempfile.mkdtemp(dir=self.base)
-        env = dict(self.env, CASE=case, CI_PREFLIGHT_DIR=directory)
-        # The Animeko script binds its own API and receipt dir. Run from a fresh
-        # fake workspace when invoking it, avoiding a fixed real artifact path.
-        cwd = ROOT
-        if cmd[0] == 'scripts/animeko-qa/run-device.sh':
-            env["UI_API"] = cmd[1]
-            cwd = Path(directory)
-            (cwd / "scripts").symlink_to(ROOT / "scripts")
-
-        if cmd[0] in ('scripts/ui/settings-acceptance.sh', 'scripts/ui/watch-video-picker.sh'):
-            env["UI_API"] = cmd[1]
+        # Distinct actual caller invocations must not overwrite receipts.
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        env = dict(self.env, CASE=case, CI_PREFLIGHT_DIR=str(directory / "direct-preflight"),
+                   UI_REPORT_DIR=str(directory / "reports"), MOCK_API="19")
+        cwd = directory
+        (cwd / "scripts").symlink_to(ROOT / "scripts")
+        # Real historical qookie/pull/picker/settings callers have no API env.
+        if cmd[0] != "scripts/ci-isolate-emulator.sh":
+            for key in ("API", "CI_EXPECTED_API", "UI_API", "TEST_API"):
+                env.pop(key, None)
+            if cmd[0] == "scripts/ui/watch-acceptance-on-device.sh":
+                env["UI_API"] = "19"
+            if len(cmd) > 1 and cmd[1] in ("19", "21", "28", "30"):
+                env["MOCK_API"] = cmd[1]
         return subprocess.run(['/bin/bash', *cmd], cwd=cwd, env=env,
                               text=True, capture_output=True, timeout=10)
 
@@ -145,6 +146,29 @@ class GuestFenceTest(unittest.TestCase):
         self.assertIn('Verified clean offline emulator', r.stdout)
         self.assertLess(self.pull.read_text().index(FENCE),self.pull.read_text().index('adb install'))
         self.assertLess(self.pull.read_text().index(FENCE),self.pull.read_text().index('am instrument'))
+
+    def test_known_api_workflow_callers_without_any_api_env(self):
+        import json
+        import yaml
+        for name, api, folder in (
+                ("recommend-card-layout","30","recommend-evidence"),
+                ("myspace-kitkat","19","myspace-evidence")):
+            with self.subTest(workflow=name):
+                raw = yaml.load((ROOT / ".github/workflows" / (name+".yml")).read_text(), Loader=yaml.BaseLoader)
+                scripts=[step["with"]["script"] for spec in raw["jobs"].values() for step in spec["steps"]
+                         if "ci-isolate-emulator.sh" in step.get("with",{}).get("script","")]
+                self.assertEqual(len(scripts),1)
+                command=scripts[0].replace("${{ matrix.api }}",api).replace("${{ matrix.shape }}","round")
+                d=Path(tempfile.mkdtemp(dir=self.base));(d/"scripts").symlink_to(ROOT/"scripts")
+                env={k:v for k,v in self.env.items() if k not in ("API","UI_API","CI_EXPECTED_API","TEST_API")}
+                env.update(CASE="dirty",MOCK_API=api)
+                ran=subprocess.run(["/bin/bash","-c",command],cwd=d,env=env,text=True,capture_output=True,timeout=10)
+                self.assertNotEqual(ran.returncode,0)
+                receipt=json.loads(next((d/folder).glob("emulator-preflight-*.json")).read_text())
+                self.assertEqual(receipt["expected_api"],api)
+                self.assertEqual(receipt["observed_api"],api)
+                self.assertEqual(receipt["category"],"DEVICE_NOT_CLEAN")
+                self.assertEqual(receipt["device_checks"],"NOT_RUN")
 
     def test_missing_adb_and_unrecognized_allowance_abort(self):
         self.adb.unlink()

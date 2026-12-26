@@ -84,7 +84,7 @@ esac
                 (root / "adb").write_text(stub)
                 (root / "adb").chmod(0o700)
                 env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
-                           PATH=tmp + os.pathsep + os.environ["PATH"], TRACE=str(root / "trace"), MODE=mode, CI_PREFLIGHT_DIR=tmp, ANDROID_SERIAL="emulator-5554")
+                           PATH=tmp + os.pathsep + os.environ["PATH"], TRACE=str(root / "trace"), MODE=mode, CI_PREFLIGHT_DIR=tmp, ANDROID_SERIAL="emulator-5554", CI_EXPECTED_API="19")
                 run = subprocess.run(["bash", str(ROOT / "scripts/ci-isolate-emulator.sh")], env=env,
                                      capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(run.returncode, 0)

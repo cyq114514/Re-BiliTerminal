@@ -278,3 +278,8 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 Indexed API19 原有 acore fresh guest 重跑机制只允许 clean pre-APK boot：精确 OS crash、真实命名/serial/geometry、清洁包清单、同轮预检回执且未消费传输 retry、未开始 APK 安装，缺一不可。第一轮 OS 原始证据仍独立归档；后一轮保持完整原 UI/播放验收；若安装后、实际行为/截图/证据阶段出错，即使也出现 acore marker，不重试整轮。第一次 retry guest 若再遇 transient ADB，预算已经用完。其他各 lane 不自动重跑其设备或产品断言。
 
 正常额外消耗仅为少量只读 adb probes；受影响共用脚本改动需要扩大既有相关矩阵，不改变普通业务 PR 路由。旧版手表真实 boot/截图、实际 GitHub CPU/耗时及成本需本分支 Actions 验证，本地模拟 ADB 只能验证编排和失败边界。
+
+
+全部 GitHub-hosted 入口必须有明确的预期 SDK：普通矩阵及历史手表/刷新/推荐/网页测试由其已有 API 参数提供；Cache Pilot 还保留 x86 约束（通用 baseline/candidate 调用须自行传 `CI_EXPECTED_API`，不能从实际 guest 反推期望值）。未提供或冲突均 fail closed。每条实际设备 lane 把 preflight 回执写入现有上传目录；历史 Qookie 仅另上传短期脱敏 JSON。不同 fixture 若共用 runner/serial，分别使用各自输出目录；Indexed 通过 attempt1/2 分开，Cache baseline/candidate 默认各自的目录。预检只做身份、传输、已有 root/fence 前置动作，不触碰 contacts、权限、实际测试内容。
+
+标准报告和 Cache 的 NOT_RUN 诊断须匹配真实 `GITHUB_SHA`、`GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT`、期望 API、指定 serial、唯一 filename、preflight attempt1 及固定 phase/category；Cache 还核对 x86，且无设备 verdict 或协议事件。旧 run 即使 SHA 相同、错误端口、重复或错名文件、错误阶段及缺失证据均不分类为已确认的装包前失败。Cache 仍只上传已有 `evidence.json` 的固定字段，不上传原始 preflight 或协议 trace。任何设备/断言红不因分类变通过。
