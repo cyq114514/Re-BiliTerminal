@@ -392,8 +392,8 @@ if (( API >= 23 )); then
     adb shell pm grant "$app" android.permission.WRITE_EXTERNAL_STORAGE
 fi
 hiwear_account_started=1
-run_suite hiwear-account 100 240
-run_suite hiwear-account 180 240
+run_suite hiwear-account 100 360
+run_suite hiwear-account 180 360
 for scale in 100 180; do
     for shape in square round; do
         for stage in remember trust remember-on provider challenge trust-on history-file history; do

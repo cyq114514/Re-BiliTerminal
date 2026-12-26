@@ -57,7 +57,13 @@ class MarkerBackMTest(unittest.TestCase):
 
     def test_back_original_route_and_pre_cleanup_trace(self):
         s=MANUAL.read_text()
-        self.assertEqual(s.count("runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);"),2)
+        self.assertEqual(s.count("sendSingleBack();"),2)
+        self.assertNotIn("sendKeyDownUpSync",s)
+        self.assertEqual(s.count("KeyEvent.KEYCODE_BACK"),2)
+        self.assertIn("new KeyEvent(down,down,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK",s)
+        self.assertIn("new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK",s)
+        self.assertIn("firstPage = page = runner.waitForMonitorWithTimeout",s)
+        self.assertIn("firstPage!=rebuilt.activity && firstPage!=ordinary.activity",s)
         self.assertEqual(s.count('awaitOwnedWindow(about);'),2)
         self.assertIn("long until=SystemClock.uptimeMillis()+6500;",s)
         self.assertIn('require(page.isFinishing()||page.isDestroyed(),"actual back closed first announcement");',s)

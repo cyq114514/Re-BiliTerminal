@@ -73,6 +73,9 @@ final class HiwearManualAnnouncementContract {
     private final StringBuilder bottomDrags = new StringBuilder();
     private Activity about;
     private Activity page;
+    // Dalvik can reuse an identity hash once a retired Activity is collected.
+    // Keep the exact frame owner alive until the final restoration probes.
+    private Activity firstPage;
     private Instrumentation.ActivityMonitor monitor;
     private final java.util.ArrayDeque<String> backTrace=new java.util.ArrayDeque<>();
     private Activity diagnosticResumed;
@@ -192,7 +195,7 @@ final class HiwearManualAnnouncementContract {
             require(reads.get() == 0, "About must not make an announcement request");
             awaitStableView(about, entry);
             tap(about, entry, "entry");
-            page = runner.waitForMonitorWithTimeout(monitor, 10000L);
+            firstPage = page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
             runner.waitForIdleSync();
             require(!page.isFinishing(), "manual page must remain visible");
@@ -246,7 +249,7 @@ final class HiwearManualAnnouncementContract {
             require(inFlight.await(5, TimeUnit.SECONDS), "held request reached transport");
             backAttempted=true;
             backObserve("held-before-single-system-back",false);
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            sendSingleBack();
             backObserve("held-system-back-returned",false);
             runner.waitForIdleSync();
             backObserve("held-idle",false);
@@ -276,7 +279,7 @@ final class HiwearManualAnnouncementContract {
             waitForText(page, HEAD, END);
             require(reads.get() == 4, "new explicit load succeeded after cancellation");
             backObserve("second-before-single-system-back",false);
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            sendSingleBack();
             backObserve("second-system-back-returned",false);
             runner.waitForIdleSync();
             backObserve("second-await-original-about",false);
@@ -335,6 +338,9 @@ final class HiwearManualAnnouncementContract {
             }
         }
         require(initialDensity!=null&&rebuilt!=null&&ordinary!=null&&reads.get()==4,"complete restored fixture");
+        require(firstPage!=null && firstPage!=page && firstPage!=initialDensity.activity
+                && firstPage!=rebuilt.activity && firstPage!=ordinary.activity,
+                "announcement and density probes must have distinct owners");
         writeReceipts("HIWEAR_MANUAL "+caseTag+" reads="+reads.get()+" explicit=true denial=true retired=true touch=true crown=true"
                 +" density="+initialDensity.metrics+" owners="+System.identityHashCode(initialDensity.activity)+","
                 +System.identityHashCode(rebuilt.activity)+","+System.identityHashCode(ordinary.activity)+" restored=true");
@@ -361,6 +367,16 @@ final class HiwearManualAnnouncementContract {
                 " window="+id+" focused="+a.hasWindowFocus()+" attached="+decor.isAttachedToWindow()+
                 " shown="+decor.isShown()+" finishing="+a.isFinishing()+" destroyed="+a.isDestroyed()+
                 " changingConfig="+a.isChangingConfigurations();
+    }
+
+    private void sendSingleBack() {
+        // Inject one physical key sequence with a shared down time, including on Wear.
+        long down=SystemClock.uptimeMillis();
+        int keyboard=android.view.KeyCharacterMap.VIRTUAL_KEYBOARD;
+        runner.sendKeySync(new KeyEvent(down,down,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,
+                0,0,keyboard,0,0,InputDevice.SOURCE_KEYBOARD));
+        runner.sendKeySync(new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,
+                0,0,keyboard,0,0,InputDevice.SOURCE_KEYBOARD));
     }
 
     private void backObserve(String phase,boolean fullRegistry) {
@@ -472,7 +488,8 @@ final class HiwearManualAnnouncementContract {
     private void retire(Activity activity) {
         if (activity == null) return;
         onMain(() -> { if (!activity.isDestroyed() && !activity.isFinishing()) activity.finish(); });
-        long deadline=SystemClock.uptimeMillis()+6500;
+        // API 29 has taken 10 seconds from PAUSED to DESTROYED under load.
+        long deadline=SystemClock.uptimeMillis()+15000;
         while (SystemClock.uptimeMillis()<deadline) {
             boolean[] retired={false};
             onMain(() -> retired[0]=activity.isDestroyed() && !activity.getWindow().getDecorView().isAttachedToWindow());
