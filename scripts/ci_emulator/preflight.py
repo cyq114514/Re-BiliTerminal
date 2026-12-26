@@ -54,9 +54,9 @@ def guest_lines(raw):
 
 def expected_api(env):
     known = {env[key] for key in ("CI_EXPECTED_API", "UI_API", "TEST_API", "API") if env.get(key)}
-    if len(known) > 1 or (known and not re.fullmatch(r"[1-9][0-9]", next(iter(known)))):
+    if len(known) != 1 or not re.fullmatch(r"[1-9][0-9]", next(iter(known))):
         raise Failure("CANDIDATE_OR_CONFIGURATION", "expected-api")
-    return next(iter(known), None)
+    return next(iter(known))
 
 
 def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
@@ -67,6 +67,11 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
     want_api = expected_api(env)
     receipt["expected_api"] = want_api
     receipt["observed_api"] = None
+    want_abi = env.get("CI_EXPECTED_ABI", "")
+    if want_abi and want_abi not in ("x86", "x86_64", "armeabi-v7a", "arm64-v8a"):
+        raise Failure("CANDIDATE_OR_CONFIGURATION", "expected-abi")
+    receipt["expected_abi"] = want_abi or None
+    receipt["observed_abi"] = None
     selection = env.get("ANDROID_SERIAL", "")
     if selection and not SERIAL.fullmatch(selection):
         raise Failure("DEVICE_IDENTITY", "serial")
@@ -148,8 +153,13 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
     if len(api) != 1 or not re.fullmatch(r"[1-9][0-9]", api[0]):
         raise Failure("DEVICE_IDENTITY", "sdk")
     receipt["observed_api"] = api[0]
-    if want_api and api != [want_api]:
+    if api != [want_api]:
         raise Failure("DEVICE_IDENTITY", "sdk")
+    if want_abi:
+        abi = guest("abi", "getprop ro.product.cpu.abi")
+        if abi != [want_abi]:
+            raise Failure("DEVICE_IDENTITY", "abi")
+        receipt["observed_abi"] = want_abi
     packages = guest("packages", "pm list packages")
     if (not packages or not all(PACKAGE.fullmatch(x) for x in packages)
             or len(packages) != len(set(packages)) or "package:android" not in packages):
@@ -167,6 +177,8 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
         raise Failure("DEVICE_IDENTITY", "after-root-qemu")
     if guest("after-root-sdk", "getprop ro.build.version.sdk") != api:
         raise Failure("DEVICE_IDENTITY", "after-root-sdk")
+    if want_abi and guest("after-root-abi", "getprop ro.product.cpu.abi") != [want_abi]:
+        raise Failure("DEVICE_IDENTITY", "after-root-abi")
     uid = guest("root-id", "id")
     if len(uid) != 1 or not re.match(r"uid=0\(root\)(?: |$)", uid[0]):
         raise Failure("INFRASTRUCTURE_ISOLATION_UNVERIFIED", "root-id")
@@ -191,6 +203,66 @@ def destination(env, receipt, mode):
         prefix = "short-result-" if env.get("TEST_API") else ""
         return Path(env["RUNNER_TEMP"]) / (prefix + stem)
     return None
+
+
+# Categories describe only the actual preflight command, not product behavior.
+GUEST_PHASES = frozenset({"qemu", "boot", "sdk", "abi", "packages", "root-id",
+                          "after-root-qemu", "after-root-sdk", "after-root-abi"})
+ADB_PHASES = GUEST_PHASES | {"serial", "get-state", "root", "root-wait"}
+PHASES_FOR_CATEGORY = {
+    "CANDIDATE_OR_CONFIGURATION": {"expected-api", "expected-abi", "mode", "attempt"},
+    "DEVICE_IDENTITY": {"runner", "serial", "qemu", "sdk", "after-root",
+                        "after-root-qemu", "after-root-sdk", "abi", "after-root-abi", "get-state"},
+    "DEVICE_NOT_CLEAN": {"packages"},
+    "DEVICE_EVIDENCE_UNVERIFIED": GUEST_PHASES,
+    "INFRASTRUCTURE_SETUP": ADB_PHASES,
+    "INFRASTRUCTURE_TRANSPORT_UNVERIFIED": ADB_PHASES,
+    "INFRASTRUCTURE_TRANSPORT_CONFIRMED": {"get-state", "root"},
+    "INFRASTRUCTURE_BOOT_UNVERIFIED": {"boot"},
+    "INFRASTRUCTURE_ISOLATION_UNVERIFIED": {"root-id"},
+}
+
+
+def failure_receipt(folder, *, sha, run, run_attempt, serial, api, expected_abi=None):
+    """Require an exact current invocation; emit only reconstructed fixed values."""
+    if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
+            or not isinstance(run, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", run)
+            or not isinstance(run_attempt, str) or not re.fullmatch(r"[1-9][0-9]{0,9}", run_attempt)
+            or not isinstance(serial, str) or not SERIAL.fullmatch(serial)
+            or not isinstance(api, str) or not re.fullmatch(r"[1-9][0-9]", api)):
+        return None
+    directory = Path(folder)
+    expected = directory / f"emulator-preflight-{serial}-attempt1.json"
+    try:
+        if (list(directory.glob("emulator-preflight-*-attempt*.json")) != [expected]
+                or expected.is_symlink() or not expected.is_file()):
+            return None
+        with expected.open("rb") as fp:
+            raw = fp.read(16385)
+        if len(raw) > 16384:
+            return None
+        def unique(pairs):
+            output = {}
+            for key, value in pairs:
+                if key in output:
+                    raise ValueError("duplicate receipt key")
+                output[key] = value
+            return output
+        r = json.loads(raw, object_pairs_hook=unique)
+        if (not isinstance(r, dict) or type(r.get("schema")) is not int or r["schema"] != 1
+                or r.get("preflight_only") is not True or r.get("preflight") != "FAILURE"
+                or r.get("device_checks") != "NOT_RUN" or r.get("merge_authorized") is not False
+                or r.get("sha") != sha or r.get("run") != run or r.get("run_attempt") != run_attempt
+                or r.get("serial") != serial or r.get("expected_api") != api
+                or (expected_abi is not None and r.get("expected_abi") != expected_abi)
+                or r.get("preflight_attempt") != "1"
+                or not isinstance(r.get("category"), str) or not isinstance(r.get("phase"), str)
+                or r["phase"] not in PHASES_FOR_CATEGORY.get(r["category"], set())):
+            return None
+        return {"classification": r["category"], "phase": r["phase"],
+                "device_checks": "NOT_RUN", "automatic_test_retry": False}
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return None
 
 
 def main():
