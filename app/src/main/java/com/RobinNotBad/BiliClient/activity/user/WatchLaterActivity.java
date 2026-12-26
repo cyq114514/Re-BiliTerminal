@@ -4,11 +4,9 @@ import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.LinearLayout;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity;
@@ -53,6 +51,7 @@ public class WatchLaterActivity extends RefreshListActivity {
     private Dialog itemMenu, removeConfirmation;
     private long itemMenuAid;
     private boolean removingItem, deferredRefresh;
+    private WatchLaterPageFit pageFit;
 
     @SuppressLint("MissingInflatedId")
     @Override
@@ -84,6 +83,8 @@ public class WatchLaterActivity extends RefreshListActivity {
         TextView clearWatched = findViewById(R.id.clearWatched);
         clearWatched.setVisibility(View.VISIBLE);
         clearWatched.setOnClickListener(view -> confirmClearWatched());
+        pageFit = new WatchLaterPageFit(this,recyclerView,emptyView,
+                (LinearLayout)findViewById(R.id.filterBar));
 
         //注册下拉刷新：基类默认禁用且此前未注册，失败后只能退出重进（X-03）
         setOnRefreshListener(this::load);
@@ -207,7 +208,7 @@ public class WatchLaterActivity extends RefreshListActivity {
                     if (which == removeIndex) confirmRemove(chosen, itemMenu);
                     else actions.get(which).run();
                 })
-                .setNegativeButton(R.string.watch_later_cancel, null)
+                .setNegativeButton(android.R.string.cancel, null)
                 .setOnDismissListener(dialog -> {
                     if (dialog == itemMenu) {
                         itemMenu = null;
@@ -278,11 +279,12 @@ public class WatchLaterActivity extends RefreshListActivity {
         }
         removeConfirmation = new AdaptiveDialog.Builder(this)
                 .setTitle(R.string.watch_later_remove)
+                .fitWatchConfirmation()
                 .setMessage(getString(R.string.watch_later_remove_confirm, card.title))
                 .setPositiveButton(R.string.watch_later_remove_positive, (dialog, which) -> {
                     if (dialog == removeConfirmation) removeItem(card.aid, owner);
                 })
-                .setNegativeButton(R.string.watch_later_cancel, null)
+                .setNegativeButton(android.R.string.cancel, null)
                 .setOnDismissListener(dialog -> {
                     if (dialog == removeConfirmation) {
                         removeConfirmation = null;
@@ -333,44 +335,14 @@ public class WatchLaterActivity extends RefreshListActivity {
         load();
     }
 
-    @Override
-    public void showEmptyView(String message) {
+    @Override public void showEmptyView(String message) {
         super.showEmptyView(message);
-        fitEmptyTip();
-    }
-
-    private void fitEmptyTip() {
-        if (emptyView == null) return;
-        emptyView.post(() -> {
-            if (emptyView == null || !emptyView.isShown()) return;
-            View parent = emptyView.getParent() instanceof View ? (View) emptyView.getParent() : null;
-            if (parent == null || parent.getHeight() <= 0 || emptyView.getHeight() <= 0) return;
-            int available = parent.getHeight() - dp(8);
-            // At large UI scale on a tiny watch the decorative icon pushes the
-            // empty message below the content window. Keep the actual message
-            // readable instead: drop the icon and pin the text near the top of
-            // the content frame where the round safe chord is widest.
-            if (emptyView.getHeight() > available) {
-                emptyView.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0);
-                emptyView.setCompoundDrawablePadding(0);
-                ViewGroup.LayoutParams params = emptyView.getLayoutParams();
-                if (params instanceof FrameLayout.LayoutParams) {
-                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) params;
-                    lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                    lp.topMargin = dp(8);
-                    lp.bottomMargin = 0;
-                    emptyView.setLayoutParams(lp);
-                }
-            }
-        });
-    }
-
-    private int dp(float value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        if (pageFit != null) pageFit.fitEmpty();
     }
 
     @Override
     protected void onDestroy() {
+        if (pageFit != null) pageFit.dispose();
         if (itemMenu != null) closeItemMenu(itemMenu);
         else if (removeConfirmation != null) {
             Dialog confirmation = removeConfirmation;

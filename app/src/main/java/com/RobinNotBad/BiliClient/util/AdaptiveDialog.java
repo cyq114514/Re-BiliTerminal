@@ -91,6 +91,7 @@ public final class AdaptiveDialog {
         private boolean plainItems;
         private boolean compactControlTitle;
         private boolean fitWatchActions;
+        private boolean fitWatchConfirmation;
         private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
@@ -164,6 +165,12 @@ public final class AdaptiveDialog {
          */
         public Builder fitWatchActions() {
             fitWatchActions = true;
+            return this;
+        }
+
+        /** Watch Later removal only: preserve translated button labels and full touch areas. */
+        public Builder fitWatchConfirmation() {
+            fitWatchConfirmation = true;
             return this;
         }
 
@@ -390,13 +397,16 @@ public final class AdaptiveDialog {
             boolean listMode = items != null && items.length > 0;
             boolean watchActions = fitWatchActions && listMode && plainItems && buttons.size() == 1
                     && buttons.get(0).which == DialogInterface.BUTTON_NEGATIVE;
-            boolean roundActions = watchActions && (ScreenProfile.isRoundScreen(context)
+            boolean watchConfirmation = fitWatchConfirmation && !listMode && buttons.size() == 2
+                    && message != null && message.length() > 0;
+            boolean roundActions = (watchActions || watchConfirmation) && (ScreenProfile.isRoundScreen(context)
                     || ScreenProfile.isRoundUi(context));
             if (roundActions) {
                 // Use the physical safe square, including a little rounding room.
                 // A 92%-wide, 86%-tall rectangle cannot fit inside a circular screen.
                 int diameter = Math.min(metrics.widthPixels, metrics.heightPixels);
-                int safe = diameter - 2 * (RoundGeometry.inscribedInsetPx(diameter) + dp(2));
+                int safe = diameter - 2 * (RoundGeometry.inscribedInsetPx(diameter)
+                        + (watchConfirmation ? physicalDp(metrics, 2) : dp(2)));
                 if (safe > 0) {
                     maxWidth = Math.min(maxWidth, safe);
                     maxHeight = Math.min(maxHeight, safe);
@@ -412,6 +422,13 @@ public final class AdaptiveDialog {
             content.setVisibility(View.GONE);
             root.measure(exactly(maxWidth), unspecified());
             int chromeHeight = root.getMeasuredHeight();
+            if (watchConfirmation && (roundActions
+                    || !confirmationButtonsFit()
+                    || maxHeight - chromeHeight - contentMarginTop < Math.ceil(messageView.getPaint().getFontSpacing()))) {
+                fitConfirmationButtons(metrics, maxWidth);
+                root.measure(exactly(maxWidth), unspecified());
+                chromeHeight = root.getMeasuredHeight();
+            }
 
             // 240px 表盘放大后，不只要看见一行，还需要空间读完换行的选项。
             // 小窗的单选标题纳入同一个 RecyclerView（不是套第二层滚动）；
@@ -454,7 +471,7 @@ public final class AdaptiveDialog {
                 root.measure(exactly(maxWidth), unspecified());
                 chromeHeight = root.getMeasuredHeight();
             // 消息和普通动作列表继续使用原本的小屏策略，不改变其他弹窗。
-            } else if (contentVisibility != View.GONE && initialSpace < dp(44)) {
+            } else if (!watchConfirmation && contentVisibility != View.GONE && initialSpace < dp(44)) {
                 int gap = dp(4);
                 root.setPadding(gap, gap, gap, gap);
                 View column = (View) titleView.getParent();
@@ -505,6 +522,90 @@ public final class AdaptiveDialog {
                     && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(context)) {
                 content.setFocusableInTouchMode(true);
                 content.requestFocus();
+            }
+        }
+
+        private static int physicalDp(DisplayMetrics real, int dp) {
+            return Math.max(1, Math.round(real.density * dp));
+        }
+
+        private static CharSequence displayedButtonText(TextView button) {
+            return button.getTransformationMethod() == null ? button.getText()
+                    : button.getTransformationMethod().getTransformation(button.getText(), button);
+        }
+
+        private boolean confirmationButtonsFit() {
+            for (int i=0; i<buttonBar.getChildCount(); i++) {
+                TextView button=(TextView)buttonBar.getChildAt(i);
+                int needed=(int)Math.ceil(android.text.Layout.getDesiredWidth(
+                        displayedButtonText(button),button.getPaint()));
+                if (needed>button.getMeasuredWidth()-button.getCompoundPaddingLeft()-button.getCompoundPaddingRight()
+                        || Math.ceil(button.getPaint().getFontSpacing()) > button.getMeasuredHeight()
+                        -button.getCompoundPaddingTop()-button.getCompoundPaddingBottom()) return false;
+            }
+            return true;
+        }
+
+        /** Keep both real actions visible, without shortening translations or reducing type.
+         * Measure the actual labels before choosing a horizontal/vertical button arrangement.
+         * Only this opted-in confirmation may move its title into the existing scroll content. */
+        private void fitConfirmationButtons(DisplayMetrics real,int maxWidth) {
+            int gap=physicalDp(real,2);
+            root.setPadding(gap,gap,gap,gap);
+            ViewGroup column=(ViewGroup)titleView.getParent();
+            column.setPadding(physicalDp(real,4),gap,physicalDp(real,4),gap);
+            if(Build.VERSION.SDK_INT<21) {
+                MaterialCardView card=root.findViewById(R.id.dialog_card);
+                card.setCardElevation(0f);
+                card.setMaxCardElevation(0f);
+            }
+
+            // The full message includes the selected title. Its own scroll area
+            // also owns the confirmation heading when vertical space is limited.
+            ViewGroup body=(ViewGroup)messageView.getParent();
+            if (titleView.getParent()==column && titleView.getVisibility()==View.VISIBLE) {
+                column.removeView(titleView);
+                titleView.setMaxLines(Integer.MAX_VALUE);
+                titleView.setEllipsize(null);
+                body.addView(titleView,0,new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            ViewGroup.MarginLayoutParams barParams=(ViewGroup.MarginLayoutParams)buttonBar.getLayoutParams();
+            barParams.topMargin=gap;
+            buttonBar.setLayoutParams(barParams);
+            root.measure(exactly(maxWidth),unspecified());
+            int width=buttonBar.getMeasuredWidth();
+            int floor=physicalDp(real,48);
+            int[] needs=new int[buttonBar.getChildCount()];
+            int total=0;
+            for(int i=0;i<needs.length;i++){
+                MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);
+                button.setPadding(gap,0,gap,0);
+                button.setMinWidth(0);
+                button.setMinimumWidth(0);
+                button.setMinHeight(floor);
+                button.setMinimumHeight(floor);
+                button.setAllCaps(false);
+                button.setEllipsize(null);
+                needs[i]=(int)Math.ceil(android.text.Layout.getDesiredWidth(
+                        displayedButtonText(button),button.getPaint()))+2*gap;
+                total+=needs[i];
+            }
+            boolean horizontal=total<=width;
+            buttonBar.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            for(int i=0;i<needs.length;i++){
+                MaterialButton button=(MaterialButton)buttonBar.getChildAt(i);
+                button.setSingleLine(horizontal);
+                button.setEllipsize(null);
+                if(!horizontal)button.setMaxLines(Integer.MAX_VALUE);
+                int available=Math.max(1,(horizontal?needs[i]:width)-2*gap);
+                android.text.StaticLayout glyphs=new android.text.StaticLayout(
+                        displayedButtonText(button),button.getPaint(),available,
+                        android.text.Layout.Alignment.ALIGN_CENTER,1f,0f,false);
+                int height=Math.max(floor,glyphs.getHeight()+2*gap);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        horizontal?needs[i]:ViewGroup.LayoutParams.MATCH_PARENT,height,horizontal?1f:0f);
+                button.setLayoutParams(lp);
             }
         }
 

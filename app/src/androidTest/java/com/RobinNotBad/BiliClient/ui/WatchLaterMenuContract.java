@@ -20,6 +20,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
+import android.widget.HorizontalScrollView;
 
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -65,13 +66,7 @@ import okio.Buffer;
 public final class WatchLaterMenuContract {
     private static final long A = 74072101L, B = A + 1, C = A + 2;
     private static final String FIRST = "离线回归甲：一段足够长的视频标题，检查高倍缩放下长按操作菜单的完整可见性";
-    // Remaining-row labels must fit the one visible row band on the 360px
-    // square/round watches at 1.8x (only ~98px of content height remains);
-    // the long FIRST title above intentionally exercises wrapping and menus.
-    // API19's 240px density leaves a wider dp band, where the longer labels
-    // keep the deferred-proof scroll position stable.
-    private static final String SECOND = android.os.Build.VERSION.SDK_INT == 19 ? "离线回归乙" : "乙";
-    private static final String THIRD = android.os.Build.VERSION.SDK_INT == 19 ? "离线回归丙" : "丙";
+    private static final String SECOND = "离线回归乙", THIRD = "离线回归丙";
     private static final String[] OPTIONS = {"播放这条", "从这条按列表连播", "视频详情", "移出稍后再看"};
     private static final String[] KEYS = {"dpi", "player", "ui_landscape", "ui_rotatory_enable",
             "ui_rotatory_sensitivity", ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE,
@@ -340,7 +335,7 @@ public final class WatchLaterMenuContract {
             proof(menu, "option" + i, OPTIONS[i]);
             stage("option" + i);
         }
-        String cancelText=ctx.getString(R.string.watch_later_cancel);
+        String cancelText=ctx.getString(android.R.string.cancel);
         Rect cancel = readable(menu, cancelText, true);
         proof(menu, "cancel", cancelText);
         Rect currentCancel=readable(menu,cancelText,true);
@@ -365,13 +360,19 @@ public final class WatchLaterMenuContract {
 
     private void removal() throws Exception {
         View host = activity.getWindow().getDecorView();
+        // The locally compacted filter strip must still expose every complete
+        // label through real touch, including the destructive action (not invoked).
+        readableFilter(host,"全部");
+        readableFilter(host,"未看完");
+        readableFilter(host,"清除已看完");
+        readableFilter(host,"全部");
         if (scale == 100) {
-            tap(host, readable(host, "未看完", false));
+            tap(host, readableFilter(host, "未看完"));
             await(() -> reads.get() == 2 && "2".equals(lastFilter) && listReady(3), 5500, "actual selected server filter");
             stage("filter");
         }
         final int initialReads = reads.get();
-        final String filter = lastFilter, cancelText = ctx.getString(R.string.watch_later_cancel);
+        final String filter = lastFilter, cancelText = ctx.getString(android.R.string.cancel);
         View menu = openRow(A);
         tap(menu, readable(menu, OPTIONS[0], true));
         await(() -> views.get() == 1 && messages.playFailed.get() == 1 && active() == menu, 5500, "ordinary play request and same menu");
@@ -530,6 +531,24 @@ public final class WatchLaterMenuContract {
         return present[0];
     }
 
+    private int actualRowPosition(long aid) throws Exception {
+        final int[] position={-1};
+        final Throwable[] error={null};
+        inst.runOnMainSync(() -> {
+            try {
+                RecyclerView.Adapter<?> a=activity.recyclerView.getAdapter();
+                Field f=a.getClass().getDeclaredField("videoCardList");f.setAccessible(true);
+                List<?> cards=(List<?>)f.get(a);
+                for(int i=0;i<cards.size();i++)if(((com.RobinNotBad.BiliClient.model.VideoCard)cards.get(i)).aid==aid){
+                    require(position[0]<0,"duplicate actual adapter owner");position[0]=i;
+                }
+            } catch(Exception|Error failure){error[0]=failure;}
+        });
+        if(error[0]!=null)throw new AssertionError(error[0]);
+        require(position[0]>=0,"missing actual adapter row: "+aid);
+        return position[0];
+    }
+
     private View openRow(long aid) throws Exception {
         physicalLongPress(aid);
         return awaitDialog(null, true);
@@ -539,43 +558,47 @@ public final class WatchLaterMenuContract {
         View host = activity.getWindow().getDecorView();
         String text = title(aid);
         Rect target = null;
+        int position = actualRowPosition(aid);
         for (int i = 0; i < 24; i++) {
-            await(() -> active()==host,1500,"watch-later activity lost actual focus");
+            // Resample the actual row AFTER the known transient snackbar has
+            // naturally disappeared. If it already fits, no scroll is required.
+            await(() -> {
+                final boolean[] gone={false};
+                inst.runOnMainSync(() -> gone[0]=visibleSnackbar(host)==null);
+                return active()==host && gone[0];
+            },15000,"known status snackbar covers actual card");
+            ScrollWitness witness=settledScroll(host,activity.recyclerView);
             final Rect[] point = new Rect[1];
-            final boolean[] forward={true};
-            final boolean useFallback=i>=12;
+            final boolean[] forward={position>=witness.pos};
+            final int[] desired={0};
             inst.runOnMainSync(() -> {
-                TextView label = findText(activity.recyclerView, text);
-                if (label != null) {
-                    View row = label;
-                    while (row.getParent() instanceof View && row.getParent() != activity.recyclerView)
-                        row = (View)row.getParent();
-                    if (row.getParent() == activity.recyclerView && row.isLongClickable()) {
-                        Rect card=visible(row);
-                        int slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
-                        if(card.intersect(inputInterior(host,slop))
-                                && inputPoint(host,card.centerX(),card.centerY(),slop)
-                                && !pointCoveredBySnackbar(host,card.centerX(),card.centerY())) {
-                            point[0]=card;
-                        } else if(useFallback) {
-                            int[] safePoint=safeRowPoint(host,row,slop);
-                            if(safePoint!=null)
-                                point[0]=new Rect(safePoint[0],safePoint[1],safePoint[0]+1,safePoint[1]+1);
-                            else {
-                                int[] xy=new int[2];row.getLocationOnScreen(xy);
-                                forward[0]=xy[1]+row.getHeight()/2>visible(activity.recyclerView).centerY();
-                            }
-                        } else {
-                            int[] xy=new int[2];row.getLocationOnScreen(xy);
-                            forward[0]=xy[1]+row.getHeight()/2>visible(activity.recyclerView).centerY();
-                        }
+                LinearLayoutManager manager=(LinearLayoutManager)activity.recyclerView.getLayoutManager();
+                View row=manager.findViewByPosition(position);
+                if (row!=null) {
+                    TextView label=findText(row,text);
+                    require(label!=null && activity.recyclerView.getChildAdapterPosition(row)==position
+                            && row.isLongClickable(),"actual row identity/long click lost: "+aid);
+                    int slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
+                    int[] hit=safeRowPoint(host,row,slop);
+                    if(hit!=null) {
+                        point[0]=new Rect(hit[0],hit[1],hit[0]+1,hit[1]+1);
+                        return;
                     }
+                    int[] xy=new int[2];row.getLocationOnScreen(xy);
+                    Rect viewport=visible(activity.recyclerView);
+                    int delta=xy[1]+row.getHeight()/2-viewport.centerY();
+                    forward[0]=delta>=0;
+                    desired[0]=Math.abs(delta);
+                } else {
+                    desired[0]=visible(activity.recyclerView).height();
                 }
             });
             if (point[0] != null && !point[0].isEmpty() && safePoint(point[0].centerX(), point[0].centerY())) {
                 target = point[0]; break;
             }
-            scroll(host, activity.recyclerView, forward[0]);
+            require(forward[0]?witness.canDown:witness.canUp,
+                    "actual row not reachable after settled unobscured viewport: "+aid+" "+witness.receipt());
+            scroll(host,activity.recyclerView,forward[0],desired[0]);
         }
         require(target != null, "actual card unreachable by physical scroll: " + aid);
         int x = target.centerX(), y = target.centerY();
@@ -694,6 +717,72 @@ public final class WatchLaterMenuContract {
         boolean[] present = new boolean[1];
         inst.runOnMainSync(() -> present[0] = root.isAttachedToWindow() && root.isShown());
         return present[0];
+    }
+
+    private Rect readableFilter(View root,String label) throws Exception {
+        for(int attempt=0;attempt<12;attempt++){
+            await(() -> active()==root,1500,"filter owner");
+            final Rect[] found={null};
+            final HorizontalScrollView[] strip={null};
+            final int[] coords=new int[4];
+            final boolean[] direction={false},canScroll={false};
+            inst.runOnMainSync(() -> {
+                TextView v=findText(root.findViewById(R.id.filterBar),label);
+                require(v!=null && v.isClickable(),"missing filter action "+label);
+                found[0]=fullText(v);
+                int touchSlop=ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
+                if(found[0]!=null && inputPoint(root,found[0].centerX(),found[0].centerY(),touchSlop)
+                        && belongsTo(v,topmostAt(root,found[0].centerX(),found[0].centerY())))return;
+                found[0]=null;
+                View parent=v;
+                while(parent.getParent() instanceof View && !(parent instanceof HorizontalScrollView))
+                    parent=(View)parent.getParent();
+                if(!(parent instanceof HorizontalScrollView))return;
+                strip[0]=(HorizontalScrollView)parent;
+                Rect bounds=visible(parent);
+                int[] xy=new int[2];v.getLocationOnScreen(xy);
+                int delta=xy[0]+v.getWidth()/2-bounds.centerX();
+                direction[0]=delta>=0;
+                canScroll[0]=strip[0].canScrollHorizontally(direction[0]?1:-1);
+                int slop=ViewConfiguration.get(parent.getContext()).getScaledTouchSlop();
+                if(!bounds.intersect(inputInterior(root,slop)))return;
+                int y=bounds.centerY(),left=bounds.left+1,right=bounds.right-2;
+                while(left<right&&!inputPoint(root,left,y,slop))left++;
+                while(right>left&&!inputPoint(root,right,y,slop))right--;
+                if(right-left<=slop+3)return;
+                int distance=Math.min(right-left,Math.max(slop+3,Math.abs(delta)+slop));
+                int start=direction[0]?right:left,end=start+(direction[0]?-distance:distance);
+                if(!belongsTo(strip[0],topmostAt(root,start,y)))return;
+                coords[0]=start;coords[1]=end;coords[2]=y;coords[3]=strip[0].getScrollX();
+            });
+            if(found[0]!=null)return found[0];
+            require(strip[0]!=null && coords[0]!=coords[1] && canScroll[0],
+                    "full actual filter label unreachable: "+label);
+            long down=SystemClock.uptimeMillis();boolean pending=false;
+            try{
+                require(active()==root,"filter swipe owner");
+                pointer(down,MotionEvent.ACTION_DOWN,coords[0],coords[2]);pending=true;
+                for(int i=1;i<=5;i++){
+                    SystemClock.sleep(35);
+                    pointer(down,MotionEvent.ACTION_MOVE,coords[0]+(coords[1]-coords[0])*i/5,coords[2]);
+                }
+                SystemClock.sleep(100);
+                await(() -> active()==root,700,"filter swipe owner before UP");
+                pointer(down,MotionEvent.ACTION_UP,coords[1],coords[2]);pending=false;
+            }catch(Exception|Error failure){
+                if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,coords[1],coords[2]);}
+                catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
+                throw failure;
+            }
+            inst.waitForIdleSync();
+            await(() -> {
+                boolean[] moved={false};
+                inst.runOnMainSync(()->moved[0]=direction[0]?strip[0].getScrollX()>coords[3]
+                        :strip[0].getScrollX()<coords[3]);
+                return active()==root && moved[0];
+            },2000,"actual horizontal filter swipe did not move");
+        }
+        throw new AssertionError("full actual filter label unreachable: "+label);
     }
 
     private Rect readable(View root, String label, boolean scrolling) throws Exception {
@@ -852,12 +941,14 @@ public final class WatchLaterMenuContract {
                 for (int y = y0 - 0; y < card.bottom; y += 2) {
                     if (y < card.top) { y = card.top - 2; continue; }
                     if (inputPoint(root, x, y, slop)
-                            && !pointCoveredBySnackbar(root, x, y)) return new int[]{x, y};
+                            && !pointCoveredBySnackbar(root, x, y)
+                            && belongsTo(row,topmostAt(root,x,y))) return new int[]{x, y};
                 }
                 for (int y = y0; y >= card.top; y -= 2) {
                     if (y >= card.bottom) continue;
                     if (inputPoint(root, x, y, slop)
-                            && !pointCoveredBySnackbar(root, x, y)) return new int[]{x, y};
+                            && !pointCoveredBySnackbar(root, x, y)
+                            && belongsTo(row,topmostAt(root,x,y))) return new int[]{x, y};
                 }
             }
         }
