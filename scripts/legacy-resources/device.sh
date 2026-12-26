@@ -96,6 +96,12 @@ qookie_shots() {
 cleanup() {
     rc=$?
     trap - EXIT
+    # Diagnostic only after the original API19 instrumented HUD failure, before
+    # disposing this exact guest. No raw log/window output, replay, or result change.
+    if (( rc != 0 )) && [[ $API == 19 && -n ${app:-} ]]; then
+        python3 -B scripts/legacy-resources/qookie-focus-diagnostic.py ||
+            printf 'Qookie focus diagnostic unavailable.\n' >&2
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         while IFS= read -r -u 3 shot; do
             if has_menu_shot "$shot" qookie-geometry; then

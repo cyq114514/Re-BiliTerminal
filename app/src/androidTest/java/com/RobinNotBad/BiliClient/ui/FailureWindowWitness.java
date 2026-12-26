@@ -162,7 +162,7 @@ public final class FailureWindowWitness {
     }
 
     // The frame read is bounded, and a late completion only recycles its bitmap.
-    private static Bitmap frame(Frame source) {
+    static Bitmap frame(Frame source) {
         final Object lock=new Object();final boolean[] closed={false};
         final Bitmap[] value=new Bitmap[1];CountDownLatch done=new CountDownLatch(1);
         Thread worker=new Thread(()->{
