@@ -12,7 +12,8 @@ if [[ ${1:-} == prepare ]]; then
 fi
 api=${1:?}; shape=${2:?}
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-a() { timeout 120s adb -e "$@"; }
+[[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
+a() { timeout 120s adb -s "$ANDROID_SERIAL" "$@"; }
 prop() { a shell getprop "$1" | tr -d '\r'; }
 [[ "$(prop ro.kernel.qemu)" == 1 || "$(prop ro.boot.qemu)" == 1 ]]
 [[ "$(prop ro.build.version.sdk)" == "$api" ]]
@@ -31,10 +32,26 @@ actual_size=$(printf '%s\n' "$size_report" | sed -n 's/^Physical size: //p')
 printf 'native framebuffer from wm=%s\n' "$actual_size"
 [[ "$actual_size" == 240x240 ]] || { echo "::error::physical screen not 240x240"; exit 1; }
 # Some API 19 images keep the profile's stock physical DPI (independent of pixel mask).
-# Normalize effective density only; never override physical width, height or roundness.
-a shell wm density 160
-density_report=$(a shell wm density | tr -d '\r')
-[[ "$density_report" == *"density: 160"* ]] || { echo "::error::effective DPI not 160"; exit 1; }
+# A 160 physical density is insufficient when an override is present. Do not
+# force a configuration change on a fresh guest already at the expected DPI.
+effective_density() {
+    a shell wm density | python3 -c '
+import re, sys
+raw = sys.stdin.buffer.read().replace(b"\r\n", b"\n")
+warning = b"WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix."
+data = b"\n".join(line for line in raw.split(b"\n") if line != warning)
+match = re.fullmatch(rb"Physical density: ([1-9][0-9]{1,3})(?:\nOverride density: ([1-9][0-9]{1,3}))?\n?", data)
+if not match:
+    sys.exit(1)
+print(int(match[2] or match[1]))
+'
+}
+initial_density=$(effective_density) || { echo "::error::ambiguous initial DPI"; exit 1; }
+if [[ $initial_density != 160 ]]; then
+    a shell wm density 160
+fi
+[[ $(effective_density) == 160 ]] || { echo "::error::effective DPI not 160"; exit 1; }
+printf 'recommendation effective DPI before=%s verified=160\n' "$initial_density"
 if ((api>=23)); then a shell am get-config | grep -Eq '(^|[-[:space:]])round([-[:space:]]|$)'; fi
 if ((api>=26)); then a shell wm dismiss-keyguard; fi
 a shell input keyevent 82

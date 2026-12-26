@@ -27,12 +27,12 @@ TEST_APK=$(find "$APK_DIR" -type f -iname '*androidTest*.apk' 2>/dev/null | head
 [ -n "$TEST_APK" ] || { stage "找不到 androidTest APK（${APK_DIR}）"; exit 2; }
 
 stage "wait for adb"
-adb wait-for-device
+timeout 30 adb wait-for-device
 for _ in $(seq 1 60); do
-    [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+    [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
     sleep 5
 done
-[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || { stage "模拟器未完成启动"; exit 3; }
+[ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || { stage "模拟器未完成启动"; exit 3; }
 # 此脚本会清空测试包数据；不可误用在 USB 真机上。
 if [ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != "1" ] \
     && [ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != "1" ]; then
@@ -418,6 +418,11 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+if (( REPORT_EXIT != 0 || WATCH_LATER_EVIDENCE_EXIT != 0 )); then
+    # Only known fixture source filenames and line numbers from the original
+    # execution; no user/device text, no replay, and no change to exit status.
+    grep -Eo '(WatchLaterMenuContract|UiSmokeTest|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$REPORT/instrumentation.txt" | sort -u | head -20 || :
+fi
 if [[ -n "$METHOD_CONTRACT" ]]; then
     printf '\n- Watch Later original screenshot integrity: exit %s; see watch-later-evidence.json and watch-later-evidence-run.txt.\n' \
         "$WATCH_LATER_EVIDENCE_EXIT" >> "$REPORT/job-summary.md"

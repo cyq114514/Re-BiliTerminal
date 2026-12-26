@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from junit_evidence import EvidenceError, add_contract_options, check_contract, read_reports
+from ci_emulator.preflight import failure_receipt
 
 
 def esc(s):
@@ -66,6 +67,33 @@ def main():
     else:
         result = "PASS"
 
+    # "INFRA_FAILED" is a historical reporter status for incomplete evidence,
+    # not a proven root cause. Keep it for consumers and attach an independent
+    # bounded classification; no report can authorize an automatic test retry.
+    classification = "COMPLETE" if result == "PASS" else (
+        "DEVICE_ASSERTION_OR_TEST_ERROR" if failures or errors or args.cold_start_failed
+        else "DEVICE_OR_EVIDENCE_UNVERIFIED")
+    execution = "EXECUTED" if result == "PASS" else "UNVERIFIED"
+    # Standard's job-level expected serial survives the emulator step. Other
+    # valid hosted callers may provide the pinned ANDROID_SERIAL.
+    pins = {os.environ[k] for k in ("CI_EXPECTED_SERIAL", "ANDROID_SERIAL") if os.environ.get(k)}
+    # An authentic pre-APK failure leaves only its receipt and the optional
+    # fallback explanation. Even an empty/malformed JUnit, stages file, or
+    # screenshot directory means the execution is contradictory, not NOT_RUN.
+    # Fail closed on all other files (including a stale previous report).
+    expected_file = (f"emulator-preflight-{next(iter(pins))}-attempt1.json"
+                     if len(pins) == 1 else None)
+    try:
+        preflight_only = (expected_file is not None and
+                          {p.name for p in rd.iterdir()} <= {expected_file, "infra-failure.txt"})
+    except OSError:
+        preflight_only = False
+    if result != "PASS" and not parsed and not args.cold_start_failed and preflight_only and len(pins) == 1:
+        proof = failure_receipt(rd, sha=args.commit, api=args.api, serial=next(iter(pins)),
+                                run=os.environ.get("GITHUB_RUN_ID"),
+                                run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
+        if proof is not None:
+            classification, execution = proof["classification"], proof["device_checks"]
     screenshots = sorted(p.name for p in (rd / "screenshots").glob("*.png")) if (rd / "screenshots").is_dir() else []
     diff_pages = frames.get("pages", []) if frames else []
     diff_missing = [p["page"] for p in diff_pages if p.get("status") == "BASELINE_MISSING"]
@@ -81,6 +109,9 @@ def main():
         "api": args.api,
         "result": result,
         "infra_reason": infra_reason,
+        "failure_classification": classification,
+        "device_execution": execution,
+        "automatic_test_retry": False,
         "tests": total,
         "failures": failures,
         "errors": errors,
@@ -156,6 +187,7 @@ code{{background:#222;padding:2px 4px}}
         for t in tests:
             if t["status"] == "FAIL":
                 md.append(f"- `{t['classname']}#{t['name']}`：{t['message']}")
+    md += ["", f"- 故障阶段分类：**{classification}**；设备执行：**{execution}**；不自动重跑。"]
     (rd / "job-summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"report: {result} {stats} screenshots={len(screenshots)}")
     if infra_reason:

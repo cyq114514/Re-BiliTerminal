@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - 'app/src/main/java/**/shortvideo/ShortVideoFeedFragment.java'
       - 'app/src/main/java/**/shortvideo/ShortVideoStreamRequests.java'
       - 'app/src/main/java/**/api/ShortVideoFeedApi.java'
@@ -36,6 +38,7 @@ jobs:
         api: [19, 21]
     env:
       TEST_API: ${{ matrix.api }}
+      CI_EXPECTED_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

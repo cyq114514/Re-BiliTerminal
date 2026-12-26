@@ -16,9 +16,17 @@ case "$*" in
     test "$2" = "${ANDROID_SERIAL:-emulator-5554}"
     shift 2
     case "$*" in
-      'shell getprop ro.kernel.qemu'|'shell getprop ro.boot.qemu') echo 1 ;;
-      'shell pm list packages') echo package:android
-        if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi ;;
+      get-state) echo device ;;
+      get-serialno) echo "${ANDROID_SERIAL:-emulator-5554}" ;;
+      'shell getprop ro.kernel.qemu; echo REBILI_PREFLIGHT_EXIT=$?'|'shell getprop ro.boot.qemu; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell getprop sys.boot_completed; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo 1; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell getprop ro.build.version.sdk; echo REBILI_PREFLIGHT_EXIT=$?')
+        echo "${MOCK_API:-19}"; echo REBILI_PREFLIGHT_EXIT=0 ;;
+      'shell pm list packages; echo REBILI_PREFLIGHT_EXIT=$?') echo package:android
+        if test "$CASE" = dirty; then echo package:com.RobinNotBad.BiliClient.re.test; fi
+        echo REBILI_PREFLIGHT_EXIT=0 ;;
       root)
         case "$CASE" in
           transient|closed|denied|unprivileged)
@@ -31,9 +39,9 @@ case "$*" in
             fi ;;
         esac ;;
       wait-for-device) : ;;
-      'shell id')
-        if test "$CASE" = unprivileged; then echo 'uid=2000(shell)'; exit 0; fi
-        echo 'uid=0(root)' ;;
+      'shell id; echo REBILI_PREFLIGHT_EXIT=$?')
+        if test "$CASE" = unprivileged; then echo 'uid=2000(shell)'; else echo 'uid=0(root)'; fi
+        echo REBILI_PREFLIGHT_EXIT=0 ;;
       'shell umask 077;'*) echo REBILI_PRIVATE_DIR_OK ;;
       'push '*'/fence.sh') : ;;
       'shell /system/bin/sh '*'/fence.sh'*)
@@ -64,7 +72,7 @@ class GuestFenceTest(unittest.TestCase):
         self.bin.mkdir()
         # Keep adb/iptables out of PATH completely unless explicitly mocked. All host
         # filesystem writes are limited to the private test dir. No action credentials.
-        for name in ('bash', 'timeout', 'tr', 'grep', 'mktemp', 'sleep', 'cat', 'rm', 'echo'):
+        for name in ('python3', 'dirname', 'mkdir', 'bash', 'timeout', 'tr', 'grep', 'mktemp', 'sleep', 'cat', 'rm', 'echo'):
             (self.bin / name).symlink_to(shutil.which(name))
         self.adb = self.bin / 'adb'
         self.adb.write_text(GUEST)
@@ -87,7 +95,21 @@ class GuestFenceTest(unittest.TestCase):
 
     def run_cmd(self, cmd, case):
         self.calls.write_text('')
-        return subprocess.run(['/bin/bash', *cmd], cwd=ROOT, env=dict(self.env, CASE=case),
+        # Distinct actual caller invocations must not overwrite receipts.
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        env = dict(self.env, CASE=case, CI_PREFLIGHT_DIR=str(directory / "direct-preflight"),
+                   UI_REPORT_DIR=str(directory / "reports"), MOCK_API="19")
+        cwd = directory
+        (cwd / "scripts").symlink_to(ROOT / "scripts")
+        # Real historical qookie/pull/picker/settings callers have no API env.
+        if cmd[0] != "scripts/ci-isolate-emulator.sh":
+            for key in ("API", "CI_EXPECTED_API", "UI_API", "TEST_API"):
+                env.pop(key, None)
+            if cmd[0] == "scripts/ui/watch-acceptance-on-device.sh":
+                env["UI_API"] = "19"
+            if len(cmd) > 1 and cmd[1] in ("19", "21", "28", "30"):
+                env["MOCK_API"] = cmd[1]
+        return subprocess.run(['/bin/bash', *cmd], cwd=cwd, env=env,
                               text=True, capture_output=True, timeout=10)
 
     def test_root_disconnect_is_bounded_and_requires_verified_uid(self):
@@ -125,11 +147,34 @@ class GuestFenceTest(unittest.TestCase):
         self.assertLess(self.pull.read_text().index(FENCE),self.pull.read_text().index('adb install'))
         self.assertLess(self.pull.read_text().index(FENCE),self.pull.read_text().index('am instrument'))
 
+    def test_known_api_workflow_callers_without_any_api_env(self):
+        import json
+        import yaml
+        for name, api, folder in (
+                ("recommend-card-layout","30","recommend-evidence"),
+                ("myspace-kitkat","19","myspace-evidence")):
+            with self.subTest(workflow=name):
+                raw = yaml.load((ROOT / ".github/workflows" / (name+".yml")).read_text(), Loader=yaml.BaseLoader)
+                scripts=[step["with"]["script"] for spec in raw["jobs"].values() for step in spec["steps"]
+                         if "ci-isolate-emulator.sh" in step.get("with",{}).get("script","")]
+                self.assertEqual(len(scripts),1)
+                command=scripts[0].replace("${{ matrix.api }}",api).replace("${{ matrix.shape }}","round")
+                d=Path(tempfile.mkdtemp(dir=self.base));(d/"scripts").symlink_to(ROOT/"scripts")
+                env={k:v for k,v in self.env.items() if k not in ("API","UI_API","CI_EXPECTED_API","TEST_API")}
+                env.update(CASE="dirty",MOCK_API=api)
+                ran=subprocess.run(["/bin/bash","-c",command],cwd=d,env=env,text=True,capture_output=True,timeout=10)
+                self.assertNotEqual(ran.returncode,0)
+                receipt=json.loads(next((d/folder).glob("emulator-preflight-*.json")).read_text())
+                self.assertEqual(receipt["expected_api"],api)
+                self.assertEqual(receipt["observed_api"],api)
+                self.assertEqual(receipt["category"],"DEVICE_NOT_CLEAN")
+                self.assertEqual(receipt["device_checks"],"NOT_RUN")
+
     def test_missing_adb_and_unrecognized_allowance_abort(self):
         self.adb.unlink()
         r = self.run_cmd(['scripts/ci-isolate-emulator.sh'], 'nomarker')
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn('adb: command not found', r.stderr)
+        self.assertIn('INFRASTRUCTURE_SETUP', r.stderr)
         for args in (['18726'], ['10.0.2.2:18888'], ['dash-fixture', 'extra'], ['']):
             with self.subTest(args=args):
                 r = self.run_cmd(['scripts/ci-isolate-emulator.sh', *args], 'nomarker')
@@ -151,6 +196,45 @@ class GuestFenceTest(unittest.TestCase):
         self.assertIn('actions/checkout@11d5960a326750d5838078e36cf38b85af677262',device)
         self.assertIn('persist-credentials: false', device.split('uses: actions/download-artifact@')[0])
         self.assertEqual(self.qookie.read_text().count(FENCE), 1)
+
+
+class RecommendationDensityTest(unittest.TestCase):
+    def test_real_guest_setup_uses_effective_density(self):
+        source = (ROOT / "scripts/ui/recommend-cards.sh").read_text()
+        command = source[source.index("effective_density()"):source.index("if ((api>=23))")]
+        fake_adb = r"""
+            set -euo pipefail
+            a() {
+                if [[ "$*" == 'shell wm density 160' ]]; then
+                    echo write >> calls
+                elif [[ "$*" == 'shell wm density' ]]; then
+                    if [[ -f calls ]]; then echo "$after"; else echo "$before"; fi
+                else
+                    exit 9
+                fi
+            }
+        """
+        native = "Physical density: 160"
+        wrong = native + "\nOverride density: 320"
+        fixed = "Physical density: 320\nOverride density: 160"
+        warning = "WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix."
+        for before, after, ok, writes in (
+                (native, "", True, 0), (fixed, "", True, 0),
+                (warning + "\r\n" + native, "", True, 0),
+                (native + "\r\nOverride density: 160\r", "", True, 0),
+                ("Physical density: 1\r60", "", False, 0),
+                (wrong, "Physical density: 320\nOverride density: 1\r60", False, 1),
+                (native + "\r\r", "", False, 0),
+                (wrong, fixed, True, 1), (wrong, wrong, False, 1),
+                (wrong + "\nOverride density: 160", "", False, 0),
+                ("", "", False, 0), ("unexpected\n" + native, "", False, 0),
+                ("Physical density: 1600", native, True, 1), ("Physical density: 320", "", False, 1)):
+            with self.subTest(before=before, after=after), tempfile.TemporaryDirectory() as d:
+                run = subprocess.run(["bash", "-c", fake_adb + command], cwd=d, capture_output=True,
+                                     env=dict(os.environ, before=before, after=after), timeout=5)
+                self.assertEqual(run.returncode == 0, ok, run.stderr)
+                calls = Path(d) / "calls"
+                self.assertEqual(calls.read_text().splitlines() if calls.exists() else [], ["write"] * writes)
 
 
 if __name__ == '__main__':

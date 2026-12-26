@@ -150,10 +150,20 @@ public class OfflineFeedPlaybackDeviceTest {
             list = (LocalListActivity) inst.startActivitySync(new Intent(ctx, LocalListActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             final LocalListActivity listing = list;
             if (highZoom) OfflineFeedDeviceEvidence.main(() -> assertLegacyGeometry(listing, round));
-            assertTrue("cache header never exposes a clickable 刷视频 card",await(inst,10000,()->{
+            // Keep the flags from the exact main-thread poll that failed, not
+            // a later window snapshot after instrumentation has unwound.
+            boolean[] entryState = new boolean[4];
+            boolean ready = await(inst,10000,()->{
                 View v=listing.findViewById(R.id.local_feed_entry);
-                return listing.hasWindowFocus()&&v!=null&&v.getVisibility()==View.VISIBLE&&v.isClickable();
-            }));
+                entryState[0] = listing.hasWindowFocus();
+                entryState[1] = v != null;
+                entryState[2] = v != null && v.getVisibility() == View.VISIBLE;
+                entryState[3] = v != null && v.isClickable();
+                return entryState[0] && entryState[1] && entryState[2] && entryState[3];
+            });
+            assertTrue("cache header never exposes a clickable 刷视频 card focus=" + entryState[0]
+                    + " present=" + entryState[1] + " visible=" + entryState[2]
+                    + " clickable=" + entryState[3], ready);
             watcher=new OfflineFeedDeviceEvidence.Route<>(listing.getApplication(),OfflineFeedActivity.class);
             final OfflineFeedDeviceEvidence.Route<OfflineFeedActivity> route=watcher;
             OfflineFeedDeviceEvidence.main(route::register);

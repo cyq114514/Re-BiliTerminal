@@ -3,6 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ReSwipeRefreshLayout.java'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/KitkatPullRefreshAcceptance.java'
       - '.github/workflows/kitkat-pull-refresh.yml'
@@ -35,8 +37,8 @@ jobs:
           cat > "$RUNNER_TEMP/check-pull.sh" <<'SCRIPT'
           set -eu -o pipefail
           # Keep the guest address fixed for the verified fence and all subsequent adb commands.
-          serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
-          bash scripts/ci-isolate-emulator.sh
+          serial=$(timeout 10 adb get-serialno); export ANDROID_SERIAL="$serial"
+          CI_EXPECTED_API=19 CI_PREFLIGHT_DIR=evidence bash scripts/ci-isolate-emulator.sh
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 19
           test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
           adb shell svc wifi disable

@@ -69,6 +69,7 @@ final class HiwearManualAnnouncementContract {
     private final CountDownLatch release = new CountDownLatch(1);
     private final java.util.List<String> receipts=new java.util.ArrayList<>();
     private String caseTag;
+    private final StringBuilder bottomDrags = new StringBuilder();
     private Activity about;
     private Activity page;
     private Instrumentation.ActivityMonitor monitor;
@@ -195,7 +196,9 @@ final class HiwearManualAnnouncementContract {
             require(scrollY(page)>initial,"actual crown scroll advanced");
             int crown=scrollY(page);
             physicalScroll(page,Math.max(32,viewport(page).height()/2));
-            require(scrollY(page)>crown,"actual touch scroll advanced");
+            int touched = scrollY(page);
+            require(touched>crown,"actual touch scroll advanced");
+            bottomDrags.append(crown).append(',').append(touched).append(';');
             onMain(()->{
                 TextView text=page.findViewById(R.id.hiwear_announcement_body);
                 android.text.Layout layout=text.getLayout();
@@ -439,8 +442,17 @@ final class HiwearManualAnnouncementContract {
     private int scrollY(Activity a){
         int[] y={0};onMain(()->y[0]=scroller(a).getScrollY());return y[0];
     }
+    private static int endStroke(int requested, int range, int offset, int slop) {
+        int remaining = range - offset;
+        return remaining > 0 && requested > remaining
+                ? Math.min(requested, remaining + slop) : requested;
+    }
+
     /** Only physical swipes in the owned, gesture-safe viewport; no requestRectangleOnScreen or scrollTo. */
     private void physicalScroll(Activity activity,int wanted) {
+        physicalScroll(activity, wanted, false);
+    }
+    private void physicalScroll(Activity activity,int wanted,boolean approachingEnd) {
         require(wanted!=0,"nonzero gesture");
         awaitOwnedWindow(activity);
         Rect area=viewport(activity);
@@ -449,7 +461,19 @@ final class HiwearManualAnnouncementContract {
         while(lo<hi&&!OfflineFeedDeviceEvidence.inside(activity,x,lo))lo+=2;
         while(hi>lo&&!OfflineFeedDeviceEvidence.inside(activity,x,hi))hi-=2;
         require(hi-lo>24,"safe physical stroke available");
-        int distance=Math.min(Math.abs(wanted),hi-lo-4);
+        // A short final line may need only a few more pixels, even though
+        // centring it would require dragging hundreds of pixels past the end.
+        // Keep a real stroke, including the device's touch slop, within this
+        // same viewport. Only a complete glyph and two real frames can pass.
+        int[] request = {wanted};
+        if (approachingEnd && wanted > 0) onMain(() -> {
+            ScrollView scroll = scroller(activity);
+            if (scroll.canScrollVertically(1)) {
+                int slop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+                request[0] = endStroke(wanted, scrollRange(scroll), scroll.getScrollY(), slop);
+            }
+        });
+        int distance=Math.min(Math.abs(request[0]),hi-lo-4);
         distance=Math.max(16,distance);
         require(distance<=hi-lo,"gesture fits");
         int from=wanted>0?(lo+hi+distance)/2:(lo+hi-distance)/2;
@@ -470,6 +494,9 @@ final class HiwearManualAnnouncementContract {
         SystemClock.sleep(100);
     }
     private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a,TextView text,String marker) {
+        return markerGlyph(a, text, marker, null);
+    }
+    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a, TextView text, String marker, Rect diagnosticInk) {
         if(marker==null)return OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
         android.text.Layout layout=text.getLayout();
         if(layout==null)return null;
@@ -511,6 +538,10 @@ final class HiwearManualAnnouncementContract {
                 alpha[i]>>>=24;
                 if(alpha[i]<96)continue;
                 int px=left+x,py=top+y;
+                if (diagnosticInk != null) {
+                    diagnosticInk.union(px, py, px + 1, py + 1);
+                    continue;
+                }
                 if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(a,px,py))return null;
                 ink.union(px,py,px+1,py+1);complete++;
             }
@@ -620,8 +651,10 @@ final class HiwearManualAnnouncementContract {
             int delta=target-desired;
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
             int before=scrollY(a);
-            physicalScroll(a,delta);
-            if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
+            physicalScroll(a, delta, END.equals(marker) && !profile.roundUi);
+            int after = scrollY(a);
+            if (END.equals(marker)) bottomDrags.append(before).append(',').append(after).append(';');
+            if(after==before){if(++stalled>=2)break;}else stalled=0;
         }
         int[] textPosition = new int[2];
         text.getLocationOnScreen(textPosition);
@@ -663,7 +696,52 @@ final class HiwearManualAnnouncementContract {
     private void captureMarker(Activity a,String stage,String marker) throws Exception {
         TextView text=awaitView(a,R.id.hiwear_announcement_body);
         try(Painted proof=reveal(a,text,marker)){save(a,stage,proof);}
+        finally {
+            if (runner instanceof KitkatWatchUiDeviceTest && Build.VERSION.SDK_INT == 21
+                    && "square-100".equals(caseTag) && END.equals(marker)) {
+                try { bottomGeometry(a, text); }
+                catch (AssertionError | RuntimeException ignored) { /* preserve the original result */ }
+            }
+        }
     }
+    private static int scrollRange(ScrollView scroll) {
+        return Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight()
+                + scroll.getPaddingTop() + scroll.getPaddingBottom());
+    }
+
+    // Diagnostic only. Record the actual API21 square fixture's final geometry,
+    // including ink outside the visible viewport. Never save a substitute image.
+    private void bottomGeometry(Activity a, TextView text) {
+        String[] line = {null};
+        onMain(() -> {
+            ScrollView scroll = scroller(a);
+            View child = scroll.getChildAt(0);
+            View decor = a.getWindow().getDecorView();
+            if (!a.hasWindowFocus() || !text.isShown() || text.getRootView() != decor
+                    || scroll.getWindowToken() != decor.getWindowToken()
+                    || text.getWindowToken() == null || text.getWindowToken() != decor.getWindowToken()) return;
+            boolean identity = true;
+            for (View v = text; v != null; v = v.getParent() instanceof View ? (View)v.getParent() : null)
+                identity &= v.getMatrix().isIdentity() && v.getAlpha() >= .99f;
+            Rect viewport = new Rect(), ink = new Rect();
+            if (!OfflineFeedDeviceEvidence.screenBounds(scroll, viewport)) return;
+            viewport.top += scroll.getPaddingTop();
+            viewport.bottom -= scroll.getPaddingBottom();
+            int range = scrollRange(scroll);
+            markerGlyph(a, text, END, ink);
+            line[0] = "child=" + child.getBottom() + "," + child.getHeight()
+                    + " range=" + range + " y=" + scroll.getScrollY()
+                    + " forward=" + scroll.canScrollVertically(1) + " identity=" + identity
+                    + " viewport=" + viewport.flattenToString() + " ink=" + ink.flattenToString()
+                    + " drags=" + bottomDrags;
+        });
+        if (line[0] == null) return;
+        File file = new File(context.getFilesDir(), "hiwear-manual/bottom-square-100.txt");
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write((line[0] + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (IOException ignored) { /* optional diagnostics only */ }
+    }
+
     private String saveOriginal(Bitmap frame,String name) throws Exception {
         ByteArrayOutputStream png=new ByteArrayOutputStream();
         require(frame.compress(Bitmap.CompressFormat.PNG,100,png),"original frame encode");

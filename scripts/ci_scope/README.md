@@ -50,3 +50,88 @@ as a product regression.
 - 一个拆分后的 advisory MATCH 多一个宿主 job/checkout 和一份短期身份回执；不启动额外模拟器。91 次历史 watch 跳过不是 91 次设备开销节省。仅把并发取消的键改用真实 PR 合并 ref/分支 ref，同一 PR 连推仍会取消旧轮；不同 fork 同名分支、push 和 PR 不再误取消。后两者测试对象可能不同，不能只凭名称复用产物。
 - 本轮不把所有 Draft 直接降为 L1。现有合并前最新 main/PR head 串行核验是维护约定，不能假设已是强制门禁；GitHub 的路径过滤、空/跳过 job、历史审核分支的 base 与合并树并不总等价。等候选身份、就绪触发、实际套件证据和合并门均受验证后，再试行：Draft L1+宿主；Ready、显式候选、公共/未知影响按完整相关矩阵；base/head 变动必须重新验收，发布不走 Draft 捷径。预检最多三条，合并始终串行。
 - 评估上线后同一个 24h 窗口：分开报告真实 main push/PR/schedule、元数据 SUPERSEDED/UNVERIFIABLE、设备判定及未执行、重复诊断、runner 秒数与真实账单分钟（取不到记未知）。本地测试不能当成线上运行或真机通过。
+
+### Candidate risk shadow and operator evidence audit
+
+The advisory additionally observes `ready_for_review` and `converted_to_draft`.
+On MATCH it uploads `ci-risk-plan.json` beside the existing scope plan. This is
+a proposal, not an execution receipt. Nothing in production workflows, release,
+secret access or repository permissions was changed to reduce tests. The
+additional ready/draft event is a host-only plan, not heavy acceptance.
+
+| Candidate | Suggested preflight | Required at final review |
+| --- | --- | --- |
+| Internal classified light/targeted draft | L1 first, never claim deferred checks ran | Re-freeze when ready |
+| Trusted only ordinary docs | L1 (including API/security) | Actual L1, never infer from paths-ignore; matching dedicated suites |
+| Trusted existing audited Search or Reply leaves in one domain | L1 + round watch and small phone | Same devices, opt-in square where applicable, Legacy and matching dedicated suites |
+| External, mixed/shared, infrastructure, unknown or added/deleted code | No draft shortcut | Four Standard profiles, cache, all applicable PR specialist workflows |
+
+The up-to-three parallel preflights / one final merge limit is operating policy,
+not a hosted semaphore or merge queue. The actual synthetic checkout is verified
+with ordered base/head parents at depth 2, no truncated GitHub changed-file list.
+A new workflow is discovered from the tested tree; deleted or narrowed workflows
+retain their base-side obligations. Manual/release-only acceptance is separate.
+The historical one-branch Watch job is not proof of unrelated coverage.
+A same-repository path classification is a provisional shadow suggestion, not
+proof that the actual change cannot have additional effects.
+
+**Operator audit (POSIX, Python 3, existing PyYAML, authorized GitHub CLI).**
+Use independently reviewed tooling and contracts, never an unreviewed PR's
+version of this script. From the exact current PR merge checkout (both parents):
+
+```sh
+python3 -B /path/to/trusted/repo/scripts/ci_scope/candidate_audit.py --pr 273
+```
+
+Read-only: no dispatch, comments, retries, signing, approvals, merging or
+publication. Reads current main and open/ready PR before and after, requires
+the exact local ordered candidate and newest matching PR run (not an old
+handpicked green). A later ready/reopen/redraft invalidates prior receipts;
+ambiguous same-second transitions fail closed. Pagination, missing identity,
+job failures/skips, expired/mismatched artifact digests, invalid XML, missing
+methods, unapproved skips or wrong APK bytes cannot become verified evidence.
+Mixed-attempt retries remain unverified; original attempt job states retained.
+Reports contain fixed codes, counts, IDs/SHAs, not arbitrary raw log text.
+
+These receipt observations are **limited, not a full attestation**:
+
+* **Standard first attempt:** actual required-step execution, downloaded APK
+  bytes against build receipt (`APK_HASH_RECEIPT_MATCH_ONLY`), raw JVM XML
+  (`JVM_RECEIPTS_ONLY`), and each selected device's XML plus its actual contract
+  against the independent per-device required-method/skip contract, SDK,
+  recorded profile and exact run URL/SHA (`METHOD_RECEIPTS_VERIFIED_ONLY`).
+  Only the actual head's independent `[watch-regression]` token permits the
+  documented square-watch round-only-clock skip. Wrong contract, replay and
+  arbitrary added skips are refused. A positive JVM method is not complete
+  coverage or a link to build inputs; a UI result does not prove the installed
+  APK digest or dynamic extra scenario inventory. Cache's validated build,
+  subject and scenario receipt remains `CACHE_RECEIPT_MATCH_ONLY` (270 MiB
+  PREFIX_ONLY), not a complete playback/cache attestation.
+* **Legacy first attempt:** actual downloaded pair producer APK bytes, immutable
+  artifact ID/archive digest, ordered subject/device handoff, required job
+  execution steps and 11 known raw terminal transcripts per API 19/21/28.
+  Compares known names with reviewed and candidate literal dispatcher calls:
+  new literal extras remain unparsed. `TERMINALS_VERIFIED_ONLY` never attests
+  dynamic selection, PNG/glyph conditions or all device cases. Independent
+  visual review remains necessary.
+* **Other suites:** `NOT_RUN` or `RUN_METADATA_ONLY`; direct domain verification
+  remains necessary. JVM API guards do not prove lintDebug executed, so lint
+  remains unverified. Workflow bytes matching the trusted tooling do not prove
+  transitive scripts/Gradle/input review: `INDEPENDENT_TRANSITIVE_REVIEW_REQUIRED`.
+
+All reports deliberately return exit **2** and `merge_authorized: false`. Do not
+install as a green required check or enable production heavy-test suppression.
+Before any draft shortcut: real L1 on EVERY PR (today's paths-ignore can exclude
+whole Standard runs), actual ready-event heavy dispatch, all required specialist
+and attempt attesters, full expected method inventories, installed-APK provenance,
+hosted acceptance of exact latest-base candidates, independent reviews, and
+separately approved enforcement (required exact-base check or serial merge queue).
+A pre-merge read is not an atomic base lock.
+
+**Costs.** Current savings: zero, no production checks disabled. #273's four
+Standard devices + three Legacy devices + cache guest are FULL; none counted as
+savings. An eligible redundant internal targeted draft iteration could potentially
+defer two Standard guests (and matching dedicated lanes) until the final frozen
+candidate. Final actual matrix costs remain. These are possible guest starts, not
+measured minutes or workflow counts. Only estimate redundant *executed* guest-step
+durations at equivalent scope, not skipped/cancelled workflow counts.
