@@ -6,6 +6,7 @@ import com.RobinNotBad.BiliClient.model.KuwoPlaylist;
 import com.RobinNotBad.BiliClient.model.KuwoSong;
 import com.RobinNotBad.BiliClient.model.VideoCard;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.json.JSONArray;
@@ -136,23 +137,31 @@ public final class KuwoApi {
             throws IOException {
         Request.Builder builder = new Request.Builder().url(url).header("User-Agent", userAgent);
         if (referer != null) builder.header("Referer", referer);
-        Call call = client().newCall(builder.build());
-        if (control != null) {
-            if (control.isCancelled()) {
+        // 绑定当前线程 withCallScope 的 NetworkCallScope：scope 取消时立即 Call.cancel() 打断阻塞读。
+        Call call = NetworkCallScope.scopedCall(client(), builder.build());
+        try {
+            if (isCancelled(control)) {
                 call.cancel();
                 throw new IOException("已取消");
             }
-            control.attach(call);
-        }
-        try (Response response = call.execute()) {
-            if (!response.isSuccessful() || response.body() == null) {
-                throw new IOException("HTTP " + response.code());
+            if (control != null) control.attach(call);
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    throw new IOException("HTTP " + response.code());
+                }
+                String body = response.body().string();
+                if (isCancelled(control)) throw new IOException("已取消");
+                return body;
             }
-            return response.body().string();
         } catch (IOException e) {
-            if (control != null && control.isCancelled()) throw new IOException("已取消");
+            if (isCancelled(control)) throw new IOException("已取消");
             throw e;
         }
+    }
+
+    private static boolean isCancelled(RequestControl control) {
+        return (control != null && control.isCancelled())
+                || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted();
     }
 
     private static JSONObject getJson(String url, String userAgent, String referer)
@@ -568,7 +577,7 @@ public final class KuwoApi {
         String fmt = format.trim();
         IOException lastMismatch = null;
         for (int attempt = 0; attempt < 3; attempt++) {
-            if (control != null && control.isCancelled()) throw new IOException("已取消");
+            if (isCancelled(control)) throw new IOException("已取消");
             long user = RANDOM.nextInt() & 0xFFFFFFFFL;
             if (user == 0) user = 1;
             String userStr = Long.toString(user);
@@ -628,6 +637,12 @@ public final class KuwoApi {
      * @return 至少一条可用 URL；全部失败抛 {@link IOException}
      */
     public static List<String> resolvePlayUrls(long rid, List<String> qualityKeys) throws IOException {
+        return resolvePlayUrls(rid, qualityKeys, null);
+    }
+
+    /** 同 {@link #resolvePlayUrls(long, List)}，支持取消；取消会立即中断正在进行的取流与候选重试。 */
+    public static List<String> resolvePlayUrls(long rid, List<String> qualityKeys,
+                                              RequestControl control) throws IOException {
         List<String> keys = new ArrayList<>();
         if (qualityKeys != null) {
             for (String key : qualityKeys) {
@@ -643,6 +658,7 @@ public final class KuwoApi {
         IOException lastError = null;
         int tried = 0;
         for (String key : keys) {
+            if (isCancelled(control)) throw new IOException("已取消");
             if (urls.size() >= 2 || tried >= 3) break;
             // 加密格式（mflac/mgg）返回的是加密字节流，不能直接交给播放器；
             // 由 KuwoQmc 下载解密路径处理，这里只取可直连的明文档
@@ -658,14 +674,17 @@ public final class KuwoApi {
             String format = key.substring(dot + 1);
             tried++;
             try {
-                DownloadLink link = getDownloadLink(rid, bitrate, format);
+                DownloadLink link = getDownloadLink(rid, bitrate, format, control);
                 if (!link.url.isEmpty() && !urls.contains(link.url)) urls.add(link.url);
             } catch (IOException e) {
+                if (isCancelled(control)) throw new IOException("已取消");
                 lastError = e;
             } catch (JSONException e) {
+                if (isCancelled(control)) throw new IOException("已取消");
                 lastError = new IOException("解析取流响应失败: " + e.getMessage());
             }
         }
+        if (isCancelled(control)) throw new IOException("已取消");
         if (urls.isEmpty()) {
             throw lastError != null ? lastError : new IOException("无法获取播放链接");
         }

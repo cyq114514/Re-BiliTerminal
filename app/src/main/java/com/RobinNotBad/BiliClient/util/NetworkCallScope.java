@@ -30,12 +30,12 @@ public final class NetworkCallScope {
         };
     }
 
-    static Call scopedCall(OkHttpClient client, Request request) {
+    public static Call scopedCall(OkHttpClient client, Request request) {
         NetworkCallScope scope = CURRENT.get();
         return scope == null ? client.newCall(request) : scope.newCall(client, request);
     }
 
-    static boolean cancellingScope() {
+    public static boolean cancellingScope() {
         NetworkCallScope scope = CURRENT.get();
         return scope != null && scope.isCancelled();
     }

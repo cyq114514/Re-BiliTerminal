@@ -58,6 +58,30 @@ public class DashPlaybackProxyTest {
         org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "http://upos-example.bilivideo.com/media"));
     }
 
+    @Test public void kuwoProxyUsesKuwoHeadersAndScopedSameDomainHttpsRedirects() throws Exception {
+        try (DashPlaybackProxy proxy = DashPlaybackProxy.kuwoSingleFile("https://cdn1.kuwo.cn/test.mp3")) {
+            okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://cdn1.kuwo.cn/test.mp3");
+            java.util.Map<String, String> headers = proxy.upstreamHeaders(origin);
+            org.junit.Assert.assertFalse(headers.containsKey("Cookie"));
+            org.junit.Assert.assertFalse(headers.containsKey("Authorization"));
+            org.junit.Assert.assertFalse(headers.containsKey("Origin"));
+            assertEquals("https://www.kuwo.cn/", headers.get("Referer"));
+            org.junit.Assert.assertNotNull(headers.get("User-Agent"));
+        }
+        okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://cdn1.kuwo.cn/a/song.mp3");
+        assertEquals("https://cdn2.kuwo.cn/a/next.mp3",
+                DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://cdn2.kuwo.cn/a/next.mp3").toString());
+        assertEquals("https://kuwo.cn/b", DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://kuwo.cn/b").toString());
+        assertEquals("https://cdn1.kuwo.cn/rel.mp3",
+                DashPlaybackProxy.kuwoTrustedRedirect(origin, "/rel.mp3").toString());
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "http://cdn1.kuwo.cn/a.mp3"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://unlisted.example/media"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://evilkuwo.cn/x"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://127.0.0.1/x"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://192.168.1.2/x"));
+        org.junit.Assert.assertNull(DashPlaybackProxy.kuwoTrustedRedirect(origin, "https://cdn2.kuwo.cn:8443/x"));
+    }
+
     @Test public void bothTracksUseBackupAndKeepRangeWhenPrimaryFails() throws Exception {
         try (ServerSocket cdn = new ServerSocket()) {
             cdn.bind(new InetSocketAddress("127.0.0.1", 0));

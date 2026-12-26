@@ -45,6 +45,7 @@ public final class DashPlaybackProxy implements Closeable {
     private final List<HttpUrl> video, audio;
     private final long duration;
     private final boolean anonymous;
+    private final boolean kuwo;
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -73,6 +74,14 @@ public final class DashPlaybackProxy implements Closeable {
         return new DashPlaybackProxy(selected, null, 0, alternatives, null, true);
     }
 
+    /** Kuwo single-file stream: OkHttp handles TLS, sends kuwo Referer (never B-site Cookie/Referer). */
+    public static DashPlaybackProxy kuwoSingleFile(String url) throws IOException {
+        HttpUrl parsed = url == null ? null : HttpUrl.parse(url);
+        if (parsed == null) throw new IOException("酷我流地址无效");
+        if (!parsed.isHttps()) parsed = parsed.newBuilder().scheme("https").build();
+        return new DashPlaybackProxy(parsed.toString(), null, 0, null, null, true, true);
+    }
+
     // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
     // An explicit alternative selected from playurl is not permission for that host to pick new destinations.
     static HttpUrl trustedRedirect(HttpUrl origin, String location) {
@@ -81,13 +90,75 @@ public final class DashPlaybackProxy implements Closeable {
                 ? target : null;
     }
 
+    /**
+     * Kuwo redirects: HTTPS only, same parent domain (or kuwo.cn) as the resolved CDN URL,
+     * no http downgrade, no cross-domain open redirect and no loopback/private targets.
+     */
+    static HttpUrl kuwoTrustedRedirect(HttpUrl origin, String location) {
+        if (origin == null || location == null) return null;
+        HttpUrl target = origin.resolve(location);
+        if (target == null || !target.isHttps()) return null;
+        if (target.port() != 443 && target.port() != origin.port()) return null;
+        String host = target.host().toLowerCase(java.util.Locale.US);
+        if (isLocalOrPrivateHost(host)) return null;
+        if (host.equals("kuwo.cn") || host.endsWith(".kuwo.cn")) return target;
+        String parent = parentDomainOf(origin.host());
+        if (parent != null && (host.equals(parent) || host.endsWith("." + parent))) return target;
+        return null;
+    }
+
+    private static String parentDomainOf(String rawHost) {
+        if (rawHost == null || rawHost.indexOf(':') >= 0) return null;
+        String h = rawHost.toLowerCase(java.util.Locale.US);
+        String[] parts = h.split("\\.");
+        if (parts.length < 2) return h;
+        int n = parts.length;
+        String lastTwo = parts[n - 2] + "." + parts[n - 1];
+        if ((("com").equals(parts[n - 2]) || "net".equals(parts[n - 2]) || "org".equals(parts[n - 2]))
+                && "cn".equals(parts[n - 1]) && n >= 3) {
+            return parts[n - 3] + "." + lastTwo;
+        }
+        return lastTwo;
+    }
+
+    private static boolean isLocalOrPrivateHost(String host) {
+        if (host == null || host.isEmpty() || "localhost".equals(host)) return true;
+        if (host.indexOf(':') >= 0 || host.startsWith("127.") || host.startsWith("10.")
+                || host.startsWith("192.168.") || host.startsWith("169.254.")
+                || host.equals("0.0.0.0")) return true;
+        if (host.startsWith("172.")) {
+            int dot = host.indexOf('.', 3);
+            if (dot > 3) {
+                try {
+                    int second = Integer.parseInt(host.substring(3, dot));
+                    if (second >= 16 && second <= 31) return true;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
     java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {
+        if (kuwo) {
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("User-Agent", NetWorkUtil.USER_AGENT_WEB);
+            headers.put("Referer", "https://www.kuwo.cn/");
+            return headers;
+        }
         return anonymous ? PlayerApi.anonymousMediaHeaders() : PlayerApi.mediaHeadersFor(origin.toString());
     }
 
     private DashPlaybackProxy(String video, String audio, long duration,
                               List<String> videos, List<String> audios, boolean anonymous) throws IOException {
+        this(video, audio, duration, videos, audios, anonymous, false);
+    }
+
+    private DashPlaybackProxy(String video, String audio, long duration,
+                              List<String> videos, List<String> audios, boolean anonymous,
+                              boolean kuwo) throws IOException {
         this.video = candidates(video, videos);
+        this.kuwo = kuwo;
         this.anonymous = anonymous;
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
@@ -249,7 +320,8 @@ public final class DashPlaybackProxy implements Closeable {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = trustedRedirect(url, location);
+                    HttpUrl next = kuwo ? kuwoTrustedRedirect(url, location)
+                            : trustedRedirect(url, location);
                     if (next == null) break;
                     url = next;
                 } finally {

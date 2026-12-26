@@ -197,6 +197,11 @@ public class AudioPlayerService extends Service {
         return fixture == null ? DashPlaybackProxy.singleFileStartupRetry(url) : fixture.open(url);
     }
 
+    private static DashPlaybackProxy openKuwoProxy(String url) throws IOException {
+        AuProxyFactory fixture = com.RobinNotBad.BiliClient.BuildConfig.DEBUG ? auFixtureProxy : null;
+        return fixture == null ? DashPlaybackProxy.kuwoSingleFile(url) : fixture.open(url);
+    }
+
 
     public static void addListener(Listener listener) {
         if (listener != null && !sListeners.contains(listener)) sListeners.add(listener);
@@ -926,16 +931,96 @@ public class AudioPlayerService extends Service {
         return false;
     }
 
-    /** 音质切换：记下要续播的位置，重新走一遍取流/准备流程 */
+    /** 音质切换：记下要续播的位置，重新走一遍取流/准备流程（同一首重载不清用户的 A-B 复读） */
     private void reloadCurrentInternal(int positionMs) {
         if (AudioQueue.get().current() == null) return;
         pendingReloadSeekMs = Math.max(0, positionMs);
         diag("音质切换重载，从 " + pendingReloadSeekMs + "ms 继续");
-        playCurrent(0);
+        playCurrent(0, false);
+    }
+
+    /** 供 RequestControl 复用：同时绑定当前线程 NetworkCallScope（OkHttp Call 已由 scopedCall 注册）。 */
+    private static KuwoAudioDownloader.CancelCheck scopeControl(final NetworkCallScope scope) {
+        return new KuwoAudioDownloader.CancelCheck() {
+            @Override public boolean isCancelled() {
+                return scope.isCancelled() || Thread.currentThread().isInterrupted();
+            }
+            @Override public void attach(okhttp3.Call call) {
+                if (scope.isCancelled()) call.cancel();
+            }
+        };
+    }
+
+    private static List<String> kuwoPlainKeysOf(VideoCard item) {
+        List<String> plainKeys = new ArrayList<>();
+        if (item == null) return plainKeys;
+        List<String> qualityKeys = KuwoApi.orderQualityKeys(
+                KuwoApi.availableQualityKeys(item.audioQualities),
+                KuwoApi.preferredQualityKey(item.audioQualities));
+        for (String key : qualityKeys) {
+            if (!KuwoApi.isEncryptedQualityKey(key) && !plainKeys.contains(key)) plainKeys.add(key);
+        }
+        return plainKeys;
+    }
+
+    private int kuwoPlainFallbackGeneration = -1;
+
+    /**
+     * 解密后的临时本地文件起播失败/超时：作者承诺回退明文档，不能在 bad cache/ekey 错误时直接跳下一首。
+     * 每个 resolvingGeneration 最多自动回落一次；若后台已杀或切歌则拒绝执行。仅主线程调用。
+     */
+    private boolean fallbackKuwoLocalToPlain(final VideoCard item, long owner, final int generation,
+                                             boolean local, final String failMessage) {
+        if (!local || item == null || !"audio".equals(item.type) || !"kuwo".equals(item.audioSource)) return false;
+        if (item.localPath != null && !item.localPath.isEmpty()) return false; // 用户已下载文件不是临时解密缓存
+        if (kuwoPlainFallbackGeneration == generation) return false;
+        if (destroyed || generation != resolvingGeneration || !ownsTrack(owner, item)) return false;
+        final List<String> plainKeys = kuwoPlainKeysOf(item);
+        if (plainKeys.isEmpty()) return false;
+        kuwoPlainFallbackGeneration = generation;
+        final int targetPos = reloadSeekMs >= 0 ? reloadSeekMs : Math.max(0, positionMs);
+        diag("酷我本地解密文件播放失败，回退明文档: " + failMessage);
+        MsgUtil.showMsg("无损解密播放失败，切换明文档");
+        foregroundWork.submit(scope -> NetWorkUtil.withCallScope(scope, () -> {
+            try {
+                List<String> plainUrls = KuwoApi.resolvePlayUrls(item.aid, plainKeys, scopeControl(scope));
+                if (scope.isCancelled()) return;
+                mainHandler.post(() -> {
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration
+                            || !ownsTrack(owner, item)) return;
+                    currentUrls.clear();
+                    currentUrls.addAll(plainUrls);
+                    reloadSeekMs = targetPos;
+                    prepareAndPlay(currentUrls, item, false, 0);
+                });
+            } catch (Exception e) {
+                if (scope.isCancelled()) return;
+                mainHandler.post(() -> {
+                    if (destroyed || scope.isCancelled() || generation != resolvingGeneration
+                            || !ownsTrack(owner, item)) return;
+                    skipAfterFailure(0, failMessage);
+                });
+            }
+        }));
+        return true;
+    }
+
+    /** 内部 seek 与位置采样互斥，并开启 hold 窗口防止迟到旧采样覆盖目标位置。 */
+    private void seekAndHoldPosition(tv.danmaku.ijk.media.player.IMediaPlayer mp, int targetMs) {
+        int safe = Math.max(0, targetMs);
+        synchronized (positionSampleLock) {
+            mp.seekTo(safe);
+            positionMs = safe;
+            positionSampleHoldUntilMs = SystemClock.uptimeMillis() + 400L;
+        }
     }
 
     private void playCurrent(int skipped) {
-        clearAbLoop();
+        playCurrent(skipped, true);
+    }
+
+    private void playCurrent(int skipped, boolean resetAbLoop) {
+        if (resetAbLoop) clearAbLoop();
         final AudioQueue queue = AudioQueue.get();
         waitingForMore = false;
         final long queueGeneration = queue.generation();
@@ -987,6 +1072,7 @@ public class AudioPlayerService extends Service {
                     String trackKind;
                     if (kuwo) {
                         // 酷我：默认 320K MP3；用户手动选过音质则优先所选档，本曲没有该档则回落默认
+                        final KuwoAudioDownloader.CancelCheck cancelControl = scopeControl(scope);
                         List<String> qualityKeys = KuwoApi.orderQualityKeys(
                                 KuwoApi.availableQualityKeys(item.audioQualities),
                                 KuwoApi.preferredQualityKey(item.audioQualities));
@@ -996,24 +1082,21 @@ public class AudioPlayerService extends Service {
                             // 解密/下载失败时回退到明文档位（不会让整首播不了）
                             try {
                                 File decrypted = KuwoAudioDownloader.resolvePlaybackFile(
-                                        getApplicationContext(), item.aid, firstKey);
+                                        getApplicationContext(), item.aid, firstKey, cancelControl);
                                 if (scope.isCancelled()) return;
                                 urls.add(decrypted.getAbsolutePath());
                                 localPlayback = true;
                                 trackKind = "酷我解密(" + firstKey + ")";
                                 diag("酷我加密音质解密完成 " + firstKey + " size=" + decrypted.length());
                             } catch (Exception encError) {
+                                if (cancelControl.isCancelled()) return;
                                 diag("酷我加密音质失败，回退明文: " + encError);
-                                List<String> plainKeys = new ArrayList<>();
-                                for (String key : qualityKeys) {
-                                    if (!KuwoApi.isEncryptedQualityKey(key)) plainKeys.add(key);
-                                }
-                                urls.addAll(KuwoApi.resolvePlayUrls(item.aid, plainKeys));
+                                urls.addAll(KuwoApi.resolvePlayUrls(item.aid, kuwoPlainKeysOf(item), cancelControl));
                                 trackKind = "酷我";
                             }
                         } else {
                             // 明文：最多两条候选，首条失败由候选地址机制自动切换
-                            urls.addAll(KuwoApi.resolvePlayUrls(item.aid, qualityKeys));
+                            urls.addAll(KuwoApi.resolvePlayUrls(item.aid, qualityKeys, cancelControl));
                             trackKind = "酷我";
                         }
                     } else {
@@ -1341,10 +1424,10 @@ public class AudioPlayerService extends Service {
         cancelStartupWatchdog();
         releasePlayer();
         DashPlaybackProxy proxy = null;
-        // B 站 au 与酷我音源（KuwoApi 已把直链转 https）共用本机回环代理：由 OkHttp 负责 TLS 回源
+        // B 站 au 与酷我音源共用本机回环代理的 OkHttp TLS 回源；酷我走独立 Referer/重定向策略分支
         if (!local && "audio".equals(item.type)) {
             try {
-                proxy = openAuProxy(source);
+                proxy = "kuwo".equals(item.audioSource) ? openKuwoProxy(source) : openAuProxy(source);
                 audioStreamProxy = proxy;
             } catch (Throwable proxyFailure) {
                 proxy = null;
@@ -1405,7 +1488,10 @@ public class AudioPlayerService extends Service {
                 prepared = true;
                 playing = false;
                 durationMs = (int) Math.max(0, mediaPlayer.getDuration());
-                positionMs = 0;
+                synchronized (positionSampleLock) {
+                    positionMs = 0;
+                    positionSampleHoldUntilMs = 0L;
+                }
                 diag("onPrepared duration=" + durationMs + " local=" + local
                         + " host=" + urlHost(source)
                         + " 准备耗时=" + (System.currentTimeMillis() - prepareStartAt) + "ms");
@@ -1414,8 +1500,7 @@ public class AudioPlayerService extends Service {
                     int target = resumeAfterSeekMs;
                     resumeAfterSeekMs = -1;
                     try {
-                        mediaPlayer.seekTo(target);
-                        positionMs = target;
+                        seekAndHoldPosition(mediaPlayer, target);
                         diag("seek 重试后回到位置 " + target + "ms");
                     } catch (Throwable ignored) {
                     }
@@ -1425,8 +1510,7 @@ public class AudioPlayerService extends Service {
                     int target = pendingStartMs;
                     pendingStartMs = 0;
                     try {
-                        mediaPlayer.seekTo(target);
-                        positionMs = target;
+                        seekAndHoldPosition(mediaPlayer, target);
                         diag("续播 seek=" + target + "ms");
                     } catch (Throwable ignored) {
                     }
@@ -1438,8 +1522,7 @@ public class AudioPlayerService extends Service {
                     try {
                         int safeTarget = durationMs > 0
                                 ? Math.min(target, Math.max(0, durationMs - 500)) : target;
-                        mediaPlayer.seekTo(safeTarget);
-                        positionMs = safeTarget;
+                        seekAndHoldPosition(mediaPlayer, safeTarget);
                         diag("音质切换后回到位置 " + safeTarget + "ms");
                     } catch (Throwable ignored) {
                     }
@@ -1570,6 +1653,7 @@ public class AudioPlayerService extends Service {
                         prepareAndPlay(urls, item, false, index);
                         return;
                     }
+                    if (fallbackKuwoLocalToPlain(item, owner, generation, local, "播放出错")) return;
                     //候选地址逐个重试：换一个 CDN 往往就能播
                     if (!local && index + 1 < urls.size()) {
                         markUrlFailed(source);   //记进本进程黑名单，10 分钟内不再优先
@@ -1602,7 +1686,10 @@ public class AudioPlayerService extends Service {
                 }
             }
             mp.prepareAsync();
-            positionMs = 0;
+            synchronized (positionSampleLock) {
+                positionMs = 0;
+                positionSampleHoldUntilMs = 0L;
+            }
             durationMs = 0;
             notifyState();
 
@@ -1616,6 +1703,7 @@ public class AudioPlayerService extends Service {
                 startupWatchdog = null;
                 diag("起播看门狗超时 " + watchdogMs + "ms 未 prepared local=" + local
                         + " index=" + index + "/" + urls.size() + " host=" + urlHost(source));
+                if (fallbackKuwoLocalToPlain(item, owner, generation, local, "音频加载超时")) return;
                 if (!local && index + 1 < urls.size()) {
                     markUrlFailed(source);   //确认这条地址在限定时间内出不来数据，下次不再优先
                     MsgUtil.showMsg("当前线路加载超时，切换下一个");
@@ -1635,6 +1723,8 @@ public class AudioPlayerService extends Service {
             releasePlayer();
             diag("创建播放器失败: " + t);
             if (!ownsTrack(owner, item)) return;
+            if (!(t instanceof OutOfMemoryError)
+                    && fallbackKuwoLocalToPlain(item, owner, generation, local, "无法打开音源")) return;
             if (t instanceof OutOfMemoryError && AudioQueue.get().isStandaloneAudio()) {
                 skipAfterFailure(0, "设备内存不足");
             } else if (!local && index + 1 < urls.size()) {
@@ -1992,9 +2082,7 @@ public class AudioPlayerService extends Service {
         if (mp == null || !prepared) return false;
         try {
             seekRevision++;
-            mp.seekTo(Math.max(0, ms));
-            positionMs = Math.max(0, ms);
-            positionSampleHoldUntilMs = SystemClock.uptimeMillis() + 400L;
+            seekAndHoldPosition(mp, Math.max(0, ms));
             //开一个宽限期：这期间若因重连报 onError，走"同曲重试"而不是跳下一首
             seekGraceUntil = System.currentTimeMillis() + 6000L;
             seekRecoverCount = 0;
@@ -2388,6 +2476,7 @@ public class AudioPlayerService extends Service {
                     if (SystemClock.uptimeMillis() < positionSampleHoldUntilMs) return;
                     synchronized (positionSampleLock) {
                         if (!playing || destroyed) return;
+                        if (SystemClock.uptimeMillis() < positionSampleHoldUntilMs) return;
                         positionMs = (int) Math.max(0, mp.getCurrentPosition());
                     }
                 } catch (Throwable ignored) {

@@ -6,6 +6,7 @@ import com.RobinNotBad.BiliClient.api.KuwoApi;
 import com.RobinNotBad.BiliClient.api.KuwoQmc;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +45,40 @@ public final class KuwoAudioDownloader {
     private KuwoAudioDownloader() {
     }
 
+    private static boolean isCancelled(CancelCheck cancel) {
+        return (cancel != null && cancel.isCancelled())
+                || NetworkCallScope.cancellingScope() || Thread.currentThread().isInterrupted();
+    }
+
+    /** 解密/落盘后校验容器魔数（作者真网实测 mflac→fLaC、mgg→OggS），避免 ekey 不匹配或错误响应体污染缓存。 */
+    static boolean hasExpectedAudioHeader(String ext, byte[] head, int len) {
+        if (head == null || len < 4) return false;
+        if ("flac".equals(ext)) {
+            return head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C';
+        }
+        if ("ogg".equals(ext)) {
+            return head[0] == 'O' && head[1] == 'g' && head[2] == 'g' && head[3] == 'S';
+        }
+        // 其他格式（如 mp3）不做固定魔数拒绝，只要求非空文件头
+        return len > 0;
+    }
+
+    private static boolean hasValidAudioFile(File file, String ext) {
+        if (file == null || !file.isFile() || file.length() < 4) return false;
+        byte[] head = new byte[4];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int off = 0;
+            while (off < 4) {
+                int n = in.read(head, off, 4 - off);
+                if (n < 0) break;
+                off += n;
+            }
+            return hasExpectedAudioHeader(ext, head, off);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /**
      * 下载指定品质到 {@code target}（调用方负责临时文件与改名）；
      * 加密格式会解密后写入。
@@ -72,7 +107,7 @@ public final class KuwoAudioDownloader {
         }
         String format = qualityKey.substring(dot + 1).toLowerCase(Locale.ROOT);
 
-        if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
+        if (isCancelled(cancel)) throw new IOException("已取消");
         KuwoApi.DownloadLink link;
         try {
             link = KuwoApi.getDownloadLink(rid, bitrate, format, cancel);
@@ -98,30 +133,35 @@ public final class KuwoAudioDownloader {
                 .header("User-Agent", "Mozilla/5.0")
                 .header("Referer", "https://www.kuwo.cn/")
                 .build();
-        Call call = KuwoApi.httpClient().newCall(request);
+        // 绑定线程上的 NetworkCallScope（若有）：取消 scope 会直接取消本 OkHttp Call。
+        Call call = NetworkCallScope.scopedCall(KuwoApi.httpClient(), request);
         if (cancel != null) {
-            if (cancel.isCancelled()) {
+            if (isCancelled(cancel)) {
                 call.cancel();
                 throw new IOException("已取消");
             }
             cancel.attach(call);
         }
+        byte[] head = new byte[4];
+        int headLen = 0;
+        long offset = 0L;
         try (Response response = call.execute()) {
+            if (isCancelled(cancel)) throw new IOException("已取消");
             if (!response.isSuccessful() || response.body() == null) {
                 throw new IOException("HTTP " + response.code());
             }
             long total = response.body().contentLength();
             // 先回报一次 (0, total)，让界面在首包到达前就能显示总大小
             if (progress != null) progress.onProgress(0L, total);
-            long offset = 0L;
             try (InputStream in = response.body().byteStream();
                  FileOutputStream out = new FileOutputStream(target)) {
                 byte[] buffer = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buffer)) != -1) {
-                    if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
+                    if (isCancelled(cancel)) throw new IOException("已取消");
                     if (n == 0) continue;
                     if (cipher != null) cipher.decrypt(buffer, 0, n, offset);
+                    for (int i = 0; i < n && headLen < 4; i++) head[headLen++] = buffer[i];
                     out.write(buffer, 0, n);
                     offset += n;
                     if (progress != null) progress.onProgress(offset, total);
@@ -129,22 +169,35 @@ public final class KuwoAudioDownloader {
                 out.getFD().sync();
             }
             if (offset <= 0) throw new IOException("下载内容为空");
+            String outExt = KuwoApi.decryptedExtension(format);
+            if (!hasExpectedAudioHeader(outExt, head, headLen)) {
+                throw new IOException("音频容器校验失败: " + outExt);
+            }
         } catch (RuntimeException e) {
-            if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
+            target.delete();
+            if (isCancelled(cancel)) throw new IOException("已取消");
             throw new IOException("下载失败: " + e.getMessage());
         } catch (IOException e) {
-            if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
+            target.delete();
+            if (isCancelled(cancel)) throw new IOException("已取消");
             throw e;
         }
     }
 
     /**
      * 取播放用的本地文件：明文/加密都在 cacheDir/kuwo_stream 下按 rid+品质键缓存；
-     * 已有完整文件直接复用，否则下载（加密则解密）后原子改名。
+     * 已有完整且魔数正确的文件直接复用，否则下载（加密则解密）后原子改名。
      */
     public static File resolvePlaybackFile(Context context, long rid, String qualityKey)
             throws IOException {
+        return resolvePlaybackFile(context, rid, qualityKey, null);
+    }
+
+    /** 同 {@link #resolvePlaybackFile(Context, long, String)}，支持取消控制。 */
+    public static File resolvePlaybackFile(Context context, long rid, String qualityKey,
+                                          CancelCheck cancel) throws IOException {
         if (context == null) throw new IOException("缺少上下文");
+        if (isCancelled(cancel)) throw new IOException("已取消");
         int dot = qualityKey == null ? -1 : qualityKey.lastIndexOf('.');
         if (dot <= 0 || dot == qualityKey.length() - 1) throw new IOException("无效音质: " + qualityKey);
         String ext = KuwoApi.decryptedExtension(qualityKey.substring(dot + 1));
@@ -154,26 +207,33 @@ public final class KuwoAudioDownloader {
         }
         String keyPart = qualityKey.substring(0, dot) + "_" + ext;
         File out = new File(dir, rid + "_" + keyPart);
-        if (out.isFile() && out.length() > 0) {
-            out.setLastModified(System.currentTimeMillis());
-            return out;
+        if (out.isFile()) {
+            if (hasValidAudioFile(out, ext)) {
+                if (isCancelled(cancel)) throw new IOException("已取消");
+                out.setLastModified(System.currentTimeMillis());
+                return out;
+            }
+            // 已存在的坏缓存直接剔除并报错，交给上层回落明文档（不在同一线程重下大文件）
+            out.delete();
+            throw new IOException("播放缓存文件校验失败: " + out.getName());
         }
-        File part = new File(dir, out.getName() + ".part");
+        File part = new File(dir, out.getName() + "." + Thread.currentThread().getId() + ".part");
         try {
-            download(rid, qualityKey, part, null);
-            if (out.exists() && !out.delete()) throw new IOException("无法覆盖播放缓存");
+            download(rid, qualityKey, part, null, cancel);
+            if (isCancelled(cancel)) throw new IOException("已取消");
+            if (!part.isFile() || !hasValidAudioFile(part, ext)) {
+                throw new IOException("解密播放缓存校验失败");
+            }
+            // rename 在同目录下原子替换，不预先 delete(out)，避免两步之间被杀留下空窗。
             if (!part.renameTo(out)) throw new IOException("保存播放缓存失败");
         } finally {
-            if (part.exists() && part.length() >= 0) {
-                // 失败时清理半截文件；成功改名后 part 已不存在
-                if (!out.isFile()) part.delete();
-            }
+            if (part.exists()) part.delete();
         }
         trimPlaybackCache(dir, out);
         return out;
     }
 
-    /** 仅清理播放缓存目录（保留刚写入的 keep 文件）。 */
+    /** 仅清理播放缓存目录（保留刚写入的 keep 文件，且不碰正在下载的 .part）。 */
     private static void trimPlaybackCache(File dir, File keep) {
         try {
             File[] files = dir.listFiles();
@@ -181,11 +241,11 @@ public final class KuwoAudioDownloader {
             Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             long total = 0L;
             for (File f : files) {
-                if (f.isFile()) total += f.length();
+                if (f.isFile() && !f.getName().endsWith(".part")) total += f.length();
             }
             for (File f : files) {
                 if (total <= PLAYBACK_CACHE_LIMIT_BYTES) break;
-                if (f.equals(keep) || !f.isFile()) continue;
+                if (f.equals(keep) || !f.isFile() || f.getName().endsWith(".part")) continue;
                 long len = f.length();
                 if (f.delete()) total -= len;
             }
