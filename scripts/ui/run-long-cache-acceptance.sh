@@ -14,9 +14,12 @@ runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 script_dir=$(cd "$(dirname "$0")" && pwd)
 # The existing guard verifies GitHub-hosted, qemu/serial and package absence, then
 # fences IPv4/IPv6 before installation. It fails closed on a previously used AVD.
-serial=$(adb get-serialno); [[ $serial =~ ^emulator-[0-9]+$ ]]
+serial=$(timeout 10 adb get-serialno); [[ $serial =~ ^emulator-[0-9]+$ ]]
 export ANDROID_SERIAL="$serial"
-bash "$script_dir/../ci-isolate-emulator.sh" >&2
+# Historical baseline/candidate callers may use different SDKs. Require
+# their explicit expected API and keep same-serial fixture receipts separate.
+: "${CI_EXPECTED_API:?supply the expected SDK for this device fixture}"
+CI_PREFLIGHT_DIR="${CI_PREFLIGHT_DIR:-${RUNNER_TEMP:?}/cache-$suite-preflight}"   bash "$script_dir/../ci-isolate-emulator.sh" >&2
 device=(adb -s "$serial")
 sdk=$("${device[@]}" shell getprop ro.build.version.sdk | tr -d '\r')
 [[ $sdk =~ ^[0-9]{2,3}$ ]] || { echo "Cannot determine emulator SDK" >&2; exit 3; }

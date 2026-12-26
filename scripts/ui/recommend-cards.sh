@@ -12,7 +12,8 @@ if [[ ${1:-} == prepare ]]; then
 fi
 api=${1:?}; shape=${2:?}
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-a() { timeout 120s adb -e "$@"; }
+[[ "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]]
+a() { timeout 120s adb -s "$ANDROID_SERIAL" "$@"; }
 prop() { a shell getprop "$1" | tr -d '\r'; }
 [[ "$(prop ro.kernel.qemu)" == 1 || "$(prop ro.boot.qemu)" == 1 ]]
 [[ "$(prop ro.build.version.sdk)" == "$api" ]]

@@ -2,7 +2,7 @@
 # Disposable GitHub-hosted Android 4.4 AVD; never run on a user's device.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-adb_e() { timeout 120 adb -e "$@"; }
+adb_e() { timeout 120 adb -s "${ANDROID_SERIAL:?verified emulator serial}" "$@"; }
 [[ "$(adb_e shell getprop ro.build.version.sdk | tr -d '\r')" == 19 ]]
 [[ "$(adb_e shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 app=com.RobinNotBad.BiliClient.re.test

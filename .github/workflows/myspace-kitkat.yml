@@ -37,6 +37,7 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 19
+          emulator-port: 5554
           arch: x86
           target: default
           profile: Nexus One
@@ -48,7 +49,7 @@ jobs:
           ram-size: 512M
           disable-animations: true
           emulator-options: -skin 240x240 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh
+          script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=19 CI_PREFLIGHT_DIR=myspace-evidence bash scripts/ci-isolate-emulator.sh && bash scripts/ui/myspace-kitkat.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

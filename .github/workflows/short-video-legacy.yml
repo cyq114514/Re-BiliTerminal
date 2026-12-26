@@ -38,6 +38,7 @@ jobs:
         api: [19, 21]
     env:
       TEST_API: ${{ matrix.api }}
+      CI_EXPECTED_API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

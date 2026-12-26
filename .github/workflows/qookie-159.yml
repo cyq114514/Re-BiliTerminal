@@ -80,8 +80,8 @@ jobs:
           sudo chmod 666 /dev/kvm
           cat > review.sh <<'SCRIPT'
           set -euo pipefail
-          serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
-          bash scripts/ci-isolate-emulator.sh
+          serial=$(timeout 10 adb get-serialno); export ANDROID_SERIAL="$serial"
+          CI_EXPECTED_API="$1" CI_PREFLIGHT_DIR=qookie-preflight bash scripts/ci-isolate-emulator.sh
           trap 'timeout -k 2 10 adb logcat -d -s FavoriteGesture:I TestRunner:E AndroidRuntime:E || true' ERR
           adb shell input keyevent 82
           adb shell svc power stayon true
@@ -145,3 +145,12 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot -no-boot-anim
           script: bash review.sh ${{ matrix.api }}
+
+      - name: Preserve sanitized guest preflight only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qookie-preflight-api${{ matrix.api }}-${{ matrix.target }}-${{ matrix.profile }}
+          path: qookie-preflight/emulator-preflight-*.json
+          if-no-files-found: warn
+          retention-days: 3

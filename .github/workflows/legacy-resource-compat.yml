@@ -128,6 +128,7 @@ jobs:
         id: exercise
         env:
           API: ${{ matrix.api }}
+          CI_EXPECTED_API: ${{ matrix.api }}
           CI_PHASE_FILE: ${{ runner.temp }}/legacy-device-phase
         run: bash scripts/legacy-resources/device.sh
       - name: Record first failing stage without replaying tests

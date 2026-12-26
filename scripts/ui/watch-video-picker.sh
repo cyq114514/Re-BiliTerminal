@@ -8,9 +8,9 @@ api=${1:?}; shape=${2:?}; app=com.RobinNotBad.BiliClient.re.test
 if [[ $api/$shape == 28/round ]]; then
     export ANDROID_SERIAL=emulator-5556  # Port owned by this workflow's manual Wear AVD.
 else
-    serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+    serial=$(timeout 10 adb get-serialno); export ANDROID_SERIAL="$serial"
 fi
-bash scripts/ci-isolate-emulator.sh
+CI_EXPECTED_API="$api" CI_PREFLIGHT_DIR=picker-evidence bash scripts/ci-isolate-emulator.sh
 a() { timeout 150 adb -s "$ANDROID_SERIAL" "$@"; }
 p() { a shell getprop "$1" | tr -d '\r'; }
 [[ "$(p ro.kernel.qemu)" == 1 || "$(p ro.boot.qemu)" == 1 ]]
