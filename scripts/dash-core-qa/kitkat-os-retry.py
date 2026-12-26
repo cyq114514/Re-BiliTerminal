@@ -36,35 +36,76 @@ def output_root(env: dict[str, str]) -> Path:
 
 
 def boot_acore_retryable(attempt: Path, shard: str, env: dict[str, str]) -> bool:
-    """No later product/fixture failure can be relabeled as a retryable boot failure."""
+    """Only fresh and complete hosted pre-APK evidence may authorize a retry."""
+    def bounded(path: Path) -> bytes:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("not an ordinary receipt")
+        with path.open("rb") as stream:
+            data = stream.read(16385)
+        if len(data) > 16384:
+            raise ValueError("oversize receipt")
+        return data
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate receipt field")
+            result[key] = value
+        return result
+
+    def record(path):
+        return json.loads(bounded(path), object_pairs_hook=unique)
+
+    def exact(actual, expected):
+        # Python regards True as 1; JSON canonical comparison is type-sensitive.
+        return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
     try:
+        sha, run, num = (env.get(k, "") for k in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+        if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted"
+                or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == "0" * 40
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", run)
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", num)):
+            return False
         serial = "emulator-" + ("5554" if shard == "au" else "5556")
         avd, stage = "dash_" + shard + "19", shard + "-boot"
-        if env.get("ANDROID_SERIAL") != serial or (attempt / "apk-install-started.txt").exists():
+        crash_name = "kitkat-os-" + stage + ".json"
+        geo_name = "kitkat-geometry-" + stage + ".json"
+        # The actual boot failure exits before creating any APK/media/test
+        # outputs. A later or unknown artifact contradicts boot-only evidence.
+        required = {"kitkat-os-failed.txt", "kitkat-preapk-os-failed.json", geo_name, crash_name}
+        if (env.get("ANDROID_SERIAL") != serial or attempt.is_symlink()
+                or attempt.parent.is_symlink() or not attempt.is_dir()
+                or {p.name for p in attempt.iterdir()} != required):
             return False
-        if (attempt / "kitkat-os-failed.txt").read_bytes() != MARKER:
+        if bounded(attempt / "kitkat-os-failed.txt") != MARKER:
             return False
-        proof = json.loads((attempt / "kitkat-preapk-os-failed.json").read_text())
-        if proof != {"schema":1, "serial":serial, "stage":stage, "avd":avd,
-                     "inventory_clean":True, "device_checks":"NOT_RUN"}:
+        proof = record(attempt / "kitkat-preapk-os-failed.json")
+        if not exact(proof, {"schema":1, "serial":serial, "stage":stage, "avd":avd,
+                             "inventory_clean":True, "device_checks":"NOT_RUN"}):
             return False
-        geo = json.loads((attempt / ("kitkat-geometry-" + stage + ".json")).read_text())
-        if geo != {"serial":serial, "avd":avd, "stage":stage, "geometry":[
-                {"Physical":"240x240" if shard=="au" else "320x640"}, {"Physical":"160"}]}:
+        geo = record(attempt / geo_name)
+        if not exact(geo, {"serial":serial, "avd":avd, "stage":stage, "geometry":[
+                {"Physical":"240x240" if shard=="au" else "320x640"}, {"Physical":"160"}]}):
             return False
-        crash = json.loads((attempt / ("kitkat-os-" + stage + ".json")).read_text())
-        if not (crash.get("os_dialog") is True or crash.get("acore_crash") is True):
+        crash = record(attempt / crash_name)
+        if (not isinstance(crash, dict) or set(crash) != {"os_dialog","acore_crash","acore_frames"}
+                or type(crash["os_dialog"]) is not bool or type(crash["acore_crash"]) is not bool
+                or not (crash["os_dialog"] or crash["acore_crash"])
+                or not isinstance(crash["acore_frames"], list) or len(crash["acore_frames"]) > 24
+                or not all(isinstance(frame, str) and re.fullmatch(r"[A-Za-z0-9_.$<>]+", frame)
+                           for frame in crash["acore_frames"])):
             return False
-        meta = json.loads((attempt.parent / f"emulator-preflight-{serial}-attempt1.json").read_text())
-        # One retry across transport+boot, not one retry per different symptom.
-        return (meta.get("schema") == 1 and meta.get("preflight_attempt") == "1"
-                and meta.get("preflight") == "READY_FOR_FENCE" and meta.get("serial") == serial
-                and meta.get("expected_api") == meta.get("observed_api") == "19"
-                and meta.get("retries") == [] and meta.get("device_checks") == "NOT_RUN"
-                and meta.get("merge_authorized") is False
-                and meta.get("sha") == env.get("GITHUB_SHA")
-                and meta.get("run") == env.get("GITHUB_RUN_ID")
-                and meta.get("run_attempt") == env.get("GITHUB_RUN_ATTEMPT"))
+        # One retry across transport+boot; validate the complete, fixed schema
+        # of the same actual hosted invocation rather than accepting None == None.
+        meta = record(attempt.parent / f"emulator-preflight-{serial}-attempt1.json")
+        return exact(meta, {"schema":1, "preflight_only":True, "preflight":"READY_FOR_FENCE",
+                     "serial":serial, "expected_api":"19", "observed_api":"19",
+                     "expected_abi":None, "observed_abi":None, "retries":[],
+                     "device_checks":"NOT_RUN", "merge_authorized":False, "sha":sha,
+                     "run":run, "run_attempt":num, "preflight_attempt":"1",
+                     "category":"NONE", "phase":"complete", "rc":0})
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
         return False
 

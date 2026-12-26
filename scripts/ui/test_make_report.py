@@ -15,7 +15,7 @@ SKIPPED = '<testcase classname="Special" name="regression"><skipped/></testcase>
 
 
 class ReportGateTest(unittest.TestCase):
-    def run_report(self, xml, instrument_exit=0, extra=(), receipt=None, receipt_name="emulator-preflight-emulator-5554-attempt1.json", env_extra=None, extra_receipt=False):
+    def run_report(self, xml, instrument_exit=0, extra=(), receipt=None, receipt_name="emulator-preflight-emulator-5554-attempt1.json", env_extra=None, extra_receipt=False, contradictory=None):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory)
             if xml is not None:
@@ -24,6 +24,12 @@ class ReportGateTest(unittest.TestCase):
                 (report / receipt_name).write_text(json.dumps(receipt))
                 if extra_receipt:
                     (report / "emulator-preflight-emulator-5556-attempt1.json").write_text(json.dumps(receipt))
+            if contradictory:
+                path=report/contradictory
+                if contradictory in ("screenshots","logcat","diff"):
+                    path.mkdir()
+                else:
+                    path.write_text("{}" if contradictory=="device-info.json" else "")
             env=dict(os.environ, GITHUB_RUN_ID="17", GITHUB_RUN_ATTEMPT="2",
                      CI_EXPECTED_SERIAL="emulator-5554", ANDROID_SERIAL="emulator-5554")
             env.update(env_extra or {})
@@ -73,6 +79,17 @@ class ReportGateTest(unittest.TestCase):
                      {"env_extra":{"CI_EXPECTED_SERIAL":"","ANDROID_SERIAL":""}}):
             _,status=self.run_report(None,999,args,receipt,**opts)
             self.assertEqual(status["device_execution"],"UNVERIFIED")
+        # Malformed or empty existing test artifacts still contradict NOT_RUN.
+        for xml in ("<malformed", ""):
+            code,status=self.run_report(xml,999,args,receipt)
+            self.assertEqual((code,status["device_execution"]),(2,"UNVERIFIED"))
+        for file in ("stages.txt","cold-start.txt","instrumentation.txt","device-info.json",
+                     "screenshots","logcat","diff","method-contract.json"):
+            code,status=self.run_report(None,999,args,receipt,contradictory=file)
+            self.assertEqual((code,status["device_execution"]),(2,"UNVERIFIED"))
+        code,status=self.run_report(None,999,args+("--cold-start-failed",),receipt)
+        self.assertEqual((code,status["result"],status["failure_classification"],status["device_execution"]),
+                         (1,"FAIL","DEVICE_ASSERTION_OR_TEST_ERROR","UNVERIFIED"))
         _,status=self.run_report(self.suite(SMOKE,'<testcase classname="Special" name="regression"><failure/></testcase>'),
                                  1,args,receipt)
         self.assertEqual(status["failure_classification"],"DEVICE_ASSERTION_OR_TEST_ERROR")

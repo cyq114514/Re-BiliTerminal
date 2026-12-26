@@ -77,7 +77,18 @@ def main():
     # Standard's job-level expected serial survives the emulator step. Other
     # valid hosted callers may provide the pinned ANDROID_SERIAL.
     pins = {os.environ[k] for k in ("CI_EXPECTED_SERIAL", "ANDROID_SERIAL") if os.environ.get(k)}
-    if result != "PASS" and not parsed and len(pins) == 1:
+    # An authentic pre-APK failure leaves only its receipt and the optional
+    # fallback explanation. Even an empty/malformed JUnit, stages file, or
+    # screenshot directory means the execution is contradictory, not NOT_RUN.
+    # Fail closed on all other files (including a stale previous report).
+    expected_file = (f"emulator-preflight-{next(iter(pins))}-attempt1.json"
+                     if len(pins) == 1 else None)
+    try:
+        preflight_only = (expected_file is not None and
+                          {p.name for p in rd.iterdir()} <= {expected_file, "infra-failure.txt"})
+    except OSError:
+        preflight_only = False
+    if result != "PASS" and not parsed and not args.cold_start_failed and preflight_only and len(pins) == 1:
         proof = failure_receipt(rd, sha=args.commit, api=args.api, serial=next(iter(pins)),
                                 run=os.environ.get("GITHUB_RUN_ID"),
                                 run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))

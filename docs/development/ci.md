@@ -283,3 +283,6 @@ Indexed API19 原有 acore fresh guest 重跑机制只允许 clean pre-APK boot�
 全部 GitHub-hosted 入口必须有明确的预期 SDK：普通矩阵及历史手表/刷新/推荐/网页测试由其已有 API 参数提供；Cache Pilot 还保留 x86 约束（通用 baseline/candidate 调用须自行传 `CI_EXPECTED_API`，不能从实际 guest 反推期望值）。未提供或冲突均 fail closed。每条实际设备 lane 把 preflight 回执写入现有上传目录；历史 Qookie 仅另上传短期脱敏 JSON。不同 fixture 若共用 runner/serial，分别使用各自输出目录；Indexed 通过 attempt1/2 分开，Cache baseline/candidate 默认各自的目录。预检只做身份、传输、已有 root/fence 前置动作，不触碰 contacts、权限、实际测试内容。
 
 标准报告和 Cache 的 NOT_RUN 诊断须匹配真实 `GITHUB_SHA`、`GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT`、期望 API、指定 serial、唯一 filename、preflight attempt1 及固定 phase/category；Cache 还核对 x86，且无设备 verdict 或协议事件。旧 run 即使 SHA 相同、错误端口、重复或错名文件、错误阶段及缺失证据均不分类为已确认的装包前失败。Cache 仍只上传已有 `evidence.json` 的固定字段，不上传原始 preflight 或协议 trace。任何设备/断言红不因分类变通过。
+
+
+装包前重启的最终许可只接受 hosted 环境中非空、非零 SHA 以及正数 run/attempt、四份完整且唯一的 boot-only 普通文件和成功完成的原 preflight 回执（完整 schema、phase=complete/rc=0）。任何额外阶段产物、重复 JSON 键、软链接或不存在的身份均拒绝，不凭缺失值相等确认重试。Standard 的 NOT_RUN 还要求无 cold-start 失败标志、目录里无实际执行的任何冲突证据；空/坏 XML、原始 instrumentation/stages、device info、截图目录等存在时如实为 UNVERIFIED，保留原 FAIL。
