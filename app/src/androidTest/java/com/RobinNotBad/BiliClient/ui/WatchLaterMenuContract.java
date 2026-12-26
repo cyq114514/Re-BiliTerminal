@@ -843,59 +843,69 @@ public final class WatchLaterMenuContract {
     }
     private void scroll(View root, View viewport, boolean forward, int desired) throws Exception {
         require(viewport instanceof RecyclerView,"real scroll owner must be the actual list");
-        // A successful removal shows the app's real status Snackbar over the
-        // bottom of the list. Its window is above the RecyclerView, so a drag
-        // started over it never reaches the list; wait for the known transient
-        // message rather than treating that as a missing scroll response.
-        await(() -> {
-            boolean[] gone={false};
-            inst.runOnMainSync(() -> {
-                View snack=root.findViewById(com.google.android.material.R.id.snackbar_text);
-                gone[0]=snack==null||!snack.isShown()||!(snack.getParent() instanceof View)
-                        ||visible((View)snack.getParent()).isEmpty();
-            });
-            return gone[0]&&active()==root;
-        },5000,"known status snackbar covers list scroll");
         RecyclerView list=(RecyclerView)viewport;
-        ScrollWitness before=settledScroll(root,list);
-        require(forward?before.canDown:before.canUp,"actual scroll direction unavailable");
-        final Rect[] vis = new Rect[1]; final int[] slop = new int[1];
-        final int[] safe = new int[3];
-        inst.runOnMainSync(() -> {
-            Rect candidate=visible(viewport);
-            slop[0]=ViewConfiguration.get(viewport.getContext()).getScaledTouchSlop();
-            if(!candidate.intersect(inputInterior(root,slop[0])))candidate.setEmpty();
-            vis[0]=candidate;
-            int x=candidate.centerX(), top=candidate.top+1, bottom=candidate.bottom-2;
-            while(top<bottom && !inputPoint(root,x,top,slop[0]))top++;
-            while(bottom>top && !inputPoint(root,x,bottom,slop[0]))bottom--;
-            safe[0]=x;safe[1]=top;safe[2]=bottom;
-        });
-        Rect r=vis[0]; int x=safe[0],top=safe[1],bottom=safe[2],span=bottom-top;
-        require(!r.isEmpty() && span>slop[0]+3,"menu scroll viewport clipped to "+r+" actualSlop="+slop[0]);
-        int distance=Math.min(span,Math.max(slop[0]+3,desired>0?desired+slop[0]:r.height()/2));
-        int start=forward?bottom:top,end=forward?bottom-distance:top+distance,direction=forward?-1:1;
-        require(active()==root,"actual scroll owner changed before DOWN");
-        long down=SystemClock.uptimeMillis(); boolean pending=false;
-        try {
-            pointer(down,MotionEvent.ACTION_DOWN,x,start);pending=true;
-            pointer(down,MotionEvent.ACTION_MOVE,x,start+direction*(slop[0]+1));
-            for(int step=1;step<=4;step++){
-                SystemClock.sleep(35);
-                int next=start+direction*(slop[0]+1)+(end-start-direction*(slop[0]+1))*step/4;
-                pointer(down,MotionEvent.ACTION_MOVE,x,next);
+        String failure=null;
+        for(int attempt=0;attempt<3;attempt++){
+            // A successful removal shows the app's real status Snackbar over the
+            // bottom of the list. Its window is above the RecyclerView, so a drag
+            // started over it never reaches the list; wait for the known transient
+            // message (it can be posted asynchronously after the list update) and
+            // retry the real gesture if it appeared during the first attempt.
+            await(() -> {
+                boolean[] gone={false};
+                inst.runOnMainSync(() -> {
+                    View snack=root.findViewById(com.google.android.material.R.id.snackbar_text);
+                    gone[0]=snack==null||!snack.isShown()||!(snack.getParent() instanceof View)
+                            ||visible((View)snack.getParent()).isEmpty();
+                });
+                return gone[0]&&active()==root;
+            },5000,"known status snackbar covers list scroll");
+            ScrollWitness before=settledScroll(root,list);
+            require(forward?before.canDown:before.canUp,"actual scroll direction unavailable");
+            final Rect[] vis = new Rect[1]; final int[] slop = new int[1];
+            final int[] safe = new int[3];
+            inst.runOnMainSync(() -> {
+                Rect candidate=visible(viewport);
+                slop[0]=ViewConfiguration.get(viewport.getContext()).getScaledTouchSlop();
+                if(!candidate.intersect(inputInterior(root,slop[0])))candidate.setEmpty();
+                vis[0]=candidate;
+                int x=candidate.centerX(), top=candidate.top+1, bottom=candidate.bottom-2;
+                while(top<bottom && !inputPoint(root,x,top,slop[0]))top++;
+                while(bottom>top && !inputPoint(root,x,bottom,slop[0]))bottom--;
+                safe[0]=x;safe[1]=top;safe[2]=bottom;
+            });
+            Rect r=vis[0]; int x=safe[0],top=safe[1],bottom=safe[2],span=bottom-top;
+            require(!r.isEmpty() && span>slop[0]+3,"menu scroll viewport clipped to "+r+" actualSlop="+slop[0]);
+            int distance=Math.min(span,Math.max(slop[0]+3,desired>0?desired+slop[0]:r.height()/2));
+            int start=forward?bottom:top,end=forward?bottom-distance:top+distance,direction=forward?-1:1;
+            require(active()==root,"actual scroll owner changed before DOWN");
+            long down=SystemClock.uptimeMillis(); boolean pending=false;
+            try {
+                pointer(down,MotionEvent.ACTION_DOWN,x,start);pending=true;
+                pointer(down,MotionEvent.ACTION_MOVE,x,start+direction*(slop[0]+1));
+                for(int step=1;step<=4;step++){
+                    SystemClock.sleep(35);
+                    int next=start+direction*(slop[0]+1)+(end-start-direction*(slop[0]+1))*step/4;
+                    pointer(down,MotionEvent.ACTION_MOVE,x,next);
+                }
+                SystemClock.sleep(100);
+                await(() -> active()==root,700,"scroll owner changed before UP");
+                pointer(down,MotionEvent.ACTION_UP,x,end);pending=false;
+            }catch(Exception|Error failure1){
+                if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,end);}catch(RuntimeException|Error cancel){failure1.addSuppressed(cancel);}
+                throw failure1;
             }
-            SystemClock.sleep(100);
-            await(() -> active()==root,700,"scroll owner changed before UP");
-            pointer(down,MotionEvent.ACTION_UP,x,end);pending=false;
-        }catch(Exception|Error failure){
-            if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,end);}catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
-            throw failure;
+            inst.waitForIdleSync();
+            ScrollWitness after=settledScroll(root,list);
+            if(before.moved(after,forward)){
+                android.util.Log.i("WATCH-LATER","actual scroll "+before.receipt()+" -> "+after.receipt()+" slop="+slop[0]+" span="+distance);
+                return;
+            }
+            failure="actual directed touch did not move list: "+before.receipt()+" -> "+after.receipt()
+                    +" attempt="+(attempt+1)+" forward="+forward;
+            SystemClock.sleep(150);
         }
-        inst.waitForIdleSync();
-        ScrollWitness after=settledScroll(root,list);
-        require(before.moved(after,forward),"actual directed touch did not move list: "+before.receipt()+" -> "+after.receipt());
-        android.util.Log.i("WATCH-LATER","actual scroll "+before.receipt()+" -> "+after.receipt()+" slop="+slop[0]+" span="+distance);
+        throw new AssertionError(failure);
     }
     private void crown(View root, RecyclerView list) throws Exception {
         ScrollWitness before=settledScroll(root,list);
