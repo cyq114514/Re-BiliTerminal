@@ -1628,11 +1628,14 @@ public class DownloadService extends Service {
             Cursor cursor = null;
             try {
                 SQLiteDatabase database = getDownloadDbHelper().getWritableDatabase();
-                cursor = database.rawQuery("select aid from download where aid=? and cid=0",
+                long existingId = -1L;
+                String existingState = "";
+                cursor = database.rawQuery("select id,state from download where aid=? and cid=0"
+                                + " order by id desc limit 1",
                         new String[]{String.valueOf(auid)});
-                if (cursor != null && cursor.getCount() > 0) {
-                    MsgUtil.showMsg("该音频已在缓存队列中");
-                    return;
+                if (cursor != null && cursor.moveToFirst()) {
+                    existingId = cursor.getLong(0);
+                    existingState = cursor.getString(1) == null ? "" : cursor.getString(1);
                 }
                 if (cursor != null) {
                     cursor.close();
@@ -1640,8 +1643,28 @@ public class DownloadService extends Service {
                 }
                 File cached = DownloadDestination.media(FileUtil.getVideoDownloadPath(), title, null,
                         auid, 0, 0, true, "");
-                if (new File(cached, "audio.m4a").isFile()
-                        && !new File(cached, ".DOWNLOADING").exists()) {
+                boolean cachedDone = new File(cached, "audio.m4a").isFile()
+                        && !new File(cached, ".DOWNLOADING").exists();
+                if (existingId > 0) {
+                    if (cachedDone) {
+                        MsgUtil.showMsg("该音频已缓存");
+                        return;
+                    }
+                    if ("error".equals(existingState)) {
+                        // 旧失败记录不再阻断重新缓存：改走重试队列（requeue + 启动/排队）
+                        retry(existingId);
+                        return;
+                    }
+                    if (!started) {
+                        // 服务未运行（进程重启/被系统回收）留下的 none/downloading 僵尸行：
+                        // 用户再次点缓存时重新入队并启动服务，而不是只提示"已在队列中"
+                        retry(existingId);
+                        return;
+                    }
+                    MsgUtil.showMsg("该音频已在缓存队列中");
+                    return;
+                }
+                if (cachedDone) {
                     MsgUtil.showMsg("该音频已缓存");
                     return;
                 }

@@ -1,15 +1,18 @@
 package com.RobinNotBad.BiliClient.activity.music;
 
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
@@ -37,15 +40,15 @@ import java.util.Set;
 /**
  * 下载页（音乐首页第三行「下载」进入）：
  * <ul>
- *   <li>上方「正在下载」卡片：展示排队/下载中的酷我歌曲与 B 站 au/仅音频缓存任务，
- *       实时显示品质、百分比、进度条、下载速度与已下/总大小，点击可取消或移出队列；</li>
+ *   <li>顶部「正在下载 / 下载失败」卡片：展示排队/下载中/失败中断的酷我歌曲与 B 站 au/仅音频缓存任务，
+ *       实时显示品质、百分比、进度条、下载速度与已下/总大小；点击进行中任务可取消/移出队列，
+ *       点击失败或中断任务可重试/移除记录；</li>
  *   <li>下方已下载列表：点击本地播放，长按导出到公共 Music 或删除。</li>
+ *   <li>整页放在 RotaryNestedScrollView 内，矮屏/圆屏手表也能下滑看全卡片与列表。</li>
  * </ul>
  */
 public class KuwoDownloadActivity extends BaseActivity {
 
-    /** 卡片内最多同时展示的任务条数，超出用底部汇总行提示，避免小圆屏被卡片占满 */
-    private static final int MAX_VISIBLE_ACTIVE = 4;
     private static final long POLL_INTERVAL_MS = 1000L;
 
     private static class ActiveHolder {
@@ -67,6 +70,7 @@ public class KuwoDownloadActivity extends BaseActivity {
     private volatile boolean resumed;
     private volatile boolean snapshotLoading;
     private volatile boolean completedDirty = true;
+    private boolean autoResumeTried;
     private long refreshGeneration;
     private List<KuwoDownloadManager.ActiveTask> lastBoundActive = new ArrayList<>();
     private Set<Long> lastKuwoIds = new HashSet<>();
@@ -89,6 +93,8 @@ public class KuwoDownloadActivity extends BaseActivity {
 
         TextView pageName = findViewById(R.id.pageName);
         pageName.setText("下载");
+        View pageScroll = findViewById(R.id.pageScroll);
+        if (pageScroll instanceof ViewGroup) allowRoundEdgeScroll((ViewGroup) pageScroll);
         headerMeta = findViewById(R.id.headerMeta);
         emptyTip = findViewById(R.id.emptyTip);
 
@@ -102,6 +108,8 @@ public class KuwoDownloadActivity extends BaseActivity {
         adapter = new KuwoListAdapter(rows, this::onRowClick, this::onRowLongClick);
         recyclerView.setLayoutManager(new CustomLinearManager(this));
         recyclerView.setAdapter(adapter);
+        // 整页滚动交给外层 RotaryNestedScrollView，内嵌列表高度随内容展开
+        ViewCompat.setNestedScrollingEnabled(recyclerView, false);
     }
 
     @Override
@@ -109,6 +117,7 @@ public class KuwoDownloadActivity extends BaseActivity {
         super.onResume();
         resumed = true;
         completedDirty = true;
+        autoResumeTried = false;
         handler.removeCallbacks(poller);
         requestSnapshot();
         handler.postDelayed(poller, POLL_INTERVAL_MS);
@@ -129,18 +138,29 @@ public class KuwoDownloadActivity extends BaseActivity {
         super.onDestroy();
     }
 
+    private static class BiliLoad {
+        final List<KuwoDownloadManager.ActiveTask> tasks = new ArrayList<>();
+        /** 服务未运行导致中断的首个音频任务行 id；页面恢复时自动尝试续跑一次 */
+        long resumeId = -1L;
+    }
+
     /** 后台线程采集任务与已完成列表快照，回主线程渲染（避免手表上读 SQLite/JSON 卡顿）。 */
     private void requestSnapshot() {
         if (snapshotLoading) return;
         snapshotLoading = true;
         final long generation = ++refreshGeneration;
         final boolean reloadCompleted = completedDirty;
+        final Context appContext = getApplicationContext();
         CenterThreadPool.run(() -> {
             final List<KuwoDownloadManager.ActiveTask> active = new ArrayList<>(
                     KuwoDownloadManager.activeTasks());
-            active.addAll(loadBiliAudioTasks());
+            // 失败/中断的酷我任务（含上次进程遗留的日志恢复项）
+            active.addAll(KuwoDownloadManager.failedTasks(appContext));
+            final BiliLoad bili = loadBiliAudioTasks();
+            active.addAll(bili.tasks);
             final List<KuwoDownloadManager.DownloadedSong> completed =
-                    reloadCompleted ? KuwoDownloadManager.list(this) : null;
+                    reloadCompleted ? KuwoDownloadManager.list(appContext) : null;
+            final long resumeId = bili.resumeId;
             handler.post(() -> {
                 snapshotLoading = false;
                 if (!resumed || isFinishing() || isDestroyed()
@@ -150,16 +170,17 @@ public class KuwoDownloadActivity extends BaseActivity {
                     bindCompleted(completed, !active.isEmpty());
                 }
                 bindActive(active);
+                maybeAutoResumeBili(resumeId);
             });
         });
     }
 
     /** 读取 DownloadService 里的音频缓存任务（B 站 au 与视频仅音频），不含普通视频缓存。 */
-    private List<KuwoDownloadManager.ActiveTask> loadBiliAudioTasks() {
-        List<KuwoDownloadManager.ActiveTask> out = new ArrayList<>();
+    private BiliLoad loadBiliAudioTasks() {
+        BiliLoad load = new BiliLoad();
         try {
             ArrayList<DownloadSection> all = DownloadService.getAll();
-            if (all == null) return out;
+            if (all == null) return load;
             DownloadSection running = DownloadService.section;
             boolean serviceStarted = DownloadService.started;
             for (DownloadSection section : all) {
@@ -168,8 +189,10 @@ public class KuwoDownloadActivity extends BaseActivity {
                 boolean isRunning = DownloadService.isTaskRunning(section.id)
                         || (serviceStarted && "downloading".equals(state)
                         && running != null && running.id == section.id);
-                boolean queued = "none".equals(state);
-                if (!isRunning && !queued) continue; // error / 其它状态不进正在下载卡片
+                boolean isError = "error".equals(state);
+                // 错误行只把 B 站 au 音频纳入音乐下载页兜底（视频仅音频缓存失败留在下载列表处理）
+                if (isError && !section.isAuAudio()) continue;
+                if (!isRunning && !isError && !"none".equals(state) && !"downloading".equals(state)) continue;
 
                 KuwoDownloadManager.ActiveTask task = new KuwoDownloadManager.ActiveTask(section.id);
                 task.source = "bili";
@@ -184,16 +207,39 @@ public class KuwoDownloadActivity extends BaseActivity {
                     task.totalBytes = DownloadService.totalBytes;
                     task.speedBps = DownloadService.speedBps;
                     task.queuedOnly = false;
-                } else {
+                } else if (isError) {
+                    task.failed = true;
+                    task.interrupted = false;
+                    task.status = "下载失败";
+                    task.error = "缓存失败，点击重试";
+                    task.queuedOnly = false;
+                } else if (serviceStarted) {
+                    // 下载服务仍在运行：none / 遗留 downloading 行按队列顺序等待 worker 处理
                     task.status = "排队中";
                     task.queuedOnly = true;
+                } else {
+                    // 进程重启或服务已退出：行还留在库里但没有 worker 执行，标记为中断可重试
+                    task.failed = true;
+                    task.interrupted = true;
+                    task.status = "下载失败";
+                    task.error = "上次缓存被中断，点击重试";
+                    task.queuedOnly = false;
+                    if (load.resumeId < 0) load.resumeId = section.id;
                 }
-                out.add(task);
+                load.tasks.add(task);
             }
         } catch (Throwable ignored) {
             // 下载库不可读时仅不显示 B 站任务，不影响酷我任务展示
         }
-        return out;
+        return load;
+    }
+
+    /** 页面恢复时若发现被中断的音频缓存任务且服务未运行，自动尝试续跑一次（失败后仍可手动点重试）。 */
+    private void maybeAutoResumeBili(long resumeId) {
+        if (resumeId <= 0 || autoResumeTried || !resumed || DownloadService.started) return;
+        autoResumeTried = true;
+        CenterThreadPool.run(() -> DownloadService.retry(resumeId));
+        handler.postDelayed(this::requestSnapshot, 400L);
     }
 
     private void bindCompleted(List<KuwoDownloadManager.DownloadedSong> completed,
@@ -220,12 +266,19 @@ public class KuwoDownloadActivity extends BaseActivity {
 
     private void bindActive(List<KuwoDownloadManager.ActiveTask> tasks) {
         int count = tasks.size();
+        int activeCount = 0;
+        int failedCount = 0;
+        for (KuwoDownloadManager.ActiveTask task : tasks) {
+            if (task.failed) failedCount++;
+            else activeCount++;
+        }
         lastBoundActive = new ArrayList<>(tasks);
         if (count == 0) {
             activeCard.setVisibility(View.GONE);
             completedLabel.setVisibility(View.GONE);
             activeItemViews.clear();
             activeContainer.removeAllViews();
+            activeMore.setVisibility(View.GONE);
             lastActiveKeySignature = "";
             headerMeta.setText(downloads.size() + " 首歌曲");
             if (downloads.isEmpty()) emptyTip.setVisibility(View.VISIBLE);
@@ -235,10 +288,21 @@ public class KuwoDownloadActivity extends BaseActivity {
         }
 
         activeCard.setVisibility(View.VISIBLE);
-        activeTitle.setText("正在下载（" + count + "）");
+        activeMore.setVisibility(View.GONE);
+        if (failedCount == 0) {
+            activeTitle.setText("正在下载（" + activeCount + "）");
+        } else if (activeCount == 0) {
+            activeTitle.setText("下载失败（" + failedCount + "）");
+        } else {
+            activeTitle.setText("正在下载（" + activeCount + "）· 失败 " + failedCount);
+        }
         completedLabel.setVisibility(downloads.isEmpty() ? View.GONE : View.VISIBLE);
         emptyTip.setVisibility(View.GONE);
-        headerMeta.setText(downloads.size() + " 首已下载 · " + count + " 首进行中");
+        StringBuilder meta = new StringBuilder();
+        meta.append(downloads.size()).append(" 首已下载");
+        if (activeCount > 0) meta.append(" · ").append(activeCount).append(" 首进行中");
+        if (failedCount > 0) meta.append(" · ").append(failedCount).append(" 首失败");
+        headerMeta.setText(meta.toString());
 
         // 集合成员变了才重建子视图；同一批任务每秒只刷文字/进度，不闪动
         StringBuilder signature = new StringBuilder();
@@ -251,8 +315,7 @@ public class KuwoDownloadActivity extends BaseActivity {
             activeItemViews.clear();
             activeContainer.removeAllViews();
             LayoutInflater inflater = LayoutInflater.from(this);
-            int visible = Math.min(count, MAX_VISIBLE_ACTIVE);
-            for (int i = 0; i < visible; i++) {
+            for (int i = 0; i < count; i++) {
                 KuwoDownloadManager.ActiveTask task = tasks.get(i);
                 View item = inflater.inflate(R.layout.item_kuwo_downloading, activeContainer, false);
                 ActiveHolder holder = new ActiveHolder();
@@ -274,19 +337,12 @@ public class KuwoDownloadActivity extends BaseActivity {
             }
         }
 
-        for (int i = 0; i < Math.min(count, MAX_VISIBLE_ACTIVE); i++) {
+        for (int i = 0; i < count; i++) {
             KuwoDownloadManager.ActiveTask task = tasks.get(i);
             View item = activeItemViews.get(task.key());
             if (item == null) continue;
             ActiveHolder holder = (ActiveHolder) item.getTag();
             bindActiveHolder(holder, task);
-        }
-
-        if (count > MAX_VISIBLE_ACTIVE) {
-            activeMore.setText("还有 " + (count - MAX_VISIBLE_ACTIVE) + " 首排队等待…");
-            activeMore.setVisibility(View.VISIBLE);
-        } else {
-            activeMore.setVisibility(View.GONE);
         }
 
         // 有酷我任务结束（成功/失败离开队列）时立刻重新读一次索引，让成品马上出现在下方列表
@@ -330,6 +386,17 @@ public class KuwoDownloadActivity extends BaseActivity {
         }
         holder.subtitle.setText(subtitle);
 
+        if (task.failed) {
+            holder.percentText.setText("失败");
+            holder.progressBar.setIndeterminate(false);
+            holder.progressBar.setProgress(0);
+            holder.statusSpeed.setText(task.interrupted ? "已中断 · 点击重试" : "下载失败 · 点击重试");
+            holder.sizeText.setText(task.label == null || task.label.isEmpty()
+                    || "自动".equals(task.label) ? "" : task.label);
+            bindActiveCover(holder, task);
+            return;
+        }
+
         int percent = KuwoDownloadManager.progressPercent(task.doneBytes, task.totalBytes);
         if (percent >= 0) {
             holder.percentText.setText(percent + "%");
@@ -350,18 +417,23 @@ public class KuwoDownloadActivity extends BaseActivity {
                     KuwoDownloadManager.formatSizeText(task.doneBytes, task.totalBytes));
         }
 
-        if ("bili".equals(task.source)) {
-            if (task.cover == null || task.cover.isEmpty()) holder.cover.setImageResource(R.mipmap.akari);
-            else GlideUtil.requestRaw(holder.cover, task.cover, R.mipmap.akari);
-        } else if (task.cover == null || task.cover.isEmpty()) {
+        bindActiveCover(holder, task);
+    }
+
+    private void bindActiveCover(ActiveHolder holder, KuwoDownloadManager.ActiveTask task) {
+        if (task.cover == null || task.cover.isEmpty()) {
             holder.cover.setImageResource(R.mipmap.akari);
         } else {
             GlideUtil.requestRaw(holder.cover, task.cover, R.mipmap.akari);
         }
     }
 
-    /** 点击进行中任务：查看明细，并提供取消（酷我）/移出队列（排队中的 B 站缓存）或跳转下载列表。 */
+    /** 点击任务：进行中查看明细/取消；失败或中断任务提供重试/移除记录。 */
     private void showActiveTaskDialog(KuwoDownloadManager.ActiveTask task) {
+        if (task.failed) {
+            showFailedTaskDialog(task);
+            return;
+        }
         String detail = KuwoDownloadManager.statusSpeedText(task.status, task.speedBps) + "\n"
                 + KuwoDownloadManager.formatSizeText(task.doneBytes, task.totalBytes);
         AdaptiveDialog.Builder builder = new AdaptiveDialog.Builder(this).setTitle(task.name);
@@ -369,8 +441,9 @@ public class KuwoDownloadActivity extends BaseActivity {
             builder.setMessage(detail + "\n音质：" + (task.label == null ? "" : task.label))
                     .setPositiveButton("取消下载", (dialog, which) -> {
                         dialog.dismiss();
-                        KuwoDownloadManager.cancelDownload(task.id);
-                        handler.postDelayed(this::requestSnapshot, 300L);
+                        boolean ok = KuwoDownloadManager.cancelDownload(task.id);
+                        if (!ok) MsgUtil.showMsg("任务已结束");
+                        handler.postDelayed(this::requestSnapshot, 150L);
                     })
                     .setNegativeButton("关闭", null)
                     .show();
@@ -393,6 +466,49 @@ public class KuwoDownloadActivity extends BaseActivity {
             });
         }
         builder.setNegativeButton("关闭", null).show();
+    }
+
+    private void showFailedTaskDialog(final KuwoDownloadManager.ActiveTask task) {
+        String reason = task.error == null || task.error.isEmpty() ? "未知错误" : task.error;
+        if ("bili".equals(task.source)) {
+            new AdaptiveDialog.Builder(this)
+                    .setTitle(task.name)
+                    .setMessage("下载失败原因：" + reason + "\n\n重试会重新加入缓存队列。")
+                    .setPositiveButton("重试下载", (dialog, which) -> {
+                        dialog.dismiss();
+                        CenterThreadPool.run(() -> DownloadService.retry(task.id));
+                        handler.postDelayed(this::requestSnapshot, 400L);
+                    })
+                    .setNeutralButton("删除任务", (dialog, which) -> {
+                        dialog.dismiss();
+                        CenterThreadPool.run(() -> DownloadService.deleteSection(task.id));
+                        handler.postDelayed(() -> {
+                            completedDirty = true;
+                            requestSnapshot();
+                        }, 300L);
+                    })
+                    .setNegativeButton("关闭", null)
+                    .show();
+            return;
+        }
+        String label = task.label == null || task.label.isEmpty() ? "自动" : task.label;
+        new AdaptiveDialog.Builder(this)
+                .setTitle(task.name)
+                .setMessage("下载失败原因：" + reason + "\n音质：" + label
+                        + "\n\n重试会重新按可用音质下载。")
+                .setPositiveButton("重试下载", (dialog, which) -> {
+                    dialog.dismiss();
+                    boolean ok = KuwoDownloadManager.retryFailed(this, task.id);
+                    if (!ok) MsgUtil.showMsg("任务记录已失效");
+                    handler.postDelayed(this::requestSnapshot, 150L);
+                })
+                .setNeutralButton("移除记录", (dialog, which) -> {
+                    dialog.dismiss();
+                    KuwoDownloadManager.dismissFailed(this, task.id);
+                    handler.postDelayed(this::requestSnapshot, 150L);
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private void onRowClick(KuwoListAdapter.Row row) {

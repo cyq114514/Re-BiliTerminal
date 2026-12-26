@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 音乐「下载」页：顶部「正在下载」卡片（进行中任务的进度/速度/大小） + 下方已完成下载列表。 -->
+<!-- 音乐「下载」页：顶部固定的标题栏 + 下方整体可滚动的「正在下载/下载失败」卡片与已完成下载列表。
+     整页放进 RotaryNestedScrollView，矮屏/圆屏手表可下滑看全任务卡片与全部已下载歌曲；
+     内嵌 RecyclerView 关闭自身嵌套滚动并随内容自适应高度（列表项由外层统一滚动）。 -->
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -41,136 +43,146 @@
             android:layout_marginBottom="3dp" />
     </RelativeLayout>
 
-    <LinearLayout
+    <com.RobinNotBad.BiliClient.ui.widget.RotaryNestedScrollView
+        android:id="@+id/pageScroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_below="@id/top"
-        android:orientation="vertical">
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls">
 
         <LinearLayout
-            android:id="@+id/headerBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/activity_padding_horizontal"
-            android:layout_marginTop="8dp"
-            android:layout_marginEnd="@dimen/activity_padding_horizontal"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/headerTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:text="下载"
-                android:textColor="@color/textwhite"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/headerMeta"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:textColor="@color/text_gray"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/activeCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/activity_padding_horizontal"
-            android:layout_marginTop="6dp"
-            android:layout_marginEnd="@dimen/activity_padding_horizontal"
-            android:visibility="gone">
+            android:orientation="vertical"
+            android:paddingBottom="24dp">
 
             <LinearLayout
+                android:id="@+id/headerBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingStart="8dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="4dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/activeTitle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:singleLine="true"
-                        android:text="正在下载"
-                        android:textColor="@color/textwhite"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/activeHint"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="点击管理"
-                        android:textColor="@color/text_gray"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/activeContainer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="@dimen/activity_padding_horizontal"
+                android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/activeMore"
+                    android:id="@+id/headerTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:paddingTop="2dp"
-                    android:paddingBottom="4dp"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="下载"
+                    android:textColor="@color/textwhite"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/headerMeta"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
                     android:singleLine="true"
                     android:textColor="@color/text_gray"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
+                    android:textSize="12sp" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
 
-        <TextView
-            android:id="@+id/completedLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/activity_padding_horizontal"
-            android:layout_marginTop="8dp"
-            android:text="已下载"
-            android:textColor="@color/text_gray"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/activeCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="@dimen/activity_padding_horizontal"
+                android:visibility="gone">
 
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginTop="2dp"
-            android:layout_weight="1">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="8dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingBottom="4dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/activeTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:singleLine="true"
+                            android:text="正在下载"
+                            android:textColor="@color/textwhite"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/activeHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="点击管理"
+                            android:textColor="@color/text_gray"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/activeContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/activeMore"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:paddingTop="2dp"
+                        android:paddingBottom="4dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_gray"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <TextView
+                android:id="@+id/completedLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/activity_padding_horizontal"
+                android:layout_marginTop="8dp"
+                android:text="已下载"
+                android:textColor="@color/text_gray"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <com.RobinNotBad.BiliClient.ui.widget.RotaryRecyclerView
                 android:id="@+id/recyclerView"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:nestedScrollingEnabled="false"
+                android:overScrollMode="never" />
 
             <TextView
                 android:id="@+id/emptyTip"
                 style="@style/Widget.BiliClient.EmptyTip"
-                android:layout_gravity="center"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:gravity="center"
+                android:paddingTop="24dp"
+                android:paddingBottom="16dp"
                 android:text="还没有下载或缓存的音乐"
                 android:visibility="gone" />
-        </FrameLayout>
-    </LinearLayout>
+        </LinearLayout>
+    </com.RobinNotBad.BiliClient.ui.widget.RotaryNestedScrollView>
 
 </RelativeLayout>

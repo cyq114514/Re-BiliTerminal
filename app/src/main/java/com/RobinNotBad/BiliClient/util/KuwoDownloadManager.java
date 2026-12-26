@@ -23,17 +23,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import okhttp3.Call;
 
 /**
  * 酷我音乐下载/缓存管理：
@@ -44,12 +44,32 @@ import java.util.concurrent.Executors;
  *   <li>{@link #exportToPublicMusic}：把私有目录里的缓存导出到公共 Music 目录（下载页长按「导出」）。</li>
  * </ul>
  * 支持加密音质（mflac/mgg）：下载时由 {@link KuwoAudioDownloader} 解密为 flac/ogg 后再落盘。
- * 索引文件 {@code downloads.json} 保存在应用私有根目录，下载在单线程队列顺序执行。
+ * 索引文件 {@code downloads.json} 保存在应用私有根目录，下载按入队顺序串行执行（同一时刻一条）。
+ *
+ * <p>可靠性约定：
+ * <ul>
+ *   <li>取消即时生效：已开始的 OkHttp 请求会被 {@link Call#cancel()} 打断并唤醒工作线程，
+ *       排队任务立即移出队列；旧任务的临时文件带独立后缀，不会污染后续新任务；</li>
+ *   <li>每个品质网络失败自动重试一次，仍失败再回落到下一档品质；</li>
+ *   <li>全部品质失败后任务进入「下载失败」列表（可重试/移除），不再只弹一次 toast 就消失；</li>
+ *   <li>进行中任务与失败任务写入 {@code pending_downloads.json}：进程被杀后重新进入，
+ *       遗留任务会以「下载中断」展示并可一键重试，不会留下无响应的僵尸任务或堵住队列。</li>
+ * </ul>
  */
 public final class KuwoDownloadManager {
 
     private static final String DIR_NAME = "kuwo_music";
     private static final String INDEX_FILE = "downloads.json";
+    /** 进行中/失败任务日志：进程重启后据此恢复「下载中断」的失败任务供用户重试 */
+    private static final String JOURNAL_FILE = "pending_downloads.json";
+    /** 失败列表上限，避免长期积累占满界面与文件 */
+    private static final int MAX_FAILED_ENTRIES = 20;
+    /** 单次任务最多尝试的品质档数 */
+    private static final int MAX_QUALITY_KEYS = 6;
+    /** 单次任务网络请求总次数上限（含重试），避免弱网下长时间占着队列 */
+    private static final int MAX_ATTEMPTS = 10;
+    private static final int MAX_RETRY_PER_KEY = 2;
+
     /** 上次下载/缓存选择的品质键（下次弹窗默认勾中） */
     public static final String PREF_DOWNLOAD_QUALITY = "kuwo_download_quality_preference";
     /** 公共 Music 下的应用子目录（缓存音频默认落点） */
@@ -63,18 +83,20 @@ public final class KuwoDownloadManager {
         public String message = "";
     }
 
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "kuwo-download");
-        thread.setDaemon(true);
-        return thread;
-    });
-    private static final Set<Long> ACTIVE = Collections.synchronizedSet(new HashSet<Long>());
-    /** 进行中的酷我下载/缓存任务（含排队中），按入队顺序排列；界面轮询展示速度/大小/进度 */
-    private static final Map<Long, ActiveTask> TASKS =
-            Collections.synchronizedMap(new LinkedHashMap<Long, ActiveTask>());
+    /** 统一守卫：任务表、失败表、队列、运行中任务及任务可变字段都由它保护。 */
+    private static final Object LOCK = new Object();
+    /** 排队中/下载中的任务（按入队顺序） */
+    private static final LinkedHashMap<Long, ActiveTask> TASKS = new LinkedHashMap<>();
+    /** 下载失败/被中断的任务（按失败顺序，持久化到 JOURNAL_FILE） */
+    private static final LinkedHashMap<Long, ActiveTask> FAILED = new LinkedHashMap<>();
+    /** 等待执行的队列（任务可能已被取消/替换，轮到时会跳过） */
+    private static final ArrayDeque<ActiveTask> QUEUE = new ArrayDeque<>();
+    private static ActiveTask runningTask;
+    private static boolean failedLoaded;
+    private static final AtomicLong TOKEN = new AtomicLong();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    /** 正在下载/缓存的任务快照（酷我下载与管理器缓存；B 站 au 缓存由页面合并） */
+    /** 任务快照（排队/进行中/失败统一结构；界面只读深拷贝） */
     public static class ActiveTask {
         public String source = "kuwo"; // "kuwo" 或 "bili"（DownloadService 音频缓存）
         public long id;
@@ -82,12 +104,24 @@ public final class KuwoDownloadManager {
         public String artist = "";
         public String cover = "";
         public String label = "";      // 当前品质标签，如 无损 FLAC / 320K MP3
-        public String status = "排队中"; // 排队中 / 取流中 / 下载中 / 下载并解密 / 保存中 等
+        public String status = "排队中"; // 排队中 / 取流中 / 下载中 / 下载并解密 / 保存中 / 下载失败 等
         public long doneBytes;
         public long totalBytes = -1L;  // <=0 表示总大小未知
         public double speedBps;        // 平滑后的下载速度（字节/秒）
         public boolean queuedOnly;     // B 站任务专用：仅在队列中尚未开始（可安全移出队列）
+        public boolean failed;         // 下载失败或上次被中断，等待用户重试/移除
+        public boolean interrupted;    // 进程重启/服务掉线后遗留的任务（尚未真正尝试失败）
+        public String error = "";      // 失败原因
+        public String qualityKey = ""; // 用户请求的品质键（重试时沿用）
+        public boolean cache;          // true = 缓存音频（偏好公共 Music），false = 下载
         public volatile boolean cancelRequested;
+
+        transient KuwoSong song;
+        transient Context app;
+        transient String verb = "下载";
+        transient long token;
+        transient volatile Call activeCall;
+        transient volatile Thread workerThread;
         transient DownloadSpeedMeter meter = new DownloadSpeedMeter();
 
         public ActiveTask(long id) {
@@ -110,6 +144,11 @@ public final class KuwoDownloadManager {
             out.totalBytes = totalBytes;
             out.speedBps = speedBps;
             out.queuedOnly = queuedOnly;
+            out.failed = failed;
+            out.interrupted = interrupted;
+            out.error = error;
+            out.qualityKey = qualityKey;
+            out.cache = cache;
             out.cancelRequested = cancelRequested;
             return out;
         }
@@ -143,6 +182,10 @@ public final class KuwoDownloadManager {
         return new File(baseDir(context), INDEX_FILE);
     }
 
+    private static File journalFile(Context context) {
+        return new File(baseDir(context), JOURNAL_FILE);
+    }
+
     /** 已下载列表（最新下载在前），自动过滤文件已丢失的条目。 */
     public static synchronized List<DownloadedSong> list(Context context) {
         if (context == null) return new ArrayList<>();
@@ -155,47 +198,134 @@ public final class KuwoDownloadManager {
         return alive;
     }
 
-    /** 是否有下载任务正在进行（下载页据此轮询刷新）。 */
+    /** 是否有下载任务正在排队或进行中（下载页据此轮询刷新）。 */
     public static boolean hasActiveDownloads() {
-        return !ACTIVE.isEmpty();
+        synchronized (LOCK) {
+            return !TASKS.isEmpty();
+        }
     }
 
     public static boolean isDownloading(long id) {
-        return ACTIVE.contains(id);
+        synchronized (LOCK) {
+            return TASKS.containsKey(id);
+        }
     }
 
-    /** 当前进行中的酷我任务快照（按入队顺序，深拷贝字段，界面可安全读取）。 */
+    /** 当前排队/进行中的酷我任务快照（按入队顺序，深拷贝字段，界面可安全读取）。 */
     public static List<ActiveTask> activeTasks() {
-        List<ActiveTask> out = new ArrayList<>();
-        synchronized (TASKS) {
+        synchronized (LOCK) {
+            List<ActiveTask> out = new ArrayList<>();
             for (ActiveTask task : TASKS.values()) {
-                if (task != null) {
-                    synchronized (task) {
-                        out.add(task.copy());
-                    }
-                }
+                if (task != null) out.add(task.copy());
             }
+            return out;
         }
-        return out;
+    }
+
+    /** 失败/被中断的酷我任务（首次调用会从磁盘恢复上次进程遗留的未完成任务）。 */
+    public static List<ActiveTask> failedTasks(Context context) {
+        if (context == null) return new ArrayList<>();
+        Context app = context.getApplicationContext();
+        synchronized (LOCK) {
+            ensureFailedLoadedLocked(app);
+            List<ActiveTask> out = new ArrayList<>();
+            for (ActiveTask task : FAILED.values()) {
+                if (task != null) out.add(task.copy());
+            }
+            return out;
+        }
     }
 
     /**
-     * 请求取消一个正在排队或下载中的酷我任务：排队中的立即移除；下载中的设置取消标记，
-     * 下载循环在下一块写入前中止并清理临时文件。
+     * 重试一条失败/中断的任务（沿用歌曲、下载类型与原音质偏好）。
+     * 返回是否成功重新入队。
+     */
+    public static boolean retryFailed(Context context, long id) {
+        if (context == null) return false;
+        Context app = context.getApplicationContext();
+        String verb;
+        String name;
+        synchronized (LOCK) {
+            ensureFailedLoadedLocked(app);
+            ActiveTask failed = FAILED.get(id);
+            if (failed == null || failed.song == null) return false;
+            verb = failed.verb == null || failed.verb.isEmpty()
+                    ? (failed.cache ? "缓存" : "下载") : failed.verb;
+            name = failed.name;
+            if (TASKS.containsKey(id)) {
+                toast("正在" + verb + "中：" + name);
+                return false;
+            }
+            FAILED.remove(id);
+            ActiveTask task = newTask(failed.song, app, failed.cache, failed.qualityKey, verb);
+            TASKS.put(id, task);
+            QUEUE.addLast(task);
+            persistLocked(app);
+            scheduleLocked();
+        }
+        toast("重新开始" + verb + "：" + name);
+        return true;
+    }
+
+    /** 移除一条失败/中断的任务记录（不改动已下载文件）。 */
+    public static boolean dismissFailed(Context context, long id) {
+        if (context == null) return false;
+        Context app = context.getApplicationContext();
+        synchronized (LOCK) {
+            ensureFailedLoadedLocked(app);
+            ActiveTask removed = FAILED.remove(id);
+            if (removed == null) return false;
+            persistLocked(app);
+            return true;
+        }
+    }
+
+    /**
+     * 请求取消一个正在排队或下载中的酷我任务：
+     * <ul>
+     *   <li>排队中的立即从队列与界面移除；</li>
+     *   <li>下载中的立即移出界面、打断当前 OkHttp 请求并唤醒工作线程，
+     *       同时立刻调度下一条排队任务，不再出现「正在取消」卡死或堵住新下载。</li>
+     * </ul>
      */
     public static boolean cancelDownload(long id) {
-        ActiveTask task;
-        synchronized (TASKS) {
-            task = TASKS.get(id);
-        }
-        if (task == null) return false;
-        synchronized (task) {
+        Call call = null;
+        Thread thread = null;
+        boolean wasRunning = false;
+        String name;
+        synchronized (LOCK) {
+            ActiveTask task = TASKS.get(id);
+            if (task == null) return false;
             task.cancelRequested = true;
-            task.status = "正在取消";
             task.speedBps = 0;
+            name = task.name;
+            if (task == runningTask) {
+                wasRunning = true;
+                task.status = "正在取消";
+                runningTask = null;
+                call = task.activeCall;
+                thread = task.workerThread;
+            } else {
+                task.status = "已取消";
+            }
+            TASKS.remove(id);
+            persistLocked(task.app);
+            // 若是运行中任务被取消，立即让后续排队任务开跑，不受旧线程收尾速度影响
+            scheduleLocked();
         }
-        // 若还在队列里没轮到（ACTIVE 已占位但状态仍是排队中），直接由执行线程立刻跳过；
-        // 标记在 worker 的 downloadNow 入口也会检查并直接返回。
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (wasRunning && thread != null) {
+            try {
+                thread.interrupt();
+            } catch (Throwable ignored) {
+            }
+        }
+        toast("已取消下载：" + (name == null ? "" : name));
         return true;
     }
 
@@ -206,7 +336,7 @@ public final class KuwoDownloadManager {
         if (dot <= 0 || dot == key.length() - 1) return "自动";
         try {
             int bitrate = Integer.parseInt(key.substring(0, dot));
-            String format = key.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            String format = key.substring(dot + 1).toLowerCase(Locale.ROOT);
             return labelFor(song, bitrate, format);
         } catch (NumberFormatException e) {
             return "自动";
@@ -272,37 +402,248 @@ public final class KuwoDownloadManager {
         enqueue(context, song, true, qualityKey, "缓存");
     }
 
-    private static void enqueue(final Context context, final KuwoSong song,
-                                final boolean preferPublicMusic, final String qualityKey,
-                                final String verb) {
-        if (context == null || song == null || song.id <= 0) return;
-        final Context app = context.getApplicationContext();
-        if (ACTIVE.contains(song.id)) {
-            toast("正在" + verb + "中：" + song.name);
-            return;
-        }
-        ACTIVE.add(song.id);
-        final String chosen = qualityKey == null ? "" : qualityKey.trim();
+    private static ActiveTask newTask(KuwoSong song, Context app, boolean preferPublicMusic,
+                                      String qualityKey, String verb) {
+        String chosen = qualityKey == null ? "" : qualityKey.trim();
         ActiveTask task = new ActiveTask(song.id);
+        task.song = song;
+        task.app = app;
+        task.verb = verb == null || verb.isEmpty() ? (preferPublicMusic ? "缓存" : "下载") : verb;
+        task.cache = preferPublicMusic;
+        task.qualityKey = chosen;
         task.name = song.name == null ? "" : song.name;
         task.artist = song.artist == null ? "" : song.artist;
         task.cover = song.coverUrl == null ? "" : song.coverUrl;
         task.label = chosen.isEmpty() ? "自动" : labelForKey(song, chosen);
         task.status = "排队中";
-        TASKS.put(song.id, task);
+        task.token = TOKEN.incrementAndGet();
+        return task;
+    }
+
+    private static void enqueue(final Context context, final KuwoSong song,
+                                final boolean preferPublicMusic, final String qualityKey,
+                                final String verb) {
+        if (context == null || song == null || song.id <= 0) return;
+        final Context app = context.getApplicationContext();
+        final String chosen = qualityKey == null ? "" : qualityKey.trim();
+        boolean duplicate = false;
+        synchronized (LOCK) {
+            ensureFailedLoadedLocked(app);
+            if (TASKS.containsKey(song.id)) {
+                duplicate = true;
+            } else {
+                ActiveTask task = newTask(song, app, preferPublicMusic, chosen, verb);
+                // 新请求替换同一首歌旧的失败/中断记录
+                FAILED.remove(song.id);
+                TASKS.put(song.id, task);
+                QUEUE.addLast(task);
+                persistLocked(app);
+                scheduleLocked();
+            }
+        }
+        if (duplicate) {
+            toast("正在" + verb + "中：" + song.name);
+            return;
+        }
         toast("开始" + verb + "：" + song.name);
-        EXECUTOR.execute(() -> {
-            try {
-                if (!task.cancelRequested) {
-                    downloadNow(app, song, preferPublicMusic, chosen, verb, task);
+    }
+
+    // ==================== 队列与失败记录持久化 ====================
+
+    /** 在 LOCK 内调用：若当前没有运行中任务，取出下一条有效任务启动工作线程。 */
+    private static void scheduleLocked() {
+        while (runningTask == null) {
+            ActiveTask next = QUEUE.pollFirst();
+            if (next == null) return;
+            if (next.cancelRequested) continue;
+            if (TASKS.get(next.id) != next) continue;
+            runningTask = next;
+            final ActiveTask task = next;
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runTask(task);
                 }
-            } finally {
-                ACTIVE.remove(song.id);
-                synchronized (TASKS) {
-                    if (TASKS.get(song.id) == task) TASKS.remove(song.id);
+            }, "kuwo-download-" + task.id);
+            worker.setDaemon(true);
+            task.workerThread = worker;
+            worker.start();
+            return;
+        }
+    }
+
+    private static final int OUTCOME_OK = 0;
+    private static final int OUTCOME_CANCELLED = 1;
+    private static final int OUTCOME_FAILED = 2;
+
+    private static final class Outcome {
+        int code = OUTCOME_FAILED;
+        String error = "";
+        String successText = null;
+    }
+
+    private static void runTask(ActiveTask task) {
+        Outcome outcome = new Outcome();
+        try {
+            outcome = downloadNow(task.app, task);
+        } catch (Throwable t) {
+            if (task.cancelRequested) {
+                outcome.code = OUTCOME_CANCELLED;
+            } else {
+                outcome.code = OUTCOME_FAILED;
+                outcome.error = t.getMessage() == null
+                        ? "未知错误(" + t.getClass().getSimpleName() + ")" : t.getMessage();
+            }
+        }
+        boolean toastSuccess = false;
+        boolean toastFailed = false;
+        String failText = null;
+        synchronized (LOCK) {
+            if (task.workerThread == Thread.currentThread()) task.workerThread = null;
+            if (runningTask == task) runningTask = null;
+            boolean current = TASKS.get(task.id) == task;
+            task.activeCall = null;
+            if (task.cancelRequested) {
+                // 取消通常已由 cancelDownload 移出并持久化；这里兜底清理
+                if (current) {
+                    TASKS.remove(task.id);
+                    persistLocked(task.app);
+                }
+            } else if (outcome.code == OUTCOME_OK) {
+                if (current) {
+                    TASKS.remove(task.id);
+                    persistLocked(task.app);
+                    toastSuccess = outcome.successText != null;
+                }
+            } else if (outcome.code == OUTCOME_FAILED) {
+                if (current) {
+                    TASKS.remove(task.id);
+                    task.failed = true;
+                    task.interrupted = false;
+                    task.status = "下载失败";
+                    task.error = outcome.error == null || outcome.error.isEmpty()
+                            ? "下载失败" : outcome.error;
+                    task.speedBps = 0;
+                    task.doneBytes = 0L;
+                    FAILED.remove(task.id);
+                    FAILED.put(task.id, task);
+                    trimFailedLocked();
+                    persistLocked(task.app);
+                    toastFailed = true;
+                    failText = "下载失败：" + task.name + "（" + task.error + "）";
+                }
+            } else if (current) {
+                TASKS.remove(task.id);
+                persistLocked(task.app);
+            }
+            scheduleLocked();
+        }
+        if (toastSuccess && outcome.successText != null) toast(outcome.successText);
+        if (toastFailed && failText != null) toast(failText);
+    }
+
+    private static void trimFailedLocked() {
+        Iterator<Map.Entry<Long, ActiveTask>> iterator = FAILED.entrySet().iterator();
+        while (FAILED.size() > MAX_FAILED_ENTRIES && iterator.hasNext()) {
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private static void addJournalEntry(JSONArray array, ActiveTask task, boolean active) {
+        if (array == null || task == null) return;
+        JSONObject songJson = KuwoFavoriteStore.songToJson(task.song);
+        if (songJson == null) return;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", task.id);
+            o.put("song", songJson);
+            o.put("cache", task.cache);
+            o.put("qualityKey", task.qualityKey == null ? "" : task.qualityKey);
+            o.put("label", task.label == null ? "" : task.label);
+            o.put("active", active);
+            o.put("error", task.error == null ? "" : task.error);
+            array.put(o);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 在 LOCK 内调用：把当前进行中任务（active=true）与失败任务写入日志文件。 */
+    private static void persistLocked(Context app) {
+        if (app == null) return;
+        try {
+            File file = journalFile(app);
+            JSONArray array = new JSONArray();
+            for (ActiveTask task : TASKS.values()) {
+                addJournalEntry(array, task, true);
+            }
+            for (ActiveTask task : FAILED.values()) {
+                addJournalEntry(array, task, false);
+            }
+            if (array.length() == 0) {
+                if (file.exists()) file.delete();
+                return;
+            }
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return;
+            File temp = new File(file.getAbsolutePath() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(array.toString().getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (file.exists() && !file.delete()) return;
+            if (!temp.renameTo(file)) temp.delete();
+        } catch (Throwable ignored) {
+            // 日志写失败不影响下载主流程
+        }
+    }
+
+    /**
+     * 在 LOCK 内调用：首次使用时载入日志文件中的失败任务；
+     * 上次进程遗留的 active=true 任务视为「下载中断」并转为可重试的失败任务。
+     */
+    private static void ensureFailedLoadedLocked(Context app) {
+        if (failedLoaded || app == null) return;
+        failedLoaded = true;
+        File file = journalFile(app);
+        if (!file.isFile()) return;
+        boolean normalized = false;
+        try {
+            String text = readUtf8(file);
+            if (text.trim().isEmpty()) {
+                file.delete();
+                return;
+            }
+            JSONArray array = new JSONArray(text);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject o = array.optJSONObject(i);
+                if (o == null) continue;
+                boolean wasActive = o.optBoolean("active", false);
+                KuwoSong song = KuwoFavoriteStore.songFromJson(o.optJSONObject("song"));
+                if (song == null || song.id <= 0) continue;
+                ActiveTask task = newTask(song, app, o.optBoolean("cache", false),
+                        o.optString("qualityKey", ""), null);
+                String savedLabel = o.optString("label", "");
+                if (!savedLabel.isEmpty()) task.label = savedLabel;
+                task.failed = true;
+                task.interrupted = wasActive;
+                task.status = wasActive ? "下载中断" : "下载失败";
+                String savedError = o.optString("error", "");
+                if (wasActive) {
+                    task.error = savedError.isEmpty() ? "上次下载被中断，点击重试" : savedError;
+                } else {
+                    task.error = savedError.isEmpty() ? "下载失败" : savedError;
+                }
+                if (wasActive) normalized = true;
+                if (!TASKS.containsKey(task.id) && !FAILED.containsKey(task.id)) {
+                    FAILED.put(task.id, task);
                 }
             }
-        });
+            trimFailedLocked();
+            if (normalized) persistLocked(app);
+        } catch (Throwable ignored) {
+            // 记录损坏时忽略，不阻断下载与页面展示
+        }
     }
 
     /** 下载品质顺序：把用户指定的品质放最前，其余可用档依次作为失败回退。 */
@@ -436,27 +777,37 @@ public final class KuwoDownloadManager {
 
     // ==================== 实际下载 ====================
 
-    private static void downloadNow(Context app, KuwoSong song, boolean preferPublicMusic,
-                                    String requestedKey, String verb, ActiveTask task) {
-        File publicDir = preferPublicMusic ? publicMusicDir(app) : null;
+    private static Outcome downloadNow(Context app, ActiveTask task) {
+        Outcome out = new Outcome();
+        final KuwoSong song = task.song;
+        if (song == null || song.id <= 0) {
+            out.error = "歌曲信息丢失";
+            return out;
+        }
+        if (task.cancelRequested) {
+            out.code = OUTCOME_CANCELLED;
+            return out;
+        }
+        File publicDir = task.cache ? publicMusicDir(app) : null;
         final boolean publicDest = publicDir != null;
         File dir = publicDest ? publicDir : baseDir(app);
         if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
-            toast(verb + "失败：" + song.name + "：无法创建目录");
-            return;
+            out.error = "无法创建目录";
+            return out;
         }
         // 下载品质不受播放音质偏好影响：优先用户本次选的档，失败回落到音质从优的可用档
-        List<String> keys = qualityOrderForDownload(KuwoApi.playableQualityKeys(song), requestedKey);
+        List<String> keys = qualityOrderForDownload(KuwoApi.playableQualityKeys(song), task.qualityKey);
         if (keys.isEmpty()) keys = Arrays.asList("320.mp3", "128.mp3");
 
         Exception lastError = null;
         int tried = 0;
+        int attempts = 0;
         for (String key : keys) {
             if (task.cancelRequested) {
-                toast("已取消下载：" + song.name);
-                return;
+                out.code = OUTCOME_CANCELLED;
+                return out;
             }
-            if (tried >= 6) break; // 最多尝试 6 个品质，避免坏歌反复请求
+            if (tried >= MAX_QUALITY_KEYS) break; // 最多尝试若干品质，避免坏歌反复请求
             int dot = key.lastIndexOf('.');
             if (dot <= 0 || dot == key.length() - 1) continue;
             int bitrate;
@@ -465,80 +816,148 @@ public final class KuwoDownloadManager {
             } catch (NumberFormatException e) {
                 continue;
             }
-            String format = key.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+            String format = key.substring(dot + 1).toLowerCase(Locale.ROOT);
             if (!isSafeToken(format)) continue;
             tried++;
             String ext = KuwoApi.decryptedExtension(format);
             File target = targetFile(app, dir, song, ext, publicDest);
-            File part = new File(dir, target.getName() + ".part");
-            try {
-                synchronized (task) {
-                    task.label = labelFor(song, bitrate, format);
-                    task.status = "取流中";
-                    task.doneBytes = 0L;
-                    task.totalBytes = -1L;
-                    task.speedBps = 0;
-                    task.meter.invalidate();
-                }
-                KuwoAudioDownloader.download(song.id, key, part, (bytes, total) -> {
-                    synchronized (task) {
-                        task.doneBytes = bytes;
-                        task.totalBytes = total;
-                        task.status = KuwoApi.isEncryptedQualityKey(key) ? "下载并解密" : "下载中";
-                        task.speedBps = task.meter.update(SystemClock.elapsedRealtime(), bytes);
-                    }
-                }, () -> task.cancelRequested);
-                synchronized (task) {
-                    task.status = "保存中";
-                    task.speedBps = 0;
-                }
-                if (task.cancelRequested) throw new IOException("已取消");
-                if (target.exists() && !target.equals(part) && !target.delete()) {
-                    throw new IOException("无法覆盖旧文件");
-                }
-                if (!part.renameTo(target)) throw new IOException("保存" + verb + "文件失败");
-                DownloadedSong downloaded = new DownloadedSong();
-                downloaded.id = song.id;
-                downloaded.name = song.name;
-                downloaded.artist = song.artist;
-                downloaded.cover = song.coverUrl;
-                downloaded.durationSec = song.durationSec;
-                downloaded.bitrate = bitrate;
-                downloaded.format = ext;
-                downloaded.label = labelFor(song, bitrate, format);
-                downloaded.filePath = target.getAbsolutePath();
-                downloaded.sizeBytes = target.length();
-                synchronized (KuwoDownloadManager.class) {
-                    File index = indexFile(app);
-                    List<DownloadedSong> all = loadIndex(index);
-                    Iterator<DownloadedSong> iterator = all.iterator();
-                    while (iterator.hasNext()) {
-                        DownloadedSong old = iterator.next();
-                        if (old != null && old.id == song.id) {
-                            if (old.filePath != null && !old.filePath.equals(downloaded.filePath)) {
-                                File oldFile = new File(old.filePath);
-                                if (oldFile.exists()) oldFile.delete();
-                            }
-                            iterator.remove();
-                        }
-                    }
-                    all.add(0, downloaded);
-                    saveIndex(index, all);
-                }
-                toast(verb + "完成：" + song.name + "（" + downloaded.label + "）"
-                        + (publicDest ? "，已保存到公共 Music" : ""));
-                return;
-            } catch (Exception e) {
-                lastError = e;
-                if (part.exists()) part.delete();
+            // 每个任务使用独立临时文件名：被取消的旧线程即使稍后才退出，也只会删自己的 part
+            File part = new File(dir, target.getName() + "." + task.token + ".part");
+            for (int attempt = 1; attempt <= MAX_RETRY_PER_KEY; attempt++) {
                 if (task.cancelRequested) {
-                    toast("已取消下载：" + song.name);
-                    return;
+                    if (part.exists()) part.delete();
+                    out.code = OUTCOME_CANCELLED;
+                    return out;
+                }
+                if (attempts >= MAX_ATTEMPTS) break;
+                attempts++;
+                final String qualityKey = key;
+                try {
+                    synchronized (LOCK) {
+                        task.label = labelFor(song, bitrate, format);
+                        task.status = "取流中";
+                        task.doneBytes = 0L;
+                        task.totalBytes = -1L;
+                        task.speedBps = 0;
+                        task.error = "";
+                        task.meter.invalidate();
+                        task.activeCall = null;
+                    }
+                    KuwoAudioDownloader.CancelCheck check = new KuwoAudioDownloader.CancelCheck() {
+                        @Override
+                        public boolean isCancelled() {
+                            return task.cancelRequested;
+                        }
+
+                        @Override
+                        public void attach(Call call) {
+                            task.activeCall = call;
+                            if (task.cancelRequested) {
+                                try {
+                                    call.cancel();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    };
+                    KuwoAudioDownloader.download(song.id, qualityKey, part, (bytes, total) -> {
+                        synchronized (LOCK) {
+                            task.doneBytes = bytes;
+                            task.totalBytes = total;
+                            task.status = KuwoApi.isEncryptedQualityKey(qualityKey) ? "下载并解密" : "下载中";
+                            task.speedBps = task.meter.update(SystemClock.elapsedRealtime(), bytes);
+                        }
+                    }, check);
+                    synchronized (LOCK) {
+                        task.activeCall = null;
+                        task.status = "保存中";
+                        task.speedBps = 0;
+                    }
+                    if (task.cancelRequested) throw new IOException("已取消");
+                    if (target.exists() && !target.delete()) {
+                        throw new IOException("无法覆盖旧文件");
+                    }
+                    if (!part.renameTo(target)) throw new IOException("保存文件失败");
+                    DownloadedSong downloaded = new DownloadedSong();
+                    downloaded.id = song.id;
+                    downloaded.name = song.name;
+                    downloaded.artist = song.artist;
+                    downloaded.cover = song.coverUrl;
+                    downloaded.durationSec = song.durationSec;
+                    downloaded.bitrate = bitrate;
+                    downloaded.format = ext;
+                    downloaded.label = labelFor(song, bitrate, format);
+                    downloaded.filePath = target.getAbsolutePath();
+                    downloaded.sizeBytes = target.length();
+                    synchronized (KuwoDownloadManager.class) {
+                        File index = indexFile(app);
+                        List<DownloadedSong> all = loadIndex(index);
+                        Iterator<DownloadedSong> iterator = all.iterator();
+                        while (iterator.hasNext()) {
+                            DownloadedSong old = iterator.next();
+                            if (old != null && old.id == song.id) {
+                                if (old.filePath != null && !old.filePath.equals(downloaded.filePath)) {
+                                    File oldFile = new File(old.filePath);
+                                    if (oldFile.exists()) oldFile.delete();
+                                }
+                                iterator.remove();
+                            }
+                        }
+                        all.add(0, downloaded);
+                        saveIndex(index, all);
+                    }
+                    out.code = OUTCOME_OK;
+                    out.successText = task.verb + "完成：" + song.name + "（" + downloaded.label + "）"
+                            + (publicDest ? "，已保存到公共 Music" : "");
+                    return out;
+                } catch (Exception e) {
+                    synchronized (LOCK) {
+                        task.activeCall = null;
+                    }
+                    if (part.exists()) part.delete();
+                    if (task.cancelRequested) {
+                        out.code = OUTCOME_CANCELLED;
+                        return out;
+                    }
+                    lastError = e;
+                    // 同一品质遇瞬时网络错误先重试一次，仍失败再回落到下一档品质
+                    if (attempt < MAX_RETRY_PER_KEY && isRetryable(e)) {
+                        try {
+                            Thread.sleep(250L);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            if (task.cancelRequested) {
+                                out.code = OUTCOME_CANCELLED;
+                                return out;
+                            }
+                        }
+                        continue;
+                    }
+                    break;
                 }
             }
         }
-        String reason = lastError == null || lastError.getMessage() == null ? "" : "：" + lastError.getMessage();
-        toast(verb + "失败：" + song.name + reason);
+        if (task.cancelRequested) {
+            out.code = OUTCOME_CANCELLED;
+            return out;
+        }
+        out.code = OUTCOME_FAILED;
+        out.error = lastError == null || lastError.getMessage() == null
+                ? "没有可用音质" : lastError.getMessage();
+        return out;
+    }
+
+    /** 判断失败是否值得对同一品质立即重试（取消、音质不可用、4xx 参数类错误不重试）。 */
+    private static boolean isRetryable(Exception e) {
+        if (!(e instanceof IOException)) return false;
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        if (msg.contains("已取消") || msg.contains("音质不可用") || msg.contains("无效音质")
+                || msg.contains("无效码率") || msg.contains("缺少 ekey") || msg.contains("解密密钥无效")
+                || msg.contains("HTTP 400") || msg.contains("HTTP 401") || msg.contains("HTTP 403")
+                || msg.contains("HTTP 404")) {
+            return false;
+        }
+        return true;
     }
 
     private static File targetFile(Context app, File dir, KuwoSong song, String ext, boolean publicDest) {
@@ -594,13 +1013,15 @@ public final class KuwoDownloadManager {
     }
 
     private static String labelFor(KuwoSong song, int bitrate, String format) {
-        for (KuwoSong.Quality quality : song.qualities) {
-            if (quality != null && quality.bitrate == bitrate && format.equalsIgnoreCase(quality.format)
-                    && quality.label != null && !quality.label.isEmpty()) {
-                return quality.label;
+        if (song != null && song.qualities != null) {
+            for (KuwoSong.Quality quality : song.qualities) {
+                if (quality != null && quality.bitrate == bitrate && format.equalsIgnoreCase(quality.format)
+                        && quality.label != null && !quality.label.isEmpty()) {
+                    return quality.label;
+                }
             }
         }
-        return bitrate + "K " + format.toUpperCase(java.util.Locale.ROOT);
+        return bitrate + "K " + format.toUpperCase(Locale.ROOT);
     }
 
     private static boolean isSafeToken(String value) {
@@ -691,5 +1112,47 @@ public final class KuwoDownloadManager {
             while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
         }
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    // ==================== 测试辅助（仅包内单测使用） ====================
+
+    /** 清空内存任务状态并允许重新从磁盘载入（单测隔离用，生产代码不调用）。 */
+    static void resetStateForTests() {
+        Call call = null;
+        synchronized (LOCK) {
+            for (ActiveTask task : TASKS.values()) {
+                task.cancelRequested = true;
+                if (task.activeCall != null) call = task.activeCall;
+            }
+            TASKS.clear();
+            FAILED.clear();
+            QUEUE.clear();
+            runningTask = null;
+            failedLoaded = false;
+        }
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 单测模拟"上次进程留下进行中任务"：直接写入日志文件条目。 */
+    static boolean writeJournalForTests(Context context, ActiveTask task, boolean active, String error) {
+        if (context == null || task == null) return false;
+        JSONArray array = new JSONArray();
+        addJournalEntry(array, task, active);
+        try {
+            File file = journalFile(context);
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(array.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 }

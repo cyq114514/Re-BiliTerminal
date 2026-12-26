@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Locale;
 
+import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.Response;
 
@@ -33,9 +34,11 @@ public final class KuwoAudioDownloader {
         void onProgress(long bytes, long total);
     }
 
-    /** 取消检查（后台线程每次写盘前调用） */
-    public interface CancelCheck {
-        boolean isCancelled();
+    /**
+     * 下载取消/中断控制（后台线程每次写盘前检查；并把当前 OkHttp Call 交给调用方，
+     * 取消时 {@link Call#cancel()} 可立即打断阻塞中的连接/读）。
+     */
+    public interface CancelCheck extends KuwoApi.RequestControl {
     }
 
     private KuwoAudioDownloader() {
@@ -69,9 +72,10 @@ public final class KuwoAudioDownloader {
         }
         String format = qualityKey.substring(dot + 1).toLowerCase(Locale.ROOT);
 
+        if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
         KuwoApi.DownloadLink link;
         try {
-            link = KuwoApi.getDownloadLink(rid, bitrate, format);
+            link = KuwoApi.getDownloadLink(rid, bitrate, format, cancel);
         } catch (org.json.JSONException e) {
             throw new IOException("解析取流响应失败: " + e.getMessage());
         }
@@ -94,7 +98,15 @@ public final class KuwoAudioDownloader {
                 .header("User-Agent", "Mozilla/5.0")
                 .header("Referer", "https://www.kuwo.cn/")
                 .build();
-        try (Response response = KuwoApi.httpClient().newCall(request).execute()) {
+        Call call = KuwoApi.httpClient().newCall(request);
+        if (cancel != null) {
+            if (cancel.isCancelled()) {
+                call.cancel();
+                throw new IOException("已取消");
+            }
+            cancel.attach(call);
+        }
+        try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null) {
                 throw new IOException("HTTP " + response.code());
             }
@@ -118,7 +130,11 @@ public final class KuwoAudioDownloader {
             }
             if (offset <= 0) throw new IOException("下载内容为空");
         } catch (RuntimeException e) {
+            if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
             throw new IOException("下载失败: " + e.getMessage());
+        } catch (IOException e) {
+            if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
+            throw e;
         }
     }
 
