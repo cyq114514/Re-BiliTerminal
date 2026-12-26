@@ -548,14 +548,10 @@ public final class WatchLaterMenuContract {
                     while (row.getParent() instanceof View && row.getParent() != activity.recyclerView)
                         row = (View)row.getParent();
                     if (row.getParent() == activity.recyclerView && row.isLongClickable()) {
-                        Rect card=visible(row);
                         int slop=ViewConfiguration.get(row.getContext()).getScaledTouchSlop();
-                        if(card.intersect(inputInterior(host,slop))
-                                && inputPoint(host,card.centerX(),card.centerY(),slop)) {
-                            View snack=host.findViewById(com.google.android.material.R.id.snackbar_text);
-                            if(snack!=null&&snack.isShown()&&snack.getParent() instanceof View
-                                    && visible((View)snack.getParent()).contains(card.centerX(),card.centerY()))snackCovers[0]=true;
-                            else point[0]=card;
+                        int[] safePoint=safeRowPoint(host,row,slop);
+                        if(safePoint!=null) {
+                            point[0]=new Rect(safePoint[0],safePoint[1],safePoint[0]+1,safePoint[1]+1);
                         } else {
                             int[] xy=new int[2];row.getLocationOnScreen(xy);
                             forward[0]=xy[1]+row.getHeight()/2>visible(activity.recyclerView).centerY();
@@ -710,7 +706,11 @@ public final class WatchLaterMenuContract {
             final int[] delta = new int[1];
             inst.runOnMainSync(() -> {
                 TextView v = findText(root, label);
-                if (v != null) readable[0] = fullText(v);
+                if (v != null) {
+                    Rect ink = fullText(v);
+                    if (ink != null && topmostAt(root, ink.centerX(), ink.centerY()) == v)
+                        readable[0] = ink;
+                }
                 if (!scrolling) return;
                 viewport[0] = root.findViewById(R.id.dialog_list);
                 if (viewport[0] == null) viewport[0] = root.findViewById(R.id.recyclerView);
@@ -819,6 +819,41 @@ public final class WatchLaterMenuContract {
         for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
             if (v == list) return true;
         return false;
+    }
+    private boolean belongsTo(View ancestor, View view) {
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null)
+            if (v == ancestor) return true;
+        return false;
+    }
+    /**
+     * A tall card can be larger than the narrow list viewport at 1.8x. Its
+     * geometric center may never sit inside the safe input band, but any
+     * visible, unobstructed part of the card is a valid long-press target.
+     */
+    private int[] safeRowPoint(View root, View row, int slop) {
+        Rect card = visible(row);
+        Rect input = inputInterior(root, slop);
+        if (!card.intersect(input)) return null;
+        int x0 = Math.min(Math.max(physical.widthPixels / 2, card.left), card.right - 1);
+        int y0 = Math.min(Math.max(physical.heightPixels / 2, card.top), card.bottom - 1);
+        int span = Math.max(physical.widthPixels, physical.heightPixels);
+        for (int off = 0; off <= span; off += 4) {
+            int[] xs = off == 0 ? new int[]{x0} : new int[]{x0 - off, x0 + off};
+            for (int x : xs) {
+                if (x < card.left || x >= card.right) continue;
+                for (int y = y0 - 0; y < card.bottom; y += 2) {
+                    if (y < card.top) { y = card.top - 2; continue; }
+                    if (inputPoint(root, x, y, slop)
+                            && belongsTo(row, topmostAt(root, x, y))) return new int[]{x, y};
+                }
+                for (int y = y0; y >= card.top; y -= 2) {
+                    if (y >= card.bottom) continue;
+                    if (inputPoint(root, x, y, slop)
+                            && belongsTo(row, topmostAt(root, x, y))) return new int[]{x, y};
+                }
+            }
+        }
+        return null;
     }
     private String hitChain(View root, View list, int x, int y) {
         View hit = topmostAt(root, x, y);
@@ -1054,6 +1089,8 @@ public final class WatchLaterMenuContract {
                     }
                 }
                 result[i]=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(activity,owner,text,viewport);
+                if(result[i]!=null && owner.getRootView()!=null
+                        && topmostAt(owner,result[i].x,result[i].y)!=text) result[i]=null;
                 if(result[i]==null)return;
             }
             targets[0]=result;
