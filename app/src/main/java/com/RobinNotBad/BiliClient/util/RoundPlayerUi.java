@@ -410,12 +410,18 @@ public final class RoundPlayerUi {
         button.setColorFilter(ThemeManager.getOnPrimaryText());
     }
 
-    /** 圆屏进度条：已播段与滑块跟随主题强调色（API 21+） */
+    /** 圆屏进度条：滑块正圆、已播段与滑块跟随主题强调色（API 21+） */
     public static void styleRoundSeekBar(SeekBar seekBar) {
-        if (seekBar == null || Build.VERSION.SDK_INT < 21) return;
+        if (seekBar == null) return;
+        float density = seekBar.getResources().getDisplayMetrics().density;
+        seekBar.setThumb(new com.RobinNotBad.BiliClient.ui.widget.CircleDrawable(
+                Math.round(12f * density), ThemeManager.getPrimary()));
+        if (Build.VERSION.SDK_INT < 21) return;
         ColorStateList accent = ColorStateList.valueOf(ThemeManager.getPrimary());
-        seekBar.setProgressTintList(accent);
-        seekBar.setThumbTintList(accent);
+        if (seekBar.getProgressTintList() == null || !seekBar.getProgressTintList().isStateful())
+            seekBar.setProgressTintList(accent);
+        if (seekBar.getThumbTintList() == null || !seekBar.getThumbTintList().isStateful())
+            seekBar.setThumbTintList(accent);
     }
 
     /**

@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.EditText;
+import com.RobinNotBad.BiliClient.ui.widget.AccentEditText;
 
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.SwitchCompat;
@@ -90,11 +92,12 @@ public final class ThemeApplier {
             applySwitch((CompoundButton) view, primary);
         }
 
+        if (view instanceof EditText) applyInput((EditText) view, primary);
         applyBackground(view, context, primary);
 
         if (view instanceof TextView) {
             TextView textView = (TextView) view;
-            if (textView.getCurrentTextColor() == DEFAULT_PRIMARY) {
+            if (!textView.getTextColors().isStateful() && textView.getCurrentTextColor() == DEFAULT_PRIMARY) {
                 textView.setTextColor(primary);
             }
             applyCompoundDrawable(textView, context, primary);
@@ -106,7 +109,7 @@ public final class ThemeApplier {
 
         //MaterialButton 的底是 backgroundTint（不是 background），单独处理
         ColorStateList bgTint = ViewCompat.getBackgroundTintList(view);
-        if (bgTint != null && bgTint.getColorForState(view.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+        if (bgTint != null && !bgTint.isStateful() && bgTint.getColorForState(view.getDrawableState(), 0) == DEFAULT_PRIMARY) {
             ViewCompat.setBackgroundTintList(view, ColorStateList.valueOf(primary));
         }
     }
@@ -130,7 +133,37 @@ public final class ThemeApplier {
             badge.setColor(primary);
             badge.setCornerRadius(context.getResources().getDimension(R.dimen.badge_round));
             view.setBackground(badge);
+        } else if (Build.VERSION.SDK_INT >= 24 && background instanceof GradientDrawable
+                && !background.isStateful() && !(view instanceof EditText)) {
+            ColorStateList solid = ((GradientDrawable) background).getColor();
+            if (solid != null && !solid.isStateful()
+                    && (solid.getDefaultColor() & 0xffffff) == (DEFAULT_PRIMARY & 0xffffff)) {
+                GradientDrawable shape = (GradientDrawable) background.mutate();
+                shape.setColor((solid.getDefaultColor() & 0xff000000) | (primary & 0xffffff));
+                if (shape != background) view.setBackground(shape);
+            }
         }
+    }
+
+    private static void applyInput(EditText edit, int primary) {
+        edit.setHighlightColor(0x4d000000 | (primary & 0xffffff));
+        if (!(edit instanceof AccentEditText)) return;
+        if (Build.VERSION.SDK_INT >= 29) {
+            Drawable cursor = AppCompatResources.getDrawable(edit.getContext(), R.drawable.cursor_drawable);
+            if (cursor != null) {
+                cursor = cursor.mutate();
+                cursor.setTint(primary);
+                edit.setTextCursorDrawable(cursor);
+            }
+        }
+        if (!((AccentEditText) edit).usesDefaultUnderline()
+                || ViewCompat.getBackgroundTintList(edit) != null) return;
+        int normal = themeColor(edit.getContext(), androidx.appcompat.R.attr.colorControlNormal, 0xff707070);
+        int disabled = 0x61000000 | (normal & 0xffffff);
+        ViewCompat.setBackgroundTintList(edit, new ColorStateList(new int[][]{
+                {-android.R.attr.state_enabled}, {android.R.attr.state_focused},
+                {android.R.attr.state_pressed}, {}
+        }, new int[]{disabled, primary, primary, normal}));
     }
 
     /**
@@ -171,7 +204,7 @@ public final class ThemeApplier {
         if (Build.VERSION.SDK_INT >= 23) {
             try {
                 ColorStateList tint = TextViewCompat.getCompoundDrawableTintList(textView);
-                if (tint != null && tint.getColorForState(textView.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+                if (tint != null && !tint.isStateful() && tint.getColorForState(textView.getDrawableState(), 0) == DEFAULT_PRIMARY) {
                     TextViewCompat.setCompoundDrawableTintList(textView, ColorStateList.valueOf(primary));
                 }
             } catch (Throwable ignored) {
@@ -206,7 +239,7 @@ public final class ThemeApplier {
         if (Build.VERSION.SDK_INT < 21) return;
         try {
             ColorStateList tint = progressBar.getProgressTintList();
-            if (tint != null && tint.getColorForState(progressBar.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+            if (tint != null && !tint.isStateful() && tint.getColorForState(progressBar.getDrawableState(), 0) == DEFAULT_PRIMARY) {
                 progressBar.setProgressTintList(ColorStateList.valueOf(primary));
             }
         } catch (Throwable ignored) {

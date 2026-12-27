@@ -249,7 +249,7 @@
                                 android:text="详情（视频 / 动态 / 图文）"
                                 android:textSize="13sp" />
 
-                            <EditText
+                            <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                                 android:id="@+id/rotary_sensitivity_detail_input"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -274,7 +274,7 @@
                                 android:text="评论（详情评论区 / 回复）"
                                 android:textSize="13sp" />
 
-                            <EditText
+                            <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                                 android:id="@+id/rotary_sensitivity_comment_input"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -299,7 +299,7 @@
                                 android:text="通用（其余滚动 / 影音操作）"
                                 android:textSize="13sp" />
 
-                            <EditText
+                            <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                                 android:id="@+id/rotary_sensitivity_general_input"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -803,7 +803,7 @@
                         android:focusable="true"
                         android:focusableInTouchMode="true">
 
-                        <EditText
+                        <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                             android:id="@+id/ui_scale_input"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
@@ -980,7 +980,7 @@
                         android:focusable="true"
                         android:focusableInTouchMode="true">
 
-                        <EditText
+                        <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                             android:id="@+id/density_input"
                             android:inputType="numberSigned"
                             android:layout_width="match_parent"
@@ -1035,7 +1035,7 @@
                         android:text="卡片 / 胶囊透明度（0-100）"
                         android:textSize="14sp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/ui_panel_alpha_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -1100,7 +1100,7 @@
                         android:text="封面卡片标题字号（10-24）"
                         android:textSize="14sp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/ui_cover_title_size_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -1165,7 +1165,7 @@
                         android:text="卡片圆角（0-24dp）"
                         android:textSize="14sp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/ui_card_radius_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -1201,7 +1201,7 @@
                         android:text="卡片描边明显度（0-100）"
                         android:textSize="14sp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/ui_card_stroke_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -1237,7 +1237,7 @@
                         android:text="界面动画速度（50-150）"
                         android:textSize="14sp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/ui_anim_scale_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
