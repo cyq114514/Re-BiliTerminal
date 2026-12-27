@@ -173,6 +173,45 @@ public class HiwearAnnouncementInteractionTest {
     }
 
     @Test
+    public void detailTextCentersTypeLineAndOmitsAttachmentList() {
+        HiwearAnnouncement a = new HiwearAnnouncement();
+        a.type = HiwearAnnouncement.TYPE_IMPORTANT;
+        a.scope = "1.5.0以上";
+        a.publishTime = "2026-12-24";
+        a.author = "测试员";
+        a.status = "有效";
+        a.body = "公告正文";
+        a.number = "20261224-01";
+        HiwearAnnouncement.Attachment attachment = new HiwearAnnouncement.Attachment();
+        attachment.id = "1";
+        attachment.name = "4.8.apk";
+        attachment.size = 1024;
+        a.attachments.add(attachment);
+
+        CharSequence text = HiwearAnnouncementDetailText.format(a);
+        String raw = text.toString();
+        assertTrue(raw.startsWith("【重要公告】\n"));
+        assertTrue(raw.contains("适用版本：1.5.0以上"));
+        assertTrue(raw.contains("公告正文"));
+        assertTrue(raw.contains("公告编号：20261224-01"));
+        // 附件改由详情页附件区（预览图+下载按钮）展示，正文不再重复列文本清单
+        assertFalse(raw.contains("附件："));
+        assertFalse(raw.contains("4.8.apk"));
+
+        android.text.Spanned spanned = (android.text.Spanned) text;
+        int typeEnd = raw.indexOf('\n');
+        android.text.style.AlignmentSpan[] aligns = spanned.getSpans(0, typeEnd,
+                android.text.style.AlignmentSpan.class);
+        assertEquals(1, aligns.length);
+        assertEquals(android.text.Layout.Alignment.ALIGN_CENTER, aligns[0].getAlignment());
+        android.text.style.StyleSpan[] styles = spanned.getSpans(0, typeEnd,
+                android.text.style.StyleSpan.class);
+        assertTrue(styles.length >= 1);
+        assertEquals(android.graphics.Typeface.BOLD, styles[0].getStyle());
+        assertTrue(HiwearAnnouncementDetailText.format(null).toString().isEmpty());
+    }
+
+    @Test
     public void zoomScaleIsClampedToAllowedRange() {
         assertEquals(AnnouncementTextZoom.MIN_SCALE, AnnouncementTextZoom.clamp(0.1f), 0f);
         assertEquals(AnnouncementTextZoom.MAX_SCALE, AnnouncementTextZoom.clamp(10f), 0f);

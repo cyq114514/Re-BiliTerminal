@@ -41,6 +41,7 @@ public class HiwearAnnouncementReadStateTest {
         a.body = body;
         // 分级提醒上线后只有「重要公告」才会弹窗，本用例重点验证已读集合
         a.type = HiwearAnnouncement.TYPE_IMPORTANT;
+        a.formatValid = true;
         return a;
     }
 

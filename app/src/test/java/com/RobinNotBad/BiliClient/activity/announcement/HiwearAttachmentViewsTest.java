@@ -1,6 +1,9 @@
 package com.RobinNotBad.BiliClient.activity.announcement;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
 import org.junit.Test;
 
@@ -26,6 +29,31 @@ public class HiwearAttachmentViewsTest {
         assertEquals(-1, HiwearAttachmentViews.progressPercent(450, 0));
         //极大文件也不能溢出成负数
         assertEquals(50, HiwearAttachmentViews.progressPercent(5_000_000_000L, 10_000_000_000L));
+    }
+
+    @Test
+    public void previewUrlOnlyUsesHttpsForImageAttachments() {
+        HiwearAnnouncement.Attachment image = new HiwearAnnouncement.Attachment();
+        image.isImage = true;
+        image.thumbnailUrl = "https://bbs.hiwear.net/data/attachments/1/1-thumb.jpg";
+        image.url = "https://bbs.hiwear.net/attachments/1/";
+        assertEquals(image.thumbnailUrl, HiwearAttachmentViews.previewUrl(image));
+
+        // 缩略图不可用时退回 HTTPS 下载地址
+        image.thumbnailUrl = "";
+        assertEquals(image.url, HiwearAttachmentViews.previewUrl(image));
+
+        // 非 HTTPS 地址不预览（避免明文图片/混合内容）
+        image.thumbnailUrl = "http://bbs.hiwear.net/data/thumb.jpg";
+        image.url = "http://bbs.hiwear.net/attachments/1/";
+        assertNull(HiwearAttachmentViews.previewUrl(image));
+
+        // 非图片附件即使带地址也不显示预览图
+        HiwearAnnouncement.Attachment file = new HiwearAnnouncement.Attachment();
+        file.isImage = false;
+        file.url = "https://bbs.hiwear.net/attachments/2/";
+        assertNull(HiwearAttachmentViews.previewUrl(file));
+        assertNull(HiwearAttachmentViews.previewUrl(null));
     }
 
     @Test

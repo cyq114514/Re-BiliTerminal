@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.view.View;
 import android.view.Window;
 
+import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -31,8 +34,10 @@ public final class HiwearAnnouncementManager {
     public static final String KEY_READ_KEYS = "hiwear_announcement_read_keys";
     /** 连续获取失败次数（成功后清零，仅用于日志诊断，不影响开关）。 */
     public static final String KEY_FAIL_COUNT = "hiwear_announcement_fail_count";
-    /** 当前公告列表里「次要公告」的已读键集合（换行分隔）；公告按钮红点据此减去已读判断。 */
+    /** 当前公告列表里需要提醒的「重要/次要公告」键集合；沿用旧键名兼容已有安装。 */
     public static final String KEY_MINOR_KEYS = "hiwear_announcement_minor_keys";
+    /** 提醒键对应的「适用版本」范围（换行分隔 key\tscope），读取时按当前版本二次过滤。 */
+    public static final String KEY_NOTICE_SCOPES = "hiwear_announcement_notice_scopes";
 
     private static final String KEY_SEPARATOR = "\n";
     /** 上次成功检查 6 小时内不重复联网（与 UpdateManager 节奏一致）。 */
@@ -68,6 +73,7 @@ public final class HiwearAnnouncementManager {
      */
     static boolean shouldPrompt(HiwearAnnouncement announcement, String readKey) {
         if (announcement == null || !announcement.hasContent()) return false;
+        if (!HiwearAnnouncementScope.matchesInstalledVersion(announcement)) return false;
         if (announcement.isEnded()) return false;
         if (!announcement.isImportant()) return false;
         return !announcement.readKey().equals(readKey == null ? "" : readKey);
@@ -76,42 +82,66 @@ public final class HiwearAnnouncementManager {
     /** 按已读集合判断是否需要弹窗（历史列表共用同一口径）。 */
     static boolean shouldPrompt(HiwearAnnouncement announcement, Set<String> readKeys) {
         if (announcement == null || !announcement.hasContent()) return false;
+        if (!HiwearAnnouncementScope.matchesInstalledVersion(announcement)) return false;
         if (announcement.isEnded()) return false;
         if (!announcement.isImportant()) return false;
         return readKeys == null || !readKeys.contains(announcement.readKey());
     }
 
     /**
-     * 每次拿到公告列表后同步「次要公告」键集合，供公告按钮红点使用。
-     * 只记录未结束的次要公告；重要/滚木不参与红点。
+     * 每次拿到公告列表后同步提醒键集合。重要/次要且适用于当前版本的公告计入红点；
+     * 滚木、已结束、空内容和不适用当前版本的公告均不提醒。
      */
     public static synchronized void syncMinorNotices(List<HiwearAnnouncement> list) {
         Set<String> keys = new LinkedHashSet<>();
+        Map<String, String> scopes = new LinkedHashMap<>();
         if (list != null) {
             for (HiwearAnnouncement item : list) {
-                if (item == null || !item.formatValid || !item.hasContent()) continue;
-                if (item.isEnded()) continue;
-                if (item.level() != HiwearAnnouncement.Level.MINOR) continue;
-                keys.add(item.readKey());
+                if (isBadgeEligible(item)) {
+                    String key = item.readKey();
+                    keys.add(key);
+                    scopes.put(key, item.scope == null ? "" : item.scope);
+                }
             }
         }
         SharedPreferencesUtil.putString(KEY_MINOR_KEYS, encodeKeys(keys));
+        SharedPreferencesUtil.putString(KEY_NOTICE_SCOPES, encodeScopes(scopes));
     }
 
-    /** 公告按钮是否有红点：存在未读的次要公告。已读状态变化后实时生效。 */
-    public static boolean hasUnreadMinorNotice() {
-        Set<String> minorKeys = decodeKeys(SharedPreferencesUtil.getString(KEY_MINOR_KEYS, ""));
-        if (minorKeys.isEmpty()) return false;
+    /** 红点只统计需要已读状态的重要/次要公告。 */
+    public static boolean isBadgeEligible(HiwearAnnouncement item) {
+        return item != null && item.formatValid && item.hasContent() && !item.isEnded()
+                && !item.isRoll() && HiwearAnnouncementScope.matchesInstalledVersion(item);
+    }
+
+    /** 公告入口的红点/数字提醒数：未读的重要公告与次要公告之和。 */
+    public static int unreadNoticeCount() {
+        Set<String> noticeKeys = decodeKeys(SharedPreferencesUtil.getString(KEY_MINOR_KEYS, ""));
+        if (noticeKeys.isEmpty()) return 0;
+        Map<String, String> scopes = decodeScopes(
+                SharedPreferencesUtil.getString(KEY_NOTICE_SCOPES, ""));
         Set<String> read = readKeys();
-        for (String key : minorKeys) {
-            if (!read.contains(key)) return true;
+        int count = 0;
+        for (String key : noticeKeys) {
+            String scope = scopes.get(key);
+            // 升级到新版本后，旧版本同步下来的键若不再适用当前版本则不再计入红点。
+            if (scope != null && !HiwearAnnouncementScope.matches(scope, BuildConfig.VERSION_NAME)) {
+                continue;
+            }
+            if (!read.contains(key)) count++;
         }
-        return false;
+        return count;
+    }
+
+    /** 保留原调用入口；现在同时涵盖重要与次要公告。 */
+    public static boolean hasUnreadMinorNotice() {
+        return unreadNoticeCount() > 0;
     }
 
     /** 菜单红点需要在已读集合或次要公告集合变化时刷新。 */
     public static boolean affectsBadge(String key) {
-        return KEY_READ_KEYS.equals(key) || KEY_READ_KEY.equals(key) || KEY_MINOR_KEYS.equals(key);
+        return KEY_READ_KEYS.equals(key) || KEY_READ_KEY.equals(key)
+                || KEY_MINOR_KEYS.equals(key) || KEY_NOTICE_SCOPES.equals(key);
     }
 
     static String encodeKeys(Set<String> keys) {
@@ -123,6 +153,54 @@ public final class HiwearAnnouncementManager {
             sb.append(key);
         }
         return sb.toString();
+    }
+
+    static String encodeScopes(Map<String, String> scopes) {
+        if (scopes == null || scopes.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : scopes.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || key.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(KEY_SEPARATOR);
+            sb.append(key).append('\t').append(escapeScope(entry.getValue()));
+        }
+        return sb.toString();
+    }
+
+    static Map<String, String> decodeScopes(String stored) {
+        Map<String, String> scopes = new LinkedHashMap<>();
+        if (stored == null || stored.isEmpty()) return scopes;
+        for (String line : stored.split(KEY_SEPARATOR)) {
+            int tab = line.indexOf('\t');
+            if (tab <= 0) continue;
+            String key = line.substring(0, tab).trim();
+            if (!key.isEmpty()) scopes.put(key, unescapeScope(line.substring(tab + 1)));
+        }
+        return scopes;
+    }
+
+    private static String escapeScope(String scope) {
+        if (scope == null) return "";
+        return scope.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+                .replace("\t", "\\t");
+    }
+
+    private static String unescapeScope(String escaped) {
+        if (escaped == null || escaped.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(escaped.length());
+        for (int i = 0; i < escaped.length(); i++) {
+            char c = escaped.charAt(i);
+            if (c == '\\' && i + 1 < escaped.length()) {
+                char next = escaped.charAt(++i);
+                if (next == 'n') out.append('\n');
+                else if (next == 'r') out.append('\r');
+                else if (next == 't') out.append('\t');
+                else out.append(next);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     static Set<String> decodeKeys(String stored) {
@@ -148,6 +226,11 @@ public final class HiwearAnnouncementManager {
         return announcement != null && readKeys().contains(announcement.readKey());
     }
 
+    /** 标记一条公告已读；滚木公告不显示已读状态，也不写入已读集合。 */
+    public static void markReadIfEligible(HiwearAnnouncement announcement) {
+        if (isBadgeEligible(announcement)) markRead(announcement);
+    }
+
     /** 标记一条公告已读。 */
     public static void markRead(HiwearAnnouncement announcement) {
         if (announcement == null) return;
@@ -170,7 +253,7 @@ public final class HiwearAnnouncementManager {
         Set<String> keys = readKeys();
         int count = 0;
         for (HiwearAnnouncement a : list) {
-            if (a != null && !keys.contains(a.readKey())) count++;
+            if (isBadgeEligible(a) && !keys.contains(a.readKey())) count++;
         }
         return count;
     }
@@ -217,7 +300,8 @@ public final class HiwearAnnouncementManager {
         SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, now);
         CenterThreadPool.run(() -> {
             try {
-                List<HiwearAnnouncement> list = HiwearAnnouncementApi.fetchAnnouncements();
+                List<HiwearAnnouncement> list = HiwearAnnouncementScope.filterInstalled(
+                        HiwearAnnouncementApi.fetchAnnouncements());
                 recordFetchSuccess();
                 syncMinorNotices(list);
                 HiwearAnnouncement target = pickLatestForPrompt(list, readKeys());

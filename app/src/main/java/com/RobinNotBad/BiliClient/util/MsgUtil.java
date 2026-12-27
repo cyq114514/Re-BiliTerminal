@@ -267,6 +267,13 @@ public class MsgUtil {
 
     /** 公告详情页：正文下方列出点赞、查看原文与附件下载按钮。 */
     public static void showText(com.RobinNotBad.BiliClient.model.HiwearAnnouncement announcement) {
+        showText(announcement, null, -1);
+    }
+
+    /** 公告详情页（带可左右翻阅的公告列表与当前下标）。 */
+    public static void showText(com.RobinNotBad.BiliClient.model.HiwearAnnouncement announcement,
+                                java.util.ArrayList<com.RobinNotBad.BiliClient.model.HiwearAnnouncement> list,
+                                int index) {
         if (announcement == null) return;
         Context context = BiliTerminal.context;
         Intent intent = new Intent()
@@ -275,6 +282,10 @@ public class MsgUtil {
                 .putExtra("content", announcement.toDetailText())
                 .putExtra("hiwear_announcement", announcement)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (list != null && !list.isEmpty()) {
+            intent.putExtra("hiwear_announcement_list", list);
+            intent.putExtra("hiwear_announcement_index", Math.max(0, Math.min(index, list.size() - 1)));
+        }
         context.startActivity(intent);
     }
 

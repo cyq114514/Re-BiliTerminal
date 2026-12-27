@@ -434,7 +434,7 @@ public final class SettingsBackupUtil {
             "hiwear_login_prompt_shown", "hiwear_announcement_last_check_ms",
             "hiwear_announcement_last_attempt_ms", "hiwear_announcement_read_key",
             "hiwear_announcement_read_keys", "hiwear_announcement_fail_count",
-            "hiwear_announcement_minor_keys"
+            "hiwear_announcement_minor_keys", "hiwear_announcement_notice_scopes"
     ));
 
     /** 动态拼接键：以这些前缀开头的键也有效（如 bangumi_follow_<aid>、l0~lN 崩溃栈）。 */

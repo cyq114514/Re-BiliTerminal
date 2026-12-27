@@ -48,20 +48,35 @@ public final class HiwearAnnouncementViews {
         }
         container.setVisibility(android.view.View.VISIBLE);
 
+        // 附件区放在点赞上方；图片附件会展示预览图。
+        HiwearAttachmentViews.append(activity, container, announcement.attachments);
+
+        // 点赞与查看原文并排一行。
+        LinearLayout actionRow = new LinearLayout(activity);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = Math.round(2 * activity.getResources().getDisplayMetrics().density);
+        actionRow.setLayoutParams(rowLp);
+
         final MaterialButton likeButton = createButton(activity,
                 likeLabel(announcement, HiwearAuth.isLoggedIn()));
         likeButton.setOnClickListener(v -> onLikeClick(activity, announcement, likeButton));
-        container.addView(likeButton);
+        actionRow.addView(likeButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         final String originalUrl = announcement.originalUrl();
         if (!originalUrl.isEmpty()) {
             MaterialButton originalButton = createButton(activity, "查看原文");
             originalButton.setOnClickListener(v -> openOriginal(activity, originalUrl));
-            container.addView(originalButton);
+            LinearLayout.LayoutParams originalLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            originalLp.setMarginStart(Math.round(3 * activity.getResources().getDisplayMetrics().density));
+            actionRow.addView(originalButton, originalLp);
         }
+        container.addView(actionRow);
 
         if (zoom != null) appendZoomButtons(activity, container, zoom);
-        HiwearAttachmentViews.append(activity, container, announcement.attachments);
     }
 
     /** 一行两个按钮：缩小 / 放大正文字号，点一下调一档（10%）。 */
@@ -181,14 +196,12 @@ public final class HiwearAnnouncementViews {
         MaterialButton button = new MaterialButton(activity);
         button.setAllCaps(false);
         button.setTextSize(12f);
-        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setGravity(Gravity.CENTER);
         button.setInsetTop(0);
         button.setInsetBottom(0);
+        button.setMinWidth(0);
+        button.setPadding(0, 0, 0, 0);
         button.setMinHeight(Math.round(36 * activity.getResources().getDisplayMetrics().density));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = Math.round(2 * activity.getResources().getDisplayMetrics().density);
-        button.setLayoutParams(lp);
         button.setText(text);
         return button;
     }

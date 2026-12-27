@@ -3,12 +3,15 @@ package com.RobinNotBad.BiliClient.activity.announcement;
 import android.app.Activity;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.util.FileUtil;
+import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.HiwearAttachmentDownloader;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.google.android.material.button.MaterialButton;
@@ -91,6 +94,18 @@ public final class HiwearAttachmentViews {
         }
     }
 
+    /** 图片附件的预览地址：只接受可解析的 https 地址，缺缩略图时退回原图地址。 */
+    static String previewUrl(HiwearAnnouncement.Attachment attachment) {
+        if (attachment == null || !attachment.isImage) return null;
+        for (String candidate : new String[]{attachment.thumbnailUrl, attachment.downloadUrl()}) {
+            if (candidate == null || candidate.trim().isEmpty()) continue;
+            String url = candidate.trim();
+            okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(url);
+            if (parsed != null && parsed.isHttps()) return url;
+        }
+        return null;
+    }
+
     private static String buildLabel(HiwearAnnouncement.Attachment attachment) {
         String size = attachment.displaySize();
         String prefix = attachment.isLink ? "下载链接  " : "下载附件  ";
@@ -159,6 +174,19 @@ public final class HiwearAttachmentViews {
                 if (downloading) cancel();
                 else start();
             });
+            String preview = previewUrl(attachment);
+            if (preview != null) {
+                // 图片附件先展示缩略预览图，点击预览与点击下载按钮等价。
+                ImageView image = new ImageView(activity);
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(activity, 110));
+                ilp.bottomMargin = dp(activity, 3);
+                image.setLayoutParams(ilp);
+                GlideUtil.requestRaw(image, preview, R.mipmap.placeholder);
+                image.setOnClickListener(v -> button.performClick());
+                row.addView(image);
+            }
             row.addView(button);
 
             progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);

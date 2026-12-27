@@ -290,8 +290,8 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
-                else if (btn.equals("announcement")
-                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
+                else if (btn.equals("announcement"))
+                    badge = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
                 String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
@@ -406,7 +406,7 @@ public class MenuActivity extends BaseActivity {
 
         int dynamicNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageNum = MessageApi.getMenuUnreadCount();
-        int announcementNum = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice() ? 1 : 0;
+        int announcementNum = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
 
         if (menuGridAdapter != null) {
             //新版菜单：更新数以徽章形式刷新
@@ -659,8 +659,8 @@ public class MenuActivity extends BaseActivity {
         int badge = 0;
         if ("dynamic".equals(key)) badge = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         else if ("message".equals(key)) badge = MessageApi.getMenuUnreadCount();
-        else if ("announcement".equals(key)
-                && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
+        else if ("announcement".equals(key))
+            badge = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
         return new WheelMenuView.WheelItem(key, wheelLabel(key), menuIconRes(key), badge);
     }
 

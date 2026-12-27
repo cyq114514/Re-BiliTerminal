@@ -1,0 +1,123 @@
+package com.RobinNotBad.BiliClient.util;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/** 公告「适用版本」匹配口径：空范围全版本、精确/区间/比较符/多范围，无法识别的非空范围不展示。 */
+public class HiwearAnnouncementScopeTest {
+
+    @Test
+    public void blankAndAllScopesMatchEveryVersion() {
+        for (String scope : new String[]{null, "", "   ", "全部版本", "所有版本", "全部", "所有", "*"}) {
+            assertTrue("scope=" + scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
+            assertTrue("scope=" + scope, HiwearAnnouncementScope.matches(scope, "0.0.1"));
+        }
+    }
+
+    @Test
+    public void exactVersionMatchesOnlyThatVersion() {
+        assertTrue(HiwearAnnouncementScope.matches("1.6.1", "1.6.1"));
+        assertTrue(HiwearAnnouncementScope.matches("v1.6.1", "1.6.1"));
+        assertFalse(HiwearAnnouncementScope.matches("1.6.1", "1.6.2"));
+        assertFalse(HiwearAnnouncementScope.matches("1.6.1", "1.6.0"));
+    }
+
+    @Test
+    public void rangeAndComparisonScopesFollowSemanticOrdering() {
+        for (String scope : new String[]{
+                "1.5.0以上", "1.5.0及以上", "1.5.0及以后", "1.5.0以后", "1.5.0起", "1.5.0+",
+                ">=1.5.0", "≥1.5.0", "大于等于1.5.0版本"}) {
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.5.0"));
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.4.9"));
+        }
+        for (String scope : new String[]{
+                "1.6.1以下", "1.6.1及以下", "1.6.1以内", "<=1.6.1", "≤1.6.1", "小于等于1.6.1"}) {
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.5.0"));
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.6.2"));
+        }
+        // 严格大于/小于不含端点
+        assertTrue(HiwearAnnouncementScope.matches("大于1.5.0", "1.5.1"));
+        assertFalse(HiwearAnnouncementScope.matches("大于1.5.0", "1.5.0"));
+        assertTrue(HiwearAnnouncementScope.matches(">1.5.0", "1.5.1"));
+        assertFalse(HiwearAnnouncementScope.matches(">1.5.0", "1.5.0"));
+        assertTrue(HiwearAnnouncementScope.matches("小于1.6.1", "1.6.0"));
+        assertFalse(HiwearAnnouncementScope.matches("小于1.6.1", "1.6.1"));
+        assertTrue(HiwearAnnouncementScope.matches("<1.6.1", "1.6.0"));
+        assertFalse(HiwearAnnouncementScope.matches("<1.6.1", "1.6.1"));
+        // 数字感知排序：1.6.1 < 1.10.0
+        assertTrue(HiwearAnnouncementScope.matches("1.6.1以上", "1.10.0"));
+        // 修复版后缀沿用 VersionNameUtil 排序：1.6.1 < 1.6.1-fix < 1.6.2
+        assertTrue(HiwearAnnouncementScope.matches("1.6.1以上", "1.6.1-fix"));
+        assertFalse(HiwearAnnouncementScope.matches("1.6.2以上", "1.6.1-fix"));
+    }
+
+    @Test
+    public void closedRangesSupportCommonSeparatorsAndBrackets() {
+        for (String scope : new String[]{
+                "1.5.0~1.6.1", "1.5.0到1.6.1", "1.5.0至1.6.1", "1.5.0～1.6.1",
+                "1.5.0—1.6.1", "1.5.0–1.6.1", "1.5.0-1.6.1", "[1.5.0,1.6.1]"}) {
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.5.0"));
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.5.8"));
+            assertTrue(scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.4.9"));
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.6.2"));
+        }
+    }
+
+    @Test
+    public void commaSeparatedAlternativesAreAnyOf() {
+        assertTrue(HiwearAnnouncementScope.matches("1.4.0, 1.6.1", "1.6.1"));
+        assertTrue(HiwearAnnouncementScope.matches("1.4.0，1.6.1", "1.4.0"));
+        assertTrue(HiwearAnnouncementScope.matches("1.4.0;1.5.0以上", "1.5.5"));
+        assertFalse(HiwearAnnouncementScope.matches("1.4.0, 1.6.1", "1.5.5"));
+    }
+
+    @Test
+    public void unrecognizedNonEmptyScopeHidesAnnouncement() {
+        for (String scope : new String[]{"未知", "1.5.0~", "1.5.0~未知", "约1.5", "1.5.0-foo"}) {
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
+            assertFalse(scope, HiwearAnnouncementScope.matches(scope, "1.5.0"));
+        }
+    }
+
+    @Test
+    public void filterInstalledUsesBuildVersionAndKeepsOrder() {
+        HiwearAnnouncement matching = announcement("1", "全部版本");
+        HiwearAnnouncement exact = announcement("2", BuildConfig.VERSION_NAME);
+        HiwearAnnouncement tooNew = announcement("3", "999.0.0以上");
+        List<HiwearAnnouncement> filtered = HiwearAnnouncementScope.filterInstalled(
+                Arrays.asList(tooNew, matching, exact));
+        assertEquals(2, filtered.size());
+        assertEquals("1", filtered.get(0).number);
+        assertEquals("2", filtered.get(1).number);
+
+        // 不匹配的版本范围直接不显示
+        assertFalse(HiwearAnnouncementScope.matchesInstalledVersion(tooNew));
+        assertTrue(HiwearAnnouncementScope.matchesInstalledVersion(matching));
+        assertTrue(HiwearAnnouncementScope.filterInstalled(null).isEmpty());
+        assertEquals(Collections.emptyList(),
+                HiwearAnnouncementScope.filterInstalled(Collections.singletonList(tooNew)));
+    }
+
+    private static HiwearAnnouncement announcement(String number, String scope) {
+        HiwearAnnouncement a = new HiwearAnnouncement();
+        a.number = number;
+        a.scope = scope;
+        a.title = "测试";
+        a.body = "正文";
+        a.formatValid = true;
+        return a;
+    }
+}

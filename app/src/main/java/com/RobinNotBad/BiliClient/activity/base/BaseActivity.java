@@ -1046,10 +1046,10 @@ public class BaseActivity extends AppCompatActivity {
                 if ("message".equals(key)) {
                     badge = QookieQuickPanelView.unreadBadgeText(
                             com.RobinNotBad.BiliClient.api.MessageApi.getMenuUnreadCount());
-                } else if ("announcement".equals(key)
-                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) {
-                    //次要公告未读：只在公告入口留红点（不弹窗、不展示具体数字）
-                    badge = com.RobinNotBad.BiliClient.ui.widget.QookieQuickPanelView.unreadBadgeText(1);
+                } else if ("announcement".equals(key)) {
+                    //重要/次要公告未读：红点数字与公告入口未读数一致
+                    badge = com.RobinNotBad.BiliClient.ui.widget.QookieQuickPanelView.unreadBadgeText(
+                            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount());
                 }
                 out.add(new QookieQuickPanelView.Action(id, label,
                         com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key), badge));

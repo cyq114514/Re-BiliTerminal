@@ -150,7 +150,9 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
         setRefreshing(true);
         CenterThreadPool.run(() -> {
             try {
-                List<HiwearAnnouncement> list = HiwearAnnouncementApi.fetchAnnouncements();
+                // 只展示适用于当前安装版本的公告；不匹配的版本范围直接不显示。
+                List<HiwearAnnouncement> list = com.RobinNotBad.BiliClient.util.HiwearAnnouncementScope
+                        .filterInstalled(HiwearAnnouncementApi.fetchAnnouncements());
                 HiwearAnnouncementManager.recordFetchSuccess();
                 HiwearAnnouncementManager.syncMinorNotices(list);
                 runOnUiThread(() -> {
@@ -197,17 +199,20 @@ public class HiwearAnnouncementListActivity extends RefreshMainActivity {
 
     private void openAnnouncement(HiwearAnnouncement announcement) {
         if (announcement == null) return;
-        HiwearAnnouncementManager.markRead(announcement);
+        HiwearAnnouncementManager.markReadIfEligible(announcement);
         adapter.setReadKeys(HiwearAnnouncementManager.readKeys());
         updateTitle();
-        MsgUtil.showText(announcement);
+        // 详情页携带当前已过滤列表，用于左右翻阅上一条/下一条。
+        int index = announcements.indexOf(announcement);
+        MsgUtil.showText(announcement, new ArrayList<>(announcements), index);
     }
 
     private void updateTitle() {
         Set<String> readKeys = HiwearAnnouncementManager.readKeys();
         int unread = 0;
         for (HiwearAnnouncement item : announcements) {
-            if (item != null && !readKeys.contains(item.readKey())) unread++;
+            if (HiwearAnnouncementManager.isBadgeEligible(item)
+                    && !readKeys.contains(item.readKey())) unread++;
         }
         setPageName(unread > 0 ? "公告（" + unread + " 条未读）" : "公告");
     }

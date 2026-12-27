@@ -123,26 +123,72 @@ public class HiwearAnnouncementManagerTest {
     }
 
     @Test
-    public void minorUnreadControlsAnswerDotUntilEveryMinorIsRead() {
+    public void unreadMinorAndImportantControlAnswerDotWhileRollNeverCounts() {
         HiwearAnnouncement minorA = announcement("20261224-11", "有效", "次要1", "次要公告");
         HiwearAnnouncement minorB = announcement("20261224-10", "有效", "次要2", "次要公告");
         HiwearAnnouncement important = announcement("20261224-12", "有效", "重要");
         HiwearAnnouncement roll = announcement("20261224-13", "有效", "滚木", "滚木公告");
         HiwearAnnouncementManager.syncMinorNotices(Arrays.asList(important, minorA, minorB, roll));
 
-        // 只有次要公告未读才亮红点；重要和滚木不计入
+        // 重要与次要公告都计入红点提醒数目；滚木公告不计入
+        assertEquals(3, HiwearAnnouncementManager.unreadNoticeCount());
         assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
-        HiwearAnnouncementManager.markRead(minorA);
-        assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
-        HiwearAnnouncementManager.markRead(minorB);
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-
-        // 只滚木/重要公告的列表永远不亮红点
-        HiwearAnnouncementManager.syncMinorNotices(Arrays.asList(important, roll));
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-        // 已读集合变化与次要集合变化都要刷新菜单角标
         assertTrue(HiwearAnnouncementManager.affectsBadge(HiwearAnnouncementManager.KEY_MINOR_KEYS));
         assertTrue(HiwearAnnouncementManager.affectsBadge(HiwearAnnouncementManager.KEY_READ_KEYS));
+
+        HiwearAnnouncementManager.markRead(minorA);
+        assertEquals(2, HiwearAnnouncementManager.unreadNoticeCount());
+        HiwearAnnouncementManager.markRead(minorB);
+        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
+        HiwearAnnouncementManager.markRead(important);
+        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
+        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
+    }
+
+    @Test
+    public void rollOnlyListNeverLightsBadgeAndRollIsNeverMarkedRead() {
+        HiwearAnnouncement roll = announcement("20261224-13", "有效", "滚木", "滚木公告");
+        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(roll));
+        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
+        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
+
+        HiwearAnnouncementManager.markReadIfEligible(roll);
+        assertFalse("滚木公告不记录已读状态",
+                HiwearAnnouncementManager.readKeys().contains(roll.readKey()));
+
+        // 单独一条重要公告未读也会亮红点并计入数目
+        HiwearAnnouncement important = announcement("20261224-12", "有效", "重要");
+        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(important));
+        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
+        assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
+    }
+
+    @Test
+    public void announcementsForOtherVersionsAreHiddenFromPromptAndBadge() {
+        HiwearAnnouncement outOfScope = announcement("20261224-90", "有效", "重要", "重要公告");
+        outOfScope.scope = "999.0.0以上";
+        assertFalse("不适用于当前版本的公告不弹窗",
+                HiwearAnnouncementManager.shouldPrompt(outOfScope, ""));
+        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(outOfScope));
+        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
+        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
+        assertFalse(HiwearAnnouncementManager.isBadgeEligible(outOfScope));
+
+        HiwearAnnouncement inScope = announcement("20261224-91", "有效", "重要", "重要公告");
+        inScope.scope = com.RobinNotBad.BiliClient.BuildConfig.VERSION_NAME + "及以上";
+        assertTrue("当前版本范围内的公告照常提醒",
+                HiwearAnnouncementManager.shouldPrompt(inScope, ""));
+        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(inScope));
+        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
+        assertTrue(HiwearAnnouncementManager.isBadgeEligible(inScope));
+
+        // 升级安装新版本后，上次同步遗留的提醒键若不再适用当前版本，不应继续计入红点。
+        String scopes = prefs.getString(HiwearAnnouncementManager.KEY_NOTICE_SCOPES, "");
+        assertTrue(scopes.contains(inScope.readKey()));
+        prefs.edit().putString(HiwearAnnouncementManager.KEY_NOTICE_SCOPES,
+                inScope.readKey() + "\t999.0.0以上").commit();
+        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
+        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
     }
 
     @Test

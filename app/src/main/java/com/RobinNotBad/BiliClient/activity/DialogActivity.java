@@ -51,17 +51,31 @@ public class DialogActivity extends BaseActivity {
         Intent intent = getIntent();
         markShownKey = intent.getStringExtra("mark_shown_key");
 
-        ((TextView) findViewById(R.id.tip_title)).setText(intent.getStringExtra("title"));
+        TextView titleView = findViewById(R.id.tip_title);
         TextView contentView = findViewById(R.id.content);
-        String content = intent.getStringExtra("content");
-        String whyContent = intent.getStringExtra("why_content");
-        //可选的「为什么会这样」：正文末尾追加可点击链接，点击后把正文切换成原因说明，再点可切回。
-        //仅用于需要额外解释的弹窗；不传 why_content 时行为与原来完全一致。
-        if (whyContent != null && !whyContent.isEmpty() && content != null) {
-            contentView.setText(buildWhyLink(content, whyContent, true));
-            contentView.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
+        java.io.Serializable announcementExtra = intent.getSerializableExtra("hiwear_announcement");
+        if (announcementExtra instanceof HiwearAnnouncement) announcement = (HiwearAnnouncement) announcementExtra;
+
+        if (announcement != null) {
+            // 公告标题在页面正文区完整换行显示，不因标题栏单行/两行截断而显示不全。
+            String title = announcement.title == null ? "" : announcement.title.trim();
+            titleView.setText(title.isEmpty() ? "公告" : title);
+            titleView.setMaxLines(Integer.MAX_VALUE);
+            titleView.setEllipsize(null);
+            contentView.setText(com.RobinNotBad.BiliClient.activity.announcement
+                    .HiwearAnnouncementDetailText.format(announcement));
         } else {
-            contentView.setText(content);
+            titleView.setText(intent.getStringExtra("title"));
+            String content = intent.getStringExtra("content");
+            String whyContent = intent.getStringExtra("why_content");
+            //可选的「为什么会这样」：正文末尾追加可点击链接，点击后把正文切换成原因说明，再点可切回。
+            //仅用于需要额外解释的弹窗；不传 why_content 时行为与原来完全一致。
+            if (whyContent != null && !whyContent.isEmpty() && content != null) {
+                contentView.setText(buildWhyLink(content, whyContent, true));
+                contentView.setOnTouchListener(StringUtil.CLICKABLE_SPAN_TOUCH_LISTENER);
+            } else {
+                contentView.setText(content);
+            }
         }
 
         textZoom = new AnnouncementTextZoom(contentView);
@@ -99,9 +113,7 @@ public class DialogActivity extends BaseActivity {
 
     /** 公告弹窗：正文下方依次列出点赞、查看原文与附件下载按钮。 */
     private void bindAnnouncementActions(Intent intent) {
-        java.io.Serializable extra = intent.getSerializableExtra("hiwear_announcement");
-        if (!(extra instanceof HiwearAnnouncement)) return;
-        announcement = (HiwearAnnouncement) extra;
+        if (announcement == null) return;
         LinearLayout container = findViewById(R.id.attachment_container);
         if (container == null) return;
         HiwearAnnouncementViews.bind(this, container, announcement, textZoom);
@@ -146,8 +158,8 @@ public class DialogActivity extends BaseActivity {
             markShownKey = null;
         }
         if (announcement != null) {
-            //公告弹窗真正展示给用户后才标已读；启动失败/被系统拦截时不会走到这里
-            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.markRead(announcement);
+            //公告弹窗真正展示给用户后才标已读；滚木公告不显示已读状态，也不写已读
+            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.markReadIfEligible(announcement);
         }
     }
 

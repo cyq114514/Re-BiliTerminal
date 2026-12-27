@@ -135,15 +135,22 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             }
             StringBuilder text = new StringBuilder();
             if (response.limited) text.append("仅显示有限范围内的近期公告。\n\n");
-            if (response.announcements.isEmpty()) text.append("查阅范围内没有符合格式的公告。");
-            for (HiwearAnnouncement item : response.announcements) {
+            // 只展示适用于当前安装版本的公告。
+            java.util.List<HiwearAnnouncement> installed =
+                    com.RobinNotBad.BiliClient.util.HiwearAnnouncementScope
+                            .filterInstalled(response.announcements);
+            if (installed.isEmpty()) {
+                text.append(response.announcements.isEmpty()
+                        ? "查阅范围内没有符合格式的公告。" : "暂无适用于当前版本的公告。");
+            }
+            for (HiwearAnnouncement item : installed) {
                 if (text.length() > 0) text.append("\n\n");
                 text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
                         .append("\n").append(item.toDetailText());
             }
             page.body.setText(text);
             page.attachmentActions.removeAllViews();
-            for(HiwearAnnouncement item:response.announcements){
+            for(HiwearAnnouncement item:installed){
                 if(!HiwearAccountActivity.canOpenNotice(item))continue;
                 MaterialButton action=new MaterialButton(page);
                 action.setAllCaps(false);action.setTextSize(12);

@@ -70,8 +70,13 @@ public class HiwearAnnouncementAdapter extends RecyclerView.Adapter<HiwearAnnoun
         String attachmentText = buildAttachmentInfo(item);
         holder.attachmentInfo.setText(attachmentText);
         holder.attachmentInfo.setVisibility(attachmentText.isEmpty() ? View.GONE : View.VISIBLE);
-        holder.unread.setVisibility(readKeys.contains(item.readKey()) ? View.GONE : View.VISIBLE);
+        // 只有重要/次要公告展示未读；滚木公告不显示是否已读，也不计入未读数。
+        boolean showUnread = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager
+                .isBadgeEligible(item) && !readKeys.contains(item.readKey());
+        holder.unread.setVisibility(showUnread ? View.VISIBLE : View.GONE);
         bindLikeInfo(holder, item);
+        // 列表行异步绑定，需显式让强调色跟随自定义主题（未读标签等）。
+        com.RobinNotBad.BiliClient.ui.theme.ThemeApplier.apply(holder.itemView);
         holder.cardView.setOnClickListener(view -> {
             if (listener != null) listener.onAnnouncementClick(item);
         });
