@@ -21,6 +21,7 @@ import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementListActivity;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity;
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
@@ -205,6 +206,65 @@ public class RoundPagesTest {
             assertEquals(java.util.Arrays.asList(1,140,120,100,80,80,60,40,140,120,100),requested);
         }finally{
             Offline.capture=false;Offline.loads.clear();client.set(null,old);
+        }
+    }
+
+    @Test public void manualReaderReusesAnonymousBatchAndPagesWithoutImplicitRead() throws Exception {
+        java.lang.reflect.Field client = HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true);
+        Object old = client.get(null);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        org.json.JSONArray posts = new org.json.JSONArray();
+        for (int id = 1; id <= 2; id++)
+            posts.put(new org.json.JSONObject().put("id", id).put("authorName", "Qcumber100")
+                    .put("timestamp", id).put("position", id == 2 ? 2 : 0)
+                    .put("content", "【公告】合成" + id + "\n正文\n公告编号：T" + id));
+        String response = new org.json.JSONObject().put("result", true).put("totalPostNum", 2)
+                .put("posts", posts).toString();
+        client.set(null, new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
+            assertEquals(null, chain.request().header("Cookie"));
+            assertEquals(null, chain.request().header("Authorization"));
+            calls.incrementAndGet();
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body(okhttp3.ResponseBody.create(
+                            okhttp3.MediaType.parse("application/json"), response)).build();
+        }).build());
+        try (var about = Robolectric.buildActivity(HiwearAnnouncementActivity.class).setup()) {
+            HiwearAnnouncementActivity activity = about.get();
+            assertEquals(0, calls.get());
+            Offline.capture = true;
+            activity.findViewById(R.id.hiwear_announcement_load).performClick();
+            Offline.capture = false;
+            completeAnnouncementLoad();
+            clickAnnouncementAction(activity.findViewById(R.id.hiwear_announcement_attachment_actions),
+                    "原文、缩放与点赞 · T2");
+            Intent launch = Shadows.shadowOf(activity).getNextStartedActivity();
+            assertEquals(HiwearAnnouncementListActivity.class.getName(), launch.getComponent().getClassName());
+            try (var reader = Robolectric.buildActivity(HiwearAnnouncementListActivity.class, launch).setup()) {
+                HiwearAnnouncementListActivity page = reader.get();
+                android.widget.LinearLayout rows = page.findViewById(R.id.hiwear_announcement_attachment_actions);
+                TextView body = page.findViewById(R.id.hiwear_announcement_body);
+                float size = body.getTextSize();
+                assertTrue(hasAnnouncementAction(rows, "点赞"));
+                assertTrue(!hasAnnouncementAction(rows, "上一条"));
+                clickAnnouncementAction(rows, "放大文字");
+                assertTrue(body.getTextSize() > size);
+                clickAnnouncementAction(rows, "下一条");
+                assertTrue(body.getText().toString().contains("合成1"));
+                assertTrue(!hasAnnouncementAction(rows, "下一条"));
+                assertTrue(!hasAnnouncementAction(rows, "点赞"));
+                clickAnnouncementAction(rows, "上一条");
+                clickAnnouncementAction(rows, "查看原文");
+                assertEquals("https://bbs.hiwear.net/posts/2/", Shadows.shadowOf(page).getNextStartedActivity().getDataString());
+                assertTrue(!prefs.contains("hiwear_notice_read"));
+                assertEquals(1, calls.get());
+                assertTrue(Offline.loads.isEmpty());
+            }
+        } finally {
+            Offline.capture = false;
+            Offline.loads.clear();
+            client.set(null, old);
         }
     }
 

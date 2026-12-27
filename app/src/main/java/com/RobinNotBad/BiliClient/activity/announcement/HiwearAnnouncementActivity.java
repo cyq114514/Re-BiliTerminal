@@ -158,6 +158,21 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                 action.setOnClickListener(v->page.startActivity(HiwearAccountActivity.openNotice(page,item)));
                 page.attachmentActions.addView(action,new LinearLayout.LayoutParams(-1,-2));
             }
+            // Keep the existing attachment actions first. Reuse the verified anonymous
+            // response for the full reader, including when automatic checks are off.
+            for (HiwearAnnouncement item : recent) {
+                MaterialButton reader = new MaterialButton(page);
+                reader.setAllCaps(false);
+                reader.setTextSize(12);
+                reader.setSingleLine(false);
+                reader.setEllipsize(null);
+                reader.setText("原文、缩放与点赞 · " + item.number);
+                reader.setOnClickListener(v -> {
+                    if (page.visible && page.current == null && !page.isFinishing())
+                        HiwearAnnouncementListActivity.openManual(page, response, item);
+                });
+                page.attachmentActions.addView(reader, -1, -2);
+            }
         });
     }
 }
