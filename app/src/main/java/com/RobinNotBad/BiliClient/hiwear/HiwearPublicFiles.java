@@ -27,7 +27,8 @@ public final class HiwearPublicFiles {
         int a = raw[0] & 255, b = raw[1] & 255, c = raw[2] & 255;
         if (raw.length == 16) {
             // Only global unicast, excluding special-use/transition and documentation ranges.
-            return (a & 224) == 32 && !(a == 32 && (b == 2 || (b == 1 &&
+            return (a & 224) == 32 && !(a == 63 && b == 255 && c < 16)
+                    && !(a == 32 && (b == 2 || (b == 1 &&
                     (c < 2 || (c == 13 && (raw[3] & 255) == 184)))));
         }
         return a > 0 && a < 224 && a != 127 && a != 10
@@ -39,13 +40,21 @@ public final class HiwearPublicFiles {
 
     static OkHttpClient anonymous(OkHttpClient base) {
         return base.newBuilder().cookieJar(CookieJar.NO_COOKIES).proxy(Proxy.NO_PROXY)
-                .followRedirects(false).followSslRedirects(false).cache(null)
-                .connectionPool(new ConnectionPool())
-                .dns(host -> {
-                    List<InetAddress> records = Dns.SYSTEM.lookup(host);
-                    for (InetAddress ip : records) if (!routable(ip)) throw new UnknownHostException();
-                    return records;
-                }).build();
+                .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cache(null)
+                .connectionPool(new ConnectionPool()).dns(publicDns(Dns.SYSTEM)).build();
+    }
+
+    static Dns publicDns(Dns resolver) {
+        return host -> {
+            List<InetAddress> resolved = resolver.lookup(host);
+            if (resolved == null) throw new UnknownHostException();
+            List<InetAddress> records = new java.util.ArrayList<>(resolved);
+            if (records.isEmpty()) throw new UnknownHostException();
+            for (InetAddress ip : records)
+                if (ip == null || !routable(ip)) throw new UnknownHostException();
+            return java.util.Collections.unmodifiableList(records);
+        };
     }
 
     static HttpUrl validate(String raw, boolean avatar) {
@@ -53,9 +62,18 @@ public final class HiwearPublicFiles {
     }
 
     private static HttpUrl validate(String raw, boolean avatar, boolean share) {
-        if (raw == null || raw.length() > 2048 || raw.contains("/../") || raw.contains("/./")
-                || raw.matches("(?i).*%(?:2e|2f|5c|00|0a|0d).*") || !raw.startsWith("https://")
-                || raw.indexOf('@') >= 0 || raw.indexOf('\\') >= 0 || raw.indexOf('#') >= 0
+        if (raw == null || raw.length() > 2048 || !raw.startsWith("https://")
+                || raw.indexOf('#') >= 0 || raw.indexOf('\\') >= 0
+                || raw.matches("(?i).*%(?:00|0a|0d).*")) return null;
+        for (int i=0; i<raw.length(); i++)
+            if (Character.isWhitespace(raw.charAt(i)) || Character.isISOControl(raw.charAt(i))) return null;
+        int q = raw.indexOf('?');
+        String pathAndAuthority = q < 0 ? raw : raw.substring(0, q);
+        // Inspect raw path before HttpUrl normalizes dot segments. Encoded delimiters in
+        // a signed query are not path separators and must not break legitimate direct links.
+        if (pathAndAuthority.indexOf('@') >= 0 || pathAndAuthority.contains("/../")
+                || pathAndAuthority.contains("/./") || pathAndAuthority.endsWith("/.")
+                || pathAndAuthority.endsWith("/..") || pathAndAuthority.matches("(?i).*%(?:2e|2f|5c|25).*")
                 || !com.RobinNotBad.BiliClient.source.net.UrlGuard.isAllowed(raw)) return null;
         HttpUrl url = HttpUrl.parse(raw);
         if (url == null || url.port() != 443 || !url.isHttps()

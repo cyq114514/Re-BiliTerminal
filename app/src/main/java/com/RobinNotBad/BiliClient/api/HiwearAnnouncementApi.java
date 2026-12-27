@@ -83,14 +83,23 @@ public final class HiwearAnnouncementApi {
         void detach() { call = null; }
     }
 
+    /** Exact bounded range anchor. A manual back-navigation never widens the old scan. */
+    public static final class Cursor {
+        private final int end, remaining;
+        private Cursor(int end, int remaining) { this.end = end; this.remaining = remaining; }
+    }
+
     public static final class Result {
         public final List<HiwearAnnouncement> announcements;
         public final boolean limited;
 
         public final int olderEnd;
         private final int remaining;
+        public final Cursor cursor;
 
-        Result(List<HiwearAnnouncement> announcements, boolean limited, int olderEnd, int remaining) {
+        Result(List<HiwearAnnouncement> announcements, boolean limited, int olderEnd, int remaining,
+               Cursor cursor) {
+            this.cursor = cursor;
             this.olderEnd = olderEnd;
             this.remaining = remaining;
             this.announcements = Collections.unmodifiableList(announcements);
@@ -125,6 +134,15 @@ public final class HiwearAnnouncementApi {
         finally { IN_FLIGHT.set(false); }
     }
 
+    /** Explicit return to an already visited range, not a new background scan. */
+    public static Result revisit(Cursor cursor, Cancellation stop) throws IOException, JSONException {
+        stop.check();
+        if (cursor == null || cursor.end <= 0 || cursor.remaining <= 0) throw new IOException("end");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
+        try { return scan(client(), stop, null, cursor.end, cursor.remaining); }
+        finally { IN_FLIGHT.set(false); }
+    }
+
     // optLong/optInt truncate floats and overflow on malformed identity fields.
     private static long positive(Object raw) {
         if (raw instanceof Long || raw instanceof Integer) return Math.max(0L, ((Number) raw).longValue());
@@ -143,6 +161,7 @@ public final class HiwearAnnouncementApi {
 
     static Result scan(OkHttpClient transport, Cancellation stop, JSONObject single, int end, int remaining)
             throws IOException, JSONException {
+        Cursor cursor = new Cursor(end, remaining);
         List<HiwearAnnouncement> result = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         boolean limited = false;
@@ -196,7 +215,7 @@ public final class HiwearAnnouncementApi {
         limited |= end > 0 || result.size() > MAX_RESULTS;
         if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));
         stop.check();
-        return new Result(result, limited, remaining > 0 ? end : 0, remaining);
+        return new Result(result, limited, remaining > 0 ? end : 0, remaining, cursor);
     }
 
     private static JSONObject request(OkHttpClient transport, Cancellation stop, int start, int end)

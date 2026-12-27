@@ -162,6 +162,78 @@ public class RoundPagesTest {
         }
     }
 
+    @Test public void announcementHistoryTraversesBothDirectionsAndRetainsRowsWhenRequestFails() throws Exception {
+        prefs.edit().putBoolean("hiwear_login_prompt_shown", true).commit();
+        java.lang.reflect.Field client=HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true); Object old=client.get(null);
+        java.util.List<Integer> requested=new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean failNext=new java.util.concurrent.atomic.AtomicBoolean();
+        client.set(null,new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            assertEquals(HiwearAnnouncementApi.ENDPOINT,chain.request().url().toString());
+            assertEquals(null,chain.request().header("Cookie"));
+            assertEquals(null,chain.request().header("Authorization"));
+            okio.Buffer body=new okio.Buffer();chain.request().body().writeTo(body);
+            try{
+                int end=new org.json.JSONObject(body.readUtf8()).getJSONObject("params").getInt("lastNum");
+                requested.add(end);
+                org.json.JSONObject post=new org.json.JSONObject().put("id",end).put("timestamp",end)
+                        .put("position",end).put("authorName","Qcumber100").put("content",
+                                "【公告】合成 "+end+"\n正文\n公告编号：N"+end);
+                String json=new org.json.JSONObject().put("result",true).put("totalPostNum",140)
+                        .put("posts",new org.json.JSONArray().put(post)).toString();
+                return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(failNext.getAndSet(false)?503:200).message("fixture")
+                        .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),json)).build();
+            }catch(org.json.JSONException invalid){throw new java.io.IOException(invalid);}
+        }).build());
+        try(var controller=Robolectric.buildActivity(HiwearAnnouncementListActivity.class).create()){
+            Offline.capture=true; controller.start(); Offline.capture=false;
+            controller.resume().visible();
+            completeAnnouncementLoad();
+            HiwearAnnouncementListActivity page=controller.get();
+            android.widget.LinearLayout rows=page.findViewById(R.id.hiwear_announcement_attachment_actions);
+            assertTrue(((TextView)rows.getChildAt(0)).getText().toString().contains("合成 140"));
+            failNext.set(true); clickAnnouncementAction(rows,"更早公告");
+            completeAnnouncementLoad();
+            assertTrue("failed request leaves previous row",((TextView)rows.getChildAt(0)).getText().toString().contains("合成 140"));
+            clickAnnouncementAction(rows,"更早公告");
+            completeAnnouncementLoad();
+            assertTrue("older batch shown",hasAnnouncementAction(rows,"未读 · 合成 80"));
+            clickAnnouncementAction(rows,"较新一批");
+            completeAnnouncementLoad();
+            assertTrue("same latest batch restored",hasAnnouncementAction(rows,"未读 · 合成 140"));
+            assertEquals(java.util.Arrays.asList(1,140,120,100,80,80,60,40,140,120,100),requested);
+        }finally{
+            Offline.capture=false;Offline.loads.clear();client.set(null,old);
+        }
+    }
+
+    private static void completeAnnouncementLoad(){
+        assertEquals(1,Offline.loads.size());
+        Offline.loads.remove().run();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static boolean hasAnnouncementAction(android.widget.LinearLayout rows,String label){
+        for(int i=0;i<rows.getChildCount();i++){
+            View child=rows.getChildAt(i);
+            if(child instanceof TextView && ((TextView)child).getText().toString().startsWith(label))return true;
+        }
+        return false;
+    }
+
+    private static void clickAnnouncementAction(android.widget.LinearLayout rows,String label){
+        for(int i=0;i<rows.getChildCount();i++){
+            View child=rows.getChildAt(i);
+            if(child instanceof TextView && ((TextView)child).getText().toString().startsWith(label)){
+                Offline.capture=true;
+                try{assertTrue(child.performClick());}finally{Offline.capture=false;}
+                return;
+            }
+        }
+        throw new AssertionError("missing history action: "+label);
+    }
+
     @Test
     public void wheelVisibilityAndSwipeFollowActualMenu() throws Exception {
         java.lang.reflect.Field field = MenuActivity.class.getDeclaredField("wheelMenu");

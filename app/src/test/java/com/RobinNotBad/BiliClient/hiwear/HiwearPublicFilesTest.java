@@ -36,11 +36,90 @@ public class HiwearPublicFilesTest {
                 "https://127.0.0.1/a.zip","https://[::1]/a.zip","https://example.org/a%2fb.zip",
                 "https://files.example.org/a.html"}) assertNull(url, HiwearPublicFiles.validate(url,false));
         for (String address : new String[]{"0.0.0.0","127.0.0.1","10.1.2.3","169.254.169.254",
-                "192.168.0.1","100.64.0.1","::1","fd00::1","fe80::1","2001:db8::1","2002:7f00:1::"})
+                "192.168.0.1","100.64.0.1","::1","fd00::1","fe80::1","2001:db8::1","2002:7f00:1::","3fff::1"})
             assertFalse(address, HiwearPublicFiles.routable(InetAddress.getByName(address)));
+        assertNotNull(HiwearPublicFiles.validate(FILE+"?signature=a%2Fb%2Ec",false));
+        assertNull(HiwearPublicFiles.validate(FILE+"?signature=a%0Ab",false));
         assertNotNull(HiwearPublicFiles.validate(IMAGE,true));
         assertNull(HiwearPublicFiles.validate(IMAGE.replace("bbs.hiwear.net","example.org"),true));
         assertNull(HiwearPublicFiles.validate(IMAGE.replace("avatars","other"),true));
+    }
+
+    @Test public void publicResolverRejectsAllMixedRecordSetsRatherThanFiltering() throws Exception {
+        InetAddress v4 = InetAddress.getByAddress(new byte[]{8,8,8,8});
+        InetAddress v6 = InetAddress.getByName("2606:4700:4700::1111");
+        InetAddress private4 = InetAddress.getByAddress(new byte[]{10,0,0,1});
+        InetAddress special6 = InetAddress.getByName("3fff::1");
+        java.util.List<InetAddress> allowed=java.util.Arrays.asList(v4,v6);
+        assertEquals(allowed,HiwearPublicFiles.publicDns(host -> allowed).lookup("test.invalid"));
+        for (java.util.List<InetAddress> records : java.util.Arrays.asList(
+                java.util.Arrays.asList(v4,special6),java.util.Arrays.asList(private4,v6),
+                java.util.Arrays.asList(v6,private4),java.util.Collections.<InetAddress>emptyList())) {
+            try {
+                HiwearPublicFiles.publicDns(host -> records).lookup("test.invalid");
+                fail("mixed or empty DNS response must not connect");
+            } catch (java.net.UnknownHostException expected) {}
+        }
+    }
+
+    private static byte[] archive(String... names) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        try(java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)){
+            for(String name:names){
+                zip.putNextEntry(new java.util.zip.ZipEntry(name));
+                zip.write(new byte[]{1,2,3});
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    @Test public void externalFormatAndMimeMismatchesNeverCreateHistory() throws Exception {
+        HiwearSessions.Handle handle=signed();
+        String[][] cases={
+                {"not-audio.mp3","text/plain"}, {"not-audio.mp3","audio/mpeg"},
+                {"not-audio.flac","audio/flac"}, {"not-audio.wav","audio/wav"},
+                {"not-video.mp4","video/mp4"}, {"not-video.mkv","video/x-matroska"},
+                {"not-video.webm","video/webm"}, {"not-archive.rar","application/vnd.rar"},
+                {"not-archive.7z","application/x-7z-compressed"}, {"not-archive.tar","application/x-tar"},
+                {"not-archive.gz","application/gzip"}, {"not-archive.apk","application/zip"},
+                {"not-archive.xapk","application/zip"}, {"not-archive.apks","application/zip"},
+                {"not-archive.zip","application/zip"}, {"not-doc.docx","application/zip"},
+                {"not-book.epub","application/epub+zip"}, {"not-image.bmp","image/bmp"}
+        };
+        for(String[] item:cases){
+            byte[] bytes="ordinary text, certainly not a file of this declared format".getBytes(StandardCharsets.UTF_8);
+            OkHttpClient fixture=new OkHttpClient.Builder().addInterceptor(chain ->
+                    HiwearTransferTest.res(chain.request(),200,item[1],bytes,null)).build();
+            try {
+                new HiwearAttachmentTransfer(fixture).savePublic(new HiwearAttachmentTransfer.Job(),handle,
+                        "https://files.example.org/"+item[0],temp.getRoot(),null);
+                fail(item[0]);
+            } catch(IOException expected){}
+            assertTrue(item[0],HiwearDownloadFiles.history(temp.getRoot()).isEmpty());
+        }
+
+        byte[] valid=archive("fixture.txt");
+        byte[] packageBytes=archive("AndroidManifest.xml");
+        // A valid ZIP structure is not automatically an Android package by its suffix.
+        File local=temp.newFile("fixture.bin");
+        Files.write(local.toPath(),valid);
+        HiwearPublicFileFormat.verify(local,"application/zip","fixture.zip",() -> {});
+        try {
+            HiwearPublicFileFormat.verify(local,"application/zip","fixture.apk",() -> {});
+            fail("absent manifest");
+        } catch(IOException expected){}
+        Files.write(local.toPath(),packageBytes);
+        HiwearPublicFileFormat.verify(local,"application/zip","fixture.apk",() -> {});
+        try {
+            HiwearPublicFileFormat.verify(local,"text/plain","fixture.apk",() -> {});
+            fail("wrong declared type");
+        } catch(IOException expected){}
+        Files.write(local.toPath(),new byte[]{(byte)0xc3,0x28});
+        try {
+            HiwearPublicFileFormat.verify(local,"text/plain","fixture.txt",() -> {});
+            fail("malformed UTF-8");
+        } catch(IOException expected){}
     }
 
     private HiwearSessions.Handle signed() {
@@ -55,7 +134,7 @@ public class HiwearPublicFilesTest {
     @Test public void explicitDownloadUsesPrivateHistoryAndNeverFollowsRedirect() throws Exception {
         HiwearSessions.Handle h = signed();
         AtomicInteger calls = new AtomicInteger();
-        byte[] zip = {80,75,3,4,5,6};
+        byte[] zip = archive("test.txt");
         OkHttpClient base = new OkHttpClient.Builder().cookieJar(h).addInterceptor(chain -> {
             assertNull(chain.request().header("Cookie"));
             assertNull(chain.request().header("Authorization"));

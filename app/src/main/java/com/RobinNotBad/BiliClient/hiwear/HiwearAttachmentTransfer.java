@@ -155,13 +155,14 @@ final class HiwearAttachmentTransfer {
                         if(n==0 || (declared>=0 && n!=declared) || (expectedBytes>0 && n!=expectedBytes))
                             throw new IOException("附件大小不符");
                         checkPrefix(prefix,used,type,name);
-                        checkMediaSignature(prefix,used,type,expectedMime,name);
+                        if (!external) checkMediaSignature(prefix,used,type,expectedMime,name);
                         if(name.toLowerCase(Locale.US).endsWith(".apk") &&
                                 !(used>=4 && prefix[0]==80 && prefix[1]==75 && prefix[2]==3 && prefix[3]==4))
                             throw new IOException("附件格式不符");
                         out.getFD().sync();
                         if(progress!=null)progress.progress(n,total);
                     }
+                    if (external) HiwearPublicFileFormat.verify(tmp, type, name, () -> job.check(h));
                     return job.commit(tmp,dir,name,h);
                 } finally {job.slot.done(call);}
             }

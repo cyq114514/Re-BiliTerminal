@@ -38,6 +38,15 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
     private HiwearAnnouncementApi.Result data;
     private AnnouncementTextZoom zoom;
     private int offset;
+    // Keep cursor/scroll metadata, not 2,000 potentially long notice bodies in watch memory.
+    private final java.util.ArrayDeque<Position> newer = new java.util.ArrayDeque<>();
+    private static final class Position {
+        final HiwearAnnouncementApi.Cursor cursor;
+        final int offset, scroll;
+        Position(HiwearAnnouncementApi.Cursor cursor, int offset, int scroll) {
+            this.cursor = cursor; this.offset = offset; this.scroll = scroll;
+        }
+    }
     private float downX, downY;
     private boolean tracking, consumed;
     private HiwearAnnouncement selected;
@@ -107,31 +116,32 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         startActivity(HiwearAccountActivity.open(this).putExtra("show_profile", true));
     }
 
-    private void beginLoad() { load(null); }
+    private void beginLoad() { load(null, null); }
 
-    private void load(HiwearAnnouncementApi.Result previous) {
+    private void load(HiwearAnnouncementApi.Result older, Position revisit) {
         if (current != null) return;
         HiwearAnnouncementApi.Cancellation request = new HiwearAnnouncementApi.Cancellation();
         current = request;
-        if (previous == null) data = null;
+        Position from = data == null ? null : new Position(data.cursor, offset,
+                findViewById(R.id.hiwear_announcement_scroll).getScrollY());
         loadButton.setEnabled(false);
         attachmentActions.removeAllViews();
         body.setText("正在匿名加载公告…");
-        offset = 0;
-        attempt(request, previous, 0);
+        attempt(request, older, revisit, from, 0);
     }
 
     private void attempt(HiwearAnnouncementApi.Cancellation request,
-                         HiwearAnnouncementApi.Result previous, int retries) {
+                         HiwearAnnouncementApi.Result older, Position revisit, Position from, int retries) {
         if (request != current || isFinishing() || isDestroyed()) return;
         CenterThreadPool.run(() -> {
             HiwearAnnouncementApi.Result result = null;
             try {
-                result = previous == null ? HiwearAnnouncementApi.fetch(request)
-                        : HiwearAnnouncementApi.older(previous, request);
+                result = revisit != null ? HiwearAnnouncementApi.revisit(revisit.cursor, request)
+                        : older == null ? HiwearAnnouncementApi.fetch(request)
+                        : HiwearAnnouncementApi.older(older, request);
             } catch (HiwearAnnouncementApi.Busy occupied) {
                 if (retries < 6) {
-                    CenterThreadPool.runOnUIThreadAfter(1000, () -> attempt(request, previous, retries + 1));
+                    CenterThreadPool.runOnUIThreadAfter(1000, () -> attempt(request, older, revisit, from, retries + 1));
                     return;
                 }
             } catch (Exception ignored) {
@@ -143,10 +153,26 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
                 current = null;
                 loadButton.setEnabled(true);
                 if (ready == null) {
-                    if (previous != null) render(previous);
-                    body.setText("加载失败或正在检查，请手动重试。");
+                    if (data != null) {
+                        render(data);
+                        if (from != null) restoreScroll(from.scroll);
+                        android.widget.Toast.makeText(this, "加载失败或正在检查，请手动重试。",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    } else body.setText("加载失败或正在检查，请手动重试。");
                 } else {
+                    if (revisit != null) {
+                        if (newer.peekLast() != revisit) throw new IllegalStateException("history cursor changed");
+                        newer.removeLast();
+                        offset = revisit.offset;
+                    } else if (older != null) {
+                        if (from != null) newer.addLast(from);
+                        offset = 0;
+                    } else {
+                        newer.clear();
+                        offset = 0;
+                    }
                     render(ready);
+                    if (revisit != null) restoreScroll(revisit.scroll);
                     if (!SharedPreferencesUtil.getBoolean(PROMPT, false) && hasWindowFocus()
                             && HiwearPrivateStore.current() == null) {
                         SharedPreferencesUtil.putBoolean(PROMPT, true);
@@ -176,6 +202,14 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         findViewById(R.id.hiwear_announcement_scroll).scrollTo(0, 0);
     }
 
+    private void restoreScroll(int y) {
+        View scroll = findViewById(R.id.hiwear_announcement_scroll);
+        HiwearAnnouncementApi.Result shown = data;
+        scroll.post(() -> {
+            if (data == shown && selected == null && current == null) scroll.scrollTo(0, y);
+        });
+    }
+
     private void render(HiwearAnnouncementApi.Result result) {
         stopAction();
         selected = null;
@@ -189,10 +223,12 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         for (HiwearAnnouncement item : data.announcements)
             if (HiwearAnnouncementManager.unread(item)) unread++;
         int count = data.announcements.size();
+        offset = Math.min(offset, count == 0 ? 0 : (count - 1) / PAGE * PAGE);
         setPageName(unread == 0 ? "公告" : "公告 · " + unread + " 未读");
         body.setText(count == 0 ? "本批没有符合格式的公告" :
                 "未读 " + unread + " / " + count + (data.limited ? " · 本批" : ""));
         if (offset > 0) action("上一页", () -> { offset -= PAGE; render(data); });
+        if (!newer.isEmpty()) action("较新一批 · 返回", () -> load(null, newer.peekLast()));
         for (int i = offset; i < Math.min(offset + PAGE, count); i++) {
             HiwearAnnouncement item = data.announcements.get(i);
             action((HiwearAnnouncementManager.unread(item) ? "未读 · " : "") + item.title
@@ -203,7 +239,7 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
                     () -> detail(item));
         }
         if (offset + PAGE < count) action("下一页", () -> { offset += PAGE; render(data); });
-        else if (data.olderEnd > 0) action("更早公告 · 继续匿名加载", () -> load(data));
+        else if (data.olderEnd > 0) action("更早公告 · 继续匿名加载", () -> load(data, null));
         top();
     }
 
@@ -241,12 +277,11 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
             Uri uri = Uri.parse(link);
             action("匿名保存 · " + uri.getHost() + "\n" + uri.getLastPathSegment(),
                     () -> operate(item, false, link));
+            action("复制文件链接 · " + uri.getHost(), () -> copyLink(link));
         }
         for (String page : item.shares) {
             action("复制分享页链接 · " + Uri.parse(page).getHost(), () -> {
-                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                clipboard.setPrimaryClip(ClipData.newPlainText("HiWear", page));
-                result.setText("已复制分享页链接");
+                copyLink(page);
             });
         }
         action("标记已读并返回", () -> {
@@ -255,6 +290,16 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
             render(data);
         });
         top();
+    }
+
+    private void copyLink(String url) {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            result.setText("剪贴板不可用");
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("HiWear", url));
+        result.setText("已复制链接");
     }
 
     private void stopAction() {

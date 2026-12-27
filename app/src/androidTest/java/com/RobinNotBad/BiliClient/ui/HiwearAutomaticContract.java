@@ -4,6 +4,10 @@ import android.app.Dialog;
 import android.app.Instrumentation;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
+import android.os.IBinder;
+import android.util.DisplayMetrics;
+import android.view.WindowManager;
+import android.text.Layout;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -108,7 +112,14 @@ final class HiwearAutomaticContract {
             try (ActivityScenario<RecommendActivity> home = ActivityScenario.launch(RecommendActivity.class)) {
                 tapPopup(runner, "已读");
                 assertEquals(4, calls.get());
-                assertTrue("visible confirmation persisted", !p.getString(READ, "").isEmpty());
+                String exact = "," + android.util.Base64.encodeToString(
+                        "Qcumber100:T2".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        android.util.Base64.NO_WRAP) + ",";
+                assertEquals("only the visibly confirmed latest notice is read", exact, p.getString(READ, ""));
+                String minor = "," + android.util.Base64.encodeToString(
+                        "Qcumber100:T3".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        android.util.Base64.NO_WRAP) + ",";
+                assertEquals("minor token remains distinct", minor, p.getString(MINOR, ""));
                 assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
             }
             try (ActivityScenario<MenuActivity> menu = ActivityScenario.launch(MenuActivity.class)) {
@@ -157,67 +168,181 @@ final class HiwearAutomaticContract {
         }
     }
 
-    private static TextView find(View v, String contains) {
-        if (v instanceof TextView && ((TextView)v).getText().toString().contains(contains)) return (TextView)v;
+    private static TextView find(View v, String label) {
+        if (v instanceof TextView && label.contentEquals(((TextView)v).getText())) return (TextView)v;
         if (v instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)v;
             for (int i = 0; i < group.getChildCount(); i++) {
-                TextView child = find(group.getChildAt(i), contains);
+                TextView child = find(group.getChildAt(i), label);
                 if (child != null) return child;
             }
         }
         return null;
     }
 
+    private static Rect visible(View view, View root, DisplayMetrics metrics) {
+        Rect r = new Rect();
+        if (!view.isShown() || view.getRootView() != root || !view.getGlobalVisibleRect(r)) return new Rect();
+        int[] origin = new int[2];
+        root.getLocationOnScreen(origin);
+        r.offset(origin[0], origin[1]);
+        if (!r.intersect(0, 0, metrics.widthPixels, metrics.heightPixels)) return new Rect();
+        for (View v = view; v.getParent() instanceof View; ) {
+            v = (View)v.getParent();
+            if (v instanceof android.widget.ScrollView) {
+                v.getLocationOnScreen(origin);
+                Rect padded = new Rect(origin[0] + v.getPaddingLeft(), origin[1] + v.getPaddingTop(),
+                        origin[0] + v.getWidth() - v.getPaddingRight(), origin[1] + v.getHeight() - v.getPaddingBottom());
+                if (!r.intersect(padded)) return new Rect();
+            }
+        }
+        return r;
+    }
+
+    /** The focused popup must contain a complete unclipped text range, not merely a visible widget. */
+    private static Rect ink(TextView text, View root, DisplayMetrics metrics,
+                            int start, int end, boolean round) {
+        Layout layout = text.getLayout();
+        if (layout == null || end <= start || !text.isShown()) return new Rect();
+        Rect clip = visible(text, root, metrics);
+        Rect result = new Rect();
+        int[] xy = new int[2];
+        text.getLocationOnScreen(xy);
+        int left = xy[0] + text.getCompoundPaddingLeft() - text.getScrollX();
+        int top = xy[1] + text.getTotalPaddingTop() - text.getScrollY();
+        int first = layout.getLineForOffset(start), last = layout.getLineForOffset(end - 1);
+        for (int line = first; line <= last; line++) {
+            if (layout.getEllipsisCount(line) != 0) return new Rect();
+            Rect row = new Rect(left + (int)Math.floor(layout.getLineLeft(line)),
+                    top + layout.getLineTop(line), left + (int)Math.ceil(layout.getLineRight(line)),
+                    top + layout.getLineBottom(line));
+            if (row.isEmpty() || !clip.contains(row) || !safe(row, metrics, round)) return new Rect();
+            result.union(row);
+        }
+        return result;
+    }
+
+    private static boolean safe(Rect r, DisplayMetrics m, boolean round) {
+        if (r.isEmpty() || r.left < 0 || r.top < 0 || r.right > m.widthPixels || r.bottom > m.heightPixels)
+            return false;
+        if (!round) return true;
+        double cx = m.widthPixels / 2.0, cy = m.heightPixels / 2.0;
+        double radius = Math.min(m.widthPixels, m.heightPixels) / 2.0 - 1;
+        double dx = Math.max(Math.abs(r.left-cx), Math.abs(r.right-cx));
+        double dy = Math.max(Math.abs(r.top-cy), Math.abs(r.bottom-cy));
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    private static final class Witness {
+        final Dialog dialog;
+        final View root;
+        final IBinder token;
+        final Rect bounds;
+        final Rect glyph;
+        final int x, y;
+        Witness(Dialog d, View r, IBinder t, Rect b, Rect g) {
+            dialog=d; root=r; token=t; bounds=new Rect(b); glyph=new Rect(g);
+            x=g.centerX(); y=g.centerY();
+        }
+        boolean same(Witness other) {
+            return other != null && dialog == other.dialog && root == other.root && token == other.token
+                    && bounds.equals(other.bounds) && glyph.equals(other.glyph);
+        }
+    }
+
     private static void tapPopup(Instrumentation runner, String label) throws Exception {
         Field field = field(HiwearAnnouncementManager.class, "dialog");
-        int[] xy = new int[2];
-        boolean[] ready = {false}, witnessed = {false};
-        long[] stable = {0L};
+        DisplayMetrics metrics = new DisplayMetrics();
+        ((WindowManager)runner.getTargetContext().getSystemService(android.content.Context.WINDOW_SERVICE))
+                .getDefaultDisplay().getRealMetrics(metrics);
+        boolean[] witnessed = {false};
+        Witness[] previous = {null}, found = {null};
+        Dialog[] owner = {null};
+        IBinder[] ownerToken = {null};
+        long[] stable = {0};
         long deadline = SystemClock.uptimeMillis() + 15000;
-        while (!ready[0] && SystemClock.uptimeMillis() < deadline) {
+        while (found[0] == null && SystemClock.uptimeMillis() < deadline) {
             SystemClock.sleep(80);
             runner.runOnMainSync(() -> {
                 Dialog popup;
                 try { popup = (Dialog)field.get(null); }
-                catch (Exception bad) { throw new AssertionError(bad); }
-                if (popup == null || !popup.isShowing()) return;
+                catch (IllegalAccessException bad) { throw new AssertionError(bad); }
+                if (popup == null || !popup.isShowing() || popup.getWindow() == null) {
+                    stable[0]=0; previous[0]=null; return;
+                }
                 View root = popup.getWindow().getDecorView();
-                if (!root.hasWindowFocus()) return;
-                TextView message = find(root, "LATEST"), button = find(root, label);
-                if (message == null || button == null || !button.isClickable() || !button.isEnabled()) return;
-                Rect visible = new Rect();
+                IBinder token = root.getWindowToken();
+                if (!root.hasWindowFocus() || token == null || !root.isAttachedToWindow()) {
+                    stable[0]=0; previous[0]=null; return;
+                }
+                if (owner[0] != popup || ownerToken[0] != token) {
+                    witnessed[0]=false; stable[0]=0; previous[0]=null; owner[0]=popup; ownerToken[0]=token;
+                }
+                TextView message = root.findViewById(R.id.dialog_message);
+                TextView button = find(root, label);
+                if (message == null || button == null || !button.isClickable() || !button.isEnabled()
+                        || button.getWindowToken() != token || message.getWindowToken() != token) {
+                    stable[0]=0; previous[0]=null; return;
+                }
+                boolean round = com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundScreen(root.getContext());
+                String text = message.getText().toString();
+                if (!text.startsWith("LATEST\n")) throw new AssertionError("wrong important notice");
                 if (!witnessed[0]) {
-                    if (!message.isShown() || !message.getLocalVisibleRect(visible)) {
-                        message.requestRectangleOnScreen(new Rect(0, 0, message.getWidth(), message.getLineHeight()), true);
+                    if (ink(message, root, metrics, 0, "LATEST".length(), round).isEmpty()) {
+                        message.requestRectangleOnScreen(new Rect(0,0,message.getWidth(),message.getLineHeight()),true);
                         return;
                     }
-                    witnessed[0] = true;
+                    witnessed[0]=true;
                 }
-                if (!button.isShown() || !button.getLocalVisibleRect(visible)
-                        || visible.height() < button.getHeight() / 2) {
-                    button.requestRectangleOnScreen(new Rect(0,0,button.getWidth(),button.getHeight()), true);
-                    return;
+                Rect bounds=visible(button,root,metrics);
+                Rect glyph=ink(button,root,metrics,0,label.length(),round);
+                if (glyph.isEmpty() || !bounds.contains(glyph)
+                        || !safe(new Rect(glyph.centerX()-1,glyph.centerY()-1,glyph.centerX()+2,glyph.centerY()+2),
+                        metrics, round)) {
+                    button.requestRectangleOnScreen(new Rect(0,0,button.getWidth(),button.getHeight()),true);
+                    stable[0]=0; previous[0]=null; return;
                 }
-                if (stable[0] == 0) stable[0] = SystemClock.uptimeMillis();
-                if (SystemClock.uptimeMillis() - stable[0] < 350) return;
-                button.getLocationOnScreen(xy);
-                xy[0] += visible.centerX();
-                xy[1] += visible.centerY();
-                ready[0] = true;
+                Witness now = new Witness(popup,root,token,bounds,glyph);
+                if (!now.same(previous[0])) { previous[0]=now; stable[0]=SystemClock.uptimeMillis(); return; }
+                if (SystemClock.uptimeMillis()-stable[0] >= 500) found[0]=now;
             });
         }
-        assertTrue("focused latest announcement and visible " + label, ready[0]);
-        assertTrue("message was visible before touch", witnessed[0]);
-        long down = SystemClock.uptimeMillis();
+        assertNotNull("same focused announcement, complete label and stable hit region: " + label, found[0]);
+        assertTrue("same-window latest title before touch", witnessed[0]);
+        Witness hit=found[0];
+        // Never substitute a direct click/dismiss or a second touch for a failed actual interaction.
+        runner.runOnMainSync(() -> {
+            try {
+                assertSame("original dialog",hit.dialog,field.get(null));
+                assertSame("original window token",hit.token,hit.root.getWindowToken());
+                assertTrue(hit.root.hasWindowFocus());
+                TextView button=find(hit.root,label);
+                assertNotNull(button);
+                assertEquals(hit.bounds,visible(button,hit.root,metrics));
+            } catch (IllegalAccessException bad) { throw new AssertionError(bad); }
+        });
+        long down=SystemClock.uptimeMillis();
         for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
-            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, xy[0], xy[1], 0);
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,hit.x,hit.y,0);
             event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
             runner.sendPointerSync(event);
             event.recycle();
             SystemClock.sleep(80);
         }
-        runner.waitForIdleSync();
-        assertNull("touch dismissed popup", field.get(null));
+        boolean[] dismissed={false};
+        deadline=SystemClock.uptimeMillis()+3000;
+        while (!dismissed[0] && SystemClock.uptimeMillis()<deadline) {
+            runner.runOnMainSync(() -> {
+                try {
+                    Object current=field.get(null);
+                    assertTrue("no replacement popup after single touch",current==null || current==hit.dialog);
+                    dismissed[0]=current==null && !hit.dialog.isShowing();
+                } catch (IllegalAccessException bad) { throw new AssertionError(bad); }
+            });
+            if (!dismissed[0]) SystemClock.sleep(60);
+        }
+        assertTrue("single owned touch dismissed popup: " + label
+                + " hit=" + hit.x + "," + hit.y + " target=" + hit.bounds + " glyph=" + hit.glyph,
+                dismissed[0]);
     }
 }

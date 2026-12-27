@@ -304,8 +304,37 @@ public class HiwearAnnouncementReadOnlyTest {
         } finally { client.set(null, previous); }
     }
 
+    @Test public void manualPreviousBatchRestoresExactBoundedCursorWithoutNewMetadataQuery() throws Exception {
+        java.util.List<Integer> ends = new java.util.ArrayList<>();
+        OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain -> {
+            assertNull(chain.request().header("Cookie"));
+            Buffer body=new Buffer(); chain.request().body().writeTo(body);
+            try {
+                JSONObject params=new JSONObject(body.readUtf8()).getJSONObject("params");
+                int end=params.getInt("lastNum");
+                ends.add(end);
+                String json=page(140,post(end,"Qcumber100","【公告】测试\n正文\n公告编号：N"+end));
+                return new Response.Builder().request(chain.request()).code(200).protocol(Protocol.HTTP_1_1)
+                        .message("fixture").body(ResponseBody.create(JSON,json)).build();
+            }catch(Exception bad){throw new IOException(bad);}
+        }).build();
+        java.lang.reflect.Field client=HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true); Object previous=client.get(null);
+        try{
+            client.set(null,fixture);
+            HiwearAnnouncementApi.Cancellation stop=new HiwearAnnouncementApi.Cancellation();
+            HiwearAnnouncementApi.Result latest=HiwearAnnouncementApi.fetch(stop);
+            HiwearAnnouncementApi.Result earlier=HiwearAnnouncementApi.older(latest,stop);
+            HiwearAnnouncementApi.Result restored=HiwearAnnouncementApi.revisit(latest.cursor,stop);
+            assertEquals(java.util.Arrays.asList(1,140,120,100,80,60,40,140,120,100),ends);
+            assertEquals(140L,restored.announcements.get(0).postId);
+            assertEquals(80L,earlier.announcements.get(0).postId);
+            assertEquals(latest.olderEnd,restored.olderEnd);
+        }finally{client.set(null,previous);}
+    }
+
     @Test public void malformedIdentitiesCannotBecomeAnImportantPopupByNumericCoercion() throws Exception {
-        String text = "【公告】测试\n【公告类型】重要公告\n公告编号：X";
+        String text = "【公告】测试\n【公告类型】重要公告\n真实测试正文\n公告编号：X";
         String response = page(5, post(1, "Qcumber100", text + "1").put("id", 1.5),
                 post(2, "Qcumber100", text + "2").put("position", 4294967298L),
                 post(3, "Qcumber100", text + "3").put("timestamp", "3.2"),
@@ -319,5 +348,21 @@ public class HiwearAnnouncementReadOnlyTest {
         assertEquals(3, result.announcements.size());
         for (HiwearAnnouncement item : result.announcements)
             assertEquals(item.postId == 5, item.eligible("重要公告"));
+    }
+
+    @Test public void validIdentitiesWithoutSubstantiveBodyRemainManualOnly() throws Exception {
+        for (String body : new String[]{"", " \t ", "\u200B\u2060"}) {
+            String content = "【公告】标题\n【公告类型】重要公告\n" + body + "\n公告编号：EMPTY";
+            String response = page(1, post(1, "Qcumber100", content));
+            OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain ->
+                    new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(200)
+                            .message("fixture").body(ResponseBody.create(JSON, response)).build()).build();
+            HiwearAnnouncement item = HiwearAnnouncementApi.fetch(fixture,
+                    new HiwearAnnouncementApi.Cancellation()).announcements.get(0);
+            assertEquals(1L, item.postId);
+            assertEquals(1, item.floor);
+            assertEquals("EMPTY", item.number);
+            assertFalse(item.eligible("重要公告"));
+        }
     }
 }

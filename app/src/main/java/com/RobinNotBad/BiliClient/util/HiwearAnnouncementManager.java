@@ -179,8 +179,16 @@ public final class HiwearAnnouncementManager {
                 if (pending == item) pending = null;
             }
         });
-        try { popup.show(); }
-        catch (WindowManager.BadTokenException gone) { dialog = null; }
+        try {
+            popup.show();
+            // The custom details button is not an editor. Opt this popup into the
+            // existing rotary body focus without changing AdaptiveDialog's input rules.
+            android.view.View scroll = popup.findViewById(com.RobinNotBad.BiliClient.R.id.dialog_scroll);
+            if (scroll != null && RotaryScrollHelper.isRotaryEnabled(page)) {
+                scroll.setFocusableInTouchMode(true);
+                scroll.requestFocus();
+            }
+        } catch (WindowManager.BadTokenException gone) { dialog = null; }
     }
 
     private static void cancel() {
