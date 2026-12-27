@@ -189,9 +189,7 @@ public class HiwearAnnouncement implements Serializable {
             if (sb.length() > 0) sb.append("\n");
             sb.append("发布时间：").append(publishTime);
         }
-        // 详情文本只展示正文自报署名；没写【发布人】时不回退楼层作者，
-        // 避免与公告页已有的「论坛作者：」行重复并撑长只读页。
-        String publisher = author == null ? "" : author.trim();
+        String publisher = displayAuthor();
         if (!publisher.isEmpty()) {
             if (sb.length() > 0) sb.append("\n");
             sb.append("发布人：").append(publisher);
