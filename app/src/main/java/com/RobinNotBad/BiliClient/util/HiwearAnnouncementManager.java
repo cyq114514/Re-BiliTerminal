@@ -16,8 +16,8 @@ import java.util.Set;
  *
  * <p>与 {@link UpdateManager#autoCheck(Activity)} 同一套节奏：只在推荐页 / 主菜单回到前台时触发，
  * 6 小时节流、失败 30 分钟冷却，都在后台线程静默进行，失败只留日志不打扰用户。
- * 连续获取失败 {@link #MAX_FAILURES} 次后自动关闭「自动检查公告」开关，之后不再请求，
- * 用户可到设置 > 通知与后台重新开启。同一份公告（按 {@link HiwearAnnouncement#readKey()} 去重）
+ * 开关默认开启，且只会由用户在设置里主动关闭：获取失败（无论多少次）都不会自动关闭开关，
+ * 保证公告能在恢复后第一时间推送。同一份公告（按 {@link HiwearAnnouncement#readKey()} 去重）
  * 只弹一次；只有弹窗前真正拿到前台 Activity 才写已读，宿主已结束时下次前台还会补弹。
  * 分级提醒：重要公告强制弹窗，次要公告只在公告按钮留红点，滚木公告（含其它类型）不提醒。
  * 历史公告列表与未读状态共用同一份已读集合。
@@ -29,12 +29,10 @@ public final class HiwearAnnouncementManager {
     public static final String KEY_READ_KEY = "hiwear_announcement_read_key";
     /** 已读公告键集合（换行分隔，见 {@link #encodeKeys(Set)}）。 */
     public static final String KEY_READ_KEYS = "hiwear_announcement_read_keys";
-    /** 连续获取失败次数（成功后清零）。 */
+    /** 连续获取失败次数（成功后清零，仅用于日志诊断，不影响开关）。 */
     public static final String KEY_FAIL_COUNT = "hiwear_announcement_fail_count";
     /** 当前公告列表里「次要公告」的已读键集合（换行分隔）；公告按钮红点据此减去已读判断。 */
     public static final String KEY_MINOR_KEYS = "hiwear_announcement_minor_keys";
-    /** 连续失败多少次后停止自动请求。 */
-    public static final int MAX_FAILURES = 5;
 
     private static final String KEY_SEPARATOR = "\n";
     /** 上次成功检查 6 小时内不重复联网（与 UpdateManager 节奏一致）。 */
@@ -177,7 +175,7 @@ public final class HiwearAnnouncementManager {
         return count;
     }
 
-    /** 自动检查开关（默认开；连续失败 5 次后会被自动关闭，可在设置里重新打开）。 */
+    /** 自动检查开关（默认开；只会由用户在设置里主动关闭，任何失败都不会自动关闭）。 */
     public static boolean autoCheckEnabled() {
         return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, true);
     }
@@ -194,27 +192,17 @@ public final class HiwearAnnouncementManager {
     }
 
     /**
-     * 一次自动检查失败：累加连续失败次数；达到 {@link #MAX_FAILURES} 次后自动关闭自动检查。
+     * 一次自动检查失败：累加连续失败次数仅用于日志诊断。
+     * 不会关闭自动检查开关（公告必须能第一时间通知，开关只由用户主动关闭）。
      * 用户主动在公告页刷新失败不计入这里。
      */
     public static synchronized void recordFetchFailure() {
-        int failures = consecutiveFailures() + 1;
-        SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, failures);
-        if (failures >= MAX_FAILURES) {
-            SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false);
-            Logu.e("announcement", "公告连续获取失败 " + failures + " 次，已暂停自动检查");
-        }
+        SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, consecutiveFailures() + 1);
     }
 
     public static void autoCheck(final Activity activity) {
         if (activity == null) return;
         if (!autoCheckEnabled()) return;
-        if (consecutiveFailures() >= MAX_FAILURES) {
-            // 失败到上限时开关已被自动关闭；此处仍为开启说明用户又在设置里手动打开了，重新计数并允许本次检查
-            SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, 0);
-            SharedPreferencesUtil.putLong(KEY_LAST_CHECK_MS, 0L);
-            SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, 0L);
-        }
         // 上次已查到但宿主不在前台：先补弹（不重新联网），弹完本次不检查
         if (tryShowPending(activity)) return;
 
@@ -245,7 +233,7 @@ public final class HiwearAnnouncementManager {
                 });
             } catch (Exception e) {
                 if (HiwearAnnouncementApi.isBusyError(e)) {
-                    // 另一个公告请求（用户下拉刷新/手动页）正在飞行：不算失败，不触发冷却与自动关闭
+                    // 另一个公告请求（用户下拉刷新/手动页）正在飞行：不算失败，不触发冷却
                     Logu.d("announcement", "公告检查跳过：已有请求正在进行");
                     return;
                 }
