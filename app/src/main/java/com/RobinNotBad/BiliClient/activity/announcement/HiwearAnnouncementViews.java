@@ -50,7 +50,31 @@ public final class HiwearAnnouncementViews {
 
         // 附件区放在点赞上方；图片附件会展示预览图。
         HiwearAttachmentViews.append(activity, container, announcement.attachments);
+        appendLikeAndOriginal(activity, container, announcement);
+        if (zoom != null) appendZoomButtons(activity, container, zoom);
+    }
 
+    /**
+     * 只在已有容器末尾追加「点赞 / 查看原文」动作行，不清空附件或其它公告块。
+     * 供手动公告页逐条补互动按钮使用（无附件、旧公告同样有点赞与查看原文）。
+     */
+    public static void bindActions(final Activity activity, final LinearLayout container,
+                                   final HiwearAnnouncement announcement) {
+        if (activity == null || container == null || announcement == null) return;
+        container.setVisibility(android.view.View.VISIBLE);
+        appendLikeAndOriginal(activity, container, announcement);
+    }
+
+    /** 追加页面级「缩小文字 / 放大文字」一行，作用于传入的正文缩放器。 */
+    public static void bindZoomButtons(final Activity activity, final LinearLayout container,
+                                       final AnnouncementTextZoom zoom) {
+        if (activity == null || container == null || zoom == null) return;
+        container.setVisibility(android.view.View.VISIBLE);
+        appendZoomButtons(activity, container, zoom);
+    }
+
+    private static void appendLikeAndOriginal(final Activity activity, final LinearLayout container,
+                                              final HiwearAnnouncement announcement) {
         // 点赞与查看原文并排一行。
         LinearLayout actionRow = new LinearLayout(activity);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -75,8 +99,6 @@ public final class HiwearAnnouncementViews {
             actionRow.addView(originalButton, originalLp);
         }
         container.addView(actionRow);
-
-        if (zoom != null) appendZoomButtons(activity, container, zoom);
     }
 
     /** 一行两个按钮：缩小 / 放大正文字号，点一下调一档（10%）。 */
