@@ -248,6 +248,23 @@ run_suite "$1" "$2"
         self.assertIn("results=2 terminal=canceled",hiwear_auto_failure_diagnostic(
             crash.replace("INSTRUMENTATION_CODE:", "INSTRUMENTATION_RESULT: shortMsg=PRIVATE\nINSTRUMENTATION_CODE:")))
 
+    def test_android_l_canceled_pair_never_admits_a_result_or_prints_payload(self):
+        short="INSTRUMENTATION_RESULT: shortMsg=java.lang.RuntimeException\n"
+        long="INSTRUMENTATION_RESULT: longMsg=java.lang.RuntimeException: PRIVATE\n"
+        code="INSTRUMENTATION_CODE: 0\n"
+        suite="hiwear-auto-square"
+        for raw in (short+long+code,long+short+code):
+            with self.assertRaises(ValueError) as fail:verify_result(raw,"21",suite,"180")
+            self.assertIn("platformPair=java.lang.RuntimeException",str(fail.exception))
+            self.assertNotIn("PRIVATE",str(fail.exception))
+            self.assertNotIn("platformPair",hiwear_auto_failure_diagnostic(raw,suite,"28"))
+        for raw in (short+long+code+code, short+long+code.replace("0","-1"),
+                    short+short+long+code,short+long.replace("Runtime","Security")+code,
+                    (short+long+code).replace("java.lang","other"),short+long+code+"PRIVATE\n"):
+            with self.assertRaises(ValueError) as fail:verify_result(raw,"21",suite,"180")
+            self.assertNotIn("platformPair",str(fail.exception))
+            self.assertNotIn("PRIVATE",str(fail.exception))
+
     def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
         badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "
                "viewport=0,68,480,776 padding=0,130,0,120 badgeAt=382,210 badgeSize=24,24 "
@@ -260,6 +277,7 @@ run_suite "$1" "$2"
                     "\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract."+method+
                     "(HiwearLegacyAutomaticContract.java:253)\nINSTRUMENTATION_CODE: 0\n")
         for marker,method,suite in ((badge,"lambda$badge$12","hiwear-auto-round"),
+                                    ("HIWEAR_AUTO_RETURN round recommend host=1,1,1,0 root=3","touch","hiwear-auto-round"),
                                     (title,"touch","hiwear-auto-square")):
             raw=failing(marker,method)
             self.assertIn(marker,hiwear_auto_failure_diagnostic(raw,suite))

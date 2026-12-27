@@ -953,6 +953,9 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
     pair=rf"{number},{number}"
     point=rf"{signed},{signed}"
     rect=rf"{point},{point}"
+    if "touch" in methods and re.fullmatch(
+            rf"HIWEAR_AUTO_RETURN {shape} (?:menu|recommend) host=[01],[01],[01],[01] root=[0-4]",marker):
+        return " " + marker
     badge=re.fullmatch(rf"HIWEAR_AUTO_BADGE {shape} (?:later|reopen) physical=({pair}) profile=({pair})"
                        rf" origin={point} viewport={rect} padding={pair},{pair}"
                        rf" badgeAt={point} badgeSize=({pair}) visible=([01]) bounds=({rect})"
@@ -1042,11 +1045,6 @@ def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
                                       "INSTRUMENTATION_STATUS: stack=")) for line in lines)
     unavailable = ("auto-failure diagnostic=unavailable framing=" + ("tab-present" if "\t" in text else "lf")
                    + f" results={min(2,len(results))} terminal={terminal} crash={int(crashed)} statusError={int(status_error)}")
-    if len(results) != 1 or len(codes) != 1 or not results[0] < codes[0]:
-        return unavailable
-    start, end = results[0], codes[0]
-    if lines[end] != "INSTRUMENTATION_CODE: 0" or any(line for line in lines[end+1:]):
-        return unavailable
     kinds = (
         "java.lang.AssertionError", "junit.framework.AssertionFailedError",
         "java.lang.IllegalStateException", "java.lang.IllegalArgumentException",
@@ -1055,6 +1053,23 @@ def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
         "java.lang.ClassCastException", "java.io.IOException",
         "android.view.WindowManager$BadTokenException",
     )
+    # Android L may use a shortMsg/longMsg pair instead of the test runner
+    # stream. Report only a corroborated, fixed class in a canceled envelope.
+    if (api=="21" and suite in HIWEAR_AUTO_SUITES and terminal=="canceled"
+            and not status_error and "\t" not in text and codes==[len(lines)-1]
+            and results==[len(lines)-3,len(lines)-2]):
+        for kind in (*kinds,"java.lang.OutOfMemoryError","java.lang.StackOverflowError",
+                     "android.view.InflateException","android.content.res.Resources$NotFoundException","Native crash"):
+            short="INSTRUMENTATION_RESULT: shortMsg="+kind
+            long="INSTRUMENTATION_RESULT: longMsg="+kind
+            pair=[lines[i] for i in results]
+            if short in pair and any(value==long or value.startswith(long+": ") for value in pair):
+                return unavailable+" platformPair="+kind.replace(" ","-")
+    if len(results) != 1 or len(codes) != 1 or not results[0] < codes[0]:
+        return unavailable
+    start, end = results[0], codes[0]
+    if lines[end] != "INSTRUMENTATION_CODE: 0" or any(line for line in lines[end+1:]):
+        return unavailable
     header = re.fullmatch(r"INSTRUMENTATION_RESULT: stream=FAIL: (" + "|".join(map(re.escape,kinds))
                           + r")(?:: [^\t]*)?", lines[start])
     if not header or any("\t" in line for line in lines[:start]):

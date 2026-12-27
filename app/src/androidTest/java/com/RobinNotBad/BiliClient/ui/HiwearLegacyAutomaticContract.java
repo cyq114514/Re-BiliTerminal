@@ -75,7 +75,23 @@ final class HiwearLegacyAutomaticContract {
     }
     static void run(Instrumentation r,String shape)throws Exception{
         assertTrue("fixed fixture shape","square".equals(shape)||"round".equals(shape));
-        new HiwearLegacyAutomaticContract(r,shape).run();
+        HiwearLegacyAutomaticContract test=new HiwearLegacyAutomaticContract(r,shape);
+        if(Build.VERSION.SDK_INT!=28){test.run();return;}
+        // Observe both sides of the modal -> host transition. Without interactive
+        // window events UiAutomation can retain the removed modal as active.
+        // Never substitute a registry entry for the visible active root.
+        android.app.UiAutomation ui=r.getUiAutomation();
+        android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+        assertNotNull(info);
+        int prior=info.flags;
+        info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        try{
+            ui.setServiceInfo(info);
+            test.run();
+        }finally{
+            info.flags=prior;
+            ui.setServiceInfo(info);
+        }
     }
     private static Field field(Class<?> c,String name)throws Exception{
         Field f=c.getDeclaredField(name);f.setAccessible(true);return f;
@@ -575,7 +591,26 @@ final class HiwearLegacyAutomaticContract {
         event(down,MotionEvent.ACTION_UP,x,y);
         assertTrue("one physical touch closed that modal only",
                 OfflineFeedDeviceEvidence.await(3000,()->dialog()==null&&!fixed.dialog.isShowing()));
-        OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);
+        try{OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);}
+        catch(AssertionError missing){
+            // Failure-only snapshot, never a second attempt to pass the gate.
+            int[] state=new int[4];
+            main(()->{
+                View decor=a.getWindow().getDecorView();
+                state[0]=a.hasWindowFocus()?1:0;
+                state[1]=!a.isFinishing()&&!a.isDestroyed()?1:0;
+                state[2]=decor.isAttachedToWindow()&&decor.isShown()?1:0;
+                state[3]=dialog()==null?0:1;
+            });
+            AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
+            int kind=0;
+            if(active!=null)try{
+                kind=active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName())
+                        ?1:active.getWindowId()==fixed.window?2:active.isVisibleToUser()?4:3;
+            }finally{active.recycle();}
+            throw new AssertionError("HIWEAR_AUTO_RETURN "+shape+" "+phase+" host="+state[0]+","+state[1]+","
+                    +state[2]+","+state[3]+" root="+kind,missing);
+        }
         Bitmap after=runner.getUiAutomation().takeScreenshot();
         assertNotNull(after);String afterSha;
         try{assertEquals(physical.widthPixels,after.getWidth());assertEquals(physical.heightPixels,after.getHeight());
