@@ -21,6 +21,31 @@ def measure(rows,track):
     return len(ranges),total,total-unique
 
 
+def check_overlap(requests,total,overlap):
+    if requests<=0 or total<=0 or not 0<=overlap<=total or overlap*5>total:
+        raise ValueError("missing response or over 20% repeated bytes")
+
+
+def check_playback(raw):
+    reports=re.findall(
+        r"PASS DASH-PIXELS lane=supply [^\n]* markers=7 audioPeriods=3 "
+        r"measureStartMs=(\d+) measureEndMs=(\d+) supplyStart=(\d+) supplyEnd=(\d+) "
+        r"wallMs=(\d+) surfaceFrames=(\d+) bufferStarts=(\d+) bufferMs=(\d+) "
+        r"openBuffer=false pauseResume=true$",raw,re.M)
+    if len(reports)!=1 or raw.count("PASS DASH-PIXELS lane=supply ")!=1:
+        raise ValueError("missing or ambiguous completed playback")
+    start,end,first,last,wall,frames,count,wait=map(int,reports[0])
+    if not (8000<=first<=9500 and 38000<=last<=39500 and frames>=30
+            and 26000<=wall==end-start<=42000 and count<=6 and wait<=9000):
+        raise ValueError("sustained playback outside budget")
+    events=re.findall(r"^BUFFER (\d+) (701|702)$",raw,re.M)
+    if [code for _,code in events]!=["701","702"]*count:
+        raise ValueError("unpaired buffering notifications")
+    times=[int(t) for t,_ in events]
+    if times!=sorted(times) or any(t<start or t>end for t in times) or sum(times[1::2])-sum(times[::2])!=wait:
+        raise ValueError("inconsistent buffering duration")
+
+
 if __name__=="__main__":
     root=Path(sys.argv[1])
     rows=[json.loads(line) for line in (root/"origin.jsonl").read_text().splitlines()]
@@ -44,3 +69,7 @@ if __name__=="__main__":
     start,end=map(int,bounds[0])
     if not start<int(phases[0][1])<int(phases[1][1])<end or not 11000<=int(phases[0][2])<int(phases[1][2])<38000 or int(phases[1][2])<19000:
         raise ValueError("gaps outside observed playback")
+
+    check_playback(raw)
+    for track in ("video","audio"):
+        check_overlap(*measure(rows,track))

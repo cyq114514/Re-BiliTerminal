@@ -45,3 +45,22 @@ class SupplyTest(unittest.TestCase):
             rows=[json.loads(row) for row in trace.read_text().splitlines()]
             self.assertEqual([r["gap_ms"] for r in rows],[1400,0])
             self.assertEqual(supply.measure(rows,"video"),(2,72,36))
+
+    def test_bounded_overlap(self):
+        supply.check_overlap(5,100,20)
+        for args in [(0,0,0),(5,100,21),(5,100,-1)]:
+            with self.assertRaises(ValueError):supply.check_overlap(*args)
+
+    def test_sustained_budget_requires_consistent_closed_intervals(self):
+        report=("PASS DASH-PIXELS lane=supply api=21 markers=7 audioPeriods=3 "
+                "measureStartMs=1000 measureEndMs=43000 supplyStart=8000 supplyEnd=38000 "
+                "wallMs=42000 surfaceFrames=100 bufferStarts=1 bufferMs=9000 "
+                "openBuffer=false pauseResume=true\nBUFFER 2000 701\nBUFFER 11000 702\n")
+        supply.check_playback(report)
+        for a,b in [("false","true"),("11000","11001"),("701","702"),("markers=7","markers=3"),
+                    ("audioPeriods=3","audioPeriods=1"),("9000","8999"),("1000 ","999 ")]:
+            with self.assertRaises(ValueError):supply.check_playback(report.replace(a,b))
+        for bad in [report*2,report.replace("43000","43001").replace("42000","42001"),
+                    report.replace("9000","9001").replace("11000","11001"),
+                    report.replace("Starts=1","Starts=7")+"BUFFER 12000 701\nBUFFER 12000 702\n"*6]:
+            with self.assertRaises(ValueError):supply.check_playback(bad)
