@@ -61,11 +61,14 @@ public class VideoCardCoverStyleTest {
     @Test public void narrowCoverReclaimsIconWidthAndRestoresItWhenWidened() {
         android.widget.LinearLayout row = new android.widget.LinearLayout(context());
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        // A detached row has no decor from which to inherit layout direction.
+        row.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LTR);
         TextView views = new TextView(row.getContext());
         views.setText("1 万");
         row.addView(views, new android.widget.LinearLayout.LayoutParams(60,32));
         TextView author = new TextView(row.getContext());
         row.addView(author, new android.widget.LinearLayout.LayoutParams(0,32,1f));
+        author.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LTR);
         author.setPadding(0,0,0,0);
         author.setTextSize(TypedValue.COMPLEX_UNIT_PX,20);
         author.setText("合成作者");
@@ -77,9 +80,13 @@ public class VideoCardCoverStyleTest {
         author.setCompoundDrawablesRelative(icon,null,null,null);
         VideoCardHolder.fitAuthorIcon(author);
         for (int width : new int[]{41, 80, 41}) {
-            row.measure(android.view.View.MeasureSpec.makeMeasureSpec(60 + width, android.view.View.MeasureSpec.EXACTLY),
-                    android.view.View.MeasureSpec.makeMeasureSpec(32, android.view.View.MeasureSpec.EXACTLY));
-            row.layout(0,0,60 + width,32);
+            // setCompoundDrawablesRelative requests layout from the first pass.
+            // Measure the resolved physical padding after that pass as on device.
+            for (int pass = 0; pass < 2; pass++) {
+                row.measure(android.view.View.MeasureSpec.makeMeasureSpec(60 + width, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(32, android.view.View.MeasureSpec.EXACTLY));
+                row.layout(0,0,60 + width,32);
+            }
             assertEquals(width, author.getWidth());
             assertEquals(views.getRight(), author.getLeft());
             assertEquals(width == 41 ? null : icon, author.getCompoundDrawablesRelative()[0]);
