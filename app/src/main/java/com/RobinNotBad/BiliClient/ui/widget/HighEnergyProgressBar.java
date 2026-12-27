@@ -71,6 +71,11 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         plainFillPaint.setStyle(Paint.Style.STROKE);
         plainFillPaint.setStrokeWidth(2f * density);
         plainFillPaint.setStrokeCap(Paint.Cap.ROUND);
+        // XML 的 oval shape 在部分 ROM 上会随非方形 bounds 被拉成椭圆；统一换成按最短边
+        // 绘制正圆的 CircleDrawable（分段条/ Qookie HUD 随后会自行覆盖为各自把手样式）。
+        setThumb(new CircleDrawable(Math.round(14f * density),
+                ContextCompat.getColor(getContext(), R.color.textwhite)));
+        setThumbOffset(Math.round(7f * density));
         onThemeChanged();
     }
 

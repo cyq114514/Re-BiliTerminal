@@ -3,12 +3,14 @@ package com.RobinNotBad.BiliClient.ui.theme;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
-import android.widget.CompoundButton;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -100,6 +102,10 @@ public final class ThemeApplier {
             applyCompoundDrawable(textView, context, primary);
         }
 
+        if (view instanceof EditText) {
+            applyEditText((EditText) view, context, primary);
+        }
+
         if (view instanceof ProgressBar) {
             applyProgressTint((ProgressBar) view, primary);
         }
@@ -130,7 +136,59 @@ public final class ThemeApplier {
             badge.setColor(primary);
             badge.setCornerRadius(context.getResources().getDimension(R.dimen.badge_round));
             view.setBackground(badge);
+            return;
         }
+
+        //其余纯色 shape（发送按钮/播放按钮/音频胶囊等 @color/bili_pink 底）同样换色，
+        //只改 solid 色保留原有圆角/描边/渐变结构；同一 RGB 的半透明衍生粉（如 #33FE679A 缓存徽标）
+        //保留原 alpha 一并与默认粉替换，避免自定义主题下残留旧版粉。
+        if (background instanceof GradientDrawable) {
+            int solid = solidColorOf((GradientDrawable) background);
+            if ((solid & 0x00FFFFFF) == (DEFAULT_PRIMARY & 0x00FFFFFF)) {
+                int replacement = (solid & 0xFF000000) | (primary & 0x00FFFFFF);
+                Drawable mutated = background.mutate();
+                if (mutated instanceof GradientDrawable) {
+                    ((GradientDrawable) mutated).setColor(replacement);
+                    if (mutated != background) view.setBackground(mutated);
+                }
+            }
+        }
+    }
+
+    /** 读取纯色 shape 的 solid 颜色；拿不到返回 0（不匹配任何默认色） */
+    private static int solidColorOf(GradientDrawable shape) {
+        if (shape == null) return 0;
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                ColorStateList colors = shape.getColor();
+                return colors == null ? 0 : colors.getDefaultColor();
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            java.lang.reflect.Field stateField = GradientDrawable.class.getDeclaredField("mGradientState");
+            stateField.setAccessible(true);
+            Object state = stateField.get(shape);
+            if (state == null) return 0;
+            try {
+                java.lang.reflect.Field colorsField = state.getClass().getDeclaredField("mSolidColors");
+                colorsField.setAccessible(true);
+                Object colors = colorsField.get(state);
+                if (colors instanceof ColorStateList) {
+                    return ((ColorStateList) colors).getDefaultColor();
+                }
+            } catch (NoSuchFieldException ignored) {
+            }
+            try {
+                java.lang.reflect.Field colorField = state.getClass().getDeclaredField("mSolidColor");
+                colorField.setAccessible(true);
+                Object color = colorField.get(state);
+                if (color instanceof Integer) return (Integer) color;
+            } catch (NoSuchFieldException ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
     }
 
     /**
@@ -198,6 +256,99 @@ public final class ThemeApplier {
             }
         } catch (Throwable ignored) {
             //图标没换色不影响文字，静默跳过
+        }
+    }
+
+    /**
+     * 输入框的强调色：光标、文本选中高亮、默认下划线。
+     *
+     * <p>此前只换了 TextView 文字色，EditText 仍沿用 styles.xml 里写死的
+     * {@code cursor_drawable} 与主题默认的 colorControlActivated，自定义主题后
+     * 设置页所有数值输入框聚焦时仍显示原版粉（2026-12 反馈）。
+     * 光标用 {@code setTextCursorDrawable}（API 29+）或反射 Editor（API 19~28）；
+     * 下划线只在确认是系统默认输入框背景时上 tint，避免把自定义形状底染成主题色。
+     */
+    private static void applyEditText(EditText editText, Context context, int primary) {
+        applyCursor(editText, context, primary);
+
+        //文本选中高亮：沿用系统强调色约 30% 的半透明强度
+        try {
+            editText.setHighlightColor((primary & 0x00FFFFFF) | 0x4D000000);
+        } catch (Throwable ignored) {
+        }
+
+        //系统默认下划线（AppCompat 的 abc_edit_text_material）：仅在原生输入框背景上改 tint。
+        //自定义形状底（background_edittext 等）保持原样，不做整块染色。
+        try {
+            if (isDefaultEditTextBackground(editText.getBackground())) {
+                int normal = themeColor(context, androidx.appcompat.R.attr.colorControlNormal, 0xFF707070);
+                int disabled = (normal & 0x00FFFFFF) | 0x61000000;
+                int[][] states = {
+                        {android.R.attr.state_enabled, android.R.attr.state_focused},
+                        {android.R.attr.state_enabled},
+                        {-android.R.attr.state_enabled}
+                };
+                int[] colors = {primary, normal, disabled};
+                ViewCompat.setBackgroundTintList(editText, new ColorStateList(states, colors));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 判断是否是 AppCompat 默认输入框下划线背景。
+     * 默认实现是 {@code InsetDrawable} 包一层 selector；AppCompat 在部分版本会再包一层
+     * DrawableWrapper/TintDrawableWrapper，这里逐层解开，最多看 4 层。
+     */
+    private static boolean isDefaultEditTextBackground(Drawable background) {
+        Drawable current = background;
+        for (int i = 0; i < 4 && current != null; i++) {
+            if (current instanceof InsetDrawable) return true;
+            Drawable wrapped = DrawableCompat.unwrap(current);
+            if (wrapped == current) break;
+            current = wrapped;
+        }
+        return false;
+    }
+
+    /** 光标着色：优先公共 API（Android 10+），旧版本反射 TextView$Editor 的 mCursorDrawable */
+    private static void applyCursor(EditText editText, Context context, int primary) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                Drawable cursor = buildCursorDrawable(context, primary);
+                if (cursor != null) editText.setTextCursorDrawable(cursor);
+                return;
+            }
+            Drawable cursor = buildCursorDrawable(context, primary);
+            if (cursor == null) return;
+            java.lang.reflect.Field editorField = TextView.class.getDeclaredField("mEditor");
+            editorField.setAccessible(true);
+            Object editor = editorField.get(editText);
+            if (editor == null) return;
+            java.lang.reflect.Field cursorField = editor.getClass().getDeclaredField("mCursorDrawable");
+            cursorField.setAccessible(true);
+            Object value = cursorField.get(editor);
+            if (value instanceof Drawable[]) {
+                Drawable second = buildCursorDrawable(context, primary);
+                cursorField.set(editor, new Drawable[]{cursor, second != null ? second : cursor});
+            } else if (value instanceof Drawable) {
+                //个别 ROM 把字段做成单个 Drawable
+                cursorField.set(editor, cursor);
+            }
+        } catch (Throwable ignored) {
+            //低版本字段名因厂商定制不同，失败时保留默认光标，不影响输入
+        }
+    }
+
+    private static Drawable buildCursorDrawable(Context context, int primary) {
+        try {
+            Drawable base = AppCompatResources.getDrawable(context, R.drawable.cursor_drawable);
+            if (base == null) return null;
+            Drawable tinted = DrawableCompat.wrap(base.mutate());
+            DrawableCompat.setTint(tinted, primary);
+            return tinted;
+        } catch (Throwable t) {
+            return null;
         }
     }
 
