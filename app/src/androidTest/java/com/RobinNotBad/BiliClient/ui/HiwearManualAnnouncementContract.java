@@ -757,10 +757,14 @@ final class HiwearManualAnnouncementContract {
         Bitmap previousFrame=null;
         double[] priorScore=null;
         int priorWindow=-1;
+        int polls=0,owners=0,targets=0,frames=0,stable=0,qualified=0;
         try{
             while(SystemClock.uptimeMillis()<until){
+                polls++;
                 int id=ownedWindow(a);
+                if(id>=0)owners++;
                 OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                if(target!=null)targets++;
                 markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString());
                 if(target!=null){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
@@ -770,7 +774,11 @@ final class HiwearManualAnnouncementContract {
                             OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
                             double[] score=target.score(frame);
                             int after=ownedWindow(a);
-                            boolean good=target.same(latest)&&after==id&&score[0]>=.45&&score[1]>=20;
+                            frames++;
+                            boolean same=target.same(latest)&&after==id;
+                            if(same)stable++;
+                            boolean good=same&&score[0]>=.45&&score[1]>=20;
+                            if(good)qualified++;
                             markerPaintDiagnostic+=" frame="+frame.getWidth()+"x"+frame.getHeight()+
                                     " afterDecor="+after+" same="+target.same(latest)+" q="+score[0]+","+score[1]+
                                     " previousSame="+target.same(previous)+" previousDecor="+priorWindow;
@@ -793,13 +801,29 @@ final class HiwearManualAnnouncementContract {
                 }
                 SystemClock.sleep(90);
             }
-            throw new AssertionError("no two real stable complete glyph frames");
+            throw new AssertionError("no two real stable complete glyph frames"+
+                    (HEAD.equals(marker)?" loaded "+polls+","+owners+","+targets+","+frames+","+stable+","+qualified:""));
         }finally{if(previousFrame!=null)previousFrame.recycle();}
+    }
+    // A visible Layout alone is not a safe stopping point near a curved edge.
+    // Use the first physical stroke to bring a low title towards the widest
+    // chord on a tall forced-round phone. Never move it after a failed proof.
+    static int titleStroke(boolean forcedRound,int width,int height,int center,int lineHeight){
+        if(!forcedRound||width<=0||height<=width||lineHeight<=0)return 0;
+        int offset=center-height/2;
+        return offset>lineHeight?offset:0;
     }
     private Painted reveal(Activity a,TextView text,String marker) {
         int stalled=0;
         for(int drag=0;drag<=96;drag++){
-            if(glyph(a,text,marker)!=null){
+            OfflineFeedDeviceEvidence.EntryTarget visible=glyph(a,text,marker);
+            if(visible!=null){
+                if(drag==0&&HEAD.equals(marker)&&"round-180".equals(caseTag)){
+                    ScreenProfile.Profile p=ScreenProfile.current(a);
+                    int stroke=titleStroke(p.roundUi&&!p.deviceRound,p.widthPx,p.heightPx,
+                            visible.ink.centerY(),visible.ink.height());
+                    if(stroke>0){physicalScroll(a,stroke);continue;}
+                }
                 // Let an in-flight fling settle before asking the compositor for two
                 // identical frames. Compare real glyph layouts rather than polling
                 // scrollY in a tight runOnMainSync loop.

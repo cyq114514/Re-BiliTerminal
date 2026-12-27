@@ -27,6 +27,23 @@ def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncem
 
 
 class HiwearFailureSummaryTest(unittest.TestCase):
+    def test_manual_primary_frame_and_loaded_counts(self):
+        frame=" at "+UI+"HiwearManualAnnouncementContract.painted(HiwearManualAnnouncementContract.java:803)\n"
+        for method in ("manualReadOnlyRoundAtHighScale","manualReadOnlySquareAtNormalScale"):
+            def data(counts="13,13,13,12,12,0",body=frame,duplicate=False):
+                message="no two real stable complete glyph frames loaded "+counts
+                return report("java.lang.AssertionError: "+message+"\n"+body,method,duplicate=duplicate).replace(
+                    b"SECRET failure text",message.encode())
+            expected=[f"HiWear failed {method} HiwearManualAnnouncementContract.java:803"]
+            self.assertEqual(failed_locations(data()),expected+[
+                f"HiWear loaded {method} polls/owners/targets/frames/stable/qualified=13,13,13,12,12,0"])
+            for bad in ("13,14,13,12,12,0","135,0,0,0,0,0","12,0,0,0,0,0 SECRET","1,0,0,0,0,00"):
+                self.assertEqual(failed_locations(data(bad)),expected)
+            for bad in (data(duplicate=True),data(body="Caused by: invalid\n"+frame),
+                        data(body=frame.replace(UI,"wrong.")),data(body=frame.replace(":803",":0")),
+                        data(body=frame.replace("Contract.java","Other.java"))):
+                self.assertEqual(failed_locations(bad),[])
+
     def test_account_envelope_and_category(self):
         body = (b"123 shot-remember first-failure AssertionError\n"
                 b"123 shot-remember contract-line 12345\nSECRET\n")

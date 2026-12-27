@@ -117,7 +117,9 @@ adb(){ echo "$*" >>calls; cat data; }
             good="".join(receipts)+terminal
             raw.write_text(good)
             verify_menu_images(p)
-            for invalid in (good+receipts[0],good.replace(receipts[0],receipts[1]),good.replace(receipts[0],""),good.replace("CODE: 0","CODE: 1")):
+            raw.write_bytes(good.replace("\n","\r\n").encode())
+            verify_menu_images(p)
+            for invalid in (good.replace("MENU_PNG","MENU_\rPNG"),good[:-1],good.replace("\n","\r"),good.replace("\n","\v"),good+receipts[0],good.replace(receipts[0],receipts[1]),good.replace(receipts[0],""),good.replace("CODE: 0","CODE: 1")):
                 raw.write_text(invalid)
                 with self.assertRaises(ValueError):verify_menu_images(p)
             raw.write_text(good)

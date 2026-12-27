@@ -412,7 +412,7 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round ]]; then
+    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || ( $API == 21 && $suite == menu-glyphs ) ]]; then
         # Preserve the new mandatory evidence verbatim: deleting embedded CR
         # could turn a malformed field into an apparently valid receipt.
         timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"

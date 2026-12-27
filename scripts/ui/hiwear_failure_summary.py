@@ -31,7 +31,10 @@ EXCEPTIONS = {
     "ClassCastException", "ErrnoException", "JSONException", "RemoteException",
 }
 UI = "com.RobinNotBad.BiliClient.ui."
+MANUAL = {"manualReadOnlySquareAtNormalScale", "manualReadOnlyRoundAtHighScale"}
 CASES = {
+    **{(UI + "HiwearAnnouncementDeviceTest", method): ((UI, "HiwearManualAnnouncementContract"),)
+       for method in sorted(MANUAL)},
     (UI + "HiwearAnnouncementDeviceTest", "automaticMenuAndRecommendation"): (
         (UI, "HiwearAutomaticContract"),
     ),
@@ -191,7 +194,16 @@ def failed_locations(xml_bytes):
         # Do not inspect or print failure-message attributes, input text or
         # arbitrary stacks. Only exact class/file bindings with bounded lines.
         seen = []
-        for line in failure.text.split("\n"):
+        trace = failure.text.split("\n")
+        if key[1] in MANUAL:
+            # Do not attribute secondary exceptions or causes to the primary failure.
+            primary = []
+            for line in trace[1:]:
+                if not re.match(r"^[ \t]+at ", line):
+                    break
+                primary.append(line)
+            trace = primary
+        for line in trace:
             for package, name in allowed:
                 frame = re.fullmatch(
                     r"[ \t]+at " + re.escape(package + name) +
@@ -205,6 +217,16 @@ def failed_locations(xml_bytes):
             if len(seen) >= 4:
                 break
         output.extend(f"HiWear failed {key[1]} {location}" for location in seen)
+        if key[1] in MANUAL and seen and trace and re.fullmatch(
+                r"[ \t]+at " + re.escape(UI) + r"HiwearManualAnnouncementContract[.]painted\("
+                r"HiwearManualAnnouncementContract[.]java:[1-9][0-9]{0,4}\)", trace[0]):
+            header = "no two real stable complete glyph frames loaded "
+            message = failure.get("message", "")
+            match = re.fullmatch(header + r"([1-9][0-9]{0,2}(?:,(?:0|[1-9][0-9]{0,2})){5})", message)
+            if match and failure.text.split("\n", 1)[0] == "java.lang.AssertionError: " + message:
+                counts = list(map(int, match[1].split(",")))
+                if counts[0] <= 134 and counts == sorted(counts, reverse=True):
+                    output.append(f"HiWear loaded {key[1]} polls/owners/targets/frames/stable/qualified={match[1]}")
     return output
 
 

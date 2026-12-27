@@ -1351,7 +1351,11 @@ def verify_rotary_screenshots(raw, api, folder):
 
 
 def verify_menu_images(directory):
-    lines = [line for line in (directory / "menu-glyphs-180.txt").read_text().splitlines() if line]
+    raw = (directory / "menu-glyphs-180.txt").read_bytes()
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    check(text.endswith("\n") and not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]", text),
+          "invalid menu line framing")
+    lines = [line for line in text.split("\n") if line]
     expected = {f"menu-media-{shape}{variant}-180.png" for shape in ("square", "round")
                 for variant in ("", "-2col-short_video", "-2col-follow_videos", "-2col-movie")}
     terminal = "INSTRUMENTATION_RESULT: stream=PASS menu glyphs SDK 21"

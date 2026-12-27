@@ -559,7 +559,7 @@ cat "$REPORT/report-build.txt"
 if (( REPORT_EXIT != 0 || WATCH_LATER_EVIDENCE_EXIT != 0 )); then
     # Only known fixture source filenames and line numbers from the original
     # execution; no user/device text, no replay, and no change to exit status.
-    grep -Eo '(WatchLaterMenuContract|UiSmokeTest|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$REPORT/instrumentation.txt" | sort -u | head -20 || :
+    grep -Eo '(WatchLaterMenuContract|UiSmokeTest|QookieGeometryEvidence)\.java:[0-9]{1,6}\)' "$REPORT/instrumentation.txt" | sort -u | head -20 || :
 fi
 if [[ -n "$METHOD_CONTRACT" ]]; then
     printf '\n- Watch Later original screenshot integrity: exit %s; see watch-later-evidence.json and watch-later-evidence-run.txt.\n' \
