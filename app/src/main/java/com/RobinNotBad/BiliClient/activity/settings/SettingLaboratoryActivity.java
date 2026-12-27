@@ -77,6 +77,12 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
                 "在互动视频播放时，在左侧倍速按钮上方显示调试按钮，可以查看和修改互动视频的变量", "false"));
 
         sectionList.add(new SettingSection("title", "短视频", "", "", ""));
+        sectionList.add(new SettingSection("switch", "增强短视频加载策略（Fork）",
+                SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY,
+                "打开：使用 Fork 的短视频策略——所有设备优先经本地代理取流，并跟随官方 CDN 的 HTTPS 镜像跳转，"
+                        + "复用 CDN 长连接，起播更快、弱网/老设备上显著减少卡在“正在加载”的情况。"
+                        + "关闭：回到上游策略（Android 6.0 以下先 native 直连，跳转仅允许 B 站域名）。默认打开。",
+                "true"));
         sectionList.add(new SettingSection("switch", "预缓冲下一条（实验）", "short_video_prebuffer",
                 "在后台提前把下一条短视频 prepare 好，翻页即起播（正常情况下也会预取播放地址，"
                         + "此开关只是额外加一层缓冲）。注意：手表等低配设备同时跑两个硬解实例可能吃力，"

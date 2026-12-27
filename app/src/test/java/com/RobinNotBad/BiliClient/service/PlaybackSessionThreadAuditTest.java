@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.OkHttpClient;
 
@@ -30,26 +31,27 @@ import org.robolectric.RobolectricTestRunner;
 
 /**
  * 诊断/回归测试（UI 卡死与 ANR 专项审计 2026-12-20）：逐个 DASH 会话创建并关闭
- * {@link DashPlaybackProxy} 后，验证每个会话独占的 OkHttpClient 连接池随 close 被驱逐、
- * accept/worker 线程退出。
+ * {@link DashPlaybackProxy} 后，验证会话间共享上游 OkHttpClient 连接池（keep-alive
+ * 连接跨会话复用，不再为每个会话重复 TLS 握手）、accept/worker 线程退出。
  *
- * <p>背景：每个 DASH 会话都会新建一个 {@code DashPlaybackProxy}，它持有自己的
- * {@code OkHttpClient}（独立 ConnectionPool）。修复前 {@code close()} 只取消在途调用并
- * shutdown worker，空闲上游连接（keep-alive 5 分钟）滞留在连接池中无法复用；
- * 回收由现有 accept 线程执行，避免在播放器退出的主线程上运行 TLS shutdown。
+ * <p>背景：早期每个 DASH 会话都会新建独立的 {@code OkHttpClient} 与 ConnectionPool，
+ * 视频/音轨分段频繁切换时反复重建连接；现在改用进程级共享连接池（8 连接、keep-alive
+ * 5 分钟），close() 只关闭本地监听端口并停止 worker，不再驱逐共享池里的空闲上游连接。
  */
 @RunWith(RobolectricTestRunner.class)
 public class PlaybackSessionThreadAuditTest {
 
     @Test
-    public void dashProxyCloseEvictsPerSessionConnectionPoolAndStopsWorkers() throws Exception {
+    public void dashProxySharesUpstreamPoolAndCloseStopsWorkers() throws Exception {
         try (ServerSocket cdn = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))) {
             cdn.setSoTimeout(5000);
-            Thread cdnThread = new Thread(() -> serveLoop(cdn), "audit-cdn");
+            AtomicInteger upstreamConnections = new AtomicInteger();
+            Thread cdnThread = new Thread(() -> serveLoop(cdn, upstreamConnections), "audit-cdn");
             cdnThread.setDaemon(true);
             cdnThread.start();
             String base = "http://127.0.0.1:" + cdn.getLocalPort();
 
+            OkHttpClient shared = sharedClient();
             Set<Thread> baseline = Thread.getAllStackTraces().keySet();
             final int sessions = 4;
             List<DashPlaybackProxy> closed = new ArrayList<>();
@@ -57,10 +59,9 @@ public class PlaybackSessionThreadAuditTest {
                 DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000);
                 fetch(proxy.url());
                 fetch(proxy.url().replace("manifest.mpd", "video.mp4"));
-                OkHttpClient client = clientOf(proxy);
-                awaitIdleConnection(client);
+                awaitIdleConnection(shared);
                 assertTrue("keep-alive 上游应在关闭前保留空闲连接（否则用例失去意义）",
-                        client.connectionPool().idleConnectionCount() >= 1);
+                        shared.connectionPool().idleConnectionCount() >= 1);
                 proxy.close();
                 // close() now signals the listener rather than running TLS teardown inline.
                 // The kernel may finish an already racing TCP handshake as accept wakes.
@@ -79,13 +80,17 @@ public class PlaybackSessionThreadAuditTest {
                 wf.setAccessible(true);
                 assertTrue("proxy workers did not terminate", ((ExecutorService) wf.get(proxy))
                         .awaitTermination(2, TimeUnit.SECONDS));
-                assertEquals("close 后本会话连接池不应残留空闲连接",
-                        0, client.connectionPool().idleConnectionCount());
-                assertEquals("close 后本会话连接池不应残留连接",
-                        0, client.connectionPool().connectionCount());
                 closed.add(proxy);
             }
             assertEquals(sessions, closed.size());
+            // 会话关闭不驱逐共享连接池：空闲连接留待下一个短视频/音频会话复用。
+            assertTrue("close 后共享连接池应保留空闲连接供后续会话复用",
+                    shared.connectionPool().idleConnectionCount() >= 1);
+            assertTrue("共享连接池的连接数应受池上限约束（8 个/地址）",
+                    shared.connectionPool().connectionCount() <= 8);
+            // 每次会话发起 2 次上游取流（共 8 次），跨会话复用 keep-alive 后新开连接应显著更少。
+            assertTrue("共享连接池未实现跨会话复用：上游新建连接 " + upstreamConnections.get()
+                    + " 次（" + (sessions * 2) + " 次取流）", upstreamConnections.get() <= sessions);
             // accept 线程随 ServerSocket.close 退出；worker 被 shutdownNow；给它们退出时间。
             Thread.sleep(1500);
 
@@ -97,10 +102,10 @@ public class PlaybackSessionThreadAuditTest {
         }
     }
 
-    private static OkHttpClient clientOf(DashPlaybackProxy proxy) throws Exception {
-        Field field = DashPlaybackProxy.class.getDeclaredField("client");
+    private static OkHttpClient sharedClient() throws Exception {
+        Field field = DashPlaybackProxy.class.getDeclaredField("SHARED_CLIENT");
         field.setAccessible(true);
-        return (OkHttpClient) field.get(proxy);
+        return (OkHttpClient) field.get(null);
     }
 
     private static void awaitIdleConnection(OkHttpClient client) throws InterruptedException {
@@ -125,10 +130,11 @@ public class PlaybackSessionThreadAuditTest {
     }
 
     /** HTTP/1.1 keep-alive 上游（真实 CDN 的连接会被客户端 OkHttp 连接池保留空闲复用）。 */
-    private static void serveLoop(ServerSocket cdn) {
+    private static void serveLoop(ServerSocket cdn, AtomicInteger accepted) {
         while (!cdn.isClosed()) {
             try {
                 Socket s = cdn.accept();
+                accepted.incrementAndGet();
                 s.setSoTimeout(5000);
                 Thread conn = new Thread(() -> serveConnection(s), "audit-cdn-conn");
                 conn.setDaemon(true);

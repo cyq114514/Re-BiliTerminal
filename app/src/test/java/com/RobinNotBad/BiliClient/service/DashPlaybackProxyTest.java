@@ -59,6 +59,38 @@ public class DashPlaybackProxyTest {
         org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "http://upos-example.bilivideo.com/media"));
     }
 
+    @Test public void turningOffForkPolicyRestoresUpstreamBilibiliOnlyRedirects() {
+        android.content.Context context =
+                androidx.test.core.app.ApplicationProvider.getApplicationContext();
+        android.content.SharedPreferences previous =
+                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences;
+        android.content.SharedPreferences prefs = context.getSharedPreferences(
+                "dash-redirect-policy-test", android.content.Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = prefs;
+        try {
+            okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://upos-example.bilivideo.com/media");
+            prefs.edit().putBoolean(
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY,
+                    false).commit();
+            org.junit.Assert.assertNull("上游策略拒绝跳转到第三方镜像",
+                    DashPlaybackProxy.trustedRedirect(origin, "https://zz10.yirujs.com/media"));
+            org.junit.Assert.assertNotNull("上游策略仍允许 B 站自家域名的 HTTPS 跳转",
+                    DashPlaybackProxy.trustedRedirect(origin,
+                            "https://upos-sz-mirrorcos.bilivideo.com/media"));
+            org.junit.Assert.assertNull("上游策略仍拒绝 HTTP 降级",
+                    DashPlaybackProxy.trustedRedirect(origin, "http://upos-sz-mirrorcos.bilivideo.com/media"));
+
+            prefs.edit().putBoolean(
+                    com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY,
+                    true).commit();
+            org.junit.Assert.assertEquals(okhttp3.HttpUrl.parse("https://zz10.yirujs.com/media"),
+                    DashPlaybackProxy.trustedRedirect(origin, "https://zz10.yirujs.com/media"));
+        } finally {
+            com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.sharedPreferences = previous;
+        }
+    }
+
     @Test public void bothTracksUseBackupAndKeepRangeWhenPrimaryFails() throws Exception {
         try (ServerSocket cdn = new ServerSocket()) {
             cdn.bind(new InetSocketAddress("127.0.0.1", 0));

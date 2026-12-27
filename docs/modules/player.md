@@ -214,3 +214,7 @@ adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2
 此入口参考 [BiliTerminal-RE 的短视频来源说明](https://github.com/zisekongling/BiliTerminal-RE/blob/b8d7219816a8a9cddb54ca29f4daeb8d5b761fd6/docs/FEATURES.md)，沿用本仓库自己的 Java 播放、推荐和取流实现。
 
 短视频长按触发倍速后锁住这一次滑动，松手或系统取消时恢复之前的倍速；没有进入倍速时，上下刷和其他手势不变。仍沿用本项目的 2 倍档与「长按倍速」开关。
+
+### 短视频加载策略
+
+「设置 → 实验室 → 增强短视频加载策略（Fork）」默认打开：所有 Android 版本优先经本地回环代理取流，复用候选重试与预缓冲，并允许跟随官方 CDN 的 HTTPS 镜像跳转（仅 HTTPS、限制跳数、逐跳重算请求头，短视频与单文件重试始终匿名不带登录态）。`DashPlaybackProxy` 使用进程级共享 OkHttp 连接池，跨会话复用 keep-alive 连接。关闭该开关后回到上游策略：Android 6.0 以下先 native 直连再走代理，重定向仅允许 B 站域名。

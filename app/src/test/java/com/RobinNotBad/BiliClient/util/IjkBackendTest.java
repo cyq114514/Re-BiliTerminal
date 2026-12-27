@@ -25,4 +25,11 @@ public class IjkBackendTest {
     @Test public void shortsPreferRelayOnEveryAndroidVersion() {
         assertTrue(IjkBackend.proxyForShorts());
     }
+
+    @Test public void forkFlagOffRestoresUpstreamSdkGate() {
+        for (int sdk = 19; sdk <= 34; sdk++) {
+            assertTrue(IjkBackend.proxyForShorts(true, sdk));
+            org.junit.Assert.assertEquals(sdk >= 23, IjkBackend.proxyForShorts(false, sdk));
+        }
+    }
 }

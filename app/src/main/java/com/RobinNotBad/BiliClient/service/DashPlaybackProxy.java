@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.HttpTrace;
 import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -27,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.Call;
+import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -48,8 +50,19 @@ public final class DashPlaybackProxy implements Closeable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+    /**
+     * 短视频/点播共用的 OkHttp 客户端：连接池与 TLS 会话跨代理实例复用。
+     * 此前每个代理实例各自 new 一个 OkHttpClient，关闭时还会 evictAll 清空连接池，
+     * 结果每翻一条短视频都要重新 DNS + TCP + TLS 握手；改成进程级共享后，连续
+     * 播放同一 CDN 时可直接复用长连接，显著降低起播延迟（尤其手表等弱 CPU 设备）。
+     */
+    private static final OkHttpClient SHARED_CLIENT = NetWorkUtil.setOkHttpSsl(
+            new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .connectionPool(new ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
             .dns(new NetWorkUtil.Inet4Selector())
             .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
             .build();
@@ -78,9 +91,13 @@ public final class DashPlaybackProxy implements Closeable {
     // enforced here. Credentials are never carried off-site: upstreamHeaders() is recomputed for
     // every hop and only attaches the session on trusted hosts, while short-video and single-file
     // retries stay fully anonymous.
+    //
+    // 实验室「增强短视频加载策略」关闭时回到上游仓库口径：仅允许跳转到 B 站域名。
     static HttpUrl trustedRedirect(HttpUrl origin, String location) {
         HttpUrl target = origin.resolve(location);
-        return target != null && target.isHttps() ? target : null;
+        if (target == null || !target.isHttps()) return null;
+        if (IjkBackend.shortVideoForkPolicy()) return target;
+        return NetWorkUtil.isBilibiliHost(target.host()) ? target : null;
     }
 
     java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {
@@ -184,8 +201,6 @@ public final class DashPlaybackProxy implements Closeable {
         } finally {
             request.upstream = null;
             peers.remove(request);
-            // A response racing shutdown may return its connection after the listener's eviction.
-            if (closing.get()) client.connectionPool().evictAll();
         }
     }
 
@@ -229,7 +244,7 @@ public final class DashPlaybackProxy implements Closeable {
                 if (range != null && range.matches("bytes=[0-9]+-[0-9]*")) request.header("Range", range);
                 Response response;
                 try {
-                    Call call = client.newCall(request.build());
+                    Call call = SHARED_CLIENT.newCall(request.build());
                     // Publish before checking closing: shutdown will either see the call or
                     // this worker will see the close and never enter execute().
                     peer.upstream = call;
@@ -314,11 +329,7 @@ public final class DashPlaybackProxy implements Closeable {
             }
         } finally {
             peers.clear(); // queued peers have no worker finally block
-            try {
-                client.connectionPool().evictAll();
-            } finally {
-                workers.shutdownNow();
-            }
+            workers.shutdownNow();
         }
     }
 }
