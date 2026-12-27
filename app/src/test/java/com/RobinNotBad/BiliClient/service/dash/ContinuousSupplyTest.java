@@ -1,7 +1,5 @@
 package com.RobinNotBad.BiliClient.service.dash;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import java.io.*;
 import java.net.*;
 import java.nio.ByteBuffer;
@@ -38,21 +36,19 @@ public class ContinuousSupplyTest {
         final AtomicInteger gets=new AtomicInteger(),bytes=new AtomicInteger();
         final CountDownLatch release=new CountDownLatch(1),sent=new CountDownLatch(1);
         final ExecutorService workers=Executors.newFixedThreadPool(6);
-        final HttpServer server;
+        final ServerSocket server;
         final IndexedDashCore core;
         final boolean paced,truncate;
         Origin(boolean paced)throws Exception{this(paced,false);}
         Origin(boolean paced,boolean truncate)throws Exception{
             this.paced=paced;this.truncate=truncate;
-            server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),8);
-            server.setExecutor(workers);
-            server.createContext("/",this::serve);
-            server.start();
+            server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+            workers.execute(this::accept);
             OkHttpClient client=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).addInterceptor(chain->{
                 HttpUrl url=chain.request().url();
                 if(!url.host().equals("fixture.invalid"))throw new IOException("unexpected origin");
                 return chain.proceed(chain.request().newBuilder().url(url.newBuilder().scheme("http")
-                        .host("127.0.0.1").port(server.getAddress().getPort()).build()).build());
+                        .host("127.0.0.1").port(server.getLocalPort()).build()).build());
             }).build();
             IndexedDashCore created=null;
             try{
@@ -60,23 +56,47 @@ public class ContinuousSupplyTest {
                 assertTrue(new String(get("manifest.mpd"),"UTF-8").contains("SegmentTimeline"));
             }catch(Exception|Error failure){
                 if(created!=null)created.close();
-                server.stop(0);workers.shutdownNow();throw failure;
+                stop();throw failure;
             }
         }
-        void serve(HttpExchange x)throws IOException{
-            try{
-                byte[] buf=x.getRequestURI().getPath().equals("/v")?video:audio;
-                String[] range=x.getRequestHeaders().getFirst("Range").substring(6).split("-");
-                int first=Integer.parseInt(range[0]),last=Integer.parseInt(range[1]);
+        void stop(){
+            try{server.close();}catch(IOException ignored){}
+            workers.shutdownNow();
+        }
+        void accept(){
+            while(!server.isClosed()){
+                try{
+                    Socket socket=server.accept();
+                    try{workers.execute(()->serve(socket));}
+                    catch(RejectedExecutionException closed){socket.close();return;}
+                }catch(IOException closed){return;}
+            }
+        }
+        void serve(Socket socket){
+            try(Socket peer=socket){
+                peer.setSoTimeout(3000);
+                BufferedReader in=new BufferedReader(new InputStreamReader(peer.getInputStream(),"US-ASCII"));
+                String request=in.readLine(),range=null;
+                if(!"GET /v HTTP/1.1".equals(request)&&!"GET /a HTTP/1.1".equals(request))return;
+                for(String line;(line=in.readLine())!=null&&!line.isEmpty();){
+                    if(line.regionMatches(true,0,"Range: bytes=",0,13))range=line.substring(13);
+                }
+                if(range==null||!range.matches("[0-9]{1,7}-[0-9]{1,7}"))return;
+                byte[] buf=request.startsWith("GET /v ")?video:audio;
+                String[] bounds=range.split("-");
+                int first=Integer.parseInt(bounds[0]),last=Integer.parseInt(bounds[1]);
+                if(last<first||last>=buf.length)return;
                 boolean media=first>=START;
                 if(media){gets.incrementAndGet();if(paced)Thread.sleep(105);}
-                x.getResponseHeaders().add("Content-Range","bytes "+first+"-"+last+"/"+buf.length);
-                x.sendResponseHeaders(206,last-first+1);
+                OutputStream out=peer.getOutputStream();
+                out.write(("HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes "+
+                        first+"-"+last+"/"+buf.length+"\r\nContent-Length: "+(last-first+1)+"\r\n\r\n")
+                        .getBytes("US-ASCII"));
                 for(int pos=first;pos<=last;pos+=SIZE){
                     if(media&&paced&&pos>first)Thread.sleep(55);
                     if(truncate&&buf==video&&first==START&&pos==START+SIZE){
                         // Publish less than one successor, including a deliberately bad prefix.
-                        x.getResponseBody().write(new byte[SIZE-1]);x.getResponseBody().flush();
+                        out.write(new byte[SIZE-1]);out.flush();
                         sent.countDown();return;
                     }
                     if(!paced&&buf==video&&first==START&&pos==START+2*SIZE){
@@ -84,11 +104,11 @@ public class ContinuousSupplyTest {
                         if(!release.await(5,TimeUnit.SECONDS))throw new IOException("test deadline");
                     }
                     int n=Math.min(SIZE,last-pos+1);
-                    x.getResponseBody().write(buf,pos,n);x.getResponseBody().flush();
+                    out.write(buf,pos,n);out.flush();
                     if(media)bytes.addAndGet(n);
                 }
             }catch(InterruptedException e){Thread.currentThread().interrupt();}
-            finally{x.close();}
+            catch(IOException disconnected){/* close/seek may abandon a speculative suffix */}
         }
         byte[] get(String suffix)throws IOException{return get(suffix,null);}
         byte[] get(String suffix,String range)throws IOException{
@@ -105,7 +125,7 @@ public class ContinuousSupplyTest {
             assertArrayEquals(Arrays.copyOfRange(v?video:audio,start,start+SIZE),
                     get((v?"v.mp4":"a.m4a")+"/s"+i+".m4s"));
         }
-        public void close(){release.countDown();core.close();server.stop(0);workers.shutdownNow();}
+        public void close(){release.countDown();core.close();stop();}
     }
     @Test public void requestedSegmentDoesNotWaitForLaterSegments()throws Exception{
         try(Origin o=new Origin(false)){
