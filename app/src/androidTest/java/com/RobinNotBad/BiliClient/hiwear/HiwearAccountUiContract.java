@@ -85,6 +85,26 @@ public final class HiwearAccountUiContract {
             return HiwearFixtureImeRoute.prepare(runner,visual);
         }
     }
+    // Register before either transition, including BACK from the account.
+    // Per-poll registration starts too late to observe the old window leaving.
+    // This only subscribes to changes. All owner and touch proofs still run.
+    private AutoCloseable observeNotice(){
+        if(Build.VERSION.SDK_INT!=30||!context.getPackageManager().hasSystemFeature("android.hardware.type.watch"))
+            return null;
+        android.app.UiAutomation ui=runner.getUiAutomation();
+        android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+        require(info!=null,"actual Wear window observer");
+        int flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        if((info.flags&flag)!=0)return null;
+        info.flags|=flag;
+        ui.setServiceInfo(info);
+        return ()->{
+            android.accessibilityservice.AccessibilityServiceInfo current=ui.getServiceInfo();
+            require(current!=null,"restore Wear window observer");
+            current.flags&=~flag;
+            ui.setServiceInfo(current);
+        };
+    }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}
     private void exercise(float scale,String shape)throws Exception{
@@ -148,13 +168,15 @@ public final class HiwearAccountUiContract {
             require(prefs.edit().putFloat("dpi",scale).putBoolean("player_ui_round",true)
                     .putString("round_ui_mode",shape).putBoolean("ui_rotatory_enable",true).commit(),"set display fixture");
             main(()->BiliTerminal.DPI_FORCE_CHANGE=true);
-            visual.stage("initial-announcement");
-            announcement=runner.startActivitySync(new Intent(context,HiwearAnnouncementActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            runner.waitForIdleSync();require(reads.get()==0 && opens.get()==0,"anonymous entry creates no account/requests");
-            tap(announcement,"announcement-load",()->announcement.findViewById(R.id.hiwear_announcement_load));
-            waitFor(()->reads.get()==1 && text(announcement,R.id.hiwear_announcement_body).contains("合成附件"));
-            require(opens.get()==0 && writes.get()==0 && queries.get()==0 && gets.get()==0,"public load no authenticated/attachment action");
-            openAccount();
+            try(AutoCloseable observer=observeNotice()){
+                visual.stage("initial-announcement");
+                announcement=runner.startActivitySync(new Intent(context,HiwearAnnouncementActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                runner.waitForIdleSync();require(reads.get()==0 && opens.get()==0,"anonymous entry creates no account/requests");
+                tap(announcement,"announcement-load",()->announcement.findViewById(R.id.hiwear_announcement_load));
+                waitFor(()->reads.get()==1 && text(announcement,R.id.hiwear_announcement_body).contains("合成附件"));
+                require(opens.get()==0 && writes.get()==0 && queries.get()==0 && gets.get()==0,"public load no authenticated/attachment action");
+                openAccount();
+            }
             waitFor(()->opens.get()==1 && text(page,R.id.hiwear_account_status).contains("未登录"));
             if(Build.VERSION.SDK_INT==30&&HiwearAccountVisualEvidence.wearEditorWitness(page)){
                 visual.stage("fixture-ime-select");
@@ -239,10 +261,13 @@ public final class HiwearAccountUiContract {
             // Return/re-enter through the same notice: only local history, no automatic requests.
             int before=writes.get()+queries.get()+gets.get();
             Activity retired=page;
-            runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-            waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
-            page=null;runner.waitForIdleSync();
-            waitFor(()->announcement.hasWindowFocus());openAccount();waitFor(()->opens.get()==2 && findText(page,"另存为 · good.bin")!=null);
+            try(AutoCloseable observer=observeNotice()){
+                runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
+                page=null;runner.waitForIdleSync();
+                waitFor(()->announcement.hasWindowFocus());openAccount();
+            }
+            waitFor(()->opens.get()==2 && findText(page,"另存为 · good.bin")!=null);
             require(before==writes.get()+queries.get()+gets.get(),"revisit uses only local history");
             shot("history-file",()->findText(page,"good.bin · 8 B"),-1);
             shot("history",()->findText(page,"另存为 · good.bin"),-1);
