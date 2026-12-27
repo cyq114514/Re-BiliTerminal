@@ -92,12 +92,31 @@ public class HiwearAnnouncementReadOnlyTest {
     }
 
     @Test public void canonicalForumAuthorIsExactAndBodySignatureIsNotIdentity() {
-        for (String author : new String[]{"Qcumber100", "你滴勋宗", "紫色空灵_伊莲",
+        for (String author : new String[]{"Qcumber100", "qcumber100", "你滴勋宗", "紫色空灵_伊莲",
                 "zisekongling", "一只毛子球", "跃迁信绪"}) assertTrue(HiwearAnnouncementApi.isAllowedAuthor(author));
-        for (String author : new String[]{" Qcumber100 ", "qcumber100", "z\u0131sekongling",
+        for (String author : new String[]{" Qcumber100 ", "qcumber100 ", "qCumber100",
+                "QCUMBER100", "ｑcumber100", "6339", "Zisekongling", "z\u0131sekongling",
                 "zi\u017fekongling", "zise\u212Aongling", "unlisted", ""})
             assertFalse("noncanonical forum name", HiwearAnnouncementApi.isAllowedAuthor(author));
         assertFalse(HiwearAnnouncementApi.isAllowedAuthor(null));
+    }
+
+    @Test public void onlyConfirmedAliasesShareNumberAndNewestKeepsRawAuthor() throws Exception {
+        String text = "【公告】测试\n【公告类型】重要公告\n测试正文\n公告编号：Q1";
+        String response = page(5, post(1, "Qcumber100", text), post(2, "qcumber100", text),
+                post(3, "你滴勋宗", text), post(4, "qCumber100", text).put("authorId",6339),
+                post(5, "unknown", text).put("authorId",6339));
+        OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain ->
+                new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(200)
+                        .message("fixture").body(ResponseBody.create(JSON, response)).build()).build();
+        HiwearAnnouncementApi.Result result = HiwearAnnouncementApi.fetch(fixture,
+                new HiwearAnnouncementApi.Cancellation());
+        assertEquals(2, result.announcements.size());
+        assertEquals(3, result.announcements.get(0).postId);
+        HiwearAnnouncement item = result.announcements.get(1);
+        assertEquals(2, item.postId);
+        assertEquals("qcumber100", item.authorName);
+        assertTrue(item.eligible("重要公告"));
     }
 
     /** Actual socket-level fixture (not an app interceptor): the retry layer sees the HTTP 503. */

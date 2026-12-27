@@ -33,6 +33,12 @@ public class HiwearAttachmentCatalogTest {
         List<HiwearAttachmentCatalog.Attachment> eligible=HiwearAttachmentCatalog.parse(result,notice(),s.active());
         assertEquals(1,eligible.size());assertEquals(12,eligible.get(0).id);assertEquals("valid.bin",eligible.get(0).name);
         assertFalse(eligible.get(0).name.contains("PRIVATE_FIXTURE"));
+        JSONObject alias=new JSONObject(result.toString());
+        alias.getJSONArray("posts").getJSONObject(0).put("authorName","qcumber100");
+        try{HiwearAttachmentCatalog.parse(alias,notice(),s.active());fail("raw spelling changed");}
+        catch(IOException expected){}
+        assertEquals(1,HiwearAttachmentCatalog.parse(alias,
+                new HiwearAttachmentCatalog.Notice(6087,42,7,"qcumber100","FIXTURE-N1"),s.active()).size());
         for(String key:new String[]{"authorName","id","position","content","isDeleted"}) {
             JSONObject wrong=new JSONObject(result.toString());JSONObject post=wrong.getJSONArray("posts").getJSONObject(0);
             post.put(key,key.equals("authorName")?"Other":key.equals("content")?"【公告】替换\n公告编号：OTHER":

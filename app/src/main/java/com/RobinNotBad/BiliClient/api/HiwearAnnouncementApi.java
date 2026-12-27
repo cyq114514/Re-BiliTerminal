@@ -107,10 +107,16 @@ public final class HiwearAnnouncementApi {
         }
     }
 
+    /** Maintainer-confirmed spelling pair, for same-topic numbering only.
+     * Keep the raw service spelling for account and attachment verification. */
+    public static String numberingAuthor(String author) {
+        return "qcumber100".equals(author) ? "Qcumber100" : author;
+    }
+
     public static boolean isAllowedAuthor(String author) {
         if (author == null) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS)
-            if (allowed.equals(author)) return true;
+            if (allowed.equals(numberingAuthor(author))) return true;
         return false;
     }
 
@@ -210,7 +216,7 @@ public final class HiwearAnnouncementApi {
         Set<String> numbers = new HashSet<>();
         for (java.util.Iterator<HiwearAnnouncement> it = result.iterator(); it.hasNext(); ) {
             HiwearAnnouncement item = it.next();
-            if (!numbers.add(item.authorName + ":" + item.number)) it.remove();
+            if (!numbers.add(numberingAuthor(item.authorName) + ":" + item.number)) it.remove();
         }
         limited |= end > 0 || result.size() > MAX_RESULTS;
         if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));

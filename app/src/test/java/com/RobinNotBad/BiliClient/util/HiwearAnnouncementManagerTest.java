@@ -145,6 +145,31 @@ public class HiwearAnnouncementManagerTest {
         minor.authorName = "你滴勋宗";
         assertTrue(unread(minor));
     }
+    @Test public void aliasReadMigratesBothSpellingsAndClearsOnlyMatchingBadge() {
+        HiwearAnnouncement item = new HiwearAnnouncement();
+        item.number = "T1";
+        item.authorName = "qcumber100";
+        String canonical = ",UWN1bWJlcjEwMDpUMQ==,";
+        String lower = ",cWN1bWJlcjEwMDpUMQ==,";
+        String other = ",UWN1bWJlcjEwMDpUMg==,";
+        prefs.edit().putString("hiwear_notice_read", canonical).commit();
+        assertFalse(unread(item));
+        item.authorName = "Qcumber100";
+        prefs.edit().putString("hiwear_notice_read", lower)
+                .putString("hiwear_notice_minor", lower + canonical + other).commit();
+        assertFalse(unread(item));
+        read(item);
+        item.authorName = "qcumber100";
+        read(item);
+        assertEquals(canonical, prefs.getString("hiwear_notice_read", ""));
+        assertEquals(other, prefs.getString("hiwear_notice_minor", ""));
+        item.number = "T2";
+        assertTrue(unread(item));
+        read(item);
+        assertFalse(hasUnreadMinorNotice());
+        assertEquals(other + canonical, prefs.getString("hiwear_notice_read", ""));
+        assertEquals("qcumber100", item.authorName);
+    }
     @Test public void busyHasNoCooldownButRealFailureDoes() throws Exception {
         AtomicBoolean busy = (AtomicBoolean) field(HiwearAnnouncementApi.class, "IN_FLIGHT").get(null);
         try {

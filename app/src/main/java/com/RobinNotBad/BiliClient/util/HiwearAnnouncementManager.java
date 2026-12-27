@@ -51,12 +51,19 @@ public final class HiwearAnnouncementManager {
     // A repost from the same verified account keeps its number. Different publishers
     // may use overlapping numbering schemes. Base64 cannot inject our delimiter.
     private static String key(HiwearAnnouncement item) {
+        return key(item, HiwearAnnouncementApi.numberingAuthor(item.authorName));
+    }
+    private static String key(HiwearAnnouncement item, String author) {
         if (item.number.isEmpty()) return "," + item.postId + ",";
-        byte[] bytes = (item.authorName + ":" + item.number).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bytes = (author + ":" + item.number).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         return "," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) + ",";
     }
     public static boolean unread(HiwearAnnouncement item) {
-        return !SharedPreferencesUtil.getString(READ, "").contains(key(item));
+        String read = SharedPreferencesUtil.getString(READ, "");
+        return !read.contains(key(item)) && (!q100(item) || !read.contains(key(item, "qcumber100")));
+    }
+    private static boolean q100(HiwearAnnouncement item) {
+        return "Qcumber100".equals(HiwearAnnouncementApi.numberingAuthor(item.authorName));
     }
     public static void read(HiwearAnnouncement item) {
         String id = key(item);
@@ -64,6 +71,12 @@ public final class HiwearAnnouncementManager {
         String old = SharedPreferencesUtil.getString(READ, "");
         String minors = SharedPreferencesUtil.getString(MINOR, "");
         SharedPreferences.Editor editor = SharedPreferencesUtil.getSharedPreferences().edit();
+        if (q100(item) && !item.number.isEmpty()) {
+            String alias = key(item, "qcumber100");
+            old = old.replace(alias, "");
+            minors = minors.replace(alias, "");
+            editor.putString(READ, old);
+        }
         if (!old.contains(id)) {
             String next = id + old;
             // Never retain a partial post ID.
