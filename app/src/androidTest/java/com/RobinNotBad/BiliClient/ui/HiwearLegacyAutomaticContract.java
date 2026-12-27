@@ -1,0 +1,457 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.IBinder;
+import android.os.SystemClock;
+import android.text.Layout;
+import android.util.DisplayMetrics;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import androidx.recyclerview.widget.RecyclerView;
+import com.RobinNotBad.BiliClient.BiliTerminal;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.video.RecommendActivity;
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
+import com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager;
+import com.RobinNotBad.BiliClient.util.NetWorkUtil;
+import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.security.MessageDigest;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.*;
+import org.json.*;
+import static org.junit.Assert.*;
+
+/** The framework runner (no ActivityScenario) checks the real 1.8x popup on each
+ * older square AVD and its explicit logical-round mode. No real forum or login. */
+final class HiwearLegacyAutomaticContract {
+    private static final String AUTO = SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK;
+    private static final String OK="hiwear_notice_success", FAIL="hiwear_notice_failure";
+    private static final String READ="hiwear_notice_read", MINOR="hiwear_notice_minor";
+    private final Instrumentation runner;
+    private final Context context;
+    private final String shape;
+    private final boolean round;
+    private final Field dialogField;
+    private final AtomicInteger calls=new AtomicInteger(), invalid=new AtomicInteger();
+    private final DisplayMetrics physical=new DisplayMetrics();
+
+    private HiwearLegacyAutomaticContract(Instrumentation r,String shape)throws Exception{
+        runner=r;context=r.getTargetContext();this.shape=shape;round="round".equals(shape);
+        dialogField=field(HiwearAnnouncementManager.class,"dialog");
+        ((WindowManager)context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(physical);
+    }
+    static void run(Instrumentation r,String shape)throws Exception{
+        assertTrue("fixed fixture shape","square".equals(shape)||"round".equals(shape));
+        new HiwearLegacyAutomaticContract(r,shape).run();
+    }
+    private static Field field(Class<?> c,String name)throws Exception{
+        Field f=c.getDeclaredField(name);f.setAccessible(true);return f;
+    }
+    private static JSONObject post(int id,String tier,String title)throws Exception{
+        return new JSONObject().put("id",id).put("timestamp",id).put("position",id)
+                .put("authorName","Qcumber100").put("content","【公告】"+title+"\n公告类型："+tier
+                        +"\n测试正文，明确显示公告内容。\n公告编号：T"+id);
+    }
+    private static Response response(Request request,String content){
+        return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(ResponseBody.create(MediaType.parse("application/json"),content)).build();
+    }
+    private static String key(int i){
+        return ","+android.util.Base64.encodeToString(("Qcumber100:T"+i).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                android.util.Base64.NO_WRAP)+",";
+    }
+    private void main(Runnable work){OfflineFeedDeviceEvidence.main(work);}
+    private Dialog dialog(){
+        try{return (Dialog)dialogField.get(null);}
+        catch(IllegalAccessException e){throw new AssertionError(e);}
+    }
+    @SuppressWarnings("unchecked")
+    private void run()throws Exception{
+        assertTrue(BuildConfig.DEBUG&&("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))
+                &&"com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName()));
+        assertTrue(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21||Build.VERSION.SDK_INT==28);
+        if(Build.VERSION.SDK_INT==19)assertTrue("actual 240x240 KitKat framebuffer",physical.widthPixels==240&&physical.heightPixels==240);
+        SharedPreferences p=SharedPreferencesUtil.getSharedPreferences();
+        assertTrue(p.getLong(SharedPreferencesUtil.mid,0L)==0L
+                &&p.getString(SharedPreferencesUtil.cookies,"").isEmpty());
+        Map<String,?> before=p.getAll();
+        String[] keys={AUTO,OK,FAIL,READ,MINOR,SharedPreferencesUtil.MENU_SORT,
+                SharedPreferencesUtil.NEW_UI_DESIGN,SharedPreferencesUtil.QOOKIE_MENU_ENABLE,SharedPreferencesUtil.last_version,
+                SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,"menu_announcement","tutorial_ver_recommend","home_app_recommend",
+                "home_app_recommend_sign",SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+                SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
+                "dpi",ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE};
+        final boolean force=BiliTerminal.DPI_FORCE_CHANGE;
+        JSONArray posts=new JSONArray().put(post(3,"次要公告","MINOR")).put(post(1,"重要公告","OLD"))
+                .put(post(4,"未知","UNKNOWN")).put(post(2,"重要公告","LATEST"));
+        String payload=new JSONObject().put("result",true).put("totalPostNum",4).put("posts",posts).toString();
+        Field anon=field(HiwearAnnouncementApi.class,"client"),busy=field(HiwearAnnouncementApi.class,"IN_FLIGHT");
+        AtomicBoolean inFlight=(AtomicBoolean)busy.get(null);
+        assertFalse("no previous forum request",inFlight.get());
+        Object old=anon.get(null);
+        AtomicReference<OkHttpClient> bili=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
+        OkHttpClient original=bili.getAndSet(new OkHttpClient.Builder().addInterceptor(c->
+                response(c.request(),"{\"code\":0,\"data\":{\"items\":[]}}")).build());
+        Activity page=null;Throwable primary=null;
+        try{
+            anon.set(null,new OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).addInterceptor(c->{
+                Request req=c.request();
+                okio.Buffer body=new okio.Buffer();
+                req.body().writeTo(body);
+                try{
+                    JSONObject q=new JSONObject(body.readUtf8()), args=q.getJSONObject("params");
+                    if(!HiwearAnnouncementApi.ENDPOINT.equals(req.url().toString())
+                            ||req.header("Cookie")!=null||req.header("Authorization")!=null
+                            ||!"getThread".equals(q.getString("method"))||args.length()!=3
+                            ||args.getLong("topicId")!=6087||args.getInt("startNum")!=1
+                            ||(args.getInt("lastNum")!=1&&args.getInt("lastNum")!=4))
+                        throw new IOException("not the fixed anonymous fixture request");
+                }catch(Exception denied){invalid.incrementAndGet();throw new IOException("unexpected fixture request");}
+                calls.incrementAndGet();return response(req,payload);
+            }).build());
+            assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR)
+                    .putString(SharedPreferencesUtil.MENU_SORT,"announcement").putBoolean("menu_announcement",true)
+                    .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN,true).putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE,false)
+                    .putString(SharedPreferencesUtil.last_version,BuildConfig.VERSION_NAME)
+                    .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,Integer.MAX_VALUE).putInt("tutorial_ver_recommend",999)
+                    .putBoolean("home_app_recommend",true).putBoolean("home_app_recommend_sign",false)
+                    .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START,false)
+                    .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,false)
+                    .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,false)
+                    .putFloat("dpi",1.8f).putBoolean(ScreenProfile.KEY_ROUND_ENABLED,true)
+                    .putString(ScreenProfile.KEY_MODE,shape).commit());
+            assertFalse(p.contains(AUTO));
+            main(()->BiliTerminal.DPI_FORCE_CHANGE=true);
+            page=open(MenuActivity.class);String[] dismiss=touch(page,"稍后","menu");
+            assertEquals(2,calls.get());assertEquals(0,invalid.get());
+            assertTrue(p.contains(OK)&&!p.contains(FAIL));assertFalse(p.contains(READ));
+            assertEquals(key(3),p.getString(MINOR,""));badge(page,true);
+            receipt("menu",page,dismiss,2);retire(page);page=null;
+            assertTrue(p.edit().remove(OK).commit());
+            page=open(RecommendActivity.class);String[] read=touch(page,"已读","recommend");
+            assertEquals(4,calls.get());assertEquals(0,invalid.get());
+            assertEquals(key(2),p.getString(READ,""));assertEquals(key(3),p.getString(MINOR,""));
+            receipt("recommend",page,read,4);retire(page);page=null;
+            page=open(MenuActivity.class);badge(page,true);assertEquals(4,calls.get());
+            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,false);
+            assertEquals(key(2),p.getString(READ,""));assertEquals(4,calls.get());assertEquals(0,invalid.get());
+            OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
+            status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=0");
+        }catch(Throwable failure){
+            primary=failure;
+            try{saveFailure(page);}catch(Throwable unavailable){failure.addSuppressed(unavailable);}
+            rethrow(failure);
+        }finally{
+            // The test owns all operations and fixture values. Always retire
+            // before restoring the independent anonymous and Bili clients.
+            try{
+                try{main(()->p.edit().putBoolean(AUTO,false).apply());retire(page);}
+                finally{
+                    long end=SystemClock.uptimeMillis()+5000;
+                    while(inFlight.get()&&SystemClock.uptimeMillis()<end)SystemClock.sleep(50);
+                    assertFalse("retire old transport before restoring fixture",inFlight.get());
+                    SharedPreferences.Editor restore=p.edit();
+                    for(String k:keys){
+                        Object v=before.get(k);if(v==null)restore.remove(k);
+                        else if(v instanceof String)restore.putString(k,(String)v);
+                        else if(v instanceof Boolean)restore.putBoolean(k,(Boolean)v);
+                        else if(v instanceof Integer)restore.putInt(k,(Integer)v);
+                        else if(v instanceof Long)restore.putLong(k,(Long)v);
+                        else if(v instanceof Float)restore.putFloat(k,(Float)v);
+                        else throw new AssertionError("unexpected fixture preference type");
+                    }
+                    assertTrue(restore.commit());
+                    main(()->BiliTerminal.DPI_FORCE_CHANGE=force);
+                    anon.set(null,old);bili.set(original);
+                }
+            }catch(Throwable cleanup){if(primary!=null)primary.addSuppressed(cleanup);else rethrow(cleanup);}
+        }
+    }
+    private static void rethrow(Throwable t)throws Exception{
+        if(t instanceof Exception)throw (Exception)t;
+        if(t instanceof Error)throw (Error)t;
+        throw new AssertionError(t);
+    }
+    private void saveFailure(Activity page)throws Exception{
+        Owned[] o={null};main(()->o[0]=observed());
+        if(o[0]!=null){if(!exactActive(o[0]))return;}
+        else{if(page==null)return;OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);}
+        Bitmap shot=runner.getUiAutomation().takeScreenshot();
+        if(shot==null)return;
+        try{
+            if(o[0]!=null){if(!exactActive(o[0]))return;}
+            else OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
+            if(shot.getWidth()==physical.widthPixels&&shot.getHeight()==physical.heightPixels)save("run","failure",shot);
+        }finally{shot.recycle();}
+    }
+    private Activity open(Class<? extends Activity> cls){
+        Activity a=runner.startActivitySync(new Intent(context,cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        assertNotNull(a);
+        main(()->{
+            ScreenProfile.Profile p=ScreenProfile.current(a);
+            assertFalse("legacy lane is a native square device",p.deviceRound);
+            assertEquals(round,p.roundUi);
+            // ScreenProfile can conservatively clamp to system-bar content.
+            // The real screenshot and pointer bounds still use the framebuffer.
+            assertTrue(p.widthPx>0&&p.widthPx<=physical.widthPixels
+                    &&p.heightPx>0&&p.heightPx<=physical.heightPixels);
+            assertEquals((int)(physical.density*160*1.8f),a.getResources().getDisplayMetrics().densityDpi);
+        });
+        return a;
+    }
+    private void retire(Activity a){
+        if(a==null)return;
+        main(a::finish);
+        assertTrue("actual activity retired",OfflineFeedDeviceEvidence.await(5000,a::isDestroyed));
+    }
+    private void badge(Activity a,boolean shown){
+        OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);
+        RecyclerView grid=a.findViewById(R.id.menu_grid);
+        assertNotNull(grid);
+        assertTrue("layout settled",OfflineFeedDeviceEvidence.await(3000,
+                ()->!grid.hasPendingAdapterUpdates()&&!grid.isLayoutRequested()));
+        main(()->{
+            assertTrue(grid.isShown());TextView value=null;
+            for(int i=0;i<grid.getChildCount();i++){
+                View item=grid.getChildAt(i);TextView label=item.findViewById(R.id.menu_label);
+                if(label!=null&&"公告".contentEquals(label.getText())){
+                    assertNull("single announcement menu item",value);value=item.findViewById(R.id.menu_badge);
+                }
+            }
+            assertNotNull("real announcement badge",value);
+            assertEquals(shown?View.VISIBLE:View.GONE,value.getVisibility());
+            if(shown){assertTrue("1".contentEquals(value.getText()));
+                Rect actual=new Rect();assertTrue(OfflineFeedDeviceEvidence.screenBounds(value,actual)&&safe(actual));}
+        });
+    }
+
+    private boolean safe(Rect r){
+        if(r.isEmpty()||r.left<0||r.top<0||r.right>physical.widthPixels||r.bottom>physical.heightPixels)return false;
+        return !round||RoundGeometry.maxCornerDepth(r,physical.widthPixels/2,physical.heightPixels/2,
+                RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-2)<=0f;
+    }
+    private Rect viewport(View view){
+        Rect bounds=new Rect(),frame=new Rect();
+        if(!OfflineFeedDeviceEvidence.screenBounds(view,bounds))return new Rect();
+        view.getRootView().getWindowVisibleDisplayFrame(frame);
+        if(!bounds.intersect(frame)||!bounds.intersect(0,0,physical.widthPixels,physical.heightPixels))return new Rect();
+        return bounds;
+    }
+    private TextView exact(View v,String label){
+        if(v instanceof TextView&&label.contentEquals(((TextView)v).getText()))return (TextView)v;
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){
+            TextView found=exact(g.getChildAt(i),label);if(found!=null)return found;}}
+        return null;
+    }
+    private static final class Owned{
+        final Dialog dialog;final View root;final IBinder token;final int window;
+        Owned(Dialog d,View r,IBinder t,int id){dialog=d;root=r;token=t;window=id;}
+        boolean same(Owned o){return o!=null&&dialog==o.dialog&&root==o.root&&token==o.token&&window==o.window;}
+    }
+    private Owned observed(){
+        Dialog d=dialog();if(d==null||!d.isShowing()||d.getWindow()==null)return null;
+        View root=d.getWindow().getDecorView();IBinder t=root.getWindowToken();
+        if(t==null||!root.hasWindowFocus()||!root.isAttachedToWindow()||!root.isShown())return null;
+        AccessibilityNodeInfo node=root.createAccessibilityNodeInfo();
+        if(node==null)return null;
+        try{return node.getWindowId()<0?null:new Owned(d,root,t,node.getWindowId());}
+        finally{node.recycle();}
+    }
+    private boolean exactActive(Owned o){
+        if(o==null)return false;
+        AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
+        if(active==null)return false;
+        try{if(!active.isVisibleToUser()||active.getWindowId()!=o.window
+                ||active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName()))return false;}
+        finally{active.recycle();}
+        Owned[] again={null};main(()->again[0]=observed());return o.same(again[0]);
+    }
+    private OfflineFeedDeviceEvidence.EntryTarget titleGlyph(Owned o){
+        TextView message=o.root.findViewById(R.id.dialog_message);
+        if(message==null||!message.isAttachedToWindow()||message.getWindowToken()!=o.token
+                ||!message.getText().toString().startsWith("LATEST\n"))return null;
+        Layout layout=message.getLayout();
+        if(layout==null||layout.getLineCount()<1||layout.getEllipsisCount(0)!=0||!"LATEST".equals(
+                layout.getText().subSequence(0,layout.getLineEnd(0)).toString().trim()))return null;
+        for(View v=message;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+            if(!v.getMatrix().isIdentity())return null;
+        Rect shown=viewport(message),scroll=viewport(o.root.findViewById(R.id.dialog_scroll));
+        if(shown.isEmpty()||!shown.intersect(scroll))return null;
+        final int margin=3,w=message.getWidth()+2*margin,h=message.getHeight()+2*margin;
+        if(w<8||h<8||(long)w*h>200000)return null;
+        int[] origin=new int[2];message.getLocationOnScreen(origin);origin[0]-=margin;origin[1]-=margin;
+        int topOffset=margin+message.getTotalPaddingTop()-message.getScrollY();
+        Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas canvas=new Canvas(template);
+            canvas.translate(margin+message.getCompoundPaddingLeft()-message.getScrollX(),topOffset);
+            layout.draw(canvas);
+            int[] alpha=new int[w*h];template.getPixels(alpha,0,w,0,0,w,h);
+            for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
+            int top=topOffset+layout.getLineTop(0),bottom=topOffset+layout.getLineBottom(0);
+            int[] b=HiwearAccountVisualEvidence.completeImeLineInk(alpha,w,h,top,bottom,origin[0],origin[1],
+                    shown.left,shown.top,shown.right,shown.bottom,scroll.left,scroll.top,scroll.right,scroll.bottom,
+                    physical.widthPixels,physical.heightPixels,false,round);
+            if(b==null)return null;
+            Rect ink=new Rect(origin[0]+b[0],origin[1]+b[1],origin[0]+b[2],origin[1]+b[3]),crop=new Rect(ink);
+            crop.inset(-2,-2);
+            if(!crop.intersect(shown)||!crop.intersect(origin[0],origin[1]+top,origin[0]+w,origin[1]+bottom))return null;
+            int[] mask=new int[crop.width()*crop.height()];
+            for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
+                mask[y*crop.width()+x]=alpha[(crop.top-origin[1]+y)*w+crop.left-origin[0]+x];
+            return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,mask);
+        }finally{template.recycle();}
+    }
+    private OfflineFeedDeviceEvidence.EntryTarget buttonGlyph(Activity a,Owned o,String label){
+        TextView button=exact(o.root,label);
+        if(button==null||!button.isClickable()||!button.isEnabled()||button.getWindowToken()!=o.token)return null;
+        OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(a,o.root,button,viewport(button));
+        return glyph!=null&&safe(glyph.ink)?glyph:null;
+    }
+    private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
+        if(!exactActive(o))return null;
+        Bitmap frame=runner.getUiAutomation().takeScreenshot();
+        if(frame==null)return null;
+        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o)){
+            frame.recycle();return null;
+        }
+        double[] score=glyph.score(frame);
+        if(score[0]<.45||score[1]<20){frame.recycle();return null;}
+        return frame;
+    }
+    private String[] touch(Activity a,String label,String phase)throws Exception{
+        long end=SystemClock.uptimeMillis()+15000;
+        Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
+        String titleSha=null,firstSha=null,hitSha=null,titleInk=null,touchInk=null;int x=0,y=0,window=-1,strokes=0;
+        while(SystemClock.uptimeMillis()<end){
+            main(()->{owner[0]=observed();glyph[0]=owner[0]==null?null:titleGlyph(owner[0]);});
+            if(glyph[0]!=null&&exactActive(owner[0])){
+                Owned o=owner[0];OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
+                Bitmap shot=realFrame(o,g);
+                if(shot!=null){try{titleSha=save(phase,"title",shot);titleInk=rect(g.ink);}finally{shot.recycle();}break;}
+            }else if(owner[0]!=null&&strokes<2&&exactActive(owner[0])){
+                Owned o=owner[0];int[] offset={0};
+                main(()->offset[0]=((ScrollView)o.root.findViewById(R.id.dialog_scroll)).getScrollY());
+                if(offset[0]>0){swipe(o,false);strokes++;}
+            }
+            SystemClock.sleep(80);
+        }
+        assertNotNull("complete latest title in actual owned compositor",titleSha);
+        Owned fixed=owner[0];
+        end=SystemClock.uptimeMillis()+20000;
+        while(SystemClock.uptimeMillis()<end){
+            main(()->{owner[0]=observed();glyph[0]=fixed.same(owner[0])?buttonGlyph(a,fixed,label):null;});
+            assertTrue("same original modal owner",fixed.same(owner[0]));
+            OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
+            if(g!=null){
+                Bitmap shot=realFrame(fixed,g);
+                if(shot!=null){
+                    try{
+                        SystemClock.sleep(120);
+                        main(()->glyph[0]=buttonGlyph(a,fixed,label));
+                        if(!g.same(glyph[0])||!exactActive(fixed))continue;
+                        Bitmap second=realFrame(fixed,g);
+                        if(second==null)continue;
+                        try{
+                            firstSha=save(phase,"touch-first",shot);
+                            hitSha=save(phase,"touch",second);touchInk=rect(g.ink);x=g.x;y=g.y;window=fixed.window;
+                        }finally{second.recycle();}
+                        break;
+                    }finally{shot.recycle();}
+                }
+            }else if(strokes<6){swipe(fixed,true);strokes++;}
+            SystemClock.sleep(80);
+        }
+        assertNotNull("actual complete clickable label in the same compositor",hitSha);
+        assertTrue("same native modal at pointer",exactActive(fixed));
+        long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y);
+        SystemClock.sleep(60);
+        assertTrue("original modal still owns pointer before UP",exactActive(fixed));
+        event(down,MotionEvent.ACTION_UP,x,y);
+        assertTrue("one physical touch closed that modal only",
+                OfflineFeedDeviceEvidence.await(3000,()->dialog()==null&&!fixed.dialog.isShowing()));
+        OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);
+        Bitmap after=runner.getUiAutomation().takeScreenshot();
+        assertNotNull(after);String afterSha;
+        try{assertEquals(physical.widthPixels,after.getWidth());assertEquals(physical.heightPixels,after.getHeight());
+            OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);afterSha=save(phase,"after",after);}
+        finally{after.recycle();}
+        return new String[]{Integer.toString(window),Integer.toString(x),Integer.toString(y),Integer.toString(strokes),
+                titleSha,firstSha,hitSha,afterSha,titleInk,touchInk};
+    }
+    private void swipe(Owned o,boolean forward){
+        Rect[] box={null};int[] current={-1};
+        main(()->{
+            ScrollView scroll=o.root.findViewById(R.id.dialog_scroll);box[0]=viewport(scroll);current[0]=scroll.getScrollY();
+            assertTrue("actual vertical scroll available",scroll.getChildCount()==1
+                    &&(forward?scroll.getChildAt(0).getHeight()>scroll.getHeight()-scroll.getPaddingTop()-scroll.getPaddingBottom()+current[0]
+                    :current[0]>0));
+        });
+        Rect b=box[0];int x=b.centerX(),top=b.top+3,bottom=b.bottom-3;
+        while(top<bottom&&!safe(new Rect(x-2,top-1,x+3,top+2)))top++;
+        while(top<bottom&&!safe(new Rect(x-2,bottom-1,x+3,bottom+2)))bottom--;
+        int slop=ViewConfiguration.get(context).getScaledTouchSlop();
+        assertTrue("safe real scroll distance",bottom-top>slop+6&&exactActive(o));
+        int start=forward?bottom:top,finish=forward?top:bottom,first=start+(forward?-1:1)*(slop+1);
+        long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,start);
+        SystemClock.sleep(30);event(down,MotionEvent.ACTION_MOVE,x,first);
+        for(int i=1;i<=4;i++){SystemClock.sleep(30);event(down,MotionEvent.ACTION_MOVE,x,first+(finish-first)*i/4);}
+        assertTrue("same modal still owns scroll",exactActive(o));event(down,MotionEvent.ACTION_UP,x,finish);
+        assertTrue("actual scroll offset changed in requested direction",OfflineFeedDeviceEvidence.await(1500,
+                ()->o.same(observed())&&(forward?((ScrollView)o.root.findViewById(R.id.dialog_scroll)).getScrollY()>current[0]
+                    :((ScrollView)o.root.findViewById(R.id.dialog_scroll)).getScrollY()<current[0])));
+    }
+    private void event(long down,int action,int x,int y){
+        MotionEvent e=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);try{runner.sendPointerSync(e);}finally{e.recycle();}
+    }
+    private String save(String phase,String kind,Bitmap frame)throws Exception{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,bytes));
+        byte[] raw=bytes.toByteArray();File dir=new File(context.getFilesDir(),"hiwear-auto");
+        assertTrue(dir.isDirectory()||dir.mkdirs());
+        try(FileOutputStream f=new FileOutputStream(new File(dir,"hiwear-auto-"+shape+"-180-"+phase+"-"+kind+".png.b64"))){
+            f.write(android.util.Base64.encode(raw,android.util.Base64.NO_WRAP));
+        }
+        StringBuilder sha=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(raw))
+            sha.append(String.format(java.util.Locale.US,"%02x",b&255));
+        return sha.toString();
+    }
+    private static String rect(Rect r){return r.left+","+r.top+","+r.right+","+r.bottom;}
+    private void receipt(String phase,Activity host,String[] evidence,int requests){
+        status("HIWEAR_AUTO "+shape+"-180 "+phase+" w="+physical.widthPixels+" h="+physical.heightPixels
+                +" physicalDpi="+physical.densityDpi+" dpi="+host.getResources().getDisplayMetrics().densityDpi
+                +" native=0 logical="+(round?1:0)+" window="+evidence[0]+" x="+evidence[1]+" y="+evidence[2]
+                +" strokes="+evidence[3]+" title="+evidence[4]+" first="+evidence[5]+" touch="+evidence[6]+" after="+evidence[7]
+                +" titleInk="+evidence[8]+" touchInk="+evidence[9]+" requests="+requests);
+    }
+    private void status(String line){Bundle b=new Bundle();b.putString("stream","\n"+line+"\n");runner.sendStatus(0,b);}
+}

@@ -183,6 +183,18 @@ cleanup() {
         # The outer timeout owns our process group. Inner timeouts must not
         # create separate groups that survive the common deadline.
         timeout() { command timeout --foreground "$@"; }
+    # Only the failed new automatic profile's fixed private files, before
+    # unrelated optional groups spend the common hard diagnostic budget.
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_auto_pending:-} =~ ^(square|round)$ ]]; then
+        printf 'start %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
+        for stem in menu-title menu-touch-first menu-touch menu-after recommend-title recommend-touch-first recommend-touch recommend-after run-failure; do
+            shot="hiwear-auto-$hiwear_auto_pending-180-$stem.png"
+            if [[ ! -s "legacy-evidence/$shot" ]] && has_menu_shot "$shot" hiwear-auto; then
+                copy_menu_shot "$shot" hiwear-auto || :
+            fi
+        done
+        printf 'end %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_manual_started:-0} == 1 ]]; then
         printf 'start %s\n' hiwear-manual >>legacy-evidence/optional-track.txt
         copy_hiwear_marker_failure || printf 'HiWear marker diagnostics incomplete\\n' >&2
@@ -298,14 +310,15 @@ cleanup() {
             python3 -B scripts/legacy-resources/hiwear_boundary.py "legacy-evidence/$current_suite.txt" || :
         fi
         : >legacy-evidence/optional-track.txt || :
-        export API app rc hiwear_manual_started hiwear_account_started
+        export API app rc hiwear_manual_started hiwear_account_started hiwear_auto_pending
         export -f collect_optional has_menu_shot copy_menu_shot copy_hiwear_failure \
             copy_hiwear_marker_failure qookie_shots copy_ime_refresh_trace
         optional_rc=0
         timeout --kill-after=2 50 bash -c 'set -uo pipefail; collect_optional' || optional_rc=$?
         # Finish means the family's probes returned, not that every optional file existed.
-        for family in hiwear-manual hiwear-account qookie-focus qookie-frames sort menu codename rotary ime-trace; do
+        for family in hiwear-auto hiwear-manual hiwear-account qookie-focus qookie-frames sort menu codename rotary ime-trace; do
             case "$family" in
+                hiwear-auto) [[ ${hiwear_auto_pending:-} =~ ^(square|round)$ ]] || continue ;;
                 hiwear-manual) [[ ${hiwear_manual_started:-0} == 1 ]] || continue ;;
                 hiwear-account) [[ ${hiwear_account_started:-0} == 1 ]] || continue ;;
                 qookie-focus) [[ $API == 19 ]] || continue ;;
@@ -461,6 +474,24 @@ for scale in 100 180; do
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
     done
 done
+# Reuse the existing three old-API AVDs, after the original manual/account
+# portrait and PNG contracts. Each high-scale logical profile starts a fresh
+# app process via run_suite; no new emulator or real network/account.
+for shape in square round; do
+    suite="hiwear-auto-$shape"
+    hiwear_auto_pending="$shape"
+    run_suite "$suite" 180 150
+    for action in menu recommend; do
+        for stage in title touch-first touch after; do
+            current_suite="hiwear-auto-frame-$shape-$action-$stage"
+            copy_menu_shot "hiwear-auto-$shape-180-$action-$stage.png" hiwear-auto
+        done
+    done
+    current_suite="hiwear-auto-receipt-$shape"
+    python3 -B scripts/legacy-resources/evidence.py hiwear-auto-images "legacy-evidence/$suite-180.txt" "$API" "$suite" 180 legacy-evidence
+    hiwear_auto_pending=
+done
+printf 'API %s: actual automatic announcement Menu/Recommend, real touch and original PNG at 1.8×; native square and logical round; offline fixture. Not physical round hardware.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
 current_suite=qookie-frame-transfer
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.

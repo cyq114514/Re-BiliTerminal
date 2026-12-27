@@ -1,0 +1,95 @@
+"""Host controls for the new high-scale legacy auto-announcement proof."""
+import hashlib
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zlib
+from evidence import verify_result, verify_hiwear_auto_images
+
+
+def png(seed, blank=False, width=240, height=240):
+    def chunk(kind, data):
+        return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        for x in range(width):
+            value = 0 if blank else 220 if (x+y+seed)%3 else (seed+1)
+            raw.extend((value,value,value,255))
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR",struct.pack(">IIBBBBB",width,height,8,6,0,0,0)) +
+            chunk(b"IDAT",zlib.compress(raw)) + chunk(b"IEND",b""))
+
+
+def sha(data): return hashlib.sha256(data).hexdigest()
+
+
+def envelope(shape,digests,api="19"):
+    out = []
+    for case,reads in (("menu",2),("recommend",4)):
+        title,first,touch,after = digests[case]
+        out.append(f"HIWEAR_AUTO {shape}-180 {case} w=240 h=240 physicalDpi=160 dpi=288 "
+                   f"native=0 logical={int(shape=='round')} window=23 x=120 y=120 strokes=2 "
+                   f"title={title} first={first} touch={touch} after={after} titleInk=90,60,150,80 "
+                   f"touchInk=90,105,150,135 requests={reads}")
+    out.append(f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0")
+    progress = "".join(f"INSTRUMENTATION_STATUS: stream=\n\n{line}\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for line in out)
+    return progress+f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}\nINSTRUMENTATION_CODE: -1\n"
+
+
+class HiwearAutoEvidenceTest(unittest.TestCase):
+    def test_real_terminal_and_ordered_independent_receipts_required(self):
+        digests = {"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        normal = envelope("round",digests)
+        verify_result(normal,"19","hiwear-auto-round","180")
+        for wrong in (
+                normal.replace("logical=1","logical=0",1),
+                normal.replace("physicalDpi=160 dpi=288","physicalDpi=160 dpi=160",1),
+                normal.replace("w=240 h=240","w=239 h=240",1),
+                normal.replace("x=120 y=120","x=0 y=0",1),
+                normal.replace("titleInk=90,60,150,80","titleInk=0,0,40,25",1),
+                normal.replace("strokes=2","strokes=7",1),
+                normal.replace(" requests=2"," requests=4",1),
+                normal.replace(" round-180 menu "," round-180 recommend ",1),
+                normal.replace("HIWEAR_AUTO_OFF","BAD_OFF"),
+                normal.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 1",1),
+                normal.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_STATUS_CODE: 0",1),
+                normal.replace("PASS hiwear auto round","FAIL: auto round"),
+                normal.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: -1\nINSTRUMENTATION_CODE: -1"),
+                normal.replace("after="+"4"*64,"after="+"3"*64,1),
+                normal+normal):
+            with self.assertRaises(ValueError):
+                verify_result(wrong,"19","hiwear-auto-round","180")
+        with self.assertRaises(ValueError):
+            verify_result(normal,"19","hiwear-auto-square","180")
+
+    def test_original_png_crc_hash_geometry_and_contrast(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td)
+            digests={}
+            for i,case in enumerate(("menu","recommend")):
+                samples=[png(j+1+i*4) for j in range(4)]
+                digests[case]=tuple(map(sha,samples))
+                for stage,data in zip(("title","touch-first","touch","after"),samples):
+                    (folder/f"hiwear-auto-square-180-{case}-{stage}.png").write_bytes(data)
+            normal=envelope("square",digests)
+            verify_result(normal,"19","hiwear-auto-square","180")
+            verify_hiwear_auto_images(normal,"19","hiwear-auto-square","180",folder)
+            path=folder/"hiwear-auto-square-180-menu-touch.png"
+            original=path.read_bytes()
+            for bad in (png(7),original[:-1]):
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    verify_hiwear_auto_images(normal,"19","hiwear-auto-square","180",folder)
+            for bad in (png(7,blank=True),png(7,width=239)):
+                path.write_bytes(bad)
+                matched=normal.replace(sha(original),sha(bad))
+                with self.assertRaises(ValueError):
+                    verify_hiwear_auto_images(matched,"19","hiwear-auto-square","180",folder)
+            path.unlink()
+            with self.assertRaises(OSError):
+                verify_hiwear_auto_images(normal,"19","hiwear-auto-square","180",folder)
+
+
+if __name__=="__main__":unittest.main()

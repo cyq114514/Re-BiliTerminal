@@ -914,11 +914,74 @@ def terminal_diagnostic(lines, suite=""):
     return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
 
 
+def hiwear_auto_receipts(text, api, suite, scale):
+    """Only the two exact real pointer cases and final OFF receipt are accepted."""
+    check(api in ("19", "21", "28") and scale == "180" and suite in
+          ("hiwear-auto-square", "hiwear-auto-round"), "unknown automatic announcement case")
+    shape = suite.rsplit("-", 1)[1]
+    compact = [line for line in text.splitlines() if line.strip()]
+    terminal = f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}"
+    check(compact[-2:] == [terminal, "INSTRUMENTATION_CODE: -1"] and compact.count(terminal) == 1,
+          "automatic announcement lacks exact successful terminal")
+    pairs = []
+    for i, line in enumerate(compact):
+        if "HIWEAR_" not in line:
+            continue
+        check(line.startswith(("HIWEAR_AUTO ", "HIWEAR_AUTO_OFF "))
+              and i>0 and i<len(compact)-2 and compact[i-1]=="INSTRUMENTATION_STATUS: stream="
+              and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 0", "unpaired automatic announcement evidence")
+        pairs.append(line)
+    check(compact.count("INSTRUMENTATION_STATUS_CODE: 0") == 3 and len(pairs) == 3
+          and pairs[2] == f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0",
+          "missing/repeated automatic announcement actions or OFF receipt")
+    n = r"([0-9]{1,5})"
+    digest = r"([0-9a-f]{64})"
+    rectangle = r"([0-9]{1,5},[0-9]{1,5},[0-9]{1,5},[0-9]{1,5})"
+    records = []
+    for line,case,requests in zip(pairs,("menu","recommend"),(2,4)):
+        m = re.fullmatch(f"HIWEAR_AUTO {shape}-180 {case} w="+n+" h="+n+" physicalDpi="+n+" dpi="+n
+                         +f" native=0 logical={int(shape=='round')} window="+n+" x="+n+" y="+n
+                         +" strokes="+n+" title="+digest+" first="+digest+" touch="+digest+" after="+digest
+                         +" titleInk="+rectangle+" touchInk="+rectangle+f" requests={requests}",line)
+        check(m is not None,"wrong, reordered or incomplete automatic announcement evidence")
+        w,h,physical,dpi,owner,x,y,strokes = map(int,m.groups()[:8])
+        check(100<=w<=2000 and 100<=h<=2000 and (api!="19" or (w,h,physical)==(240,240,160))
+              and 80<=physical<=640 and abs(dpi-int(physical*1.8))<=1 and owner>=0
+              and 0<=x<w and 0<=y<h and 0<=strokes<=6, "invalid automatic announcement physical evidence")
+        def inside(r):
+            l,t,rgt,b=r
+            if not (0<=l<rgt<=w and 0<=t<b<=h):return False
+            if shape=="square":return True
+            radius=min(w,h)/2-2
+            return max(abs(l-w/2),abs(rgt-w/2))**2+max(abs(t-h/2),abs(b-h/2))**2<=radius**2
+        title_ink,touch_ink=(tuple(map(int,v.split(","))) for v in m.groups()[12:14])
+        check(inside(title_ink) and inside(touch_ink)
+              and touch_ink[0]<=x<touch_ink[2] and touch_ink[1]<=y<touch_ink[3],
+              "automatic announcement label/touch outside measured safe area")
+        hashes=m.groups()[8:12]
+        check(hashes[2]!=hashes[3], "automatic announcement modal never changed")
+        records.append((case,w,h,hashes,title_ink,touch_ink))
+    check(records[0][1:3]==records[1][1:3],"inconsistent physical device geometry")
+    return records
+
+
+def verify_hiwear_auto_images(text,api,suite,scale,folder):
+    verify_result(text,api,suite,scale)
+    shape=suite.rsplit("-",1)[1]
+    # Bind only files named by validated raw receipts; no generated substitute.
+    for case,w,h,hashes,title_ink,touch_ink in hiwear_auto_receipts(text,api,suite,scale):
+        for stage,expected,ink in zip(("title","touch-first","touch","after"),hashes,(title_ink,touch_ink,touch_ink,(0,0,w,h))):
+            data=(folder/f"hiwear-auto-{shape}-180-{case}-{stage}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==expected,"automatic announcement PNG digest mismatch")
+            decoded_account_ink(data,w,h,ink)
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
           (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
-           and scale in ("100","150","180")),
+           and scale in ("100","150","180")) or
+          (suite in ("hiwear-auto-square","hiwear-auto-round") and scale=="180"),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
@@ -978,6 +1041,8 @@ def verify_result(text, api, suite, scale):
         raise ValueError("unexpected account receipt in another suite")
     if suite == "hiwear-manual":
         hiwear_transcript(text, api, scale)
+    elif suite in ("hiwear-auto-square","hiwear-auto-round"):
+        hiwear_auto_receipts(text,api,suite,scale)
     elif any("HIWEAR_" in line for line in lines):
         raise ValueError("unexpected HiWear receipt in another suite")
     if suite == "rotary-sensitivity":
@@ -1059,6 +1124,9 @@ def main(argv):
         return
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+        return
+    if len(argv) == 6 and argv[0] == "hiwear-auto-images":
+        verify_hiwear_auto_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
         return
     if len(argv) == 6 and argv[0] == "watch-images":
         verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
