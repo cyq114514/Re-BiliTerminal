@@ -9,6 +9,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import com.RobinNotBad.BiliClient.hiwear.HiwearPrivateStore;
+import com.RobinNotBad.BiliClient.hiwear.HiwearPublicFiles;
 import com.RobinNotBad.BiliClient.hiwear.HiwearForeground;
 import com.RobinNotBad.BiliClient.hiwear.HiwearSessions;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
@@ -51,6 +52,8 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
     private boolean tracking, consumed;
     private HiwearAnnouncement selected;
     private HiwearForeground foreground;
+    private HiwearPublicFiles.Preview preview;
+    private android.widget.ImageView image;
     private int operation;
     private boolean busy;
     private TextView result;
@@ -275,6 +278,9 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         }
         for (String link : item.files) {
             Uri uri = Uri.parse(link);
+            if (HiwearPublicFiles.previewable(link))
+                action("匿名查看图片 · " + uri.getHost() + "\n" + uri.getLastPathSegment(),
+                        () -> showImage(item, link));
             action("匿名保存 · " + uri.getHost() + "\n" + uri.getLastPathSegment(),
                     () -> operate(item, false, link));
             action("复制文件链接 · " + uri.getHost(), () -> copyLink(link));
@@ -302,7 +308,55 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         result.setText("已复制链接");
     }
 
+    private void showImage(HiwearAnnouncement item, String link) {
+        if (busy || selected != item || !item.files.contains(link) || !hasWindowFocus()) return;
+        stopAction();
+        busy = true;
+        HiwearPublicFiles.Preview task = preview = new HiwearPublicFiles.Preview();
+        result.setText("正在匿名加载图片…");
+        cancel.setVisibility(View.VISIBLE);
+        cancel.post(() -> {
+            if (preview == task) cancel.requestRectangleOnScreen(
+                    new android.graphics.Rect(0, 0, cancel.getWidth(), cancel.getHeight()), true);
+        });
+        CenterThreadPool.run(() -> {
+            android.graphics.Bitmap decoded = null;
+            try { decoded = task.load(link); }
+            catch (java.io.IOException | RuntimeException ignored) { /* Do not expose signed URLs. */ }
+            android.graphics.Bitmap ready = decoded;
+            CenterThreadPool.runOnUiThread(() -> {
+                if (preview != task || selected != item || isDestroyed() || isFinishing()) {
+                    if (ready != null) ready.recycle();
+                    return;
+                }
+                stopAction();
+                if (ready == null) {
+                    result.setText("无法预览。仅支持 256 KB、1024 像素以内的 JPEG、PNG 或 WebP");
+                    return;
+                }
+                result.setText("图片预览");
+                android.widget.ImageView shown = image = new android.widget.ImageView(this);
+                shown.setAdjustViewBounds(true);
+                shown.setImageBitmap(ready);
+                shown.setContentDescription("公告图片");
+                attachmentActions.addView(shown, attachmentActions.indexOfChild(result) + 1,
+                        new LinearLayout.LayoutParams(-1, -2));
+                shown.post(() -> {
+                    if (image == shown) shown.requestRectangleOnScreen(
+                            new android.graphics.Rect(0, 0, shown.getWidth(), shown.getHeight()), true);
+                });
+            });
+        });
+    }
+
     private void stopAction() {
+        if (preview != null) preview.cancel();
+        preview = null;
+        if (image != null) {
+            image.setImageDrawable(null);
+            attachmentActions.removeView(image);
+            image = null;
+        }
         operation++;
         busy = false;
         if (foreground != null) foreground.detach();

@@ -187,4 +187,35 @@ public class HiwearPublicFilesTest {
         assertNull(HiwearPublicFiles.avatar(fake,IMAGE,new HiwearCallSlot()));
         assertNull(HiwearPublicFiles.avatar(fake,IMAGE,new HiwearCallSlot()));
     }
+
+    @Test public void inlineImageIsExplicitAnonymousSingleUseBoundedAndCancellable() throws Exception {
+        String url = "https://files.example.org/photo.png";
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, bytes);
+        AtomicInteger calls = new AtomicInteger();
+        OkHttpClient fake = new OkHttpClient.Builder().addInterceptor(chain -> {
+            assertNull(chain.request().header("Cookie"));
+            assertNull(chain.request().header("Authorization"));
+            int n = calls.incrementAndGet();
+            return HiwearTransferTest.res(chain.request(), n == 2 ? 302 : 200,
+                    n == 3 ? "image/jpeg" : "image/png", n == 4 ? new byte[262145] : bytes.toByteArray(),
+                    n == 2 ? "https://other.example.org/photo.png" : null);
+        }).build();
+        assertTrue(HiwearPublicFiles.previewable(url));
+        for (String rejected : new String[]{FILE, IMAGE, "https://127.0.0.1/t.png", "http://files.example.org/t.jpg"})
+            assertNull(new HiwearPublicFiles.Preview().load(fake, rejected));
+        HiwearPublicFiles.Preview retired = new HiwearPublicFiles.Preview();
+        retired.cancel();
+        assertNull(retired.load(fake, url));
+        assertEquals(0, calls.get());
+        HiwearPublicFiles.Preview active = new HiwearPublicFiles.Preview();
+        Bitmap bitmap = active.load(fake, url);
+        assertEquals(400, bitmap.getWidth());
+        assertEquals(200, bitmap.getHeight());
+        assertNull(active.load(fake, url));
+        assertEquals(1, calls.get());
+        for (int i = 0; i < 3; i++) assertNull(new HiwearPublicFiles.Preview().load(fake, url));
+        assertNull(new HiwearPublicFiles.Preview().load(fake, url.replace(".png", ".jpg")));
+        assertEquals(5, calls.get());
+    }
 }
