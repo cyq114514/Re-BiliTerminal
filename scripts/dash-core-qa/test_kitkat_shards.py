@@ -13,7 +13,7 @@ spec=importlib.util.spec_from_file_location("shards",DIR/"kitkat-shards.py")
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","au-queue-square.txt","au-queue-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
-          "p2.txt","short-transport.txt","short-native-soft.txt"}
+          "p2.txt","supply.txt","short-transport.txt","short-native-soft.txt"}
 
 BOUNDARY="LYRIC_BOUNDARY_QA branch=clamp lines=3 page=120.0 clip=43,168 block=120.0 center=108.0 expected=108.0 ink=53,167 rows=100,101,102 minRowScore=0.7 minRowContrast=80.0"
 

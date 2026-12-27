@@ -95,13 +95,15 @@ public final class IndexedDashCore implements Closeable {
         okhttp3.Call speculative;
         Window(long f,long l){first=f;last=l;}
         boolean contains(long f,long l){return f>=first && l>=f && l<=last;}
-        synchronized byte[] ready() throws InterruptedException {
+        // The producer only appends beyond available. A reader can use its
+        // complete immutable slice without waiting for unrelated successors.
+        synchronized byte[] ready(long through) throws InterruptedException {
             long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(100);
-            while(!done && !dropped) {
+            while(!done && !dropped && through-first>=available) {
                 long n=deadline-System.nanoTime();if(n<=0)break;
                 TimeUnit.NANOSECONDS.timedWait(this,n);
             }
-            return dropped?null:bytes;
+            return dropped || through-first>=available ? null : bytes;
         }
         synchronized boolean begin(okhttp3.Call c) {if(dropped)return false;speculative=c;return true;}
         synchronized void finish(byte[] b) {if(!dropped)bytes=b;done=true;speculative=null;notifyAll();}
@@ -505,7 +507,7 @@ public final class IndexedDashCore implements Closeable {
             }finally{pending.releaseReader();}
         } else if(pending!=null) {
             try {
-                byte[] data=pending.ready();
+                byte[] data=pending.ready(last);
                 if(data!=null) {
                     headers(out,range!=null,limits[0],limits[1],size,type);
                     out.write(data,(int)(first-pending.first),(int)(last-first+1));
@@ -557,7 +559,7 @@ public final class IndexedDashCore implements Closeable {
                     while(i<bytes.length){
                         int n=in.read(bytes,i,bytes.length-i);
                         if(n<=0)throw new IOException("incomplete tail");i+=n;
-                        if(lane!=null)tail.publish(bytes,i);
+                        tail.publish(bytes,i);
                     }
                     tail.finish(bytes);
                     media.event("segment_prefetch",r.video,body.id,tail.first,tail.last,bytes.length);

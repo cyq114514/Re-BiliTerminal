@@ -38,7 +38,7 @@ def cases(api=19):
         yield "core","ugc-mirror.txt",f"PASS UGC-MIRROR api={api} "
         for file,marker in (("proxy","NATIVE-PROXY"),("proxy-fails","NATIVE-PROXY-STOP")):
             yield "core","native-single-file-"+file+".txt",f"PASS {marker} api={api} "
-    for lane in ("default","old","indexed","indexed302","p2"):
+    for lane in ("default","old","indexed","indexed302","p2","supply"):
         yield "core",lane+".txt",f"PASS DASH-PIXELS lane={lane} api={api} "
     if api!=19:
         for i in (6,7):yield "core",f"p2rapid-{i}.txt",f"PASS DASH-PIXELS lane=p2rapid api={api} "

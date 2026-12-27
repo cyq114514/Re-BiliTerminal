@@ -126,19 +126,22 @@ public final class FixtureDecoder {
         String lane=args.getString("coreLane");
         boolean p2Requested = "p2".equals(lane) || "p2rapid".equals(lane);
         boolean p2Active = p2Requested && api >= 21;
+        boolean supply="supply".equals(lane);
+        SupplyObservation observation=supply?new SupplyObservation():null;
         boolean rapid = "p2rapid".equals(lane);
         require(!rapid || p2Active, "rapidNeedsSupportedP2");
         boolean fresh="default".equals(lane);
         boolean settingsRoundTrip=fresh||"indexed".equals(lane);
         boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
-        boolean indexed=fresh ? optedInIndexed : p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
+        boolean indexed=fresh ? optedInIndexed : supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
         SSLSocketFactory fixtureTLS=new TestTls12(tls.getSocketFactory());
         OkHttpClient client=new OkHttpClient.Builder().sslSocketFactory(fixtureTLS,tm)
             .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).build();
-        String prefix=BASE+("indexed302".equals(lane)?"entry/":"cdn/");
+        if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
+        String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
         AtomicInteger nativeError=new AtomicInteger(),drop=new AtomicInteger();
@@ -190,7 +193,7 @@ public final class FixtureDecoder {
                 Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,
                     OkHttpClient.class,policy,boolean.class,long.class,int.class);
                 make.setAccessible(true);
-                proxy=(Closeable)make.newInstance(video,audio,12000L,obs,client,permissions,p2Requested,0L,api);
+                proxy=(Closeable)make.newInstance(video,audio,supply?48000L:12000L,obs,client,permissions,p2Requested,0L,api);
                 require(Boolean.valueOf(p2Active).equals(core.getMethod("optedIntoParallelExperiment").invoke(proxy)),
                     "wrongParallelActivation");
             }else{
@@ -207,6 +210,13 @@ public final class FixtureDecoder {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"start-on-prepared",0L);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"enable-accurate-seek",1L);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"accurate-seek-timeout",750L);
+            if(supply){
+                // Match PlayerActivity. With FFmpeg's default analysis the nested
+                // demuxer exhausts a half-second fragment during stream probing.
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT,"analyzeduration",100L);
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"packet-buffering",1L);
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"max-buffer-size",1024L*1024);
+            }
             CountDownLatch ready=new CountDownLatch(1),landed=new CountDownLatch(1);
             if(p2Active) route = new NativeSeek(loader,p);
             final NativeSeek seekRoute = route;
@@ -215,7 +225,7 @@ public final class FixtureDecoder {
                 if(seekRoute==null) landed.countDown();
                 else seekRoute.onComplete(landed);
             });
-            p.setOnInfoListener((m,w,e)->{if(w==IMediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START || w==IMediaPlayer.MEDIA_INFO_AUDIO_SEEK_RENDERING_START){audioOutput.set(true);}return false;});
+            p.setOnInfoListener((m,w,e)->{if(supply)observation.info(w);if(w==IMediaPlayer.MEDIA_INFO_AUDIO_RENDERING_START || w==IMediaPlayer.MEDIA_INFO_AUDIO_SEEK_RENDERING_START){audioOutput.set(true);}return false;});
             p.setOnErrorListener((m,w,e)->{nativeError.compareAndSet(0,w==0?-1:w);ready.countDown();return true;});
             if (p2Active) {
                 // Correctness fixture, not a speed benchmark: allow both prefetches to accept
@@ -274,12 +284,13 @@ public final class FixtureDecoder {
                 require(p2Fallbacks.get()==(p2Requested?1:0) && p2Origins.get(0)==0 && p2Origins.get(1)==0
                     && p2Served.get(0)==0 && p2Served.get(1)==0, "disabledPathStartedParallelPrefetch");
             }
+            String supplyEvidence=supply?observation.run(p,px,nativeError):"";
             long mem1=rss();
             if (route != null) inst.runOnMainSync(route::close);
             p.release();
             p=null;
             if ("old".equals(lane)) LegacyProxyExitCheck.run(inst, client, prefix);
-            if (p2Requested) {
+            if (p2Requested||supply) {
                 proxy.close();proxy.close();
                 requireLoopbackClosed(loop);
                 proxy=null;
@@ -293,8 +304,8 @@ public final class FixtureDecoder {
                 " p2VideoHits="+p2Served.get(0)+" p2AudioHits="+p2Served.get(1)+
                 " p2NativeSeeks="+(route==null?0:route.sends.get())+" p2WarmFixture="+p2Active+
                 " legacyOwnerExit="+("old".equals(lane)?"finish,replace,nativeError":"not-run")+
-                " loopbackClosed="+(p2Requested?"verified":"not-checked")+
-                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+(settingsRoundTrip?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+trace;
+                " loopbackClosed="+((p2Requested||supply)?"verified":"not-checked")+
+                " defaultsFromPreferences="+fresh+" settingsRoundTrip="+(settingsRoundTrip?"passed":"not-run")+" indexed="+manifest.get()+" energy=not-measured"+" startMonoMs="+start+" atRenderMonoMs="+px.redMs+" seekMonoMs="+seek+" atTargetMonoMs="+px.greenMs+" droppedTrace="+drop.get()+supplyEvidence+trace;
         }finally{
             if (route != null) inst.runOnMainSync(route::close);
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}

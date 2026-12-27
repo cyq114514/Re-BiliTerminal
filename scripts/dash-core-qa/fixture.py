@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local fixture origin; binds loopback only and logs enums, numeric offsets/counts/times only."""
-import argparse, hashlib, http.server, json, re, socket, ssl, struct, threading, time
+import bisect, argparse, hashlib, http.server, json, re, socket, ssl, struct, threading, time
 from pathlib import Path
 from urllib.parse import urlsplit
 FILES={'video':'video.mp4','audio':'audio.mp4'}
@@ -24,8 +24,22 @@ def bounds(raw,size):
     if not m: return None
     a=int(m[1]);z=int(m[2]) if m[2] else size-1
     return (a,min(z,size-1),206) if 0<=a<size and z>=a else None
+def fragment_starts(payload):
+    starts=[]
+    pos=0
+    while pos<len(payload):
+        size,kind=struct.unpack_from('>I4s',payload,pos)
+        if size<8 or pos+size>len(payload):raise ValueError('invalid synthetic fragment')
+        if kind==b'moof':starts.append(pos)
+        pos+=size
+    if len(starts)<80:raise ValueError('short sustained fixture')
+    return starts
+
 def server(folder,port,trace,delay_ms=0):
     data={k:(folder/f).read_bytes() for k,f in FILES.items()}
+    sustained={k:(folder/'supply'/f).read_bytes() for k,f in FILES.items()} if (folder/'supply').is_dir() else {}
+    starts={k:fragment_starts(v) for k,v in sustained.items()}
+    gaps=set()
     hashes={k:hashlib.sha256(v).hexdigest() for k,v in data.items()}
     lock=threading.Lock(); next_conn=iter(range(1,10000000))
     def emit(row):
@@ -39,29 +53,52 @@ def server(folder,port,trace,delay_ms=0):
         def log_message(self,*args): pass
         def do_GET(self):
             t0=time.monotonic_ns();path=urlsplit(self.path).path
-            m=re.fullmatch('/(entry|cdn)/(video|audio)\\.mp4',path)
+            m=re.fullmatch('/(entry|cdn|supply)/(video|audio)\\.mp4',path)
             if not m:self.send_error(404);return
-            route,track=m.groups(); payload=data[track]; raw=self.headers.get('Range'); br=bounds(raw,len(payload))
+            route,track=m.groups()
+            if route=='supply' and not sustained:self.send_error(404);return
+            payload=(sustained if route=='supply' else data)[track]
+            raw=self.headers.get('Range'); br=bounds(raw,len(payload))
             if not br:self.send_response(416);self.send_header('Content-Range','bytes */'+str(len(payload)));self.send_header('Content-Length','0');self.end_headers();return
             a,z,status=br; written=0; delay=delay_ms if route=='entry' else 0
+            part=-1;gap=0;tag=0;paused=continued=0
+            if route=='supply' and a>=starts[track][0]:
+                part=bisect.bisect_right(starts[track],a)-1
+                # After the seek, fixed per-request latency and two one-off
+                # video outages. Keep the socket and original Range open.
+                if part>=20:delay=535
+                token=self.headers.get("X-Fixture-Gap")
+                if track=='video' and token in ('1','2') and z>a:
+                    with lock:
+                        if token not in gaps:gaps.add(token);gap=1400;tag=int(token)
             if delay:time.sleep(delay/1000)
             self.send_response(302 if route=='entry' else status)
             if route=='entry':
                 self.send_header('Location','/cdn/'+track+'.mp4');self.send_header('Content-Length','0')
             else:
                 self.send_header('Content-Type',('video' if track=='video' else 'audio')+'/mp4');self.send_header('Accept-Ranges','bytes')
-                self.send_header('ETag','"'+hashes[track]+'"');self.send_header('Content-Length',str(z-a+1))
+                self.send_header('ETag','"'+(hashlib.sha256(payload).hexdigest() if route=='supply' else hashes[track])+'"');self.send_header('Content-Length',str(z-a+1))
                 if status==206:self.send_header('Content-Range',f'bytes {a}-{z}/{len(payload)}')
             try:
                 self.end_headers();head=time.monotonic_ns()
-                if route=='cdn':
+                if route=='supply':
+                    cuts=[a]+[i for i in starts[track] if a<i<=z]+[z+1]
+                    for i,end in zip(cuts,cuts[1:]):
+                        if i!=a and part>=20:time.sleep(.060)
+                        if gap and i==a:
+                            split=i+min(1024,(end-i)//2)
+                            self.wfile.write(payload[i:split]);self.wfile.flush();written+=split-i
+                            paused=time.monotonic_ns();time.sleep(gap/1000);continued=time.monotonic_ns()
+                            i=split
+                        self.wfile.write(payload[i:end]);self.wfile.flush();written+=end-i
+                elif route=='cdn':
                     for i in range(a,z+1,16384):
                         chunk=payload[i:min(i+16384,z+1)]
                         self.wfile.write(chunk);written+=len(chunk)
             except (BrokenPipeError,ConnectionResetError,socket.timeout):pass
             finally:
                 end=time.monotonic_ns();emit(dict(track=track,route=route,status=302 if route=='entry' else status,
-                          start_ns=t0,headers_ns=locals().get('head'),end_ns=end,range_requested=raw is not None,lo=a,hi=z,body_bytes=written,connection=self.connection_id))
+                          start_ns=t0,headers_ns=locals().get('head'),end_ns=end,range_requested=raw is not None,lo=a,hi=z,body_bytes=written,connection=self.connection_id,part=part,gap_ms=gap,gap_id=tag,paused_ns=paused,continued_ns=continued))
     host=http.server.ThreadingHTTPServer(('127.0.0.1',port),Handler);host.daemon_threads=True;return host
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('mode',choices=['info','serve']);p.add_argument('dir',type=Path)

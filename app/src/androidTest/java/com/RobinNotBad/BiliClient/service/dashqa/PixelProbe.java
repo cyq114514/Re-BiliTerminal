@@ -17,6 +17,9 @@ public final class PixelProbe implements Closeable {
     private Handler handler;
     private final CountDownLatch initialized=new CountDownLatch(1);
     public final CountDownLatch red=new CountDownLatch(1),green=new CountDownLatch(1);
+    final java.util.concurrent.atomic.AtomicInteger frames=new java.util.concurrent.atomic.AtomicInteger();
+    volatile boolean sustained;
+    volatile int marker;
     public volatile long redMs=-1,greenMs=-1; public volatile boolean afterSeek;
     private volatile Throwable error; public Surface surface;
     private SurfaceTexture texture; private EGLDisplay display; private EGLContext context; private EGLSurface buffer;
@@ -55,11 +58,16 @@ public final class PixelProbe implements Closeable {
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program,"t"),0);GLES20.glViewport(0,0,4,4);
         texture=new SurfaceTexture(names[0]);texture.setDefaultBufferSize(320,180);
         texture.setOnFrameAvailableListener(frame->{try{
-            frame.updateTexImage();
-            if((!afterSeek && redMs>=0)||(afterSeek && greenMs>=0))return;
+            frame.updateTexImage();frames.incrementAndGet();
+            boolean sample=sustained && afterSeek && greenMs>=0;
+            if(!sample && ((!afterSeek && redMs>=0)||(afterSeek && greenMs>=0)))return;
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES,0,3);((Buffer)rgba).position(0);GLES20.glReadPixels(2,2,1,1,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,rgba);
             if(GLES20.glGetError()!=GLES20.GL_NO_ERROR)throw new IllegalStateException("read pixel");
             int r=rgba.get(0)&255,g=rgba.get(1)&255,b=rgba.get(2)&255;long clock=SystemClock.elapsedRealtime();
+            if(sample){
+                marker=b>155&&r<100&&g<100?1:r>155&&g<100&&b<100?2:g>155&&r<100&&b<100?3:0;
+                return;
+            }
             if(!afterSeek && r>155 && g<100 && b<100 && redMs<0){redMs=clock;red.countDown();}
             // Red may be stale or the permitted first 2.2s rapid-seek frame. Blue [3,6)
             // includes the coalesced 3.2s target; yellow [7.5,12) would mean an overshoot.
