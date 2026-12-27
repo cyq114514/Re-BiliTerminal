@@ -18,7 +18,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
-/** 公告已读集合、未读统计与连续失败 5 次停止自动检查的口径。 */
+/** 公告已读集合、未读统计与失败不关闭自动检查开关的口径。 */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class HiwearAnnouncementReadStateTest {
@@ -85,18 +85,16 @@ public class HiwearAnnouncementReadStateTest {
     }
 
     @Test
-    public void consecutiveFailuresDisableAutoCheckAtFiveAndSuccessResets() {
+    public void consecutiveFailuresNeverDisableAutoCheckAndSuccessResets() {
         assertTrue(HiwearAnnouncementManager.autoCheckEnabled());
-        for (int i = 1; i <= 4; i++) {
+        for (int i = 1; i <= 10; i++) {
             HiwearAnnouncementManager.recordFetchFailure();
             assertEquals(i, HiwearAnnouncementManager.consecutiveFailures());
-            assertTrue("未到 5 次仍保留自动检查", HiwearAnnouncementManager.autoCheckEnabled());
+            assertTrue("连续失败也不能自动关闭公告弹窗开关", HiwearAnnouncementManager.autoCheckEnabled());
         }
-        HiwearAnnouncementManager.recordFetchFailure();
-        assertEquals(5, HiwearAnnouncementManager.consecutiveFailures());
-        assertFalse("连续失败 5 次后停止自动请求", HiwearAnnouncementManager.autoCheckEnabled());
 
         HiwearAnnouncementManager.recordFetchSuccess();
         assertEquals(0, HiwearAnnouncementManager.consecutiveFailures());
+        assertTrue(HiwearAnnouncementManager.autoCheckEnabled());
     }
 }
