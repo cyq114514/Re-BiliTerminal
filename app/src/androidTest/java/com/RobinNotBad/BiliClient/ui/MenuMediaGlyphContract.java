@@ -340,11 +340,21 @@ final class MenuMediaGlyphContract {
             File dir = new File(ctx.getFilesDir(), "menu-glyphs");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
             File file = new File(dir, name + (legacy ? ".png.b64" : ".png"));
+            boolean attest = legacy && android.os.Build.VERSION.SDK_INT == 21 && !name.endsWith("-failure");
+            java.security.MessageDigest digest = attest ? java.security.MessageDigest.getInstance("SHA-256") : null;
             try (FileOutputStream raw = new FileOutputStream(file);
                  OutputStream out = legacy ? new android.util.Base64OutputStream(raw, android.util.Base64.NO_WRAP) : raw) {
-                require(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
+                // Hash the original PNG stream before Base64 encoding, without another bitmap or PNG copy.
+                OutputStream png = attest ? new java.security.DigestOutputStream(out, digest) : out;
+                require(b.compress(Bitmap.CompressFormat.PNG, 100, png), "screenshot write");
             }
-        } catch (IOException e) { throw new AssertionError(e); }
+            if (attest) {
+                String hex = String.format(java.util.Locale.US, "%064x", new java.math.BigInteger(1, digest.digest()));
+                android.os.Bundle receipt = new android.os.Bundle();
+                receipt.putString("stream", "MENU_PNG " + name + ".png " + hex + "\n");
+                inst.sendStatus(0, receipt);
+            }
+        } catch (IOException | java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
 
     private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }

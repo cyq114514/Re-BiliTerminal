@@ -54,9 +54,12 @@ public final class HiwearAccountVisualEvidence {
     // survive the whole physical reveal/tap, never a different window or stage.
     private ManualOwner manualPin;
     private int manualRegistryAttempts,manualRegistryAccepted,manualRegistryFailed;
+    private String manualRejection;
+    private boolean enteredAccount;
     public void stage(String stage){
+        if("account-entry-ready".equals(stage))enteredAccount=true;
         if(!this.stage.equals(stage)){
-            manualPin=null;
+            manualPin=null;manualRejection=null;
             manualRegistryAttempts=manualRegistryAccepted=manualRegistryFailed=0;
         }
         this.stage=stage;
@@ -113,6 +116,8 @@ public final class HiwearAccountVisualEvidence {
         if("tap-notice-attachment".equals(stage)&&manualRegistryAttempts>0)
             note("manual-registry attempts="+manualRegistryAttempts+
                     " accepted="+manualRegistryAccepted+" failed="+manualRegistryFailed);
+        if("tap-notice-attachment".equals(stage)&&manualRejection!=null)
+            note("manual-last-rejection "+(enteredAccount?"return":"initial")+" "+manualRejection);
         for (StackTraceElement frame : error.getStackTrace()) {
             if (frame.getClassName().endsWith(".HiwearAccountUiContract") && frame.getLineNumber() > 0)
                 note("contract-line " + frame.getLineNumber());
@@ -236,6 +241,10 @@ public final class HiwearAccountVisualEvidence {
             exact=api30ManualVisiblePair(first.known,first.exact,first.ime,first.ownImeRoute,
                     second.known,second.exact,second.ime,second.ownImeRoute,stableManualGeometry(first.geometry,second.geometry),
                     sameAfterFirst,sameAfterSecond);
+            if(!exact)manualRejection=!first.known||!second.known?"unknown":
+                    first.ime||second.ime?"ime":!first.ownImeRoute||!second.ownImeRoute?"route":
+                    !first.exact||!second.exact?"root-or-focus":
+                    !stableManualGeometry(first.geometry,second.geometry)?"geometry":"token";
             ownerNote("API30 manual registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
             return exact?ownerResult(window,OwnerProbe.EXACT):ownerResult(-1,OwnerProbe.REGISTRY);
         }finally{

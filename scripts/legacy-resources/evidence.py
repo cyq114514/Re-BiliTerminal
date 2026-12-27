@@ -1350,7 +1350,27 @@ def verify_rotary_screenshots(raw, api, folder):
                   "actual rotary PNG differs from checked compositor receipt")
 
 
+def verify_menu_images(directory):
+    lines = [line for line in (directory / "menu-glyphs-180.txt").read_text().splitlines() if line]
+    expected = {f"menu-media-{shape}{variant}-180.png" for shape in ("square", "round")
+                for variant in ("", "-2col-short_video", "-2col-follow_videos", "-2col-movie")}
+    terminal = "INSTRUMENTATION_RESULT: stream=PASS menu glyphs SDK 21"
+    check(lines.count(terminal) == 1, "missing menu terminal")
+    for i, line in enumerate(lines):
+        if "MENU_PNG" not in line:
+            continue
+        hit = re.fullmatch(r"INSTRUMENTATION_STATUS: stream=MENU_PNG ([a-z0-9_-]+[.]png) ([0-9a-f]{64})", line)
+        check(hit and hit[1] in expected and i+1 < lines.index(terminal)
+              and lines[i+1] == "INSTRUMENTATION_STATUS_CODE: 0", "unexpected menu PNG receipt")
+        expected.remove(hit[1])
+        check(hashlib.sha256((directory / hit[1]).read_bytes()).hexdigest() == hit[2], "menu PNG digest mismatch")
+    check(not expected, "missing menu PNG receipts")
+
+
 def main(argv):
+    if len(argv) == 2 and argv[0] == "menu-images":
+        verify_menu_images(Path(argv[1]))
+        return
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
         return

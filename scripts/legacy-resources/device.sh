@@ -65,7 +65,11 @@ pid=$!
 # Use the debuggable synthetic APK's own storage, not an external volume.
 copy_menu_shot() {
     local shot=$1 directory=${2:-menu-glyphs}
-    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
+    # Lollipop's old shell uses a PTY. Read the original menu payload via
+    # the non-PTY exec service once. Never pad, retry or re-capture a frame.
+    local transport=shell
+    if [[ ${API:-} == 21 && $directory == menu-glyphs ]]; then transport=exec-out; fi
+    timeout 12 adb "$transport" run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
         | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
 }
 # Old ADB can return zero for a remote error. Only an explicit file-test witness
@@ -590,6 +594,10 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
+if [[ $API == 21 ]]; then
+    python3 -B scripts/legacy-resources/evidence.py menu-images legacy-evidence
+    echo 'MENU_PNG_VERIFIED api=21 frames=8 crc=ok sha256=ok'
+fi
 # The new sorting UI runs at both real settings scales on the same isolated device.
 # Export each set of actual app frames before clearing app data and before notifications.
 for scale in 100 180; do

@@ -86,6 +86,7 @@ class Api30ManualOwnerTest(unittest.TestCase):
         static class android {static class util {static class Log {static void i(String a,String b){}}}}
         enum OwnerProbe {EXACT,REGISTRY}
         OwnerProbe outcome;Object runner=new Object();
+        String manualRejection;
         int manualRegistryAttempts,manualRegistryAccepted,manualRegistryFailed;
         Object stable=new Object(),changed=new Object();Object manualPin=stable;
         boolean changeFirst,changeSecond;

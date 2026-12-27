@@ -252,11 +252,15 @@ public final class HiwearAccountUiContract {
             // No further editor action is needed. Verify the original keyboard
             // and two hidden-window samples before BACK transfers ownership.
             // The finally path still verifies restoration on every exit.
-            if(fixtureIme!=null){
-                fixtureIme.restore();
-                require(fixtureIme.complete(),"eight commits and original IME before leaving account");
-            }
+            // Keep one interactive registry subscription across both the IME
+            // restoration and BACK. The two hidden samples alone can refer
+            // to any application. Prove the outgoing account still owns focus.
             try(AutoCloseable observer=observeNotice()){
+                if(fixtureIme!=null){
+                    fixtureIme.restore();
+                    require(fixtureIme.complete(),"eight commits and original IME before leaving account");
+                    visual.awaitOwner(retired);
+                }
                 runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
                 page=null;runner.waitForIdleSync();

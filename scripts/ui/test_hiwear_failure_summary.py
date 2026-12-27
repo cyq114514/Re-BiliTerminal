@@ -85,6 +85,13 @@ class HiwearFailureSummaryTest(unittest.TestCase):
                   "HiWear manual registry square-100 attempts=6 accepted=2 failed=4"]
         self.assertEqual(account_summary(HEADER+failure+receipt,"square-100"),(True,expected))
         self.assertEqual(account_summary((HEADER+failure+receipt).replace(b"\n",b"\r\n"),"square-100"),(True,expected))
+        reason=b"126 tap-notice-attachment manual-last-rejection return root-or-focus\n"
+        prefix=HEADER+failure+receipt
+        self.assertEqual(account_summary(prefix+reason,"square-100"),
+                         (True,expected+["HiWear last registry rejection square-100 return root-or-focus"]))
+        for extra in (reason+reason,reason.replace(b"root-or-focus",b"input"),reason.replace(b"tap-notice-attachment",b"tap-login"),
+                      b"126 unrelated\n"+reason):
+            self.assertEqual(account_summary(prefix+extra,"square-100"),(True,expected))
         for bad in (receipt.replace(b"failed=4",b"failed=3"),
                     receipt.replace(b"attempts=6",b"attempts=0"),
                     receipt.replace(b"accepted=2",b"accepted=02"),

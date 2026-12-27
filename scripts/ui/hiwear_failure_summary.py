@@ -119,6 +119,12 @@ def account_summary(data, tag):
             attempted, accepted, failed = map(int, hit.groups())
             if accepted + failed == attempted:
                 summary.append(f"HiWear manual registry {tag} attempts={attempted} accepted={accepted} failed={failed}")
+                reasons = [line for line in lines[1:] if b" manual-last-rejection " in line]
+                if failed and len(reasons) == 1 and lines[position+2:position+3] == reasons:
+                    reason = re.fullmatch(rb"[0-9]{1,12} tap-notice-attachment manual-last-rejection "
+                                          rb"(initial|return) (unknown|ime|route|root-or-focus|geometry|token)", reasons[0])
+                    if reason:
+                        summary.append(f"HiWear last registry rejection {tag} {reason[1].decode('ascii')} {reason[2].decode('ascii')}")
     return True, summary
 
 
