@@ -345,6 +345,8 @@ timeout 1650 adb shell am instrument -w -r \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?
+# Never print stack messages or fixture inputs. Keep method locations for CI triage.
+grep -Eo 'HiwearAutomaticContract[.]java:[0-9]+' "$REPORT/instrumentation.txt" | head -8 || :
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT"
     HIWEAR_IME_HOST_EXIT=$?
@@ -420,6 +422,11 @@ for shape_scale in square-100 round-180; do
     if adb exec-out run-as "$PKG" cat "files/hiwear-account/$diag" >"$tmp" 2>/dev/null &&
         grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$tmp" &&
         [[ $(wc -c <"$tmp") -le 131072 ]]; then
+        # Publish only fixed stage, exception class and source line numbers.
+        awk -v tag="$shape_scale" '/^[0-9]+ [a-z0-9-]+ first-failure [a-zA-Z0-9_]+$/ {
+            print "HiWear diagnostic",tag,"phase=" $2,"exception=" $4
+        }
+        /^[0-9]+ [a-z0-9-]+ contract-line [0-9]+$/ {print "HiWear contract line", $4}' "$tmp" >&2
         mv "$tmp" "$REPORT/hiwear-account-diagnostics/$diag"
         name="hiwear-account-$shape_scale-first-failure.png"
         adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" 2>/dev/null |

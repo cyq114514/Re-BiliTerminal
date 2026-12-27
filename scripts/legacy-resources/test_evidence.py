@@ -9,6 +9,20 @@ from evidence import (screenshot, subject, verify_result, verify_native_seek, ve
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
+        fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
+        for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
+            line = f" at com.RobinNotBad.BiliClient.{owner}.{name}.run({name}.java:234)"
+            lines = [fail, line]
+            self.assertEqual("runner-fail frames=" + name + ":234", terminal_diagnostic(lines, "hiwear-account"))
+            self.assertEqual("multiple", terminal_diagnostic(lines + [fail], "hiwear-account"))
+            self.assertNotIn(name, terminal_diagnostic(lines, "hiwear-manual"))
+            with self.assertRaises(ValueError):
+                verify_result("\n".join(lines), "19", "hiwear-account", "100")
+            for bad in (line.replace(owner + ".", "other."), line.replace(name + ".java", "Other.java"),
+                        line.replace(":234", ":0"), line.replace(":234", ":100000"), line + " SECRET"):
+                self.assertEqual("runner-fail frames=unavailable", terminal_diagnostic([fail,bad], "hiwear-account"))
+
     def test_watch_failure_fields_are_bounded_diagnostics_not_passes(self):
         examples = [
             ("actual horizontal filter swipe did not move: ", "readableFilter",

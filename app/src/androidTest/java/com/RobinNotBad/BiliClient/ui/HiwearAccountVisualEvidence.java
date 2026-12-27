@@ -101,6 +101,10 @@ public final class HiwearAccountVisualEvidence {
         // signed-out emulator fixture with fake inputs, never a real account or document.
         if(failedCaptured)return;failedCaptured=true;
         note("first-failure "+error.getClass().getSimpleName());
+        for (StackTraceElement frame : error.getStackTrace()) {
+            if (frame.getClassName().endsWith(".HiwearAccountUiContract") && frame.getLineNumber() > 0)
+                note("contract-line " + frame.getLineNumber());
+        }
         java.io.File out=new java.io.File(runner.getTargetContext().getFilesDir(),"hiwear-account");
         try{
             if(!out.isDirectory()&&!out.mkdirs())throw new java.io.IOException("diagnostic directory");

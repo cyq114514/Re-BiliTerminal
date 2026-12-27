@@ -893,6 +893,13 @@ def terminal_diagnostic(lines, suite=""):
             r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
             r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
             r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
+        if not match and suite == "hiwear-account":
+            for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
+                match = re.fullmatch(
+                    r"\s*at com\.RobinNotBad\.BiliClient\." + owner + r"\.(" + name + r")\."
+                    r"[a-zA-Z_$][a-zA-Z0-9_$]{0,127}\(\1\.java:([1-9][0-9]{0,4})\)", line)
+                if match:
+                    break
         if match:
             frames.append(match[1] + ":" + match[2])
             if len(frames) == 4:

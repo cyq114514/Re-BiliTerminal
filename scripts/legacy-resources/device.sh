@@ -92,7 +92,8 @@ copy_hiwear_failure() {
                 # Fixed phase and exception class only. No assertion messages, text or URLs.
                 awk -v tag="$shape-$scale" '/^[0-9]+ [a-z0-9-]+ first-failure [a-zA-Z0-9_]+$/ {
                     print "HiWear diagnostic",tag,"phase=" $2,"exception=" $4
-                }' "$tmp" >&2
+                }
+                /^[0-9]+ [a-z0-9-]+ contract-line [0-9]+$/ {print "HiWear contract line", $4}' "$tmp" >&2
                 mv "$tmp" "legacy-evidence/hiwear-account-diagnostics/$diag"
             else
                 rm -f "$tmp"
