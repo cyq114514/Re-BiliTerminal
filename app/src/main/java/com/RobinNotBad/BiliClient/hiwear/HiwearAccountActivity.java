@@ -193,6 +193,7 @@ public final class HiwearAccountActivity extends BaseActivity {
     }
     @Override protected void onStop(){
         visible=false;uiGeneration++;busy=false;
+        message=""; // Do not redisplay a previous account's profile or reaction receipt.
         if(foreground!=null)foreground.detach();
         if(export!=null){export.cancelled=true;export=null;}
         clearSensitive();name.setText("");attachments.removeAllViews(); // catalog snapshots never survive a hidden screen

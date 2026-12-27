@@ -263,4 +263,21 @@ public class HiwearAnnouncementReadOnlyTest {
         assertTrue(result.limited);
         assertTrue(result.announcements.isEmpty());
     }
+
+    @Test public void malformedIdentitiesCannotBecomeAnImportantPopupByNumericCoercion() throws Exception {
+        String text = "【公告】测试\n【公告类型】重要公告\n公告编号：X";
+        String response = page(5, post(1, "Qcumber100", text).put("id", 1.5),
+                post(2, "Qcumber100", text).put("position", 4294967298L),
+                post(3, "Qcumber100", text).put("timestamp", "3.2"),
+                post(4, "Qcumber100", text).put("isDeleted", "unknown"),
+                post(5, "Qcumber100", text).put("id", "5"));
+        OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain ->
+                new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(200)
+                        .message("fixture").body(ResponseBody.create(JSON, response)).build()).build();
+        HiwearAnnouncementApi.Result result = HiwearAnnouncementApi.fetch(fixture,
+                new HiwearAnnouncementApi.Cancellation());
+        assertEquals(3, result.announcements.size());
+        for (HiwearAnnouncement item : result.announcements)
+            assertEquals(item.postId == 5, item.eligible("重要公告"));
+    }
 }

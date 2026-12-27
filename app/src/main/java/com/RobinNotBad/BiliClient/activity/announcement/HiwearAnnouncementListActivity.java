@@ -35,6 +35,9 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= 21
+                && getPackageManager().hasSystemFeature("android.hardware.type.watch"))
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         setContentView(R.layout.activity_hiwear_announcement);
         setPageName("公告");
         setMenuClick();

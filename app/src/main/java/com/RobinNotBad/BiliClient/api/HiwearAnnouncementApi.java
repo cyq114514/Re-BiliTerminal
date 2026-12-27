@@ -30,7 +30,7 @@ import okhttp3.ResponseBody;
 
 /**
  * Bounded, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
- * No shared Bilibili client, credentials, cookie storage, automatic check or trust override.
+ * No shared Bilibili client, credentials, cookie storage or trust override.
  */
 public final class HiwearAnnouncementApi {
     public static final String ENDPOINT = "https://bbs.hiwear.net/forumcopilot.php";
@@ -111,28 +111,37 @@ public final class HiwearAnnouncementApi {
         }
     }
 
+    // optLong/optInt truncate floats and overflow on malformed identity fields.
+    private static long positive(Object raw) {
+        if (raw instanceof Long || raw instanceof Integer) return Math.max(0L, ((Number) raw).longValue());
+        if (!(raw instanceof String) || !((String) raw).matches("[1-9][0-9]{0,18}")) return 0;
+        try { return Long.parseLong((String) raw); }
+        catch (NumberFormatException bad) { return 0; }
+    }
+
     static Result fetch(OkHttpClient transport, Cancellation stop) throws IOException, JSONException {
         JSONObject first = request(transport, stop, 1, 1);
-        int total = first.getInt("totalPostNum");
+        long total = positive(first.opt("totalPostNum"));
         // Invalid protocol must not become an empty successful page or unbounded arithmetic.
         if (total < 1 || total > 10000000) throw new IOException("invalid page bounds");
         List<HiwearAnnouncement> result = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         boolean limited = false;
-        int end = total;
+        int end = (int) total;
         for (int page = 0; page < MAX_PAGES && end > 0; page++) {
             stop.check();
             int start = Math.max(1, end - PAGE_SIZE + 1);
             JSONObject data = total == 1 ? first : request(transport, stop, start, end);
             JSONArray posts = data.getJSONArray("posts");
-            if (posts.length() > PAGE_SIZE || posts.length() == 0) throw new IOException("invalid page");
+            if (posts.length() > end - start + 1 || posts.length() == 0) throw new IOException("invalid page");
             for (int i = 0; i < posts.length(); i++) {
                 stop.check();
-                JSONObject post = posts.getJSONObject(i);
-                if (post.optBoolean("isDeleted", false)) continue;
+                JSONObject post = posts.optJSONObject(i);
+                if (post == null || !(post.opt("content") instanceof String)
+                        || (post.has("isDeleted") && !Boolean.FALSE.equals(post.opt("isDeleted")))) continue;
                 String author = post.optString("authorName", "");
                 if (!isAllowedAuthor(author)) continue;
-                long id = post.optLong("id", 0L);
+                long id = positive(post.opt("id"));
                 if (id <= 0 || !seen.add(id)) continue;
                 String content = post.optString("content", "");
                 if (content.length() > MAX_POST_CHARS) {
@@ -140,11 +149,12 @@ public final class HiwearAnnouncementApi {
                     continue;
                 }
                 HiwearAnnouncement item = HiwearAnnouncementParser.parse(
-                        ANNOUNCEMENT_TOPIC_ID, "", content, post.optLong("timestamp", 0L));
+                        ANNOUNCEMENT_TOPIC_ID, "", content, positive(post.opt("timestamp")));
                 if (!item.formatValid || !item.hasContent()) continue;
                 item.postId = id;
                 item.authorName = author;
-                item.floor = post.optInt("position", 0);
+                long floor = positive(post.opt("position"));
+                item.floor = floor <= 10000000 ? (int) floor : 0;
                 item.likes = Math.max(0, post.optInt("likeCount", 0));
                 JSONArray files = post.optJSONArray("attachments");
                 item.attachmentCount = files == null ? 0 : files.length();
