@@ -91,19 +91,7 @@ public final class HiwearAccountUiContract {
     private AutoCloseable observeNotice(){
         if(Build.VERSION.SDK_INT!=30||!context.getPackageManager().hasSystemFeature("android.hardware.type.watch"))
             return null;
-        android.app.UiAutomation ui=runner.getUiAutomation();
-        android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
-        require(info!=null,"actual Wear window observer");
-        int flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-        if((info.flags&flag)!=0)return null;
-        info.flags|=flag;
-        ui.setServiceInfo(info);
-        return ()->{
-            android.accessibilityservice.AccessibilityServiceInfo current=ui.getServiceInfo();
-            require(current!=null,"restore Wear window observer");
-            current.flags&=~flag;
-            ui.setServiceInfo(current);
-        };
+        return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(runner.getUiAutomation());
     }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}

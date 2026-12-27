@@ -75,23 +75,7 @@ final class HiwearLegacyAutomaticContract {
     }
     static void run(Instrumentation r,String shape)throws Exception{
         assertTrue("fixed fixture shape","square".equals(shape)||"round".equals(shape));
-        HiwearLegacyAutomaticContract test=new HiwearLegacyAutomaticContract(r,shape);
-        if(Build.VERSION.SDK_INT!=28){test.run();return;}
-        // Observe both sides of the modal -> host transition. Without interactive
-        // window events UiAutomation can retain the removed modal as active.
-        // Never substitute a registry entry for the visible active root.
-        android.app.UiAutomation ui=r.getUiAutomation();
-        android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
-        assertNotNull(info);
-        int prior=info.flags;
-        info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-        try{
-            ui.setServiceInfo(info);
-            test.run();
-        }finally{
-            info.flags=prior;
-            ui.setServiceInfo(info);
-        }
+        new HiwearLegacyAutomaticContract(r,shape).run();
     }
     private static Field field(Class<?> c,String name)throws Exception{
         Field f=c.getDeclaredField(name);f.setAccessible(true);return f;
@@ -121,13 +105,20 @@ final class HiwearLegacyAutomaticContract {
                 &&"com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName()));
         assertTrue(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21||Build.VERSION.SDK_INT==28);
         if(Build.VERSION.SDK_INT==19)assertTrue("actual 240x240 KitKat framebuffer",physical.widthPixels==240&&physical.heightPixels==240);
+        SharedPreferences p=SharedPreferencesUtil.getSharedPreferences();
+        assertTrue(p.getLong(SharedPreferencesUtil.mid,0L)==0L
+                &&p.getString(SharedPreferencesUtil.cookies,"").isEmpty());
         // Connect before the first decor is attached. The API 28 in-process warning
         // path need not use UiAutomation; waiting for a valid accessibility ID
         // before connecting it would deadlock the window identity check.
         assertNotNull("connected window observer",runner.getUiAutomation());
-        SharedPreferences p=SharedPreferencesUtil.getSharedPreferences();
-        assertTrue(p.getLong(SharedPreferencesUtil.mid,0L)==0L
-                &&p.getString(SharedPreferencesUtil.cookies,"").isEmpty());
+        try(HiwearWindowObserver observer=Build.VERSION.SDK_INT==28
+                ?HiwearWindowObserver.open(runner.getUiAutomation()):null){
+            exercise(p);
+        }
+    }
+    @SuppressWarnings("unchecked")
+    private void exercise(SharedPreferences p)throws Exception{
         Map<String,?> before=p.getAll();
         String[] keys={AUTO,OK,FAIL,READ,MINOR,SharedPreferencesUtil.MENU_SORT,
                 SharedPreferencesUtil.NEW_UI_DESIGN,SharedPreferencesUtil.QOOKIE_MENU_ENABLE,SharedPreferencesUtil.last_version,
@@ -593,23 +584,14 @@ final class HiwearLegacyAutomaticContract {
                 OfflineFeedDeviceEvidence.await(3000,()->dialog()==null&&!fixed.dialog.isShowing()));
         try{OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);}
         catch(AssertionError missing){
-            // Failure-only snapshot, never a second attempt to pass the gate.
-            int[] state=new int[4];
-            main(()->{
-                View decor=a.getWindow().getDecorView();
-                state[0]=a.hasWindowFocus()?1:0;
-                state[1]=!a.isFinishing()&&!a.isDestroyed()?1:0;
-                state[2]=decor.isAttachedToWindow()&&decor.isShown()?1:0;
-                state[3]=dialog()==null?0:1;
-            });
-            AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
-            int kind=0;
-            if(active!=null)try{
-                kind=active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName())
-                        ?1:active.getWindowId()==fixed.window?2:active.isVisibleToUser()?4:3;
-            }finally{active.recycle();}
-            throw new AssertionError("HIWEAR_AUTO_RETURN "+shape+" "+phase+" host="+state[0]+","+state[1]+","
-                    +state[2]+","+state[3]+" root="+kind,missing);
+            String detail;
+            try{
+                detail=returnState(a,fixed,phase);
+            }catch(Throwable diagnostic){
+                if(diagnostic!=missing)missing.addSuppressed(diagnostic);
+                throw missing;
+            }
+            throw new AssertionError(detail,missing);
         }
         Bitmap after=runner.getUiAutomation().takeScreenshot();
         assertNotNull(after);String afterSha;
@@ -619,6 +601,25 @@ final class HiwearLegacyAutomaticContract {
         return new String[]{Integer.toString(window),Integer.toString(x),Integer.toString(y),Integer.toString(strokes),
                 titleSha,firstSha,hitSha,afterSha,titleInk,touchInk,
                 Integer.toString(warningAck),Integer.toString(warningProbes)};
+    }
+    private String returnState(Activity a,Owned fixed,String phase){
+        // Failure-only snapshot, never a second attempt to pass the gate.
+        int[] state=new int[4];
+        main(()->{
+            View decor=a.getWindow().getDecorView();
+            state[0]=a.hasWindowFocus()?1:0;
+            state[1]=!a.isFinishing()&&!a.isDestroyed()?1:0;
+            state[2]=decor.isAttachedToWindow()&&decor.isShown()?1:0;
+            state[3]=dialog()==null?0:1;
+        });
+        AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
+        int kind=0;
+        if(active!=null)try{
+            kind=active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName())
+                    ?1:active.getWindowId()==fixed.window?2:active.isVisibleToUser()?4:3;
+        }finally{active.recycle();}
+        return "HIWEAR_AUTO_RETURN "+shape+" "+phase+" host="+state[0]+","+state[1]+","
+                +state[2]+","+state[3]+" root="+kind;
     }
     private void swipe(Owned o,boolean forward){
         Rect[] box={null};int[] current={-1};
