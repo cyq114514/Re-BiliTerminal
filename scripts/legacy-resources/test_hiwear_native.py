@@ -1,0 +1,35 @@
+import unittest
+
+from hiwear_native import classify
+from evidence import verify_result
+
+RESULT = (b"INSTRUMENTATION_RESULT: shortMsg=Native crash\n"
+          b"INSTRUMENTATION_RESULT: longMsg=Native crash: SECRET\nINSTRUMENTATION_CODE: 0\n")
+LOG = """I/HiwearAutoStep( 1234): round observer
+I/HiwearAutoStep( 1234): round menu-open
+I/DEBUG   (   99): pid: 1234, tid: 1235, name: RenderThread  >>> com.RobinNotBad.BiliClient.re.test <<<
+I/DEBUG   (   99): signal 11 (SIGSEGV), code 1 (SECRET), fault addr 12345678
+I/DEBUG   (   99): backtrace:
+I/DEBUG   (   99):     #00 pc 00123456  /system/lib/libhwui.so (SECRET)
+I/DEBUG   (   99):     #01 pc 00123456  /private/libhwui.so (SECRET)
+"""
+SUITE = "hiwear-auto-round"
+
+
+class NativeDiagnostic(unittest.TestCase):
+    def test_same_pid_only_fixed_categories(self):
+        self.assertEqual(classify(RESULT, SUITE, LOG),
+                         "API21 native lastStep=menu-open thread=render signal=SIGSEGV libs=libhwui,other")
+        with self.assertRaises(ValueError):
+            verify_result(RESULT, "21", SUITE, "180")
+        for raw in (LOG.replace("pid: 1234","pid: 1235"), LOG.replace(".test ", ".other "),
+                    LOG.replace("SIGSEGV","SECRET"), LOG.replace("99): signal","98): signal"),
+                    LOG + LOG[LOG.index("I/DEBUG"):]):
+            self.assertEqual(classify(RESULT, SUITE, raw),"API21 native lastStep=menu-open")
+
+    def test_no_unbound_or_replayed_diagnostic(self):
+        for raw in (LOG+LOG,LOG.replace("observer","reopen"),LOG.replace("round","square"),
+                    LOG.replace("1234): round menu","1235): round menu"),LOG+"x"*1048576):
+            self.assertIsNone(classify(RESULT, SUITE, raw))
+        for result in (RESULT+RESULT,RESULT.replace(b": 0",b": -1"),RESULT.replace(b"Native crash",b"other")):
+            self.assertIsNone(classify(result, SUITE, LOG))

@@ -111,6 +111,7 @@ final class HiwearLegacyAutomaticContract {
         // Connect before the first decor is attached. The API 28 in-process warning
         // path need not use UiAutomation; waiting for a valid accessibility ID
         // before connecting it would deadlock the window identity check.
+        step("observer");
         assertNotNull("connected window observer",runner.getUiAutomation());
         try(HiwearWindowObserver observer=Build.VERSION.SDK_INT==28
                 ?HiwearWindowObserver.open(runner.getUiAutomation()):null){
@@ -167,16 +168,21 @@ final class HiwearLegacyAutomaticContract {
                     .putString(ScreenProfile.KEY_MODE,shape).commit());
             assertFalse(p.contains(AUTO));
             main(()->BiliTerminal.DPI_FORCE_CHANGE=true);
+            step("menu-open");
             page=open(MenuActivity.class);String[] dismiss=touch(page,"稍后","menu");
             assertEquals(2,calls.get());assertEquals(0,invalid.get());
             assertTrue(p.contains(OK)&&!p.contains(FAIL));assertFalse(p.contains(READ));
             assertEquals(key(3),p.getString(MINOR,""));badge(page,true,"later");
+            step("menu-retire");
             receipt("menu",page,dismiss,2);retire(page);page=null;
             assertTrue(p.edit().remove(OK).commit());
+            step("recommend-open");
             page=open(RecommendActivity.class);String[] read=touch(page,"已读","recommend");
             assertEquals(4,calls.get());assertEquals(0,invalid.get());
             assertEquals(key(2),p.getString(READ,""));assertEquals(key(3),p.getString(MINOR,""));
+            step("recommend-retire");
             receipt("recommend",page,read,4);retire(page);page=null;
+            step("reopen");
             page=open(MenuActivity.class);badge(page,true,"reopen");assertEquals(4,calls.get());
             main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,false,"off");
             assertEquals(key(2),p.getString(READ,""));assertEquals(4,calls.get());assertEquals(0,invalid.get());
@@ -244,10 +250,17 @@ final class HiwearLegacyAutomaticContract {
         });
         return a;
     }
+    private void step(String phase){
+        if(Build.VERSION.SDK_INT==21)android.util.Log.i("HiwearAutoStep",shape+" "+phase);
+    }
     private void retire(Activity a){
         if(a==null)return;
-        main(a::finish);
-        assertTrue("actual activity retired",OfflineFeedDeviceEvidence.await(5000,a::isDestroyed));
+        // Activity destruction alone precedes removal of the old decor. Do
+        // not start the next host or restore display state while still attached.
+        View[] decor={null};
+        main(()->{decor[0]=a.getWindow().getDecorView();a.finish();});
+        assertTrue("actual activity and decor retired",OfflineFeedDeviceEvidence.await(5000,
+                ()->a.isDestroyed()&&!decor[0].isAttachedToWindow()&&decor[0].getWindowToken()==null));
     }
     private void badge(Activity a,boolean shown,String phase){
         OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);
@@ -498,6 +511,7 @@ final class HiwearLegacyAutomaticContract {
         return frame;
     }
     private String[] touch(Activity a,String label,String phase)throws Exception{
+        step(phase+"-title");
         final long titleDeadline=SystemClock.uptimeMillis()+15000;
         long end=titleDeadline;
         Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
@@ -549,6 +563,7 @@ final class HiwearLegacyAutomaticContract {
         if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
                 +" warning="+warningAck+","+warningProbes);
+        step(phase+"-button");
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
         while(SystemClock.uptimeMillis()<end){
@@ -576,6 +591,7 @@ final class HiwearLegacyAutomaticContract {
         }
         assertNotNull("actual complete clickable label in the same compositor",hitSha);
         assertTrue("same native modal at pointer",exactActive(fixed));
+        step(phase+"-tap");
         long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y);
         SystemClock.sleep(60);
         assertTrue("original modal still owns pointer before UP",exactActive(fixed));
@@ -593,6 +609,7 @@ final class HiwearLegacyAutomaticContract {
             }
             throw new AssertionError(detail,missing);
         }
+        step(phase+"-after");
         Bitmap after=runner.getUiAutomation().takeScreenshot();
         assertNotNull(after);String afterSha;
         try{assertEquals(physical.widthPixels,after.getWidth());assertEquals(physical.heightPixels,after.getHeight());
