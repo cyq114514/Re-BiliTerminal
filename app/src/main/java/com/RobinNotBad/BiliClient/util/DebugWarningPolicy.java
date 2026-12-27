@@ -15,6 +15,12 @@ public final class DebugWarningPolicy {
     private DebugWarningPolicy() {
     }
 
+    /** AccessibilityNodeInfo uses MAX_VALUE as an undefined window, not a
+     * real identity. Zero can be a legitimate first window. */
+    private static boolean concreteWindow(int id) {
+        return id >= 0 && id != Integer.MAX_VALUE;
+    }
+
     /** Window must be an active/focused application window and root must belong to that exact window. */
     public static boolean isOwnedApplicationWindow(int windowType, int expectedApplicationType,
                                                    boolean active, boolean focused,
@@ -23,7 +29,7 @@ public final class DebugWarningPolicy {
         return expectedPackage != null && !expectedPackage.isEmpty()
                 && windowType == expectedApplicationType
                 && (active || focused)
-                && windowId >= 0
+                && concreteWindow(windowId)
                 && rootWindowId == windowId
                 && rootPackage != null
                 && expectedPackage.contentEquals(rootPackage);
@@ -79,7 +85,7 @@ public final class DebugWarningPolicy {
      */
     public static boolean isActiveRootOwned(int rootWindowId, int listedWindowType,
                                             int expectedApplicationType) {
-        return rootWindowId >= 0
+        return concreteWindow(rootWindowId)
                 && expectedApplicationType >= 0
                 && listedWindowType >= 0
                 && listedWindowType == expectedApplicationType;
@@ -90,7 +96,7 @@ public final class DebugWarningPolicy {
                                               int buttonWindowId, String messageText,
                                               String buttonText, String buttonContentDescription,
                                               String expectedOkLabel, boolean enabled, boolean clickable) {
-        if (windowId < 0 || rootWindowId != windowId || messageWindowId != windowId
+        if (!concreteWindow(windowId) || rootWindowId != windowId || messageWindowId != windowId
                 || buttonWindowId != windowId) return false;
         if (!WARNING_MESSAGE.equals(messageText)) return false;
         if (expectedOkLabel == null || expectedOkLabel.isEmpty()) return false;

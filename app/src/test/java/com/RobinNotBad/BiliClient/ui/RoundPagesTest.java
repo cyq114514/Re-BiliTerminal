@@ -20,6 +20,8 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementListActivity;
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
 import com.RobinNotBad.BiliClient.activity.settings.setup.SetupUIActivity;
@@ -50,9 +52,11 @@ import org.robolectric.annotation.Implements;
 public class RoundPagesTest {
     @Implements(value = CenterThreadPool.class, isInAndroidSdk = false)
     public static class Offline {
+        static boolean capture;
+        static final java.util.Queue<Runnable> loads = new java.util.ArrayDeque<>();
         @Implementation
         protected static void run(Runnable networkOrDatabaseJob) {
-            // 只测页面布局与本地交互，不连接账号或下载服务。
+            if (capture) loads.add(networkOrDatabaseJob);
         }
     }
 
@@ -68,7 +72,7 @@ public class RoundPagesTest {
         BiliTerminal.context = app;
         prefs = app.getSharedPreferences("round_pages", Context.MODE_PRIVATE);
         SharedPreferencesUtil.sharedPreferences = prefs;
-        prefs.edit().clear().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
+        prefs.edit().clear().putBoolean("setup", true).putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean("crash_report_enabled_v2", false)
                 .putString("last_version", BuildConfig.VERSION_NAME)
                 .putBoolean(SharedPreferencesUtil.ASYNC_INFLATE_ENABLE, false)
                 .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true).commit();
@@ -79,6 +83,155 @@ public class RoundPagesTest {
         prefs.edit().clear().commit();
         SharedPreferencesUtil.sharedPreferences = previousPrefs;
         BiliTerminal.context = previous;
+    }
+
+    @Test public void menuOpensAnonymousListAndDetailWithZoomAndCanonicalOriginal() throws Exception {
+        prefs.edit().putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, false)
+                .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).commit();
+        prefs.edit().putBoolean("hiwear_login_prompt_shown", true)
+                .putBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false).commit();
+        Intent launch;
+        try (var controller = Robolectric.buildActivity(MenuActivity.class).setup()) {
+            MenuActivity menu = controller.get();
+            android.widget.LinearLayout layout = menu.findViewById(R.id.menu_layout);
+            boolean clicked = false;
+            for (int i = 0; i < layout.getChildCount(); i++) {
+                View child = layout.getChildAt(i);
+                if (child instanceof TextView && "公告".contentEquals(((TextView) child).getText())) {
+                    clicked = child.performClick();
+                    break;
+                }
+            }
+            assertTrue("announcement menu action", clicked);
+            launch = Shadows.shadowOf(menu).getNextStartedActivity();
+            assertEquals(HiwearAnnouncementListActivity.class.getName(), launch.getComponent().getClassName());
+        }
+        java.lang.reflect.Field client = HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true);
+        Object previousClient = client.get(null);
+        String response = "{\"result\":true,\"totalPostNum\":1,\"posts\":[{\"authorName\":\"Qcumber100\","
+                + "\"id\":42,\"position\":1,\"timestamp\":1,\"content\":\"【公告】合成标题\\n正文\\n公告编号：T\"}]}";
+        client.set(null, new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
+            assertEquals(null, chain.request().header("Cookie"));
+            assertEquals(null, chain.request().header("Authorization"));
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("fixture").body(okhttp3.ResponseBody.create(
+                            okhttp3.MediaType.parse("application/json"), response)).build();
+        }).build());
+        try (var controller = Robolectric.buildActivity(HiwearAnnouncementListActivity.class, launch).create()) {
+            // Run just the list's explicit load under the synthetic transport. Other jobs remain inert.
+            Offline.capture = true;
+            controller.start();
+            Offline.capture = false;
+            controller.resume().visible();
+            assertEquals(1, Offline.loads.size());
+            Offline.loads.remove().run();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            HiwearAnnouncementListActivity page = controller.get();
+            android.widget.LinearLayout rows = page.findViewById(R.id.hiwear_announcement_attachment_actions);
+            assertEquals(1, rows.getChildCount());
+            assertTrue(((TextView) rows.getChildAt(0)).getText().toString().contains("未读 · 合成标题"));
+            rows.getChildAt(0).performClick();
+            TextView body = page.findViewById(R.id.hiwear_announcement_body);
+            assertTrue(body.getText().toString().contains("论坛作者：Qcumber100"));
+            float before = body.getTextSize();
+            rows.getChildAt(0).performClick();
+            assertTrue(body.getTextSize() > before);
+            rows.getChildAt(2).performClick();
+            Intent original = Shadows.shadowOf(page).getNextStartedActivity();
+            assertEquals("https://bbs.hiwear.net/posts/42/", original.getDataString());
+            assertTrue("no implicit read on detail entry", !prefs.contains("hiwear_notice_read"));
+            page.findViewById(R.id.hiwear_announcement_load).performClick();
+            int width = page.getWindow().getDecorView().getWidth();
+            float y = page.getWindow().getDecorView().getHeight() / 2f;
+            android.view.MotionEvent down = android.view.MotionEvent.obtain(0,0,0,width*.75f,y,0);
+            android.view.MotionEvent move = android.view.MotionEvent.obtain(0,60,2,width*.1f,y,0);
+            page.dispatchTouchEvent(down);
+            page.dispatchTouchEvent(move);
+            down.recycle();
+            move.recycle();
+            Intent profile = Shadows.shadowOf(page).getNextStartedActivity();
+            assertEquals(com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity.class.getName(),
+                    profile.getComponent().getClassName());
+            assertTrue(profile.getBooleanExtra("show_profile",false));
+        } finally {
+            Offline.capture = false;
+            Offline.loads.clear();
+            client.set(null, previousClient);
+        }
+    }
+
+    @Test public void announcementHistoryTraversesBothDirectionsAndRetainsRowsWhenRequestFails() throws Exception {
+        prefs.edit().putBoolean("hiwear_login_prompt_shown", true).commit();
+        java.lang.reflect.Field client=HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true); Object old=client.get(null);
+        java.util.List<Integer> requested=new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean failNext=new java.util.concurrent.atomic.AtomicBoolean();
+        client.set(null,new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
+            assertEquals(HiwearAnnouncementApi.ENDPOINT,chain.request().url().toString());
+            assertEquals(null,chain.request().header("Cookie"));
+            assertEquals(null,chain.request().header("Authorization"));
+            okio.Buffer body=new okio.Buffer();chain.request().body().writeTo(body);
+            try{
+                int end=new org.json.JSONObject(body.readUtf8()).getJSONObject("params").getInt("lastNum");
+                requested.add(end);
+                org.json.JSONObject post=new org.json.JSONObject().put("id",end).put("timestamp",end)
+                        .put("position",end).put("authorName","Qcumber100").put("content",
+                                "【公告】合成 "+end+"\n正文\n公告编号：N"+end);
+                String json=new org.json.JSONObject().put("result",true).put("totalPostNum",140)
+                        .put("posts",new org.json.JSONArray().put(post)).toString();
+                return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(failNext.getAndSet(false)?503:200).message("fixture")
+                        .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("application/json"),json)).build();
+            }catch(org.json.JSONException invalid){throw new java.io.IOException(invalid);}
+        }).build());
+        try(var controller=Robolectric.buildActivity(HiwearAnnouncementListActivity.class).create()){
+            Offline.capture=true; controller.start(); Offline.capture=false;
+            controller.resume().visible();
+            completeAnnouncementLoad();
+            HiwearAnnouncementListActivity page=controller.get();
+            android.widget.LinearLayout rows=page.findViewById(R.id.hiwear_announcement_attachment_actions);
+            assertTrue(((TextView)rows.getChildAt(0)).getText().toString().contains("合成 140"));
+            failNext.set(true); clickAnnouncementAction(rows,"更早公告");
+            completeAnnouncementLoad();
+            assertTrue("failed request leaves previous row",((TextView)rows.getChildAt(0)).getText().toString().contains("合成 140"));
+            clickAnnouncementAction(rows,"更早公告");
+            completeAnnouncementLoad();
+            assertTrue("older batch shown",hasAnnouncementAction(rows,"未读 · 合成 80"));
+            clickAnnouncementAction(rows,"较新一批");
+            completeAnnouncementLoad();
+            assertTrue("same latest batch restored",hasAnnouncementAction(rows,"未读 · 合成 140"));
+            assertEquals(java.util.Arrays.asList(1,140,120,100,80,80,60,40,140,120,100),requested);
+        }finally{
+            Offline.capture=false;Offline.loads.clear();client.set(null,old);
+        }
+    }
+
+    private static void completeAnnouncementLoad(){
+        assertEquals(1,Offline.loads.size());
+        Offline.loads.remove().run();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static boolean hasAnnouncementAction(android.widget.LinearLayout rows,String label){
+        for(int i=0;i<rows.getChildCount();i++){
+            View child=rows.getChildAt(i);
+            if(child instanceof TextView && ((TextView)child).getText().toString().startsWith(label))return true;
+        }
+        return false;
+    }
+
+    private static void clickAnnouncementAction(android.widget.LinearLayout rows,String label){
+        for(int i=0;i<rows.getChildCount();i++){
+            View child=rows.getChildAt(i);
+            if(child instanceof TextView && ((TextView)child).getText().toString().startsWith(label)){
+                Offline.capture=true;
+                try{assertTrue(child.performClick());}finally{Offline.capture=false;}
+                return;
+            }
+        }
+        throw new AssertionError("missing history action: "+label);
     }
 
     @Test
@@ -171,6 +324,28 @@ public class RoundPagesTest {
         float depth = RoundGeometry.maxCornerDepth(bounds, radius, radius, radius);
         assertTrue(view.getContext() + " " + view.getId() + " " + bounds + " r=" + radius,
                 depth <= 1);
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h800dp-notround-mdpi")
+    public void tallForcedRoundMenuStartsWithAnnouncementBadgeInsideArc() {
+        prefs.edit().putString(ScreenProfile.KEY_MODE, "round")
+                .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
+                .putString(SharedPreferencesUtil.MENU_SORT, "announcement")
+                .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, true)
+                .putLong("hiwear_notice_success", System.currentTimeMillis())
+                .putString("hiwear_notice_minor", ",fixture,").commit();
+        try (var ctl = Robolectric.buildActivity(MenuActivity.class).setup()) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+            RecyclerView grid = ctl.get().findViewById(R.id.menu_grid);
+            View cell = grid.getLayoutManager().findViewByPosition(1);
+            assertEquals("公告", ((TextView)cell.findViewById(R.id.menu_label)).getText().toString());
+            View badge = cell.findViewById(R.id.menu_badge);
+            Rect bounds = new Rect();
+            assertTrue(badge.getGlobalVisibleRect(bounds));
+            assertEquals(badge.getHeight(), bounds.height());
+            assertTrue(bounds.toString(), RoundGeometry.maxCornerDepth(bounds,240,400,238) <= 0);
+        }
     }
 
     private void pages(boolean round, int h, int v) {

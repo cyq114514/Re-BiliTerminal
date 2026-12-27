@@ -390,7 +390,7 @@ public final class SettingsBackupUtil {
             "ui_rotatory_sensitivity",
             "ui_rotatory_image_zoom", "ui_rotatory_image_zoom_step", "ui_rotatory_recycler",
             "ui_rotatory_scroll", "ui_rotatory_video_zoom", "ui_rotatory_video_zoom_step",
-            "ui_splashtext", "update_check_on_start", "usage_stats_enable", "usage_stats_last_day",
+            "ui_splashtext", "hiwear_announcement_auto_check", "update_check_on_start", "usage_stats_enable", "usage_stats_last_day",
             "video_summary_note_enable", "wbi_mixin_key",
             //以下为定义在别的类常量里、同样被 SP 读写使用的键（第二遍扫描补漏）
             "account_list", "app_buvid", "audio_progress_state", "bg_image_dim", "bg_image_enable", "bg_image_fit",
@@ -436,7 +436,7 @@ public final class SettingsBackupUtil {
     // HiWear session, device trust and account identity are never transferable, even in
     // an explicit Bilibili account backup. Also covers values left by preview builds.
     private static boolean isHiwearDeviceOnly(String key) {
-        return key != null && key.startsWith("hiwear_login_");
+        return key != null && (key.startsWith("hiwear_login_") || key.startsWith("hiwear_notice_"));
     }
 
     /** 备份内部元数据键，允许导入（在循环里另行处理，不写普通值）。包可见供护栏测试调用。 */

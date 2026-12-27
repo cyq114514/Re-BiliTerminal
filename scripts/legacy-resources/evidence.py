@@ -893,6 +893,13 @@ def terminal_diagnostic(lines, suite=""):
             r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
             r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
             r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
+        if not match and suite == "hiwear-account":
+            for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
+                match = re.fullmatch(
+                    r"\s*at com\.RobinNotBad\.BiliClient\." + owner + r"\.(" + name + r")\."
+                    r"[a-zA-Z_$][a-zA-Z0-9_$]{0,127}\(\1\.java:([1-9][0-9]{0,4})\)", line)
+                if match:
+                    break
         if match:
             frames.append(match[1] + ":" + match[2])
             if len(frames) == 4:
@@ -907,20 +914,320 @@ def terminal_diagnostic(lines, suite=""):
     return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
 
 
+HIWEAR_AUTO_SUITES = ("hiwear-auto-square", "hiwear-auto-round")
+
+
+def hiwear_auto_text(raw):
+    """Accept exact UTF-8 LF/CRLF framing without repairing damaged receipts."""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="strict")
+    check(isinstance(raw, str), "invalid automatic announcement transcript")
+    # The bytes-to-text boundary must preserve literal CR until after complete
+    # CRLF pairs are normalized. str.splitlines() accepts other separators
+    # (including VT, FF, NEL), and universal newline mode accepts lone CR.
+    text = raw.replace("\r\n", "\n")
+    check(text.endswith("\n") and not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]", text),
+          "invalid automatic announcement transcript framing")
+    return text
+
+
+def hiwear_auto_warning_evidence(api, ack, probes):
+    return (ack in (0,1) and 0<=probes<=60 and ack<=probes
+            and (api=="28" or (ack,probes)==(0,0)))
+
+
+def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
+    """Only fixed shape/phase/numeric fields bound to the primary test frame."""
+    if suite not in HIWEAR_AUTO_SUITES:
+        return ""
+    shape=suite.rsplit("-",1)[1]
+    prefix="INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+    if not header.startswith(prefix):
+        return ""
+    marker=header[len(prefix):]
+    methods=set(frame[2] for line,frame in primary
+                if frame[1]=="com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract"
+                and re.fullmatch(r".*\(HiwearLegacyAutomaticContract\.java:[1-9][0-9]{0,4}\)",line))
+    number=r"[0-9]{1,4}"
+    signed=r"-?[0-9]{1,4}"
+    pair=rf"{number},{number}"
+    point=rf"{signed},{signed}"
+    rect=rf"{point},{point}"
+    if "touch" in methods and re.fullmatch(
+            rf"HIWEAR_AUTO_RETURN {shape} (?:menu|recommend) host=[01],[01],[01],[01] root=[0-4]",marker):
+        return " " + marker
+    badge=re.fullmatch(rf"HIWEAR_AUTO_BADGE {shape} (?:later|reopen) physical=({pair}) profile=({pair})"
+                       rf" origin={point} viewport={rect} padding={pair},{pair}"
+                       rf" badgeAt={point} badgeSize=({pair}) visible=([01]) bounds=({rect})"
+                       rf" depth=(na|{signed}) transformed=[01] scroll=[01],[01]",marker)
+    # An exact source frame binds the marker; a message from another
+    # method, nested cause, or pre-result log cannot supply geometry.
+    if badge and any(m=="badge" or re.fullmatch(r"lambda\$badge\$[0-9]+",m) for m in methods):
+        w,h=map(int,badge[1].split(","))
+        pw,ph=map(int,badge[2].split(","))
+        bw,bh=map(int,badge[3].split(","))
+        l,t,r,b=map(int,badge[5].split(","))
+        if 100<=w<=2000 and 100<=h<=2000 and 0<pw<=w and 0<ph<=h:
+            if badge[4]=="0" and badge[6]=="na":
+                return " " + marker  # no actual visible rectangle is claimed
+            if badge[4]=="1" and badge[6]!="na" and bw>0 and bh>0 and l<r and t<b:
+                # Match RoundGeometry.maxCornerDepth's Java float operations.
+                # Exact offscreen and unsafe-arc predicates are independent
+                # of the displayed ceil depth (1 px rounding allowance).
+                radius=min(w,h)//2-2
+                f32=lambda x: struct.unpack("f",struct.pack("f",x))[0]
+                depth=f32(max(f32(math.hypot(x-w//2,y-h//2)) for x in (l,r) for y in (t,b))-radius)
+                unsafe=l<0 or t<0 or r>w or b>h or (shape=="round" and depth>0)
+                if unsafe and abs(int(badge[6])-math.ceil(depth))<=1:
+                    return " " + marker
+    title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
+                       rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
+                       rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number}) late=([01])"
+                       rf" state=({number}(?:,{number}){{11}}) warning=([01]),(0|[1-9][0-9]?)",marker)
+    if title and "touch" in methods:
+        w,h=map(int,title[1].split(","))
+        counts=list(map(int,title[2].split(",")))
+        window,area,coverage,contrast=map(int,title.groups()[2:6])
+        late=int(title[7]); state=list(map(int,title[8].split(",")))
+        ack,probes=map(int,title.groups()[8:10])
+        if (100<=w<=2000 and 100<=h<=2000 and counts[0]>0
+                and all(a>=b for a,b in zip(counts,counts[1:]))
+                and -1<=window<=2147483647 and 0<=area<=999999999
+                and 0<=coverage<=1000 and 0<=contrast<=255
+                and (counts[-1]>0 or (coverage,contrast)==(0,0))
+                and bool(late)==(coverage>=450 and contrast>=20)
+                and (counts[8]==0 or area>=64)
+                and state[0] in (0,1,2) and state[3] in (0,1,2)
+                and all(state[i] in (0,1) for i in (1,2,4,5,6,7,8,9))
+                and hiwear_auto_warning_evidence(api,ack,probes) and probes<=counts[0]):
+            return " " + marker
+    return ""
+
+
+def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
+    """Red-only attribution for the framework runner's *actual* failed result.
+
+    Android Log.getStackTraceString() normally indents Java stack frames
+    with TAB. This diagnostic is separate from the acceptance parser, which
+    still rejects every non-LF control character. Never print message text,
+    arbitrary class names or unbound source locations.
+    """
+    if not isinstance(raw, (str, bytes)) or len(raw) > 128 * 1024:
+        return "auto-failure diagnostic=unavailable framing=oversize-or-invalid"
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="strict")
+        else:
+            raw.encode("utf-8", errors="strict")
+    except UnicodeError:
+        return "auto-failure diagnostic=unavailable framing=invalid-utf8"
+    text = raw.replace("\r\n", "\n")
+    if not text.endswith("\n"):
+        return "auto-failure diagnostic=unavailable framing=truncated"
+    # Only a leading TAB in an actual Java stack/continuation may be used
+    # to recover failure context. Lone CR and alternate line boundaries
+    # may never be interpreted as evidence, even in this red-only path.
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]", text):
+        return "auto-failure diagnostic=unavailable framing=invalid-control"
+    lines = text.split("\n")[:-1]
+    results = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_RESULT:")]
+    codes = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_CODE:")]
+    # A complete LF transcript can still lack a valid runner result
+    # (including an Android shortMsg process crash). Distinguish only the
+    # exact known terminal markers and capped envelope counts; no payloads.
+    terminal = ("missing" if not codes else "multiple" if len(codes)!=1 else
+                "canceled" if lines[codes[0]]=="INSTRUMENTATION_CODE: 0" else
+                "ok" if lines[codes[0]]=="INSTRUMENTATION_CODE: -1" else "other")
+    crashed=any(lines[i] in ("INSTRUMENTATION_RESULT: shortMsg=Process crashed.",
+                            "INSTRUMENTATION_RESULT: shortMsg=Process crashed") for i in results)
+    status_error=any(line.startswith(("INSTRUMENTATION_FAILED:","INSTRUMENTATION_ABORTED:",
+                                      "INSTRUMENTATION_STATUS: Error=",
+                                      "INSTRUMENTATION_STATUS: stack=")) for line in lines)
+    unavailable = ("auto-failure diagnostic=unavailable framing=" + ("tab-present" if "\t" in text else "lf")
+                   + f" results={min(2,len(results))} terminal={terminal} crash={int(crashed)} statusError={int(status_error)}")
+    kinds = (
+        "java.lang.AssertionError", "junit.framework.AssertionFailedError",
+        "java.lang.IllegalStateException", "java.lang.IllegalArgumentException",
+        "java.lang.RuntimeException", "java.lang.NullPointerException",
+        "java.lang.SecurityException", "java.lang.UnsupportedOperationException",
+        "java.lang.ClassCastException", "java.io.IOException",
+        "android.view.WindowManager$BadTokenException",
+    )
+    # Android L may use a shortMsg/longMsg pair instead of the test runner
+    # stream. Report only a corroborated, fixed class in a canceled envelope.
+    if (api=="21" and suite in HIWEAR_AUTO_SUITES and terminal=="canceled"
+            and not status_error and "\t" not in text and codes==[len(lines)-1]
+            and results==[len(lines)-3,len(lines)-2]):
+        for kind in (*kinds,"java.lang.OutOfMemoryError","java.lang.StackOverflowError",
+                     "android.view.InflateException","android.content.res.Resources$NotFoundException","Native crash"):
+            short="INSTRUMENTATION_RESULT: shortMsg="+kind
+            long="INSTRUMENTATION_RESULT: longMsg="+kind
+            pair=[lines[i] for i in results]
+            if short in pair and any(value==long or value.startswith(long+": ") for value in pair):
+                return unavailable+" platformPair="+kind.replace(" ","-")
+    if len(results) != 1 or len(codes) != 1 or not results[0] < codes[0]:
+        return unavailable
+    start, end = results[0], codes[0]
+    if lines[end] != "INSTRUMENTATION_CODE: 0" or any(line for line in lines[end+1:]):
+        return unavailable
+    header = re.fullmatch(r"INSTRUMENTATION_RESULT: stream=FAIL: (" + "|".join(map(re.escape,kinds))
+                          + r")(?:: [^\t]*)?", lines[start])
+    if not header or any("\t" in line for line in lines[:start]):
+        return unavailable
+    # The primary stack must be contiguous within the unique failure
+    # envelope. Nothing before the header or inside a cause/suppressed
+    # message is a source frame. Verify the full primary stack shape,
+    # collecting only explicit class/file pairs from this test's helpers.
+    class_name = r"[a-zA-Z_$][a-zA-Z0-9_.$-]{0,255}"
+    method_name = r"(?:[a-zA-Z_$][a-zA-Z0-9_$-]{0,127}|<init>|<clinit>)"
+    # Desugared frames may say D8$$SyntheticClass:0, and Kotlin/obfuscated
+    # framework frames may use another basename. They are frame separators
+    # only, never reported: the fixed .java and positive line gate below
+    # applies to every location that can be printed.
+    java_frame = re.compile(r"[ \t]+at (" + class_name + r")\.(" + method_name + r")"
+                            r"\((?:[a-zA-Z_$][a-zA-Z0-9_.$-]{0,127}(?::[0-9]{1,5})?"
+                            r"|Native Method|Unknown Source)\)")
+    permitted_frames = ("HiwearLegacyAutomaticContract", "OfflineFeedDeviceEvidence",
+                        "HiwearAccountVisualEvidence", "KitkatWatchUiDeviceTest",
+                        "LegacyResourcesAcceptance")
+    primary = []
+    tail_started = False
+    used_tab = False
+    for line in lines[start+1:end]:
+        if not line:
+            tail_started = True
+            continue
+        frame = java_frame.fullmatch(line)
+        if frame:
+            used_tab |= "\t" in line
+            if not tail_started:
+                primary.append((line,frame))
+            continue
+        # Log.getStackTraceString may append a suppressed exception or a
+        # cause. Do not attribute any such frame to the primary exception.
+        # Do not accept arbitrary text containing tabs as stack syntax.
+        if re.fullmatch(r"[ \t]*(?:Caused by: |Suppressed: )" + class_name + r"(?:: [^\t]*)?",line) or \
+                re.fullmatch(r"[ \t]+\.\.\. [1-9][0-9]{0,4} more",line):
+            tail_started = True
+            used_tab |= "\t" in line
+            continue
+        return unavailable
+    if not primary:
+        return unavailable
+    frames = []
+    for line,frame in primary:
+        for name in permitted_frames:
+            if re.fullmatch(r"com\.RobinNotBad\.BiliClient\.ui\." + re.escape(name) +
+                            r"(?:\$[a-zA-Z0-9_$]{1,127})?", frame[1]):
+                location = re.fullmatch(r".*\(" + name + r"\.java:([1-9][0-9]{0,4})\)",line)
+                if location:
+                    frames.append(name + ":" + location[1])
+                    break
+        if len(frames) == 4:
+            break
+    return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
+            + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable")
+            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api))
+
+
+def hiwear_auto_receipts(text, api, suite, scale):
+    """Only the two exact real pointer cases and final OFF receipt are accepted."""
+    check(api in ("19", "21", "28") and scale == "180" and suite in
+          HIWEAR_AUTO_SUITES, "unknown automatic announcement case")
+    shape = suite.rsplit("-", 1)[1]
+    compact = [line for line in hiwear_auto_text(text).split("\n") if line.strip()]
+    terminal = f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}"
+    check(compact[-2:] == [terminal, "INSTRUMENTATION_CODE: -1"] and compact.count(terminal) == 1,
+          "automatic announcement lacks exact successful terminal")
+    pairs = []
+    for i, line in enumerate(compact):
+        if "HIWEAR_" not in line:
+            continue
+        check(line.startswith(("HIWEAR_AUTO ", "HIWEAR_AUTO_OFF "))
+              and i>0 and i<len(compact)-2 and compact[i-1]=="INSTRUMENTATION_STATUS: stream="
+              and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 0", "unpaired automatic announcement evidence")
+        pairs.append(line)
+    check(compact.count("INSTRUMENTATION_STATUS_CODE: 0") == 3 and len(pairs) == 3
+          and pairs[2] == f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0",
+          "missing/repeated automatic announcement actions or OFF receipt")
+    n = r"([0-9]{1,5})"
+    digest = r"([0-9a-f]{64})"
+    rectangle = r"([0-9]{1,5},[0-9]{1,5},[0-9]{1,5},[0-9]{1,5})"
+    records = []
+    profiles = []
+    total_ack=0
+    for line,case,requests in zip(pairs,("menu","recommend"),(2,4)):
+        m = re.fullmatch(f"HIWEAR_AUTO {shape}-180 {case} w="+n+" h="+n+" physicalDpi="+n+" dpi="+n
+                         +f" native=0 logical={int(shape=='round')} window="+n+" x="+n+" y="+n
+                         +" strokes="+n+" title="+digest+" first="+digest+" touch="+digest+" after="+digest
+                         +" titleInk="+rectangle+" touchInk="+rectangle+f" requests={requests}"
+                         +r" warningAck=([01]) warningProbes=(0|[1-9][0-9]?)",line)
+        check(m is not None,"wrong, reordered or incomplete automatic announcement evidence")
+        ack,probes=map(int,m.groups()[14:16])
+        check(hiwear_auto_warning_evidence(api,ack,probes) and (total_ack==0 or probes==0),
+              "invalid API28 warning recovery receipt or probes after acknowledgement")
+        total_ack+=ack
+        w,h,physical,dpi,owner,x,y,strokes = map(int,m.groups()[:8])
+        check(100<=w<=2000 and 100<=h<=2000 and (api!="19" or (w,h,physical)==(240,240,160))
+              and 80<=physical<=640 and abs(dpi-int(physical*1.8))<=1 and owner>=0
+              and 0<=x<w and 0<=y<h and 0<=strokes<=6, "invalid automatic announcement physical evidence")
+        def inside(r):
+            l,t,rgt,b=r
+            if not (0<=l<rgt<=w and 0<=t<b<=h):return False
+            if shape=="square":return True
+            radius=min(w,h)/2-2
+            return max(abs(l-w/2),abs(rgt-w/2))**2+max(abs(t-h/2),abs(b-h/2))**2<=radius**2
+        title_ink,touch_ink=(tuple(map(int,v.split(","))) for v in m.groups()[12:14])
+        check(inside(title_ink) and inside(touch_ink)
+              and touch_ink[0]<=x<touch_ink[2] and touch_ink[1]<=y<touch_ink[3],
+              "automatic announcement label/touch outside measured safe area")
+        hashes=m.groups()[8:12]
+        check(hashes[2]!=hashes[3], "automatic announcement modal never changed")
+        records.append((case,w,h,hashes,title_ink,touch_ink))
+        profiles.append((w,h,physical,dpi))
+    check(profiles[0] == profiles[1], "inconsistent physical device geometry or density")
+    check(total_ack<=1,"API28 debug warning recovery must be one-shot per process")
+    return records
+
+
+def verify_hiwear_auto_images(text,api,suite,scale,folder):
+    verify_result(text,api,suite,scale)
+    shape=suite.rsplit("-",1)[1]
+    # Bind only files named by validated raw receipts; no generated substitute.
+    for case,w,h,hashes,title_ink,touch_ink in hiwear_auto_receipts(text,api,suite,scale):
+        for stage,expected,ink in zip(("title","touch-first","touch","after"),hashes,(title_ink,touch_ink,touch_ink,(0,0,w,h))):
+            data=(folder/f"hiwear-auto-{shape}-180-{case}-{stage}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==expected,"automatic announcement PNG digest mismatch")
+            decoded_account_ink(data,w,h,ink)
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
           (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
-           and scale in ("100","150","180")),
+           and scale in ("100","150","180")) or
+          (suite in HIWEAR_AUTO_SUITES and scale=="180"),
           "unexpected suite or scale")
-    lines = text.splitlines()
+    if suite in HIWEAR_AUTO_SUITES:
+        try:
+            text = hiwear_auto_text(text)
+        except ValueError:
+            # Keep the strict rejection and raw file. The optional bounded
+            # diagnostic explains a red result, never repairs it into a pass.
+            raise ValueError("invalid automatic announcement transcript framing; "
+                             + hiwear_auto_failure_diagnostic(text,suite,api)) from None
+        lines = text.split("\n")
+    else:
+        lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
     # Framework instrumentation custom runner uses Activity.RESULT_OK == -1.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
+        diagnostic = (hiwear_auto_failure_diagnostic(text,suite,api) if suite in HIWEAR_AUTO_SUITES
+                      else terminal_diagnostic(lines, suite))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
-                         + terminal_diagnostic(lines, suite))
+                         + diagnostic)
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
@@ -971,6 +1278,8 @@ def verify_result(text, api, suite, scale):
         raise ValueError("unexpected account receipt in another suite")
     if suite == "hiwear-manual":
         hiwear_transcript(text, api, scale)
+    elif suite in HIWEAR_AUTO_SUITES:
+        hiwear_auto_receipts(text,api,suite,scale)
     elif any("HIWEAR_" in line for line in lines):
         raise ValueError("unexpected HiWear receipt in another suite")
     if suite == "rotary-sensitivity":
@@ -1041,7 +1350,31 @@ def verify_rotary_screenshots(raw, api, folder):
                   "actual rotary PNG differs from checked compositor receipt")
 
 
+def verify_menu_images(directory):
+    raw = (directory / "menu-glyphs-180.txt").read_bytes()
+    text = raw.decode("utf-8").replace("\r\n", "\n")
+    check(text.endswith("\n") and not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]", text),
+          "invalid menu line framing")
+    lines = [line for line in text.split("\n") if line]
+    expected = {f"menu-media-{shape}{variant}-180.png" for shape in ("square", "round")
+                for variant in ("", "-2col-short_video", "-2col-follow_videos", "-2col-movie")}
+    terminal = "INSTRUMENTATION_RESULT: stream=PASS menu glyphs SDK 21"
+    check(lines.count(terminal) == 1, "missing menu terminal")
+    for i, line in enumerate(lines):
+        if "MENU_PNG" not in line:
+            continue
+        hit = re.fullmatch(r"INSTRUMENTATION_STATUS: stream=MENU_PNG ([a-z0-9_-]+[.]png) ([0-9a-f]{64})", line)
+        check(hit and hit[1] in expected and i+1 < lines.index(terminal)
+              and lines[i+1] == "INSTRUMENTATION_STATUS_CODE: 0", "unexpected menu PNG receipt")
+        expected.remove(hit[1])
+        check(hashlib.sha256((directory / hit[1]).read_bytes()).hexdigest() == hit[2], "menu PNG digest mismatch")
+    check(not expected, "missing menu PNG receipts")
+
+
 def main(argv):
+    if len(argv) == 2 and argv[0] == "menu-images":
+        verify_menu_images(Path(argv[1]))
+        return
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
         return
@@ -1053,6 +1386,9 @@ def main(argv):
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
         return
+    if len(argv) == 6 and argv[0] == "hiwear-auto-images":
+        verify_hiwear_auto_images(Path(argv[1]).read_bytes(), *argv[2:5], Path(argv[5]))
+        return
     if len(argv) == 6 and argv[0] == "watch-images":
         verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
         return
@@ -1060,7 +1396,7 @@ def main(argv):
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
         return
     if len(argv) == 5 and argv[0] == "result":
-        verify_result(Path(argv[1]).read_text(), *argv[2:])
+        verify_result(Path(argv[1]).read_bytes() if argv[3] in HIWEAR_AUTO_SUITES else Path(argv[1]).read_text(), *argv[2:])
         return
     if argv == ["producer"]:
         binding = producer_binding(os.environ)

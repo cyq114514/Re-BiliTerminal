@@ -969,7 +969,7 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
-    private boolean isQuickPanelShowing() {
+    protected boolean isQuickPanelShowing() {
         return quickPanel != null && quickPanel.isShowing();
     }
 
@@ -1046,6 +1046,9 @@ public class BaseActivity extends AppCompatActivity {
                 if ("message".equals(key)) {
                     badge = QookieQuickPanelView.unreadBadgeText(
                             com.RobinNotBad.BiliClient.api.MessageApi.getMenuUnreadCount());
+                } else if ("announcement".equals(key)
+                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) {
+                    badge = QookieQuickPanelView.unreadBadgeText(1);
                 }
                 out.add(new QookieQuickPanelView.Action(id, label,
                         com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key), badge));

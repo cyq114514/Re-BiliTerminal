@@ -79,3 +79,28 @@ class MarkerBackMTest(unittest.TestCase):
             self.assertIn("HIWEAR_BACK_DIAGNOSTIC_ONLY",source)
             self.assertIn("-back-diagnostics.txt",source)
             self.assertIn("-le 65536",source)
+
+class LoadedTitleTest(unittest.TestCase):
+    def test_one_physical_stroke_only_before_paint_on_low_forced_round_title(self):
+        s=MANUAL.read_text()
+        policy=s[s.index("    static int titleStroke("):s.index("    private Painted reveal(")]
+        source="""class Placement {
+        POLICY
+        static void need(boolean ok){if(!ok)throw new AssertionError();}
+        public static void main(String[] args){
+            need(titleStroke(true,1080,1920,1200,82)==240);
+            need(titleStroke(true,1080,1920,1042,82)==0);
+            need(titleStroke(true,1080,1920,800,82)==0);
+            need(titleStroke(false,1080,1920,1200,82)==0);
+            need(titleStroke(true,240,240,190,24)==0);
+            need(titleStroke(true,1080,1920,1200,0)==0);
+        }
+        }""".replace("POLICY",policy)
+        with tempfile.TemporaryDirectory() as tmp:
+            j=Path(tmp)/"Placement.java";j.write_text(source)
+            subprocess.run(["java",str(j)],check=True,timeout=30)
+        self.assertIn('drag==0&&HEAD.equals(marker)&&"round-180".equals(caseTag)',s)
+        self.assertIn('if(stroke>0){physicalScroll(a,stroke);continue;}',s)
+        self.assertIn('boolean same=target.same(latest)&&after==id;',s)
+        self.assertIn('boolean good=same&&score[0]>=.45&&score[1]>=20;',s)
+        self.assertIn('if(good&&priorWindow==id&&target.same(previous)&&priorScore!=null&&previousFrame!=null)',s)

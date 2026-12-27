@@ -47,6 +47,16 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             scroll.setPadding(profile.contentInsetH, scroll.getPaddingTop(),
                     profile.contentInsetH, scroll.getPaddingBottom());
         allowRoundEdgeScroll(scroll);
+        pad(scroll, profile);
+        loadButton = findViewById(R.id.hiwear_announcement_load);
+        body = findViewById(R.id.hiwear_announcement_body);
+        attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
+        findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
+                startActivity(HiwearAccountActivity.open(this)));
+        loadButton.setOnClickListener(v -> beginLoad());
+    }
+
+    static void pad(ViewGroup scroll, ScreenProfile.Profile profile) {
         // The padded ScrollView can be laid out before the header/content geometry is
         // final on a forced-round phone; recompute explicitly after layout and request
         // another pass so the first composition never loses the edge padding.
@@ -55,7 +65,7 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             // The new account and per-notice attachment buttons also need trailing travel
             // when the user chooses square styling on a physically round display.
             if(profile.deviceRound && !profile.roundUi)scroll.setClipToPadding(false);
-            int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+            int side = scroll.getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
             int inset = com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(
                     profile.widthPx, profile.heightPx,
                     Math.max(0, scroll.getWidth() - scroll.getPaddingLeft()
@@ -74,12 +84,6 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             }
             scroll.requestLayout();
         });
-        loadButton = findViewById(R.id.hiwear_announcement_load);
-        body = findViewById(R.id.hiwear_announcement_body);
-        attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
-        findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
-                startActivity(HiwearAccountActivity.open(this)));
-        loadButton.setOnClickListener(v -> beginLoad());
     }
 
     @Override protected void onStart() {
@@ -134,16 +138,18 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                 return;
             }
             StringBuilder text = new StringBuilder();
-            if (response.limited) text.append("仅显示有限范围内的近期公告。\n\n");
+            java.util.List<HiwearAnnouncement> recent = response.announcements.subList(
+                    0, Math.min(6, response.announcements.size()));
+            if (response.limited || response.announcements.size() > recent.size()) text.append("仅显示有限范围内的近期公告。\n\n");
             if (response.announcements.isEmpty()) text.append("查阅范围内没有符合格式的公告。");
-            for (HiwearAnnouncement item : response.announcements) {
+            for (HiwearAnnouncement item : recent) {
                 if (text.length() > 0) text.append("\n\n");
                 text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
                         .append("\n").append(item.toDetailText());
             }
             page.body.setText(text);
             page.attachmentActions.removeAllViews();
-            for(HiwearAnnouncement item:response.announcements){
+            for(HiwearAnnouncement item:recent){
                 if(!HiwearAccountActivity.canOpenNotice(item))continue;
                 MaterialButton action=new MaterialButton(page);
                 action.setAllCaps(false);action.setTextSize(12);

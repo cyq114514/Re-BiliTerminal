@@ -149,7 +149,7 @@ final class RecommendCardsAcceptance {
         require(!p.contains("mid") || p.getLong("mid", 0L) == 0, "empty account required");
         require(p.edit().putFloat("dpi", scale/100f).putBoolean("player_ui_round", "round".equals(args.getString("shape")))
                 .putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false).putBoolean("crash_report_notice_v2", true)
-                .putBoolean("crash_report_notice_121", true).putBoolean("update_check_on_start", false)
+                .putBoolean("crash_report_notice_121", true).putBoolean("hiwear_announcement_auto_check", false).putBoolean("update_check_on_start", false)
                 .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true).putInt("tutorial_ver_recommend", 999)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE).remove(RecommendationLayout.KEY)
@@ -312,9 +312,75 @@ final class RecommendCardsAcceptance {
         } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
     }
 
+    // BEGIN PURE KITKAT SYSTEM ERROR IDENTITY
+    static boolean systemStringIdentity(int id, String pkg, String type, String entry, String requested) {
+        return id > 0 && "android".equals(pkg) && "string".equals(type)
+                && requested != null && requested.equals(entry);
+    }
+    static boolean exactSystemNode(String expected, String actual, boolean button, String owner,
+                                   String type, int rootWindow, int nodeWindow, boolean visible,
+                                   boolean enabled, boolean clickable) {
+        return expected != null && !expected.isEmpty() && expected.equals(actual)
+                && "android".equals(owner) && rootWindow >= 0 && rootWindow < Integer.MAX_VALUE && nodeWindow == rootWindow
+                && visible && (button ? ("android.widget.Button".equals(type) && enabled && clickable)
+                                      : "android.widget.TextView".equals(type));
+    }
+    static String kitkatErrorKind(boolean qualified, boolean resources, int crash, int anr, int close, int wait) {
+        if (qualified && resources && close == 1) {
+            if (crash == 1 && anr == 0 && wait == 0) return "acore-crash";
+            if (crash == 0 && anr == 1 && wait == 1) return "acore-anr";
+        }
+        return "other";
+    }
+    static boolean knownAcoreCrash(int sdk, boolean attempted, boolean liveWaitingSettings,
+                                   boolean same, String kind) {
+        return sdk == 19 && !attempted && liveWaitingSettings && same && "acore-crash".equals(kind);
+    }
+    // END PURE KITKAT SYSTEM ERROR IDENTITY
+
+    // AOSP android-4.4_r1.2 AppErrorDialog/AppNotRespondingDialog both
+    // expose the process name. Resolve the exact *current locale* framework
+    // resource rather than guessing its text or clicking a generic OK.
+    private static String systemErrorText(String key, boolean process) {
+        try {
+            android.content.res.Resources res = android.content.res.Resources.getSystem();
+            int id = res.getIdentifier(key, "string", "android");
+            if (id <= 0 || !systemStringIdentity(id, res.getResourcePackageName(id),
+                    res.getResourceTypeName(id), res.getResourceEntryName(id), key)) return null;
+            String value = process ? res.getString(id, "android.process.acore") : res.getString(id);
+            if (value.isEmpty() || (process && (!value.contains("android.process.acore")
+                    || value.equals("android.process.acore")))) return null;
+            return value;
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
+    /** Counts exact text plus exact resource-ID matches, capped at ambiguous=2.
+     * No action is performed and no actual text or unrecognised identifier
+     * is serialized. A node without a reported view ID is not an exact match. */
+    private static int[] systemErrorNodes(AccessibilityNodeInfo root, String expected,
+                                          boolean button, String resourceName) {
+        int[] count = {0, 0};
+        if (expected == null) return count;
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(expected);
+        try {
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.refresh() || !exactSystemNode(expected, node.getText()==null?null:node.getText().toString(), button,
+                        String.valueOf(node.getPackageName()), String.valueOf(node.getClassName()),
+                        root.getWindowId(), node.getWindowId(), node.isVisibleToUser(),
+                        node.isEnabled(), node.isClickable())) continue;
+                count[0] = Math.min(2, count[0]+1);
+                if (resourceName.equals(node.getViewIdResourceName())) count[1] = Math.min(2, count[1]+1);
+            }
+            return count;
+        } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
+    }
+
     // No window text, screenshots or interaction with unknown KitKat windows.
     // A process-name match is only a diagnostic hint, never a dismissal policy.
-    private String kitkatFocusEvidence() {
+    private String kitkatFocusEvidence() { return kitkatFocusEvidence(null); }
+
+    // Optional observation only. Never interact from the diagnostic.
+    private String kitkatFocusEvidence(AccessibilityNodeInfo[] exactCrash) {
         AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
         if (root == null) return "root=absent";
         try {
@@ -330,8 +396,41 @@ final class RecommendCardsAcceptance {
                             && "android".equals(String.valueOf(node.getPackageName()));
                 } finally { node.recycle(); }
             }
-            return "root=android frame=" + "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()))
+            boolean frame = "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()));
+            String prefix = "root=android frame=" + frame
                     + " rootVisible=" + root.isVisibleToUser() + " acoreMention=" + acoreMention;
+            // Only this offline API19 classifier inspects the active
+            // root. Classify the precise known fixture process, not all crash,
+            // permission/consent or generic Android dialogs.
+            if (id < 0 || id == Integer.MAX_VALUE || !frame || !root.isVisibleToUser() || !acoreMention) return prefix + " exactError=other";
+            String crash = systemErrorText("aerr_process", true), anr = systemErrorText("anr_process", true);
+            String close = systemErrorText("force_close", false), wait = systemErrorText("wait", false);
+            boolean resources = crash != null && anr != null && close != null && wait != null
+                    && !crash.equals(anr) && !close.equals(wait);
+            int[] c = systemErrorNodes(root, crash, false, "android:id/message");
+            int[] a = systemErrorNodes(root, anr, false, "android:id/message");
+            int[] ok = systemErrorNodes(root, close, true, "android:id/button1");
+            int[] w = systemErrorNodes(root, wait, true, "android:id/button2");
+            // More than one text match, even if IDs disagree, is ambiguous.
+            String kind = kitkatErrorKind(true, resources && c[0]==c[1] && a[0]==a[1]
+                    && ok[0]==ok[1] && w[0]==w[1], c[1], a[1], ok[1], w[1]);
+            AccessibilityNodeInfo again = i.getUiAutomation().getRootInActiveWindow();
+            boolean same = false;
+            if (again != null) try {
+                same = again.refresh() && root.equals(again) && again.getWindowId() == id && again.isVisibleToUser()
+                        && "android".equals(String.valueOf(again.getPackageName()))
+                        && "android.widget.FrameLayout".equals(String.valueOf(again.getClassName()));
+                if (same) same = java.util.Arrays.equals(c,systemErrorNodes(again,crash,false,"android:id/message"))
+                        && java.util.Arrays.equals(a,systemErrorNodes(again,anr,false,"android:id/message"))
+                        && java.util.Arrays.equals(ok,systemErrorNodes(again,close,true,"android:id/button1"))
+                        && java.util.Arrays.equals(w,systemErrorNodes(again,wait,true,"android:id/button2"));
+                if (exactCrash != null && same && "acore-crash".equals(kind))
+                    exactCrash[0] = AccessibilityNodeInfo.obtain(again);
+            } finally { again.recycle(); }
+            return prefix + " exactError=" + (same ? kind : "other") + " resources=" + resources
+                    + " sameRoot=" + same + " crash=" + c[0] + "," + c[1]
+                    + " anr=" + a[0] + "," + a[1] + " close=" + ok[0] + "," + ok[1]
+                    + " wait=" + w[0] + "," + w[1];
         } finally { root.recycle(); }
     }
 
@@ -373,6 +472,45 @@ final class RecommendCardsAcceptance {
         return report.append(' ').append(activeWindow()).toString();
     }
 
+    // One acknowledgement per isolated KitKat test process. No ANR, app
+    // crash, unidentified window, generic OK, activity restart or test retry.
+    private boolean acoreAttempted;
+    private void acknowledgeAcore(RecommendSearchSettingsActivity settings,long deadline) {
+        if (Build.VERSION.SDK_INT != 19 || acoreAttempted) return;
+        AccessibilityNodeInfo[] observed = {null};
+        try {
+            kitkatFocusEvidence(observed);
+            AccessibilityNodeInfo root = observed[0];
+            if (root == null) return;
+            String close = systemErrorText("force_close", false);
+            if (close == null) return;
+            List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(close);
+            try {
+                if (nodes.size() != 1) return;
+                AccessibilityNodeInfo button = nodes.get(0);
+                boolean[] waiting = {false};
+                ui(() -> waiting[0] = !settings.isDestroyed() && !settings.isFinishing()
+                        && settings.getWindow().getDecorView().isAttachedToWindow() && !settings.hasWindowFocus());
+                AccessibilityNodeInfo[] fresh = {null};
+                try {
+                    kitkatFocusEvidence(fresh);
+                    boolean same = fresh[0] != null && root.equals(fresh[0])
+                            && root.getWindowId() == fresh[0].getWindowId();
+                    if (!knownAcoreCrash(Build.VERSION.SDK_INT, acoreAttempted, waiting[0], same,
+                            fresh[0] == null ? "other" : "acore-crash")) return;
+                    if (!button.refresh() || !"android:id/button1".equals(button.getViewIdResourceName())
+                            || !exactSystemNode(close, String.valueOf(button.getText()), true,
+                            String.valueOf(button.getPackageName()), String.valueOf(button.getClassName()),
+                            root.getWindowId(), button.getWindowId(), button.isVisibleToUser(),
+                            button.isEnabled(), button.isClickable()) || SystemClock.elapsedRealtime() >= deadline) return;
+                    acoreAttempted = true;
+                    stage("API19 confirmed android.process.acore system crash at settings; one close attempt");
+                    require(button.performAction(AccessibilityNodeInfo.ACTION_CLICK), "confirmed system crash did not close");
+                } finally { if (fresh[0] != null) fresh[0].recycle(); }
+            } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
+        } finally { if (observed[0] != null) observed[0].recycle(); }
+    }
+
     private Bitmap textFrame(TextView text) {
         require(text.isShown() && text.getWidth() > text.getCompoundPaddingLeft() + text.getCompoundPaddingRight()
                 && text.getHeight() > 0, "empty text viewport " + text.getId());
@@ -383,6 +521,30 @@ final class RecommendCardsAcceptance {
 
     // Keep the local draw assertion and require a change in the same visible screen region.
     // Never restart a finite marquee or count a replacement row/window as movement.
+    private void awaitCoverRow(RecommendActivity feed,long deadline) {
+        CoverMotionEvidence.RowReady ready=new CoverMotionEvidence.RowReady();
+        boolean[] settled={false};
+        while(SystemClock.elapsedRealtime()<deadline){
+            ui(()->{
+                RecyclerView list=feed.recyclerView;
+                View row=list.getLayoutManager().findViewByPosition(0);
+                Rect visible=new Rect();
+                boolean laidOut=row!=null && row.isLaidOut() && row.isAttachedToWindow()
+                        && row.getWindowToken()==feed.getWindow().getDecorView().getWindowToken()
+                        && row.hasWindowFocus() && row.isShown() && row.getGlobalVisibleRect(visible)
+                        && list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE && !list.isAnimating()
+                        && !list.isLayoutRequested() && !list.hasPendingAdapterUpdates()
+                        && !row.isLayoutRequested() && row.findViewById(R.id.cover_shade)!=null
+                        && row.getWidth()>list.getWidth()*0.7f;
+                settled[0]=ready.sample(SystemClock.elapsedRealtime(),deadline,row,list.getWindowToken(),
+                        laidOut,visible.left,visible.top,visible.width(),visible.height());
+            });
+            if(settled[0])return;
+            SystemClock.sleep(32);
+        }
+        throw new AssertionError("cover row never settled before the original screen deadline");
+    }
+
     private final class CoverMotion {
         final RecommendActivity feed;
         final TextView[] labels = new TextView[2];
@@ -391,6 +553,9 @@ final class RecommendCardsAcceptance {
         final String[] content = new String[2];
         android.os.IBinder token;
         final boolean[] overflow = new boolean[2];
+        final int[] availableWidth = new int[2], lineWidth = new int[2];
+        final CoverMotionEvidence.Observation[] diagnostics = {
+                new CoverMotionEvidence.Observation(), new CoverMotionEvidence.Observation()};
         final CoverMotionEvidence evidence = new CoverMotionEvidence(SystemClock.elapsedRealtime());
 
         CoverMotion(RecommendActivity feed) {
@@ -405,6 +570,8 @@ final class RecommendCardsAcceptance {
                     regions[n] = region(text);
                     content[n] = text.getText().toString();
                     int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+                    availableWidth[n] = space;
+                    lineWidth[n] = Math.round(text.getLayout().getLineWidth(0));
                     overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
                     if (overflow[n]) require(text.isSelected()
                             && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
@@ -486,7 +653,7 @@ final class RecommendCardsAcceptance {
                                 initial[n] = ink;
                             } else {
                                 changes[n] = CoverMotionEvidence.visibleMotion(r.left, r.top, r.width(), wearFixture,
-                                        initial[n], ink, visible[n], shown);
+                                        initial[n], ink, visible[n], shown, diagnostics[n]);
                             }
                         } finally { frame.recycle(); }
                     }
@@ -509,6 +676,13 @@ final class RecommendCardsAcceptance {
                         + " samples=" + evidence.samples + " elapsedMs=" + (SystemClock.elapsedRealtime() - evidence.start)
                         + " capturedMs=" + (evidence.acquired - evidence.start)
                         + " checkedMs=" + (evidence.completed - evidence.start) + " expired=" + evidence.expired);
+                if (evidence.expired || (overflow[n] && !moved[n])) {
+                    // Counts use the same masked pixels and fixed thresholds as the gate.
+                    // A local/compositor change by itself is not proof of horizontal movement.
+                    stage("cover motion diagnostic label=" + n + " viewport=" + regions[n].width()
+                            + "x" + regions[n].height() + " available=" + availableWidth[n]
+                            + " lineWidth=" + lineWidth[n] + " " + diagnostics[n].summary());
+                }
                 require(!evidence.expired, "cover frame outside 5000ms window");
                 require(!overflow[n] || moved[n], "clipped static label " + n);
             }
@@ -600,6 +774,8 @@ final class RecommendCardsAcceptance {
                 });
                 if (!interactive[0]) {
                     acknowledgeRoundIntro();
+                    if (!state[0] && state[1] && state[2] && Build.VERSION.SDK_INT == 19)
+                        acknowledgeAcore(settings,focusDeadline);
                     if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
                     SystemClock.sleep(100);
                 }
@@ -670,7 +846,8 @@ final class RecommendCardsAcceptance {
                 boolean selectedFeedTask = false;
                 final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
-                long coverScroll = 0;
+                long coverScroll = 0, coverCommand = 0, coverIdle = 0, coverLayout = 0;
+                int cleanResets = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
@@ -687,8 +864,9 @@ final class RecommendCardsAcceptance {
                             coverScroll = SystemClock.elapsedRealtime();
                             ui(() -> ((LinearLayoutManager)feed.recyclerView.getLayoutManager())
                                     .scrollToPositionWithOffset(0, 0));
-                            i.waitForIdleSync();
-                            SystemClock.sleep(250);
+                            coverCommand = SystemClock.elapsedRealtime() - coverScroll;
+                            awaitCoverRow(feed,until);
+                            coverIdle = SystemClock.elapsedRealtime() - coverScroll;
                             ui(() -> {
                                 RecyclerView rv = feed.recyclerView;
                                 View first = rv.getLayoutManager().findViewByPosition(0);
@@ -696,11 +874,13 @@ final class RecommendCardsAcceptance {
                                 require(first.findViewById(R.id.cover_shade) != null
                                         && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
                             });
+                            coverLayout = SystemClock.elapsedRealtime() - coverScroll;
                             continue;
                         }
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
                     } else {
+                        if (cleanSince != 0) cleanResets++;
                         cleanSince = 0;
                         // Returning from settings can put the Wear onboarding task in front
                         // a second time. Select only our own task, once, as at settings launch.
@@ -716,9 +896,14 @@ final class RecommendCardsAcceptance {
                             + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
                             + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
-                if (mode == 1) stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll));
+                if (mode == 1) {
+                    stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll)
+                            + " commandMs=" + coverCommand + " rowStableMs=" + coverIdle
+                            + " layoutMs=" + coverLayout + " cleanResets=" + cleanResets);
+                }
                 CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
-                i.waitForIdleSync(); SystemClock.sleep(150);
+                if (motion == null) i.waitForIdleSync();
+                SystemClock.sleep(150);
                 Bitmap shot = motion == null ? i.getUiAutomation().takeScreenshot() : motion.capture();
                 require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
                 File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");

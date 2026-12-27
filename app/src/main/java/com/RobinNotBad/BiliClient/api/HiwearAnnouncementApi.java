@@ -29,8 +29,8 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * Manual, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
- * No shared Bilibili client, credentials, cookie storage, automatic check or trust override.
+ * Bounded, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
+ * No shared Bilibili client, credentials, cookie storage or trust override.
  */
 public final class HiwearAnnouncementApi {
     public static final String ENDPOINT = "https://bbs.hiwear.net/forumcopilot.php";
@@ -44,7 +44,7 @@ public final class HiwearAnnouncementApi {
     static final int MAX_PAGES = 3;
     static final int MAX_BYTES_PER_RESPONSE = 128 * 1024;
     static final int MAX_POST_CHARS = 8192;
-    static final int MAX_RESULTS = 6;
+    static final int MAX_RESULTS = PAGE_SIZE * MAX_PAGES;
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
     private static volatile OkHttpClient client;
@@ -83,27 +83,47 @@ public final class HiwearAnnouncementApi {
         void detach() { call = null; }
     }
 
+    /** Exact bounded range anchor. A manual back-navigation never widens the old scan. */
+    public static final class Cursor {
+        private final int end, remaining;
+        private Cursor(int end, int remaining) { this.end = end; this.remaining = remaining; }
+    }
+
     public static final class Result {
         public final List<HiwearAnnouncement> announcements;
         public final boolean limited;
 
-        Result(List<HiwearAnnouncement> announcements, boolean limited) {
+        public final int olderEnd;
+        private final int remaining;
+        public final Cursor cursor;
+
+        Result(List<HiwearAnnouncement> announcements, boolean limited, int olderEnd, int remaining,
+               Cursor cursor) {
+            this.cursor = cursor;
+            this.olderEnd = olderEnd;
+            this.remaining = remaining;
             this.announcements = Collections.unmodifiableList(announcements);
             this.limited = limited;
         }
     }
 
+    /** Maintainer-confirmed spelling pair, for same-topic numbering only.
+     * Keep the raw service spelling for account and attachment verification. */
+    public static String numberingAuthor(String author) {
+        return "qcumber100".equals(author) ? "Qcumber100" : author;
+    }
+
     public static boolean isAllowedAuthor(String author) {
         if (author == null) return false;
         for (String allowed : ANNOUNCEMENT_AUTHORS)
-            if (allowed.equals(author)) return true;
+            if (allowed.equals(numberingAuthor(author))) return true;
         return false;
     }
 
-    /** Must be invoked by the explicit load button on a background worker. */
+    public static final class Busy extends IOException {}
     public static Result fetch(Cancellation stop) throws IOException, JSONException {
         stop.check();
-        if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException("busy");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
         try {
             return fetch(client(), stop);
         } finally {
@@ -111,28 +131,60 @@ public final class HiwearAnnouncementApi {
         }
     }
 
+    /** Only an explicit history tap may follow a cursor. Never widen the automatic scan. */
+    public static Result older(Result previous, Cancellation stop) throws IOException, JSONException {
+        stop.check();
+        if (previous.olderEnd <= 0 || previous.remaining <= 0) throw new IOException("end");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
+        try { return scan(client(), stop, null, previous.olderEnd, previous.remaining); }
+        finally { IN_FLIGHT.set(false); }
+    }
+
+    /** Explicit return to an already visited range, not a new background scan. */
+    public static Result revisit(Cursor cursor, Cancellation stop) throws IOException, JSONException {
+        stop.check();
+        if (cursor == null || cursor.end <= 0 || cursor.remaining <= 0) throw new IOException("end");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
+        try { return scan(client(), stop, null, cursor.end, cursor.remaining); }
+        finally { IN_FLIGHT.set(false); }
+    }
+
+    // optLong/optInt truncate floats and overflow on malformed identity fields.
+    private static long positive(Object raw) {
+        if (raw instanceof Long || raw instanceof Integer) return Math.max(0L, ((Number) raw).longValue());
+        if (!(raw instanceof String) || !((String) raw).matches("[1-9][0-9]{0,18}")) return 0;
+        try { return Long.parseLong((String) raw); }
+        catch (NumberFormatException bad) { return 0; }
+    }
+
     static Result fetch(OkHttpClient transport, Cancellation stop) throws IOException, JSONException {
         JSONObject first = request(transport, stop, 1, 1);
-        int total = first.getInt("totalPostNum");
+        long total = positive(first.opt("totalPostNum"));
         // Invalid protocol must not become an empty successful page or unbounded arithmetic.
         if (total < 1 || total > 10000000) throw new IOException("invalid page bounds");
+        return scan(transport, stop, total == 1 ? first : null, (int) total, 40 * 50);
+    }
+
+    static Result scan(OkHttpClient transport, Cancellation stop, JSONObject single, int end, int remaining)
+            throws IOException, JSONException {
+        Cursor cursor = new Cursor(end, remaining);
         List<HiwearAnnouncement> result = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         boolean limited = false;
-        int end = total;
-        for (int page = 0; page < MAX_PAGES && end > 0; page++) {
+        for (int page = 0; page < MAX_PAGES && end > 0 && remaining > 0; page++) {
             stop.check();
-            int start = Math.max(1, end - PAGE_SIZE + 1);
-            JSONObject data = total == 1 ? first : request(transport, stop, start, end);
+            int start = Math.max(1, end - Math.min(PAGE_SIZE, remaining) + 1);
+            JSONObject data = single != null ? single : request(transport, stop, start, end);
             JSONArray posts = data.getJSONArray("posts");
-            if (posts.length() > PAGE_SIZE || posts.length() == 0) throw new IOException("invalid page");
+            if (posts.length() > end - start + 1 || posts.length() == 0) throw new IOException("invalid page");
             for (int i = 0; i < posts.length(); i++) {
                 stop.check();
-                JSONObject post = posts.getJSONObject(i);
-                if (post.optBoolean("isDeleted", false)) continue;
+                JSONObject post = posts.optJSONObject(i);
+                if (post == null || !(post.opt("content") instanceof String)
+                        || (post.has("isDeleted") && !Boolean.FALSE.equals(post.opt("isDeleted")))) continue;
                 String author = post.optString("authorName", "");
                 if (!isAllowedAuthor(author)) continue;
-                long id = post.optLong("id", 0L);
+                long id = positive(post.opt("id"));
                 if (id <= 0 || !seen.add(id)) continue;
                 String content = post.optString("content", "");
                 if (content.length() > MAX_POST_CHARS) {
@@ -140,13 +192,19 @@ public final class HiwearAnnouncementApi {
                     continue;
                 }
                 HiwearAnnouncement item = HiwearAnnouncementParser.parse(
-                        ANNOUNCEMENT_TOPIC_ID, "", content, post.optLong("timestamp", 0L));
+                        ANNOUNCEMENT_TOPIC_ID, "", content, positive(post.opt("timestamp")));
                 if (!item.formatValid || !item.hasContent()) continue;
                 item.postId = id;
                 item.authorName = author;
-                item.floor = post.optInt("position", 0);
+                long floor = positive(post.opt("position"));
+                item.floor = floor <= 10000000 ? (int) floor : 0;
+                item.likes = Math.max(0, post.optInt("likeCount", 0));
+                JSONArray files = post.optJSONArray("attachments");
+                item.attachmentCount = files == null ? 0 : files.length();
+                com.RobinNotBad.BiliClient.hiwear.HiwearPublicFiles.extract(content, item.files, item.shares);
                 result.add(item);
             }
+            remaining -= end - start + 1;
             end = start - 1;
         }
         Collections.sort(result, (a, b) -> {
@@ -155,10 +213,15 @@ public final class HiwearAnnouncementApi {
             int floor = Integer.compare(b.floor, a.floor);
             return floor != 0 ? floor : Long.compare(b.postId, a.postId);
         });
+        Set<String> numbers = new HashSet<>();
+        for (java.util.Iterator<HiwearAnnouncement> it = result.iterator(); it.hasNext(); ) {
+            HiwearAnnouncement item = it.next();
+            if (!numbers.add(numberingAuthor(item.authorName) + ":" + item.number)) it.remove();
+        }
         limited |= end > 0 || result.size() > MAX_RESULTS;
         if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));
         stop.check();
-        return new Result(result, limited);
+        return new Result(result, limited, remaining > 0 ? end : 0, remaining, cursor);
     }
 
     private static JSONObject request(OkHttpClient transport, Cancellation stop, int start, int end)
@@ -174,7 +237,7 @@ public final class HiwearAnnouncementApi {
         Request query = new Request.Builder().url(ENDPOINT)
                 .post(RequestBody.create(JSON, body.toString()))
                 .header("Accept", "application/json")
-                .header("User-Agent", "Re-BiliTerminal (manual announcement)")
+                .header("User-Agent", "Re-BiliTerminal (anonymous announcement)")
                 .build();
         Call call = transport.newCall(query);
         try {
@@ -228,7 +291,12 @@ public final class HiwearAnnouncementApi {
     private static OkHttpClient client() {
         if (client == null) {
             synchronized (HiwearAnnouncementApi.class) {
-                if (client == null) client = anonymousClientBuilder().build();
+                if (client == null) {
+                    OkHttpClient.Builder builder = anonymousClientBuilder();
+                    if (android.os.Build.VERSION.SDK_INT <= 22)
+                        com.RobinNotBad.BiliClient.util.NetWorkUtil.setOkHttpSsl(builder);
+                    client = builder.build();
+                }
             }
         }
         return client;

@@ -64,14 +64,14 @@ final class MenuMediaGlyphContract {
                 ScreenProfile.KEY_MODE, ScreenProfile.KEY_ROUND_ENABLED, SharedPreferencesUtil.MENU_SORT,
                 SharedPreferencesUtil.mid, SharedPreferencesUtil.last_version, SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,
                 SharedPreferencesUtil.QOOKIE_MENU_ENABLE, SharedPreferencesUtil.MENU_GRID_COLUMNS,
-                SharedPreferencesUtil.NEW_UI_DESIGN, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+                SharedPreferencesUtil.NEW_UI_DESIGN, SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
                 SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE};
         try {
             require(prefs.edit().putFloat("dpi", 1.8f).putBoolean(ScreenProfile.KEY_ROUND_ENABLED, round)
                     .putString(ScreenProfile.KEY_MODE, round ? ScreenProfile.MODE_NAME_ROUND : ScreenProfile.MODE_NAME_SQUARE)
                     .putLong(SharedPreferencesUtil.mid, 1L).putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME)
                     .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, Integer.MAX_VALUE)
-                    .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                    .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                     .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                     .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                     .remove(SharedPreferencesUtil.NEW_UI_DESIGN).putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false)
@@ -340,11 +340,21 @@ final class MenuMediaGlyphContract {
             File dir = new File(ctx.getFilesDir(), "menu-glyphs");
             require(dir.isDirectory() || dir.mkdirs(), "screenshot directory");
             File file = new File(dir, name + (legacy ? ".png.b64" : ".png"));
+            boolean attest = legacy && android.os.Build.VERSION.SDK_INT == 21 && !name.endsWith("-failure");
+            java.security.MessageDigest digest = attest ? java.security.MessageDigest.getInstance("SHA-256") : null;
             try (FileOutputStream raw = new FileOutputStream(file);
                  OutputStream out = legacy ? new android.util.Base64OutputStream(raw, android.util.Base64.NO_WRAP) : raw) {
-                require(b.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot write");
+                // Hash the original PNG stream before Base64 encoding, without another bitmap or PNG copy.
+                OutputStream png = attest ? new java.security.DigestOutputStream(out, digest) : out;
+                require(b.compress(Bitmap.CompressFormat.PNG, 100, png), "screenshot write");
             }
-        } catch (IOException e) { throw new AssertionError(e); }
+            if (attest) {
+                String hex = String.format(java.util.Locale.US, "%064x", new java.math.BigInteger(1, digest.digest()));
+                android.os.Bundle receipt = new android.os.Bundle();
+                receipt.putString("stream", "MENU_PNG " + name + ".png " + hex + "\n");
+                inst.sendStatus(0, receipt);
+            }
+        } catch (IOException | java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
 
     private static void require(boolean ok, String message) { if (!ok) throw new AssertionError(message); }

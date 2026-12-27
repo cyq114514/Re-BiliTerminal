@@ -14,7 +14,7 @@ public final class HiwearForeground {
     }
     interface Attachments {void done(List<HiwearAttachmentCatalog.Attachment> items,String message);}
     interface History {void done(List<File> files);}
-    interface Progress {void update(long bytes,long total);}
+    public interface Progress {void update(long bytes,long total);}
     private final HiwearSessions sessions;
     private final HiwearAttachmentCatalog catalog;
     private final HiwearAccountClient api;
@@ -43,11 +43,12 @@ public final class HiwearForeground {
     }
 
     public void detach() {
-        generation++;observer=null;waitingCode=false;listing=null;progress=null;history=null;historyGeneration++;
+        avatar=null;generation++;observer=null;waitingCode=false;listing=null;progress=null;history=null;historyGeneration++;
         if(request!=null){request.cancel();request=null;}
         if(transfer!=null){transfer.cancel();transfer=null;}
         if(attempting!=null){attempting.revoke();attempting=null;}
     }
+    HiwearSessions.Handle currentOwner() { return sessions.active(); }
     public boolean signedIn(){return sessions.active().signedIn();}
     public String displayName(){return sessions.active().displayName();}
     public void login(String name,String password,Result listener){login(name,password,false,false,listener);}
@@ -104,6 +105,52 @@ public final class HiwearForeground {
         },()->{h.abandon();attempting=null;request=null;deliver(token,false,"HiWear 正忙，请稍后重试",null,null);});
     }
 
+    private byte[] avatar;
+    byte[] avatar() { return avatar; }
+
+    public void react(com.RobinNotBad.BiliClient.model.HiwearAnnouncement item, boolean like, Result listener) {
+        HiwearAttachmentCatalog.Notice notice = HiwearAttachmentCatalog.Notice.from(item);
+        interact(notice, like ? HiwearAccountClient.Action.LIKE : HiwearAccountClient.Action.UNLIKE,
+                (ok, message, providers, file) -> {
+                    if (ok) item.likes = reactionCount;
+                    listener.done(ok, message, providers, file);
+                });
+    }
+
+    private int reactionCount;
+    void interact(HiwearAttachmentCatalog.Notice notice, HiwearAccountClient.Action action, Result listener) {
+        detach();
+        long token = ++generation;
+        observer = listener;
+        HiwearSessions.Handle owner = sessions.active();
+        HiwearCallSlot slot = request = new HiwearCallSlot();
+        enqueue(() -> {
+            HiwearAccountClient.Receipt result = null;
+            try {
+                result = api.interact(owner, notice, action, slot);
+            } catch (IOException | org.json.JSONException ignored) {
+                // No raw server text or credential-bearing errors in the UI.
+            }
+            final HiwearAccountClient.Receipt ready = result;
+            main.execute(() -> {
+                if (token != generation || observer == null) return;
+                request = null;
+                boolean ok = owner.signedIn() && ready != null;
+                if (ok && action == HiwearAccountClient.Action.PROFILE) avatar = ready.avatar;
+                if (ok && action != HiwearAccountClient.Action.PROFILE) {
+                    reactionCount = ready.count;
+                    if (owner.reactions.size() >= 256) owner.reactions.remove(owner.reactions.keySet().iterator().next());
+                    owner.reactions.put(notice.post, new HiwearSessions.Handle.Reaction(
+                            action == HiwearAccountClient.Action.LIKE, ready.count));
+                }
+                deliver(token, ok, ok ? ready.message : "操作未确认，请检查账号与当前点赞状态", null, null);
+            });
+        }, () -> {
+            request = null;
+            deliver(token, false, "HiWear 正忙，请稍后重试", null, null);
+        });
+    }
+
     public void logout(Result listener) {
         // Capture the authenticated/staged exact cookie snapshot BEFORE detaching the old owner.
         final HiwearSessions.RetiredSession retired;
@@ -154,19 +201,33 @@ public final class HiwearForeground {
         }
         saveInternal(owner,attachment.id,attachment.href(),attachment.name,attachment.bytes,attachment.mime,attachment,sink,listener);
     }
+    public void savePublic(com.RobinNotBad.BiliClient.model.HiwearAnnouncement item, String url,
+                           Progress sink, Result listener) {
+        if (!item.files.contains(url) || HiwearPublicFiles.validate(url, false) == null) {
+            listener.done(false, "无效下载地址", null, null);
+            return;
+        }
+        saveInternal(sessions.active(), 0, url, "", 0, "", null, sink, listener, true);
+    }
     private void saveInternal(HiwearSessions.Handle h,long id,String href,String displayName,long expectedBytes,String mime,
                               HiwearAttachmentCatalog.Attachment descriptor,Progress sink,Result listener) {
+        saveInternal(h,id,href,displayName,expectedBytes,mime,descriptor,sink,listener,false);
+    }
+    private void saveInternal(HiwearSessions.Handle h,long id,String href,String displayName,long expectedBytes,String mime,
+                              HiwearAttachmentCatalog.Attachment descriptor,Progress sink,Result listener,boolean external) {
         detach();long token=++generation;observer=listener;progress=sink;
         final HiwearAttachmentTransfer.Job job=transfer=new HiwearAttachmentTransfer.Job();
         enqueue(()->{
             File file=null;
             try{
                 if(descriptor!=null && !descriptor.belongsTo(h))throw new IOException("附件查询已失效");
-                file=downloads.save(job,h,id,href,displayName,expectedBytes,mime,privateDir,(bytes,total)->
+                HiwearAttachmentTransfer.ProgressSink updates = (bytes,total)->
                     main.execute(()->{
                         if(generation==token && transfer==job && progress!=null && h.isCurrent())progress.update(bytes,total);
-                    }));}
-            catch(IOException ignored){}
+                    });
+                file = external ? downloads.savePublic(job,h,href,privateDir,updates)
+                        : downloads.save(job,h,id,href,displayName,expectedBytes,mime,privateDir,updates);
+            } catch(IOException ignored){}
             final File complete=file;
             main.execute(()->{
                 if(token!=generation || observer==null)return;

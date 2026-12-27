@@ -21,7 +21,9 @@ class HiwearFailureTransportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             temp=Path(td);(temp/"legacy-evidence").mkdir();(temp/"scripts").symlink_to(root/"scripts",target_is_directory=True)
             local=temp/"files/hiwear-account";local.mkdir(parents=True)
-            genuine="HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\nmeasurement\n"
+            genuine=("HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\n"
+                     "123 shot-remember first-failure AssertionError\n"
+                     "123 shot-remember contract-line 54321\nSECRET fixture data\n")
             (local/"hiwear-account-square-100-diagnostics.txt").write_text(genuine)
             (local/"hiwear-account-round-100-diagnostics.txt").write_text("untrusted remote error despite successful exit\n")
             for shot in ("square-100-first-failure","square-100-remember-first","stranger","square-100-history"):
@@ -52,6 +54,9 @@ exit 23
 """.replace("BODY",body)
             r=subprocess.run(["bash","-c",command],cwd=temp,capture_output=True,text=True,timeout=30)
             self.assertEqual(r.returncode,23,r.stderr)
+            self.assertIn("HiWear diagnostic square-100 phase=shot-remember exception=AssertionError",r.stderr)
+            self.assertNotIn("SECRET",r.stderr)
+            self.assertNotIn("54321",r.stderr)  # unbound sidecar frame never becomes a source line
             out=temp/"legacy-evidence"
             self.assertEqual((out/"hiwear-account-square-100-first-failure.png").read_bytes(),png)
             self.assertEqual((out/"hiwear-account-square-100-remember-first.png").read_bytes(),png)
@@ -64,3 +69,59 @@ exit 23
             self.assertEqual((out/"hiwear-round-180-loaded-first-failure.png").read_bytes(),png)
             self.assertFalse((out/"hiwear-round-180-bottom-marker-diagnostics.txt").exists())
             self.assertFalse((out/"hiwear-round-180-loaded.png").exists())
+
+class MenuTransportTest(unittest.TestCase):
+    def test_lollipop_menu_non_pty_single_read_no_repair(self):
+        root=Path(__file__).resolve().parents[2]
+        source=(root/"scripts/legacy-resources/device.sh").read_text()
+        body=source[source.index("copy_menu_shot() {"):source.index("# Old ADB can return zero")]
+        def chunk(t,b):
+            return struct.pack(">I",len(b))+t+b+struct.pack(">I",zlib.crc32(t+b))
+        png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(bytes(4)))+chunk(b"IEND",b"")
+        for api,directory,mode,data,ok in [(21,"menu-glyphs","exec-out",base64.b64encode(png),True),
+                (21,"menu-glyphs","exec-out",base64.b64encode(png)[:-1],False),
+                (21,"menu-glyphs","exec-out",base64.b64encode(png[:-6]+bytes(6)),False),
+                (19,"menu-glyphs","shell",base64.b64encode(png),True),
+                (21,"hiwear-account","shell",base64.b64encode(png),True)]:
+            with tempfile.TemporaryDirectory() as d:
+                path=Path(d)
+                (path/"legacy-evidence").mkdir()
+                (path/"scripts").symlink_to(root/"scripts",target_is_directory=True)
+                (path/"data").write_bytes(data)
+                cmd='''set -Eeuo pipefail
+app=synthetic
+API=$1
+timeout(){ shift; "$@"; }
+adb(){ echo "$*" >>calls; cat data; }
+'''+body+'\ncopy_menu_shot frame.png "$2"'
+                r=subprocess.run(["bash","-c",cmd,"test",str(api),directory],cwd=d,capture_output=True,timeout=10)
+                self.assertEqual((path/"calls").read_text().splitlines(),[f"{mode} run-as synthetic cat files/{directory}/frame.png.b64"])
+                self.assertEqual(r.returncode==0,ok)
+                out=path/"legacy-evidence/frame.png"
+                self.assertEqual(out.read_bytes() if out.exists() else None,png if ok else None)
+
+    def test_exact_menu_digest_binding(self):
+        import hashlib
+        from evidence import verify_menu_images
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            receipts=[]
+            for shape in ("square","round"):
+                for variant in ("","-2col-short_video","-2col-follow_videos","-2col-movie"):
+                    name=f"menu-media-{shape}{variant}-180.png"
+                    data=name.encode()
+                    (p/name).write_bytes(data)
+                    receipts.append(f"INSTRUMENTATION_STATUS: stream=MENU_PNG {name} {hashlib.sha256(data).hexdigest()}\n\nINSTRUMENTATION_STATUS_CODE: 0\n")
+            terminal="INSTRUMENTATION_RESULT: stream=PASS menu glyphs SDK 21\n"
+            raw=p/"menu-glyphs-180.txt"
+            good="".join(receipts)+terminal
+            raw.write_text(good)
+            verify_menu_images(p)
+            raw.write_bytes(good.replace("\n","\r\n").encode())
+            verify_menu_images(p)
+            for invalid in (good.replace("MENU_PNG","MENU_\rPNG"),good[:-1],good.replace("\n","\r"),good.replace("\n","\v"),good+receipts[0],good.replace(receipts[0],receipts[1]),good.replace(receipts[0],""),good.replace("CODE: 0","CODE: 1")):
+                raw.write_text(invalid)
+                with self.assertRaises(ValueError):verify_menu_images(p)
+            raw.write_text(good)
+            (p/name).write_bytes(b"changed")
+            with self.assertRaises(ValueError):verify_menu_images(p)

@@ -65,7 +65,11 @@ pid=$!
 # Use the debuggable synthetic APK's own storage, not an external volume.
 copy_menu_shot() {
     local shot=$1 directory=${2:-menu-glyphs}
-    timeout 12 adb shell run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
+    # Lollipop's old shell uses a PTY. Read the original menu payload via
+    # the non-PTY exec service once. Never pad, retry or re-capture a frame.
+    local transport=shell
+    if [[ ${API:-} == 21 && $directory == menu-glyphs ]]; then transport=exec-out; fi
+    timeout 12 adb "$transport" run-as "$app" cat "files/$directory/$shot.b64" </dev/null \
         | tr -d '\r\n' | python3 -B scripts/legacy-resources/evidence.py screenshot "legacy-evidence/$shot"
 }
 # Old ADB can return zero for a remote error. Only an explicit file-test witness
@@ -86,9 +90,10 @@ copy_hiwear_failure() {
             stem="hiwear-account-$shape-$scale"
             diag="$stem-diagnostics.txt"
             tmp="legacy-evidence/hiwear-account-diagnostics/$diag.tmp"
-            if timeout 12 adb shell run-as "$app" cat "files/hiwear-account/$diag" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
-                grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
-                [[ $(wc -c <"$tmp") -le 131072 ]]; then
+            if timeout 12 adb shell run-as "$app" cat "files/hiwear-account/$diag" </dev/null 2>/dev/null >"$tmp" &&
+                python3 -B scripts/ui/hiwear_failure_summary.py account "$tmp" "$shape-$scale" >&2; then
+                # The helper preserves only complete, uniquely tagged envelopes
+                # and emits fixed phase/exception categories, never raw text.
                 mv "$tmp" "legacy-evidence/hiwear-account-diagnostics/$diag"
             else
                 rm -f "$tmp"
@@ -182,6 +187,18 @@ cleanup() {
         # The outer timeout owns our process group. Inner timeouts must not
         # create separate groups that survive the common deadline.
         timeout() { command timeout --foreground "$@"; }
+    # Only the failed new automatic profile's fixed private files, before
+    # unrelated optional groups spend the common hard diagnostic budget.
+    if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_auto_pending:-} =~ ^(square|round)$ ]]; then
+        printf 'start %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
+        for stem in menu-title menu-touch-first menu-touch menu-after recommend-title recommend-touch-first recommend-touch recommend-after run-failure; do
+            shot="hiwear-auto-$hiwear_auto_pending-180-$stem.png"
+            if [[ ! -s "legacy-evidence/$shot" ]] && has_menu_shot "$shot" hiwear-auto; then
+                copy_menu_shot "$shot" hiwear-auto || :
+            fi
+        done
+        printf 'end %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
+    fi
     if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_manual_started:-0} == 1 ]]; then
         printf 'start %s\n' hiwear-manual >>legacy-evidence/optional-track.txt
         copy_hiwear_marker_failure || printf 'HiWear marker diagnostics incomplete\\n' >&2
@@ -297,14 +314,15 @@ cleanup() {
             python3 -B scripts/legacy-resources/hiwear_boundary.py "legacy-evidence/$current_suite.txt" || :
         fi
         : >legacy-evidence/optional-track.txt || :
-        export API app rc hiwear_manual_started hiwear_account_started
+        export API app rc hiwear_manual_started hiwear_account_started hiwear_auto_pending
         export -f collect_optional has_menu_shot copy_menu_shot copy_hiwear_failure \
             copy_hiwear_marker_failure qookie_shots copy_ime_refresh_trace
         optional_rc=0
         timeout --kill-after=2 50 bash -c 'set -uo pipefail; collect_optional' || optional_rc=$?
         # Finish means the family's probes returned, not that every optional file existed.
-        for family in hiwear-manual hiwear-account qookie-focus qookie-frames sort menu codename rotary ime-trace; do
+        for family in hiwear-auto hiwear-manual hiwear-account qookie-focus qookie-frames sort menu codename rotary ime-trace; do
             case "$family" in
+                hiwear-auto) [[ ${hiwear_auto_pending:-} =~ ^(square|round)$ ]] || continue ;;
                 hiwear-manual) [[ ${hiwear_manual_started:-0} == 1 ]] || continue ;;
                 hiwear-account) [[ ${hiwear_account_started:-0} == 1 ]] || continue ;;
                 qookie-focus) [[ $API == 19 ]] || continue ;;
@@ -394,7 +412,13 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || ( $API == 21 && $suite == menu-glyphs ) ]]; then
+        # Preserve the new mandatory evidence verbatim: deleting embedded CR
+        # could turn a malformed field into an apparently valid receipt.
+        timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
+    else
+        timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    fi
     if [[ -n $observer ]]; then
         kill "$observer" 2>/dev/null || :
         wait "$observer" 2>/dev/null || :
@@ -407,9 +431,16 @@ run_suite() {
     fi
     local proof_rc=0
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale" || proof_rc=$?
-    if (( proof_rc != 0 )); then
+    # Only the synthetic API21 AVD, after the original evidence gate failed.
+    # Filter in memory. Neither raw guest logs nor native addresses are exported.
+    if (( proof_rc != 0 )) && [[ $API == 21 && $suite =~ ^hiwear-auto-(square|round)$ ]]; then
+        python3 -B scripts/legacy-resources/hiwear_native.py "$out" "$suite" || :
+    fi
+    if (( proof_rc != 0 )) && [[ $suite != hiwear-auto-square && $suite != hiwear-auto-round ]]; then
         # Print only fixed test filenames and numeric locations, never guest
         # payloads or exception text. These are hints, not runner evidence.
+        # The automatic suite already uses an envelope-bound red-only
+        # diagnostic in evidence.py; never fall back to substring matching.
         grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
     if (( proof_rc != 0 )); then return "$proof_rc"; fi
@@ -460,6 +491,24 @@ for scale in 100 180; do
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
     done
 done
+# Reuse the existing three old-API AVDs, after the original manual/account
+# portrait and PNG contracts. Each high-scale logical profile starts a fresh
+# app process via run_suite; no new emulator or real network/account.
+for shape in square round; do
+    suite="hiwear-auto-$shape"
+    hiwear_auto_pending="$shape"
+    run_suite "$suite" 180 150
+    for action in menu recommend; do
+        for stage in title touch-first touch after; do
+            current_suite="hiwear-auto-frame-$shape-$action-$stage"
+            copy_menu_shot "hiwear-auto-$shape-180-$action-$stage.png" hiwear-auto
+        done
+    done
+    current_suite="hiwear-auto-receipt-$shape"
+    python3 -B scripts/legacy-resources/evidence.py hiwear-auto-images "legacy-evidence/$suite-180.txt" "$API" "$suite" 180 legacy-evidence
+    hiwear_auto_pending=
+done
+printf 'API %s: actual automatic announcement Menu/Recommend, real touch and original PNG at 1.8×; non-round AVD, logical square/round (API19 physical 240×240); offline fixture. Not physical round hardware.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
 current_suite=qookie-frame-transfer
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
@@ -545,6 +594,10 @@ for shape in square round; do
         test -s "legacy-evidence/$file"
     done
 done
+if [[ $API == 21 ]]; then
+    python3 -B scripts/legacy-resources/evidence.py menu-images legacy-evidence
+    echo 'MENU_PNG_VERIFIED api=21 frames=8 crc=ok sha256=ok'
+fi
 # The new sorting UI runs at both real settings scales on the same isolated device.
 # Export each set of actual app frames before clearing app data and before notifications.
 for scale in 100 180; do

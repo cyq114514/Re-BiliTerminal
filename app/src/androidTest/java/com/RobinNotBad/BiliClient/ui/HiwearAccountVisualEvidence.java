@@ -25,6 +25,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.view.inputmethod.InputMethodManager;
 import com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.R;
 
@@ -49,7 +50,18 @@ public final class HiwearAccountVisualEvidence {
     // is independently replaced by two actually visible exact registry roots.
     private Activity legacyRegistryActivity;
     private int legacyRegistryOwner=-1;
+    // API30 Wear manual attachment only. The pinned actual decor and Binder
+    // survive the whole physical reveal/tap, never a different window or stage.
+    private ManualOwner manualPin;
+    private int manualRegistryAttempts,manualRegistryAccepted,manualRegistryFailed;
+    private String manualRejection;
+    private boolean enteredAccount;
     public void stage(String stage){
+        if("account-entry-ready".equals(stage))enteredAccount=true;
+        if(!this.stage.equals(stage)){
+            manualPin=null;manualRejection=null;
+            manualRegistryAttempts=manualRegistryAccepted=manualRegistryFailed=0;
+        }
         this.stage=stage;
         note("phase "+stage);
         if(Build.VERSION.SDK_INT==21 && stage.matches("[a-z0-9-]{1,48}"))
@@ -101,6 +113,15 @@ public final class HiwearAccountVisualEvidence {
         // signed-out emulator fixture with fake inputs, never a real account or document.
         if(failedCaptured)return;failedCaptured=true;
         note("first-failure "+error.getClass().getSimpleName());
+        if("tap-notice-attachment".equals(stage)&&manualRegistryAttempts>0)
+            note("manual-registry attempts="+manualRegistryAttempts+
+                    " accepted="+manualRegistryAccepted+" failed="+manualRegistryFailed);
+        if("tap-notice-attachment".equals(stage)&&manualRejection!=null)
+            note("manual-last-rejection "+(enteredAccount?"return":"initial")+" "+manualRejection);
+        for (StackTraceElement frame : error.getStackTrace()) {
+            if (frame.getClassName().endsWith(".HiwearAccountUiContract") && frame.getLineNumber() > 0)
+                note("contract-line " + frame.getLineNumber());
+        }
         java.io.File out=new java.io.File(runner.getTargetContext().getFilesDir(),"hiwear-account");
         try{
             if(!out.isDirectory()&&!out.mkdirs())throw new java.io.IOException("diagnostic directory");
@@ -153,27 +174,123 @@ public final class HiwearAccountVisualEvidence {
         // Android AccessibilityNodeInfo's undefined window id is Integer.MAX_VALUE.
         return id[0]>=0 && id[0]<Integer.MAX_VALUE?id[0]:-1;
     }
+    // Fixed failure-only categories. No package strings or arbitrary window IDs cross
+    // the host diagnostic boundary. These observations never authorize a touch.
+    private enum OwnerProbe {
+        DECOR, FOREIGN, MISMATCH, HIDDEN, CHANGED, ROOT, LEGACY, REGISTRY, EXACT
+    }
+    private OwnerProbe lastOwnerProbe=OwnerProbe.ROOT;
+    private int ownerResult(int result,OwnerProbe probe){
+        lastOwnerProbe=probe;
+        return result;
+    }
+
+    private static final class ManualOwner {
+        final View decor;final IBinder token;final int window;
+        ManualOwner(View decor,IBinder token,int window){this.decor=decor;this.token=token;this.window=window;}
+    }
+    private boolean manualNoticeStage(Activity a){
+        // Short-circuit all non-target activities/versions/phases before PM.
+        boolean announcement=a instanceof HiwearAnnouncementActivity;
+        boolean attachment="tap-notice-attachment".equals(stage);
+        return Build.VERSION.SDK_INT==30&&announcement&&attachment&&api30ManualNoticeScope(Build.VERSION.SDK_INT,
+                a.getPackageManager().hasSystemFeature("android.hardware.type.watch"),announcement,attachment);
+    }
+    private ManualOwner manualDecor(Activity a,int window){
+        if(window<0||window==Integer.MAX_VALUE)return null;
+        ManualOwner[] result={null};
+        main(()->{
+            View decor=a.getWindow().getDecorView();IBinder token=decor.getWindowToken();
+            if(token==null||!a.hasWindowFocus()||a.isFinishing()||a.isDestroyed()||
+                    !decor.isAttachedToWindow()||!decor.isShown()||decor.getWindowVisibility()!=View.VISIBLE)return;
+            AccessibilityNodeInfo info=decor.createAccessibilityNodeInfo();
+            if(info!=null)try{
+                if(info.getWindowId()==window&&decor.getWindowToken()==token)
+                    result[0]=new ManualOwner(decor,token,window);
+            }finally{info.recycle();}
+        });
+        return result[0];
+    }
+    private static boolean sameManualOwner(ManualOwner expected,ManualOwner now){
+        return expected!=null&&now!=null&&manualTokenMatches(
+                expected.window,now.window,expected.decor,now.decor,expected.token,now.token);
+    }
+    private boolean currentManualOwner(Activity a,int window){
+        // A once-pinned attachment gesture cannot cease to be scoped simply
+        // because the fixture eligibility changes mid-gesture.
+        if(manualPin!=null)return sameManualOwner(manualPin,manualDecor(a,window));
+        return !manualNoticeStage(a);
+    }
+    private boolean beforeManualDeadline(Activity a,long end){
+        // Registry lookups are synchronous; an observation that returns after
+        // the original wait budget must not turn a timeout into a pass.
+        return (manualPin==null&&!manualNoticeStage(a))||SystemClock.uptimeMillis()<end;
+    }
+    private int manualVisibleRegistryOwner(Activity a,int window,ManualOwner initial){
+        manualRegistryAttempts++;
+        if(manualRegistryAttempts==1)android.util.Log.i("HiWearManualOwner","registry-fallback-attempted");
+        // Neither the old hidden active node nor local View geometry is a
+        // positive witness. Both independent interactive-registry roots must
+        // independently be visible, fresh, unique and exactly focused.
+        boolean exact=false;
+        try{
+            PointerWindow first=Api21.pointer(runner,a,window,null);
+            boolean sameAfterFirst=sameManualOwner(initial,manualDecor(a,window))&&currentManualOwner(a,window);
+            PointerWindow second=Api21.pointer(runner,a,window,null);
+            boolean sameAfterSecond=sameManualOwner(initial,manualDecor(a,window))&&currentManualOwner(a,window);
+            exact=api30ManualVisiblePair(first.known,first.exact,first.ime,first.ownImeRoute,
+                    second.known,second.exact,second.ime,second.ownImeRoute,stableManualGeometry(first.geometry,second.geometry),
+                    sameAfterFirst,sameAfterSecond);
+            if(!exact)manualRejection=!first.known||!second.known?"unknown":
+                    first.ime||second.ime?"ime":!first.ownImeRoute||!second.ownImeRoute?"route":
+                    !first.exact||!second.exact?"root-or-focus":
+                    !stableManualGeometry(first.geometry,second.geometry)?"geometry":"token";
+            ownerNote("API30 manual registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
+            return exact?ownerResult(window,OwnerProbe.EXACT):ownerResult(-1,OwnerProbe.REGISTRY);
+        }finally{
+            if(exact){
+                if(++manualRegistryAccepted==1)android.util.Log.i("HiWearManualOwner","registry-fallback-accepted");
+            }else if(++manualRegistryFailed==1)android.util.Log.i("HiWearManualOwner","registry-fallback-failed");
+        }
+    }
+
     private int ownedWindow(Activity a){
-        int local=decorWindow(a);boolean legacyInvisible=false;
+        int local=decorWindow(a);boolean legacyInvisible=false,manualInvisible=false;
+        boolean manual=manualNoticeStage(a);
+        ManualOwner before=manual&&local>=0?manualDecor(a,local):null;
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
         if(local<0)local=decorWindow(a);
-        if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return -1;}
+        if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return ownerResult(-1,OwnerProbe.DECOR);}
+        if(manual){
+            ManualOwner now=manualDecor(a,local);
+            if(now==null||(before!=null&&!sameManualOwner(before,now))||
+                    (manualPin!=null&&!sameManualOwner(manualPin,now))){
+                if(active!=null)active.recycle();
+                return ownerResult(-1,OwnerProbe.CHANGED);
+            }
+            if(manualPin==null)manualPin=now;
+        }
         if(active!=null)try {
             boolean refreshed=active.refresh();int id=active.getWindowId();
             CharSequence pkg=active.getPackageName();
             boolean ours=pkg!=null&&a.getPackageName().contentEquals(pkg),shown=active.isVisibleToUser();
             ownerNote("decor="+local+" root="+id+" pkg="+(pkg==null?"none":pkg)+" refreshed="+refreshed+" visible="+shown);
             if(refreshed){
-                if(id==local&&shown&&ours&&decorWindow(a)==local)return local;
+                if(id==local&&shown&&ours&&decorWindow(a)==local&&currentManualOwner(a,local))
+                    return ownerResult(local,OwnerProbe.EXACT);
                 legacyInvisible=mayCheckLegacyInvisible(Build.VERSION.SDK_INT,refreshed,ours,id==local,shown,decorWindow(a)==local);
-                if(!legacyInvisible)return -1;
+                manualInvisible=mayCheckApi30ManualInvisible(manual,refreshed,ours,id==local,shown,
+                        before!=null&&sameManualOwner(before,manualPin)&&currentManualOwner(a,local));
+                if(!legacyInvisible&&!manualInvisible)return ownerResult(-1,pkg==null?OwnerProbe.ROOT:!ours?OwnerProbe.FOREIGN:
+                        id!=local?OwnerProbe.MISMATCH:!shown?OwnerProbe.HIDDEN:OwnerProbe.CHANGED);
             }
             // Foreign reported owner never superseded; no acceptance of the
             // invisible active root itself, even on API21.
-            if(pkg!=null&&!ours)return -1;
+            if(pkg!=null&&!ours)return ownerResult(-1,OwnerProbe.FOREIGN);
         }finally{active.recycle();}
         else ownerNote("decor="+local+" root absent");
-        if(Build.VERSION.SDK_INT<21)return -1;
+        if(Build.VERSION.SDK_INT<21)return ownerResult(-1,OwnerProbe.ROOT);
+        if(manualInvisible)return manualVisibleRegistryOwner(a,local,before);
         if(legacyInvisible){
             PointerWindow first=Api21.pointer(runner,a,local,null);
             boolean sameLocal=decorWindow(a)==local;
@@ -182,15 +299,16 @@ public final class HiwearAccountVisualEvidence {
                     second.known,second.exact,second.ime,first.geometry.equals(second.geometry),
                     sameLocal&&decorWindow(a)==local);
             ownerNote("API21 independent visible registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
-            if(!exact)return -1;
+            if(!exact)return ownerResult(-1,OwnerProbe.LEGACY);
             // The ordinary caller still needs awaitOwner's two observations,
             // paired actual glyph frames, and actual pointer path clearance.
             legacyRegistryActivity=a;legacyRegistryOwner=local;
-            return local;
+            return ownerResult(local,OwnerProbe.EXACT);
         }
         StringBuilder observed=new StringBuilder();boolean exact=Api21.exact(runner,a,local,observed);
         ownerNote("decor="+local+" interactiveRegistryExact="+exact+" registry="+observed);
-        return exact&&decorWindow(a)==local?local:-1;
+        return exact&&decorWindow(a)==local&&currentManualOwner(a,local)?ownerResult(local,OwnerProbe.EXACT):
+                ownerResult(-1,exact?OwnerProbe.CHANGED:OwnerProbe.REGISTRY);
     }
     /** Density-only witness: a current attached, focused and laid-out Activity
      * is sufficient to read its real resources, even when old accessibility assigns
@@ -256,6 +374,32 @@ public final class HiwearAccountVisualEvidence {
                                              boolean sameGeometry,boolean sameDecor){
         return firstKnown&&firstExact&&!firstIme&&secondKnown&&secondExact&&!secondIme&&sameGeometry&&sameDecor;
     }
+    // BEGIN API30 MANUAL NOTICE REGISTRY (host-tested exact source)
+    static boolean api30ManualNoticeScope(int sdk,boolean wear,boolean manualAnnouncement,boolean attachment){
+        return sdk==30&&wear&&manualAnnouncement&&attachment;
+    }
+    static boolean manualTokenMatches(int expectedWindow,int actualWindow,Object expectedDecor,Object actualDecor,
+                                      Object expectedToken,Object actualToken){
+        return expectedWindow>=0&&expectedWindow<Integer.MAX_VALUE&&actualWindow==expectedWindow&&
+                expectedDecor!=null&&expectedDecor==actualDecor&&expectedToken!=null&&expectedToken==actualToken;
+    }
+    static boolean mayCheckApi30ManualInvisible(boolean scope,boolean refreshed,boolean own,boolean sameWindow,
+                                                boolean visible,boolean sameToken){
+        return scope&&refreshed&&own&&sameWindow&&!visible&&sameToken;
+    }
+    static boolean stableManualGeometry(String first,String second){
+        // Api21.pointer bounds its diagnostic window geometry at 1800 chars.
+        // A shared truncated prefix must not prove the complete registry equal.
+        return first!=null&&second!=null&&!first.isEmpty()&&first.length()<1800&&second.length()<1800&&first.equals(second);
+    }
+    static boolean api30ManualVisiblePair(boolean firstKnown,boolean firstExact,boolean firstIme,boolean firstOwn,
+                                         boolean secondKnown,boolean secondExact,boolean secondIme,boolean secondOwn,
+                                         boolean sameGeometry,boolean sameAfterFirst,boolean sameAfterSecond){
+        return firstOwn&&secondOwn&&sameAfterFirst&&sameAfterSecond&&
+                legacyVisibleRegistryPair(firstKnown,firstExact,firstIme,secondKnown,secondExact,secondIme,
+                        sameGeometry,sameAfterFirst&&sameAfterSecond);
+    }
+    // END API30 MANUAL NOTICE REGISTRY
     static boolean hiddenResultAccepted(boolean submitted,int result){
         // InputMethodManager.RESULT_UNCHANGED_HIDDEN=1, RESULT_HIDDEN=3.
         return submitted&&(result==1||result==3);
@@ -409,13 +553,23 @@ public final class HiwearAccountVisualEvidence {
         }
     }
     public int awaitOwner(Activity a){
-        long end=SystemClock.uptimeMillis()+6500;int last=-1;
+        long end=SystemClock.uptimeMillis()+6500;int last=-1,samples=0;
+        int[] counts=new int[OwnerProbe.values().length];
         while(SystemClock.uptimeMillis()<end){
-            int id=ownedWindow(a);if(id>=0&&last==id)return id;
+            int id=ownedWindow(a);
+            samples++;counts[lastOwnerProbe.ordinal()]++;
+            if(id>=0&&last==id&&beforeManualDeadline(a,end))return id;
             last=id;
             if(decorWindow(a)<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(90);
         }
+        // The original deadline, exact-owner checks and failure are unchanged.
+        // Only one complete bounded categorical receipt on this failed await.
+        StringBuilder summary=new StringBuilder("owner-timeout samples=").append(samples);
+        for(OwnerProbe probe:OwnerProbe.values())
+            summary.append(' ').append(probe.name().toLowerCase(java.util.Locale.US)).append('=')
+                    .append(counts[probe.ordinal()]);
+        note(summary.toString());
         throw new AssertionError("no exact active account/announcement window");
     }
     private static Rect pointPath(int x,int y){return new Rect(x,y,x+1,y+1);}
@@ -423,17 +577,18 @@ public final class HiwearAccountVisualEvidence {
         return wearEditorWitness(a)||(Build.VERSION.SDK_INT==21&&legacyRegistryActivity==a&&legacyRegistryOwner==owner);
     }
     private boolean clearPointerNow(Activity a,int owner,Rect path){
+        if(!currentManualOwner(a,owner))return false;
         if(!requiresPointerRegistry(a,owner))return true;
         PointerWindow w=Api21.pointer(runner,a,owner,path);
         ownerNote("pointer-window exact="+w.exact+" ime="+w.ime+" clear="+w.clear+" path="+path.toShortString()+" registry="+w.geometry);
-        return w.clear&&decorWindow(a)==owner;
+        return w.clear&&decorWindow(a)==owner&&currentManualOwner(a,owner);
     }
     private void awaitClearPointer(Activity a,int owner,Rect path){
         if(!requiresPointerRegistry(a,owner))return;
         long end=SystemClock.uptimeMillis()+6500;boolean prior=false;
         while(SystemClock.uptimeMillis()<end){
             boolean clear=ownedWindow(a)==owner&&clearPointerNow(a,owner,path);
-            if(clear&&prior)return;
+            if(clear&&prior&&beforeManualDeadline(a,end))return;
             prior=clear;SystemClock.sleep(90);
         }
         throw new AssertionError("no exact own Wear touch path clear of interactive overlays");
@@ -748,7 +903,8 @@ public final class HiwearAccountVisualEvidence {
                             if(now.indicator!=null)note("compact actual indicator="+now.indicator.all.ink.toShortString()+
                                     " checked="+now.indicator.checked+" compositor="+icon+iconDiagnostic);
                             if(!good)note("painted score="+score[0]+","+score[1]+" stable="+now.same(after)+" owner="+owner+" indicator="+icon);
-                            if(good&&oldWindow==owner&&prior!=null&&now.same(prior)&&oldScore!=null&&oldFrame!=null){
+                            if(good&&oldWindow==owner&&prior!=null&&now.same(prior)&&oldScore!=null&&oldFrame!=null&&
+                                     beforeManualDeadline(a,end)){
                                 int[] scroll={0};main(()->scroll[0]=((ScrollView)a.findViewById(scrollId)).getScrollY());
                                 Proof proof=new Proof(a,owner,scroll[0],now,oldFrame,frame,oldScore,score);
                                 oldFrame=null;retain=true;return proof;
@@ -822,7 +978,8 @@ public final class HiwearAccountVisualEvidence {
                 // operation before the physical DOWN.
                 main(immediatelyBeforeDown);
             }
-            tapAt(proof.snapshot.target.x,proof.snapshot.target.y);
+            if(manualPin!=null||manualNoticeStage(a))manualTapAt(a,proof.window,proof.snapshot.target.x,proof.snapshot.target.y);
+            else tapAt(proof.snapshot.target.x,proof.snapshot.target.y);
             if(bit!=0){
                 int after=consents(a);note("tap consent-after="+after+" expected="+(initial^bit));
                 require(after==(initial^bit),"only the explicitly tapped consent may change");
@@ -1231,11 +1388,13 @@ public final class HiwearAccountVisualEvidence {
         if(range.fallback)note("pre-DOWN old padded geometry same="+fresh[0]+" "+
                 (remeasured[0]==null?"no scroller":remeasured[0].geometry+" nativePossible="+remeasured[0].nativeDirection));
         require(fresh[0]&&clearPointerNow(a,owner,strokePath),"physical scroll geometry/owner/path changed before DOWN");
+        require(currentManualOwner(a,owner),"manual attachment token before scroll DOWN");
         long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,from);
-        for(int y:points){SystemClock.sleep(24);event(down,MotionEvent.ACTION_MOVE,x,y);}
+        int previous=from;
+        for(int y:points){SystemClock.sleep(24);guardManualGesture(a,owner,down,x,previous);event(down,MotionEvent.ACTION_MOVE,x,y);previous=y;}
         // Same tested no-fling real stroke as Stage1: stationary final event and hold.
-        SystemClock.sleep(100);event(down,MotionEvent.ACTION_MOVE,x,to);
-        SystemClock.sleep(40);event(down,MotionEvent.ACTION_UP,x,to);runner.waitForIdleSync();SystemClock.sleep(90);
+        SystemClock.sleep(100);guardManualGesture(a,owner,down,x,previous);event(down,MotionEvent.ACTION_MOVE,x,to);
+        SystemClock.sleep(40);guardManualGesture(a,owner,down,x,to);event(down,MotionEvent.ACTION_UP,x,to);runner.waitForIdleSync();SystemClock.sleep(90);
         int[] after={0},consentAfter={-1};boolean[] sameScroll={false};
         main(()->{View now=a.findViewById(scrollId);sameScroll[0]=now==range.scroll&&now.isAttachedToWindow();
             if(now!=null)after[0]=now.getScrollY();
@@ -1247,6 +1406,27 @@ public final class HiwearAccountVisualEvidence {
         require(sameScroll[0]&&ownedWindow(a)==owner&&movedAsRequested(range.y,after[0],wanted),
                 "real swipe did not advance the same owned scroll in the requested direction");
 
+    }
+    private void guardManualGesture(Activity a,int owner,long down,int x,int y){
+        Throwable failure;
+        try{
+            if(currentManualOwner(a,owner))return;
+            failure=new AssertionError("manual attachment token changed during gesture");
+        }catch(RuntimeException|Error unavailable){failure=unavailable;}
+        // An already-started gesture is cancelled, never completed against
+        // another token. A failed observation also cancels; there is no retry,
+        // replacement DOWN or foreign click, and the original error survives.
+        try{event(down,MotionEvent.ACTION_CANCEL,x,y);}catch(Throwable unavailable){
+            if(unavailable!=failure)failure.addSuppressed(unavailable);
+        }
+        if(failure instanceof RuntimeException)throw (RuntimeException)failure;
+        throw (Error)failure;
+    }
+    private void manualTapAt(Activity a,int owner,int x,int y){
+        require(currentManualOwner(a,owner),"manual attachment token before tap DOWN");
+        long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y);
+        guardManualGesture(a,owner,down,x,y);
+        event(down,MotionEvent.ACTION_UP,x,y);runner.waitForIdleSync();SystemClock.sleep(80);
     }
     private void tapAt(int x,int y){long down=SystemClock.uptimeMillis();event(down,MotionEvent.ACTION_DOWN,x,y);event(down,MotionEvent.ACTION_UP,x,y);runner.waitForIdleSync();SystemClock.sleep(80);}
     private void event(long down,int action,float x,float y){

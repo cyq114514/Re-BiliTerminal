@@ -82,7 +82,7 @@ public class OfflineFeedPlaybackDeviceTest {
         Map<String, ?> before = prefs.getAll();
         String[] keys = {"save_path_video", "dpi", ScreenProfile.KEY_MODE, ScreenProfile.KEY_ROUND_ENABLED,
                 "player_codec", "short_video_home_feed", "short_video_prebuffer", "setup", "disclaimer_shown",
-                "update_log_seen_code", "update_check_on_start", "message_update_check_enable",
+                "hiwear_announcement_auto_check", "update_log_seen_code", "update_check_on_start", "message_update_check_enable",
                 "dynamic_update_check_enable", "crash_report_enabled_v2", "crash_report_notice_v2",
                 "crash_report_notice_121", "usage_stats_enabled_v2", "async_inflate_enable"};
         android.util.Log.i("RBOfflineFeed", "RB_OFFLINE_PROOF_BEGIN");
@@ -143,7 +143,7 @@ public class OfflineFeedPlaybackDeviceTest {
             assertTrue(fixturePrefs.putBoolean("player_codec", false).putBoolean("short_video_home_feed", true)
                     .putBoolean("short_video_prebuffer", true).putBoolean("setup", true)
                     .putBoolean("disclaimer_shown", true).putInt("update_log_seen_code", Integer.MAX_VALUE)
-                    .putBoolean("update_check_on_start", false).putBoolean("message_update_check_enable", false)
+                    .putBoolean("hiwear_announcement_auto_check", false).putBoolean("update_check_on_start", false).putBoolean("message_update_check_enable", false)
                     .putBoolean("dynamic_update_check_enable", false).putBoolean("crash_report_enabled_v2", false)
                     .putBoolean("crash_report_notice_v2", true).putBoolean("crash_report_notice_121", true)
                     .putBoolean("usage_stats_enabled_v2", false).putBoolean("async_inflate_enable", false).commit());

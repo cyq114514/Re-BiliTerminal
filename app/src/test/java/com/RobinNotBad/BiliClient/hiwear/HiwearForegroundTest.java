@@ -207,4 +207,94 @@ public class HiwearForegroundTest {
             return HiwearTransferTest.res(c.request(),200,"application/json","{\"result\":true,\"user\":{\"username\":\"fixture\"}}".getBytes(java.nio.charset.StandardCharsets.UTF_8),null);
         }).build();
     }
+    private static void signIn(HiwearSessions sessions, String name) {
+        HiwearSessions.Handle handle = sessions.begin(name, false, false);
+        handle.saveFromResponse(HiwearSessions.ORIGIN, HiwearSessionsTest.jar(false));
+        assertTrue(handle.stageConfirmation(name));
+        assertTrue(handle.acceptConfirmation());
+    }
+
+    @Test public void interactionRejectsReusedNameAndCancelledReceipt() {
+        HiwearSessions sessions = new HiwearSessions(new HiwearSessionsTest.Mem());
+        Pump io = new Pump(), main = new Pump();
+        int[] calls = {0}, delivered = {0};
+        signIn(sessions, "alpha");
+        OkHttpClient transport = new OkHttpClient.Builder().addInterceptor(chain -> {
+            calls[0]++;
+            okio.Buffer bytes = new okio.Buffer();
+            chain.request().body().writeTo(bytes);
+            String request = bytes.readUtf8();
+            String json = "{\"result\":true,\"username\":\"alpha\"}";
+            if (request.contains("getThread")) {
+                signIn(sessions, "beta");
+                signIn(sessions, "alpha");
+                json = "{\"result\":true,\"posts\":[{\"id\":9,\"position\":2,\"authorName\":\"Qcumber100\","
+                        + "\"content\":\"【公告】测试\\n公告编号：X\",\"isLiked\":false,\"canLike\":true}]}";
+            } else assertTrue(request.contains("getUserInfo"));
+            return HiwearTransferTest.res(chain.request(), 200, "application/json",
+                    json.getBytes(java.nio.charset.StandardCharsets.UTF_8), null);
+        }).build();
+        HiwearForeground screen = new HiwearForeground(sessions, new HiwearAccountClient(transport),
+                new HiwearAttachmentTransfer(transport), dir.getRoot(), io, main);
+        HiwearAttachmentCatalog.Notice notice = new HiwearAttachmentCatalog.Notice(6087,9,2,"Qcumber100","X");
+        HiwearForeground.Result rejected = (ok,msg,providers,file) -> {
+            assertFalse(ok);
+            assertFalse(msg.contains("alpha"));
+            delivered[0]++;
+        };
+        screen.interact(notice, HiwearAccountClient.Action.LIKE, rejected);
+        io.run(); main.run();
+        assertEquals("no mutation after A-B-A", 1, calls[0]);
+        screen.interact(null, HiwearAccountClient.Action.PROFILE, rejected);
+        io.run();
+        signIn(sessions, "beta");
+        signIn(sessions, "alpha");
+        main.run();
+        assertEquals(2, delivered[0]);
+        screen.interact(null, HiwearAccountClient.Action.PROFILE, (ok,msg,p,f) -> fail("detached"));
+        io.run(); screen.detach(); main.run();
+        assertEquals(3, calls[0]);
+    }
+
+    @Test public void confirmedReactionUpdatesDetailAndOnlyCurrentAccountList() throws Exception {
+        HiwearSessions sessions = new HiwearSessions(new HiwearSessionsTest.Mem());
+        signIn(sessions, "alpha");
+        Pump io = new Pump(), main = new Pump();
+        OkHttpClient transport = new OkHttpClient.Builder().addInterceptor(chain -> {
+            okio.Buffer bytes = new okio.Buffer();
+            chain.request().body().writeTo(bytes);
+            String request = bytes.readUtf8();
+            String json = request.contains("getThread")
+                    ? "{\"result\":true,\"posts\":[{\"id\":9,\"position\":2,\"authorName\":\"Qcumber100\","
+                    + "\"content\":\"【公告】测试\\n正文\\n公告编号：X\",\"isLiked\":false,\"canLike\":true}]}"
+                    : "{\"result\":true,\"isLiked\":true,\"likeCount\":7}";
+            return HiwearTransferTest.res(chain.request(),200,"application/json",
+                    json.getBytes(java.nio.charset.StandardCharsets.UTF_8),null);
+        }).build();
+        HiwearForeground screen = new HiwearForeground(sessions, new HiwearAccountClient(transport),
+                new HiwearAttachmentTransfer(transport), dir.getRoot(), io, main);
+        com.RobinNotBad.BiliClient.model.HiwearAnnouncement item =
+                com.RobinNotBad.BiliClient.util.HiwearAnnouncementParser.parse(6087, "",
+                        "【公告】测试\n正文\n公告编号：X", 1);
+        item.postId = 9;
+        item.floor = 2;
+        item.authorName = "Qcumber100";
+        java.lang.reflect.Field shared = HiwearPrivateStore.class.getDeclaredField("shared");
+        shared.setAccessible(true);
+        Object previous = shared.get(null);
+        try {
+            shared.set(null, sessions);
+            screen.react(item,true,(ok,msg,p,f) -> assertTrue(ok));
+            io.run();
+            assertNull(HiwearPrivateStore.reaction(9));
+            main.run();
+            assertEquals(7,item.likes);
+            assertEquals(Boolean.TRUE, HiwearPrivateStore.reaction(9));
+            assertEquals(7,HiwearPrivateStore.count(9,0));
+            signIn(sessions,"beta");
+            signIn(sessions,"alpha");
+            assertNull(HiwearPrivateStore.reaction(9));
+            assertEquals(0,HiwearPrivateStore.count(9,0));
+        } finally { shared.set(null,previous); }
+    }
 }

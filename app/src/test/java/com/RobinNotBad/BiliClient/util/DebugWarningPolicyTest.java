@@ -28,6 +28,17 @@ public class DebugWarningPolicyTest {
                 1, 1, true, true, -1, -1, PKG, PKG));
     }
 
+    @Test public void undefinedWindowSentinelIsNotAnOwnedApplicationWindow() {
+        int invalid=Integer.MAX_VALUE;
+        String msg=DebugWarningPolicy.WARNING_MESSAGE;
+        assertFalse(DebugWarningPolicy.isOwnedApplicationWindow(1,1,true,true,invalid,invalid,PKG,PKG));
+        assertFalse(DebugWarningPolicy.isActiveRootOwned(invalid,1,1));
+        assertFalse(DebugWarningPolicy.isExactDialogButton(invalid,invalid,invalid,invalid,msg,"OK",null,"OK",true,true));
+        assertTrue(DebugWarningPolicy.isOwnedApplicationWindow(1,1,true,true,0,0,PKG,PKG));
+        assertTrue(DebugWarningPolicy.isActiveRootOwned(0,1,1));
+        assertTrue(DebugWarningPolicy.isExactDialogButton(0,0,0,0,msg,"OK",null,"OK",true,true));
+    }
+
     @Test public void inProcessRootWindowRequiresRealApplicationTypeTokenAndFocus() {
         // android.view.WindowManager.LayoutParams.TYPE_APPLICATION == 2
         assertTrue(DebugWarningPolicy.isOwnedInProcessApplicationWindow(

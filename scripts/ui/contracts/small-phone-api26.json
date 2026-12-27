@@ -1,6 +1,7 @@
 {
   "version": 1,
   "required_methods": [
+    "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#automaticMenuAndRecommendation",
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlySquareAtNormalScale",
     "com.RobinNotBad.BiliClient.ui.HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale",
     "com.RobinNotBad.BiliClient.ui.HiwearAccountDeviceTest#explicitAccountAttachmentSquareNormal",

@@ -1,4 +1,6 @@
 import json
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,6 +77,42 @@ class RegistrationGuest(Guest):
 class ImeHostTest(unittest.TestCase):
     def setUp(self):
         env=patch.dict(h.os.environ,ENV,clear=True);env.start();self.addCleanup(env.stop)
+
+    def test_failure_phase_only_no_exception_or_ime_identifier(self):
+        def invoke(guest,path,action="prepare"):
+            # Real prepare/finish logic and CLI error reporting, with synthetic
+            # guest transport. No fixture selection on failed preparation.
+            fn=getattr(h,action)
+            def wrapped(*args,**kwargs):return fn(*args,call=guest,**kwargs)
+            args=[action,str(path)]+(["0"] if action=="finish" else [])
+            output=StringIO()
+            with patch.object(h,action,side_effect=wrapped),redirect_stderr(output):
+                self.assertEqual(h.guarded_main(args),2)
+            return output.getvalue()
+        cases=[(Guest(),"prepare-guest",lambda g:setattr(g,"avd","other")),
+               (Guest(),"prepare-snapshot",lambda g:setattr(g,"default","PRIVATE")),
+               (Guest(),"prepare-hidden",lambda g:setattr(g,"show","PRIVATE")),
+               (RegistrationGuest([],metadata="PRIVATE"),"registration-service-query",lambda g:None)]
+        # No real PM/ADB, no raw failure messages or service identifiers in
+        # the printed fixed diagnostic.
+        for guest,phase,change in cases:
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory() as tmp:
+                change(guest)
+                if isinstance(guest,RegistrationGuest):guest.registrations=[[]]
+                message=invoke(guest,Path(tmp)/"route.json")
+                self.assertIn("phase="+phase+";",message)
+                self.assertNotIn("PRIVATE",message)
+                self.assertNotIn(OLD,message)
+                self.assertEqual(guest.writes,[])
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"route.json";guest=Guest()
+            h.prepare(path,guest);guest.show="true"
+            self.assertIn("phase=finish-hidden;",invoke(guest,path,"finish"))
+            self.assertEqual(guest.writes,[])
+        with patch.object(h,"main",side_effect=lambda argv,phase:(phase("PRIVATE"), (_ for _ in ()).throw(ValueError("PRIVATE")))),redirect_stderr(StringIO()) as out:
+            self.assertEqual(h.guarded_main([]),2)
+            self.assertIn("phase=unknown;",out.getvalue())
+            self.assertNotIn("PRIVATE",out.getvalue())
 
     def test_actual_package_metadata_exact_and_negative(self):
         self.assertEqual(set(h.parse_package_services(pm_dump())),h.FIXTURES)
