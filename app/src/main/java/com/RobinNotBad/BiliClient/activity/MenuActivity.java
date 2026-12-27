@@ -259,7 +259,24 @@ public class MenuActivity extends BaseActivity {
             //格子宽度 match_parent 由 spanCount 均分，2/3 列均自适应，无需改动 cell_menu_grid.xml。
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 2;
-            menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
+            CustomGridManager gridManager = new CustomGridManager(this, menuColumns);
+            menuGrid.setLayoutManager(gridManager);
+            if (savedInstanceState == null && !useWheel && getScreenProfile().roundUi
+                    && getScreenProfile().heightPx > getScreenProfile().widthPx) {
+                // A forced circle on a tall screen includes the letterbox above the arc.
+                // The first layout precedes allowRoundEdgeScroll's padding adjustment.
+                // Re-anchor only a fresh grid whose first row remained above that inset.
+                menuGrid.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                    @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                         int ol, int ot, int or, int ob) {
+                        View first = gridManager.findViewByPosition(0);
+                        if (first == null) return;
+                        v.removeOnLayoutChangeListener(this);
+                        if (gridManager.getDecoratedTop(first) < v.getPaddingTop())
+                            gridManager.scrollToPositionWithOffset(0, 0);
+                    }
+                });
+            }
             // 160dp 圆表三列时，每格扣除左右留白后不足 40dp。
             int menuIconSizeDp = 0;
             if (menuColumns == 3 && getScreenProfile().roundUi) {

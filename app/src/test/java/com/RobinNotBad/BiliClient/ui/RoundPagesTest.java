@@ -326,6 +326,28 @@ public class RoundPagesTest {
                 depth <= 1);
     }
 
+    @Test
+    @Config(qualifiers = "w480dp-h800dp-notround-mdpi")
+    public void tallForcedRoundMenuStartsWithAnnouncementBadgeInsideArc() {
+        prefs.edit().putString(ScreenProfile.KEY_MODE, "round")
+                .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
+                .putString(SharedPreferencesUtil.MENU_SORT, "announcement")
+                .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, true)
+                .putLong("hiwear_notice_success", System.currentTimeMillis())
+                .putString("hiwear_notice_minor", ",fixture,").commit();
+        try (var ctl = Robolectric.buildActivity(MenuActivity.class).setup()) {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+            RecyclerView grid = ctl.get().findViewById(R.id.menu_grid);
+            View cell = grid.getLayoutManager().findViewByPosition(1);
+            assertEquals("公告", ((TextView)cell.findViewById(R.id.menu_label)).getText().toString());
+            View badge = cell.findViewById(R.id.menu_badge);
+            Rect bounds = new Rect();
+            assertTrue(badge.getGlobalVisibleRect(bounds));
+            assertEquals(badge.getHeight(), bounds.height());
+            assertTrue(bounds.toString(), RoundGeometry.maxCornerDepth(bounds,240,400,238) <= 0);
+        }
+    }
+
     private void pages(boolean round, int h, int v) {
         prefs.edit().putInt("paddingH_percent", h).putInt("paddingV_percent", v).commit();
         for (Class<? extends Activity> type : java.util.List.of(MenuActivity.class, SettingMainActivity.class,
