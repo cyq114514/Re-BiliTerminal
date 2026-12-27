@@ -69,7 +69,7 @@ final class CrownPagingContract {
         String quick = SharedPreferencesUtil.QOOKIE_QUICK_ACTIONS;
         String[] toggles = {ROTARY, SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,
                 SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
-                SharedPreferencesUtil.UPDATE_CHECK_ON_START};
+                SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START};
         CountDownLatch firstArrival = new CountDownLatch(1), firstRelease = new CountDownLatch(1);
         CountDownLatch secondArrival = new CountDownLatch(1), secondRelease = new CountDownLatch(1);
         AtomicInteger first = new AtomicInteger(), second = new AtomicInteger();

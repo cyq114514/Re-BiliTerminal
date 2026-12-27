@@ -50,7 +50,7 @@ public class MenuBadgeRefreshTest {
                 SharedPreferencesUtil.last_version, SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,
                 SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, SharedPreferencesUtil.MESSAGE_UPDATE_NUM,
                 SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,
-                SharedPreferencesUtil.MENU_PRIVATE_DND, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+                SharedPreferencesUtil.MENU_PRIVATE_DND, SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
                 "menu_unread_account", "menu_unread_feed", "menu_unread_direct"};
 
         // 仅在空白、隔离的模拟器使用合成账号编号。启动时关闭轮询，再模拟迟到的计数。
@@ -71,7 +71,7 @@ public class MenuBadgeRefreshTest {
                     .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                     .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                     .putBoolean(SharedPreferencesUtil.MENU_PRIVATE_DND, false)
-                    .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                    .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                     .remove("menu_unread_account").remove("menu_unread_feed").commit());
 
             try (ActivityScenario<MenuActivity> menu = ActivityScenario.launch(MenuActivity.class)) {

@@ -115,6 +115,7 @@ ROUND_BOOL=false
 cat > "$REPORT/prefs.xml" <<XML
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
+    <boolean name="hiwear_announcement_auto_check" value="false" />
     <boolean name="setup" value="true" />
     <!-- 隔离启动弹窗：免责声明/深夜提醒弹窗会压住目标页（圆屏在深夜时段必现），预置已展示标记与关闭开关。 -->
     <boolean name="disclaimer_shown" value="true" />

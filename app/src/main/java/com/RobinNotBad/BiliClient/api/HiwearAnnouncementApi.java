@@ -29,7 +29,7 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * Manual, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
+ * Bounded, anonymous, read-only subset of Q100's HiWear announcement proposal (#264).
  * No shared Bilibili client, credentials, cookie storage, automatic check or trust override.
  */
 public final class HiwearAnnouncementApi {
@@ -44,7 +44,7 @@ public final class HiwearAnnouncementApi {
     static final int MAX_PAGES = 3;
     static final int MAX_BYTES_PER_RESPONSE = 128 * 1024;
     static final int MAX_POST_CHARS = 8192;
-    static final int MAX_RESULTS = 6;
+    static final int MAX_RESULTS = PAGE_SIZE * MAX_PAGES;
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
     private static volatile OkHttpClient client;
@@ -100,10 +100,10 @@ public final class HiwearAnnouncementApi {
         return false;
     }
 
-    /** Must be invoked by the explicit load button on a background worker. */
+    public static final class Busy extends IOException {}
     public static Result fetch(Cancellation stop) throws IOException, JSONException {
         stop.check();
-        if (!IN_FLIGHT.compareAndSet(false, true)) throw new IOException("busy");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
         try {
             return fetch(client(), stop);
         } finally {
@@ -145,6 +145,9 @@ public final class HiwearAnnouncementApi {
                 item.postId = id;
                 item.authorName = author;
                 item.floor = post.optInt("position", 0);
+                item.likes = Math.max(0, post.optInt("likeCount", 0));
+                JSONArray files = post.optJSONArray("attachments");
+                item.attachmentCount = files == null ? 0 : files.length();
                 result.add(item);
             }
             end = start - 1;
@@ -174,7 +177,7 @@ public final class HiwearAnnouncementApi {
         Request query = new Request.Builder().url(ENDPOINT)
                 .post(RequestBody.create(JSON, body.toString()))
                 .header("Accept", "application/json")
-                .header("User-Agent", "Re-BiliTerminal (manual announcement)")
+                .header("User-Agent", "Re-BiliTerminal (anonymous announcement)")
                 .build();
         Call call = transport.newCall(query);
         try {

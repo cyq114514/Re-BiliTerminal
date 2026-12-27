@@ -69,7 +69,7 @@ final class FavoriteSubscriptionScrollContract {
         String[] keys = {SharedPreferencesUtil.mid, SharedPreferencesUtil.cookies,
                 SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE,
                 SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
-                SharedPreferencesUtil.UPDATE_CHECK_ON_START, SharedPreferencesUtil.NEW_UI_DESIGN,
+                SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START, SharedPreferencesUtil.NEW_UI_DESIGN,
                 ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE, "ui_landscape", "dpi"};
         int physicalDpi = inst.getContext().getResources().getDisplayMetrics().densityDpi;
         int originalConfig = ctx.getResources().getConfiguration().densityDpi;
@@ -120,7 +120,7 @@ final class FavoriteSubscriptionScrollContract {
                             .putString(SharedPreferencesUtil.cookies, COOKIE)
                             .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                             .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
-                            .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                            .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                             .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                             .putBoolean("ui_landscape", false)
                             .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, round)

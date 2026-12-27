@@ -125,6 +125,9 @@ public final class HiwearAccountActivity extends BaseActivity {
         if(notice!=null){noticeLabel.setText("公告编号："+notice.number);noticeLabel.setVisibility(View.VISIBLE);}
         query.setVisibility(notice==null?View.GONE:View.VISIBLE);
         login.setOnClickListener(v->startLogin());
+        findViewById(R.id.hiwear_profile).setOnClickListener(v -> interact(HiwearAccountClient.Action.PROFILE));
+        findViewById(R.id.hiwear_like).setOnClickListener(v -> interact(HiwearAccountClient.Action.LIKE));
+        findViewById(R.id.hiwear_unlike).setOnClickListener(v -> interact(HiwearAccountClient.Action.UNLIKE));
         logout.setOnClickListener(v->startLogout());
         verify.setOnClickListener(v->submitCode());
         cancel.setOnClickListener(v->cancelOperation());
@@ -278,6 +281,18 @@ public final class HiwearAccountActivity extends BaseActivity {
         message="已停止等待。已完成的登录或文件保存仍保留，请查看当前状态。";
         updateControls();refreshHistory();
     }
+    private void interact(HiwearAccountClient.Action action) {
+        if (!available() || !foreground.signedIn()) return;
+        long token = begin("正在核对账号与请求…");
+        foreground.interact(notice, action, (ok, msg, providers, file) -> {
+            if (!live(token)) return;
+            busy = false;
+            message = msg;
+            updateControls();
+            findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
+        });
+    }
+
     private void queryAttachments(){
         if(!available() || notice==null)return;
         attachments.removeAllViews();long token=begin("正在查询该公告的附件…");
@@ -448,6 +463,10 @@ public final class HiwearAccountActivity extends BaseActivity {
         name.setEnabled(ordinary);password.setEnabled(ordinary);remember.setEnabled(ordinary);trust.setEnabled(ordinary);
         login.setEnabled(ordinary);logout.setVisibility(foreground!=null?View.VISIBLE:View.GONE);
         logout.setEnabled(ordinary);
+        boolean signed = ordinary && foreground.signedIn();
+        findViewById(R.id.hiwear_profile).setVisibility(signed ? View.VISIBLE : View.GONE);
+        findViewById(R.id.hiwear_like).setVisibility(signed && notice != null ? View.VISIBLE : View.GONE);
+        findViewById(R.id.hiwear_unlike).setVisibility(signed && notice != null ? View.VISIBLE : View.GONE);
         otp.setEnabled(ready && mfa);verify.setEnabled(ready && mfa);
         setChildrenEnabled(providers,ready && mfa);
         cancel.setVisibility(busy || mfa?View.VISIBLE:View.GONE);

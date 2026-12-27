@@ -109,6 +109,8 @@ public final class HiwearAnnouncementParser {
         String v = value == null ? "" : value.trim();
         switch (name) {
             case "公告类型":
+                announcement.ambiguousTier |= announcement.typeSeen;
+                announcement.typeSeen = true;
                 announcement.type = v;
                 break;
             case "发布时间":
@@ -121,6 +123,8 @@ public final class HiwearAnnouncementParser {
                 announcement.scope = v;
                 break;
             case "公告状态":
+                announcement.ambiguousTier |= announcement.statusSeen;
+                announcement.statusSeen = true;
                 announcement.status = v;
                 break;
             case "公告编号":

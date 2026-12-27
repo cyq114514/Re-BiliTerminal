@@ -32,6 +32,7 @@ cat > third-qa-results/seed-prefs.xml <<'XML'
     <boolean name="crash_report_notice_v2" value="true" />
     <boolean name="crash_report_notice_121" value="true" />
     <boolean name="usage_stats_enabled_v2" value="false" />
+    <boolean name="hiwear_announcement_auto_check" value="false" />
     <boolean name="update_check_on_start" value="false" />
     <int name="update_log_seen_code" value="2147483647" />
 </map>

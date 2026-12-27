@@ -73,7 +73,7 @@ public final class WatchLaterMenuContract {
             "ui_rotatory_sensitivity", ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE,
             SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, SharedPreferencesUtil.LIST_EDGE_MOTION,
             SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, SharedPreferencesUtil.PAGE_ECHO_TIPS,
-            SharedPreferencesUtil.PRIVACY_MODE, SharedPreferencesUtil.SNACKBAR_ENABLE, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+            SharedPreferencesUtil.PRIVACY_MODE, SharedPreferencesUtil.SNACKBAR_ENABLE, SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
             SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
             "tutorial_pager_WatchLaterActivity"};
 
@@ -156,7 +156,7 @@ public final class WatchLaterMenuContract {
                         .putBoolean(SharedPreferencesUtil.PAGE_ECHO_TIPS, false)
                         .putBoolean(SharedPreferencesUtil.PRIVACY_MODE, false)
                         .putBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true)
-                        .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                        .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                         .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                         .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                         .putBoolean("tutorial_pager_WatchLaterActivity", false);

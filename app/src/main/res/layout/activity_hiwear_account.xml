@@ -160,6 +160,33 @@
                 android:textSize="12sp"
                 android:textAllCaps="false"
                 android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hiwear_profile"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="查看我的资料"
+                android:minHeight="40dp"
+                android:textSize="12sp"
+                android:textAllCaps="false"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hiwear_like"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="点赞"
+                android:minHeight="40dp"
+                android:textSize="12sp"
+                android:textAllCaps="false"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hiwear_unlike"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="取消赞"
+                android:minHeight="40dp"
+                android:textSize="12sp"
+                android:textAllCaps="false"
+                android:visibility="gone" />
             <LinearLayout
                 android:id="@+id/hiwear_attachment_list"
                 android:layout_width="match_parent"

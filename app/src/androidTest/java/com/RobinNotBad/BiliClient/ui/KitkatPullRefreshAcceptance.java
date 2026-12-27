@@ -61,7 +61,7 @@ final class KitkatPullRefreshAcceptance {
                 .putBoolean("disclaimer_shown", true).putBoolean("crash_report_enabled_v2", false)
                 .putBoolean("home_app_recommend", true).putBoolean("home_app_recommend_sign", false)
                 .putBoolean("ui_landscape", false)
-                .putBoolean("setup", true).putBoolean("update_check_on_start", false)
+                .putBoolean("setup", true).putBoolean("hiwear_announcement_auto_check", false).putBoolean("update_check_on_start", false)
                 .putBoolean("crash_report_notice_121", true).putBoolean("crash_report_notice_v2", true)
                 .putBoolean("night_reminder_enable", false).putBoolean("usage_stats_enabled_v2", false)
                 .putInt("update_log_seen_code", Integer.MAX_VALUE)

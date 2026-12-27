@@ -64,14 +64,14 @@ final class MenuMediaGlyphContract {
                 ScreenProfile.KEY_MODE, ScreenProfile.KEY_ROUND_ENABLED, SharedPreferencesUtil.MENU_SORT,
                 SharedPreferencesUtil.mid, SharedPreferencesUtil.last_version, SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,
                 SharedPreferencesUtil.QOOKIE_MENU_ENABLE, SharedPreferencesUtil.MENU_GRID_COLUMNS,
-                SharedPreferencesUtil.NEW_UI_DESIGN, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+                SharedPreferencesUtil.NEW_UI_DESIGN, SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
                 SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE};
         try {
             require(prefs.edit().putFloat("dpi", 1.8f).putBoolean(ScreenProfile.KEY_ROUND_ENABLED, round)
                     .putString(ScreenProfile.KEY_MODE, round ? ScreenProfile.MODE_NAME_ROUND : ScreenProfile.MODE_NAME_SQUARE)
                     .putLong(SharedPreferencesUtil.mid, 1L).putString(SharedPreferencesUtil.last_version, BuildConfig.VERSION_NAME)
                     .putInt(SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE, Integer.MAX_VALUE)
-                    .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                    .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                     .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                     .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                     .remove(SharedPreferencesUtil.NEW_UI_DESIGN).putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false)

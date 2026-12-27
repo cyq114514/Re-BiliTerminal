@@ -83,6 +83,51 @@ final class HiwearAccountClient {
         catch (JSONException | IOException failed) { throw new IOException("已退出本机；服务端退出未确认"); }
     }
 
+    enum Action { PROFILE, LIKE, UNLIKE }
+
+    String interact(HiwearSessions.Handle owner, HiwearAttachmentCatalog.Notice notice,
+                    Action action, HiwearCallSlot slot) throws IOException, JSONException {
+        requireOwner(owner, slot);
+        if (action == Action.PROFILE) {
+            String name = owner.displayName();
+            JSONObject info = post(owner, "getUserInfo", new JSONObject().put("username", name), slot);
+            requireOwner(owner, slot);
+            if (!Boolean.TRUE.equals(info.opt("result")) || !name.equals(info.opt("username")))
+                throw new IOException("资料身份不符");
+            String summary = name + " · 发帖 " + info.optInt("postCount", 0)
+                    + " · 奖杯 " + info.optInt("trophyPoints", 0);
+            long registered = info.optLong("registrationTime", 0);
+            if (registered > 0) summary += "\n注册于 " + java.text.DateFormat.getDateInstance()
+                    .format(new java.util.Date(registered));
+            if (info.opt("isOnline") instanceof Boolean)
+                summary += info.getBoolean("isOnline") ? " · 在线" : " · 离线";
+            return summary;
+        }
+        if (notice == null) throw new IOException("缺少公告");
+        // Only this explicit account action may query the viewer's reaction with credentials.
+        JSONObject params = new JSONObject().put("topicId", notice.topic)
+                .put("startNum", notice.floor).put("lastNum", notice.floor);
+        JSONObject thread = post(owner, "getThread", params, slot);
+        JSONObject post = HiwearAttachmentCatalog.verifiedPost(thread, notice);
+        boolean like = action == Action.LIKE;
+        if (!Boolean.valueOf(!like).equals(post.opt("isLiked"))
+                || (like && !Boolean.TRUE.equals(post.opt("canLike"))))
+            throw new IOException("点赞状态不符");
+        JSONObject reaction = new JSONObject().put("postId", String.valueOf(notice.post));
+        if (like) reaction.put("reactionId", 1);
+        requireOwner(owner, slot);
+        JSONObject changed = post(owner, like ? "likePost" : "unlikePost", reaction, slot);
+        requireOwner(owner, slot);
+        if (!Boolean.TRUE.equals(changed.opt("result")) || !Boolean.valueOf(like).equals(changed.opt("isLiked"))
+                || !(changed.opt("likeCount") instanceof Integer) || changed.getInt("likeCount") < 0)
+            throw new IOException("点赞未确认");
+        return (like ? "已点赞" : "已取消赞") + " · 赞 " + changed.getInt("likeCount");
+    }
+
+    private static void requireOwner(HiwearSessions.Handle owner, HiwearCallSlot slot) throws IOException {
+        if (!owner.signedIn() || slot.cancelled()) throw new IOException("账号操作已失效");
+    }
+
     private JSONObject post(CookieJar jar, String method, JSONObject params,HiwearCallSlot slot) throws IOException, JSONException {
         Request r = new Request.Builder().url("https://bbs.hiwear.net/forumcopilot.php")
                 .header("Accept", "application/json").post(RequestBody.create(JSON,

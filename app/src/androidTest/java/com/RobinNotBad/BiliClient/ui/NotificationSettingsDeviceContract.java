@@ -41,7 +41,7 @@ final class NotificationSettingsDeviceContract {
     private static final String KEY = SharedPreferencesUtil.REFIX_NOTIFY_ENABLE;
     private static final String[] KEYS = {OLD_KEY, KEY,
             SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
-            SharedPreferencesUtil.UPDATE_CHECK_ON_START};
+            SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START};
 
     static void run() throws Exception {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
@@ -66,7 +66,7 @@ final class NotificationSettingsDeviceContract {
         assertTrue(prefs.edit().putBoolean(OLD_KEY, true).remove(KEY)
                 .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                 .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
-                .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false).commit());
+                .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false).commit());
         try {
             List<SettingSection> sections = NotificationBackgroundSettingsActivity.buildSections(context);
             int found = -1;

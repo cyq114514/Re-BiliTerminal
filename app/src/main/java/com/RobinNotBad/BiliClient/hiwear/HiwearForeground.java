@@ -104,6 +104,32 @@ public final class HiwearForeground {
         },()->{h.abandon();attempting=null;request=null;deliver(token,false,"HiWear 正忙，请稍后重试",null,null);});
     }
 
+    void interact(HiwearAttachmentCatalog.Notice notice, HiwearAccountClient.Action action, Result listener) {
+        detach();
+        long token = ++generation;
+        observer = listener;
+        HiwearSessions.Handle owner = sessions.active();
+        HiwearCallSlot slot = request = new HiwearCallSlot();
+        enqueue(() -> {
+            String result = null;
+            try {
+                result = api.interact(owner, notice, action, slot);
+            } catch (IOException | org.json.JSONException ignored) {
+                // No raw server text or credential-bearing errors in the UI.
+            }
+            final String ready = result;
+            main.execute(() -> {
+                if (token != generation || observer == null) return;
+                request = null;
+                boolean ok = owner.signedIn() && ready != null;
+                deliver(token, ok, ok ? ready : "操作未确认，请检查账号与当前点赞状态", null, null);
+            });
+        }, () -> {
+            request = null;
+            deliver(token, false, "HiWear 正忙，请稍后重试", null, null);
+        });
+    }
+
     public void logout(Result listener) {
         // Capture the authenticated/staged exact cookie snapshot BEFORE detaching the old owner.
         final HiwearSessions.RetiredSession retired;
