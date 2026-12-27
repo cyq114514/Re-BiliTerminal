@@ -177,7 +177,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
     /** 顶部提示的代次：新的提示一出现，旧的"4 秒后自动收起"就作废 */
     private int hintToken = 0;
     // One plan per resolved media identity, not per IJK instance.
-    private ShortMediaAttempts attempts = new ShortMediaAttempts(IjkBackend.proxySingleFile(), false);
+    private ShortMediaAttempts attempts = new ShortMediaAttempts(IjkBackend.proxyForShorts(), false);
     /** 首帧是否已经真的画出来了（MEDIA_INFO_VIDEO_RENDERING_START） */
     private boolean firstFrameShown = false;
     private ShortVideoFeedApi.StreamResult activeStream;
@@ -950,7 +950,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
         activeStream = null;
         ShortVideoItem item = items.get(position);
         ShortVideoStreamRequests.Key key = streamKey(item, quality);
-        attempts = new ShortMediaAttempts(IjkBackend.proxySingleFile(),
+        attempts = new ShortMediaAttempts(IjkBackend.proxyForShorts(),
                 SharedPreferencesUtil.getBoolean("player_codec", true));
         firstFrameShown = false;
         showPlayHint(exhausted == null ? "正在加载…" : "正在重新获取播放地址…");
@@ -1030,7 +1030,7 @@ public class ShortVideoFeedFragment extends Fragment implements ShortVideoPagerA
                 preloadKey = key;
                 preloadPrepared = false;
                 applyPlayerOptions(mp, false);
-                if (IjkBackend.proxySingleFile()) {
+                if (IjkBackend.proxyForShorts()) {
                     //与正式起播一致：预缓冲也带完整候选，命中后首个 CDN 失败时代理内部可换线路。
                     preloadProxy = DashPlaybackProxy.shortMedia(url, result.candidateUrls());
                     mp.setDataSource(preloadProxy.url());

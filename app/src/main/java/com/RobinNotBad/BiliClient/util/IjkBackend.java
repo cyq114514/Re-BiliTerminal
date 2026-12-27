@@ -43,6 +43,17 @@ public final class IjkBackend {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
+    /**
+     * 短视频单文件是否走 OkHttp 本地代理。
+     *
+     * <p>短视频不沿用 {@link #proxySingleFile()} 的 SDK 门槛：老设备（实测 Android 5.0 /
+     * API21）上 IJK native 直连官方 CDN 会直接 -10000，而代理链路由 OkHttp 承担取流、
+     * 完整请求头与跨 CDN 重试，所有设备都应优先走代理，让 IJK 只连 127.0.0.1。</p>
+     */
+    public static boolean proxyForShorts() {
+        return true;
+    }
+
     /** Coordinate the first decoded audio/video samples after a video seek, not live/audio playback. */
     public static void configureVideoSeek(IjkMediaPlayer player) {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1);

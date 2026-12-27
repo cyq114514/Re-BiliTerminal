@@ -73,12 +73,14 @@ public final class DashPlaybackProxy implements Closeable {
         return new DashPlaybackProxy(selected, null, 0, alternatives, null, true);
     }
 
-    // Keep redirect destinations inside the same trusted HTTPS media policy as other playback.
-    // An explicit alternative selected from playurl is not permission for that host to pick new destinations.
+    // Official CDNs (e.g. upos-sz-*.bilivideo.com) commonly answer with a 302 to a third-party
+    // mirror; those mirrors are legitimate playurl backups, so only HTTPS and the hop budget are
+    // enforced here. Credentials are never carried off-site: upstreamHeaders() is recomputed for
+    // every hop and only attaches the session on trusted hosts, while short-video and single-file
+    // retries stay fully anonymous.
     static HttpUrl trustedRedirect(HttpUrl origin, String location) {
         HttpUrl target = origin.resolve(location);
-        return target != null && target.isHttps() && NetWorkUtil.isBilibiliHost(target.host())
-                ? target : null;
+        return target != null && target.isHttps() ? target : null;
     }
 
     java.util.Map<String, String> upstreamHeaders(HttpUrl origin) {

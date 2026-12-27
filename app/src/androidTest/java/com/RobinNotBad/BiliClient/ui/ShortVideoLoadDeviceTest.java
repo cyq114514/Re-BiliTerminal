@@ -88,16 +88,10 @@ public class ShortVideoLoadDeviceTest {
                                 java.lang.reflect.Field proxy = fragment.getClass().getDeclaredField("activeProxy");
                                 proxy.setAccessible(true);
                                 boolean relayed = proxy.get(fragment) != null;
-                                if (legacySoft) {
-                                    // Deliberately reject working-from-Java. The original native+SW
-                                    // path must survive even when the other transport cannot open.
-                                    java.lang.reflect.Field attempts = fragment.getClass().getDeclaredField("attempts");
-                                    attempts.setAccessible(true);
-                                    Object plan = attempts.get(fragment);
-                                    java.lang.reflect.Method soft = plan.getClass().getDeclaredMethod("soft");
-                                    soft.setAccessible(true);
-                                    switched.set(!relayed && Boolean.TRUE.equals(soft.invoke(plan)));
-                                } else switched.set(relayed != (Build.VERSION.SDK_INT >= 23));
+                                // Every device starts short videos on the checked relay.
+                                // The legacySoft fixture additionally disables hardware
+                                // decoding, proving software decode works through it too.
+                                switched.set(relayed);
                             } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
                         });
                         if (!switched.get()) { rejects.incrementAndGet(); return new MockResponse().setResponseCode(403); }
@@ -181,16 +175,14 @@ public class ShortVideoLoadDeviceTest {
                         start.compareAndSet(-1,progress.getProgress());
                         return progress.getProgress() > start.get();
                     }));
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        AtomicBoolean relay = new AtomicBoolean();
-                        runner.runOnMainSync(() -> { try {
-                            java.lang.reflect.Field ff = ShortVideoPlayerActivity.class.getDeclaredField("feedFragment");
-                            ff.setAccessible(true); Object fragment = ff.get(activity);
-                            java.lang.reflect.Field pf = fragment.getClass().getDeclaredField("activeProxy");
-                            pf.setAccessible(true); relay.set(pf.get(fragment) != null);
-                        } catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
-                        assertTrue("modern devices must render using the checked relay",relay.get());
-                    }
+                    AtomicBoolean relay = new AtomicBoolean();
+                    runner.runOnMainSync(() -> { try {
+                        java.lang.reflect.Field ff = ShortVideoPlayerActivity.class.getDeclaredField("feedFragment");
+                        ff.setAccessible(true); Object fragment = ff.get(activity);
+                        java.lang.reflect.Field pf = fragment.getClass().getDeclaredField("activeProxy");
+                        pf.setAccessible(true); relay.set(pf.get(fragment) != null);
+                    } catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
+                    assertTrue("all devices must render using the checked relay",relay.get());
                     assertEquals(0, credentials.get());
                     assertTrue(rejects.get()>0 && reads.get()>0);
                     assertEquals(transport ? 1 : sameOnRefresh ? 3 : 2, queries.get());

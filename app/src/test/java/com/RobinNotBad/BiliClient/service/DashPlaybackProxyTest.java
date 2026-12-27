@@ -51,10 +51,11 @@ public class DashPlaybackProxyTest {
         }
     }
 
-    @Test public void redirectsRemainRestrictedToTrustedHttps() {
+    @Test public void redirectsFollowHttpsMirrorsButRejectDowngrade() {
         okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://upos-example.bilivideo.com/media");
         assertEquals(origin.resolve("/other"), DashPlaybackProxy.trustedRedirect(origin, "/other"));
-        org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "https://unlisted.example/media"));
+        assertEquals(okhttp3.HttpUrl.parse("https://zz10.yirujs.com/media"),
+                DashPlaybackProxy.trustedRedirect(origin, "https://zz10.yirujs.com/media"));
         org.junit.Assert.assertNull(DashPlaybackProxy.trustedRedirect(origin, "http://upos-example.bilivideo.com/media"));
     }
 

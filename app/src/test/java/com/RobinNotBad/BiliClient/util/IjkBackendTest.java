@@ -21,4 +21,8 @@ public class IjkBackendTest {
         assertFalse(IjkBackend.dashDefault(23));
         assertFalse(IjkBackend.dashDefault(30));
     }
+
+    @Test public void shortsPreferRelayOnEveryAndroidVersion() {
+        assertTrue(IjkBackend.proxyForShorts());
+    }
 }
