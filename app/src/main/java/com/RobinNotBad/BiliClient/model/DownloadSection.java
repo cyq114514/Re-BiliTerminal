@@ -91,7 +91,7 @@ public class DownloadSection {
         }
 
         // 如果是仅音频下载，在名称后添加标识
-        if ("audio_only".equals(downloadType)) {
+        if (isAudioOnly()) {
             sBuilder.append("[音频]");
         }
 
@@ -108,10 +108,15 @@ public class DownloadSection {
     }
 
     /**
-     * 是否是仅音频下载
+     * 是否是仅音频下载（视频仅音频，或 B 站 au 音频条目走同一缓存方案）
      */
     public boolean isAudioOnly() {
-        return "audio_only".equals(downloadType);
+        return "audio_only".equals(downloadType) || "au_audio".equals(downloadType);
+    }
+
+    /** B 站 au 音频条目缓存（没有 cid，取流走 AudioApi.getStream(aid)） */
+    public boolean isAuAudio() {
+        return "au_audio".equals(downloadType);
     }
 
     /** 是否第三方源直链缓存（单文件，如 mp4；不取 B 站流，地址与请求头随任务落库） */
