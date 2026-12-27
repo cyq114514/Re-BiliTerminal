@@ -104,4 +104,32 @@ public class ScreenCenterScrollTest {
                     ScreenCenterScroll.bottomOnlyPadding(gap));
         }
     }
+
+    @Test
+    public void roundEdgePaddingStaysStableWhenListHeightChanges() {
+        // 表冠触底加载更多提示条显隐会改变列表高度；圆屏内缩不能跟着高度跳动。
+        int[] first = ScreenCenterScroll.resolveRoundEdgePadding(0, 0, 80, 80, 185, 40, 600);
+        int[] second = ScreenCenterScroll.resolveRoundEdgePadding(0, 0, 80, 80, 185, 40, 560);
+        assertEquals(145, first[0]);
+        assertEquals(185, first[1]);
+        assertEquals(first[0], second[0]);
+        assertEquals(first[1], second[1]);
+    }
+
+    @Test
+    public void roundEdgePaddingKeepsFixedMinimumNearTop() {
+        int[] padding = ScreenCenterScroll.resolveRoundEdgePadding(0, 0, 80, 80, 100, 40, 600);
+        // 顶部安全区已覆盖到列表顶时仍保留固定内缩，不缩回 0；
+        // 底部按圆屏安全区取值，不受列表位置影响。
+        assertEquals(80, padding[0]);
+        assertEquals(100, padding[1]);
+    }
+
+    @Test
+    public void roundEdgePaddingScalesDownOnlyWhenListIsTooShort() {
+        int[] padding = ScreenCenterScroll.resolveRoundEdgePadding(0, 0, 80, 80, 185, 40, 200);
+        assertTrue(padding[0] > 0);
+        assertTrue(padding[1] > padding[0]);
+        assertTrue("不能把列表可视区压没", padding[0] + padding[1] <= 199);
+    }
 }

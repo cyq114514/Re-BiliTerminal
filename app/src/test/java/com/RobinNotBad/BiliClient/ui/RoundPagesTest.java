@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Looper;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.TextView;
 
@@ -21,6 +23,7 @@ import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.MenuActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingQookiePageActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingUIActivity;
 import com.RobinNotBad.BiliClient.activity.settings.setup.SetupUIActivity;
 import com.RobinNotBad.BiliClient.activity.user.favorite.FavoriteVideoListActivity;
@@ -259,5 +262,61 @@ public class RoundPagesTest {
                 assertEquals("0", vertical.getText().toString());
             }
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w192dp-h320dp-round-xhdpi")
+    public void qookiePageInsetStaysStableDuringCrownScrollAndLoadTip() {
+        prefs.edit()
+                .putBoolean(SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, true)
+                .putInt(SharedPreferencesUtil.SCREEN_CENTER_GAP_DP, 40)
+                .putBoolean(SharedPreferencesUtil.PAGE_ECHO_TIPS, false).commit();
+        try (var controller = Robolectric.buildActivity(SettingQookiePageActivity.class).setup()) {
+            SettingQookiePageActivity page = controller.get();
+            View decor = page.getWindow().getDecorView();
+            lay(decor, 384, 640);
+            RecyclerView list = page.findViewById(R.id.recyclerView);
+            int top = list.getPaddingTop();
+            int bottom = list.getPaddingBottom();
+            assertEquals(80, top);
+            assertEquals(80, bottom);
+            for (int i = 0; i < 6; i++) {
+                MotionEvent event = crown(i % 2 == 0 ? -1f : 1f);
+                page.dispatchGenericMotionEvent(event);
+                event.recycle();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals("表冠滚动中顶部内缩应保持", top, list.getPaddingTop());
+                assertEquals("表冠滚动中底部内缩应保持", bottom, list.getPaddingBottom());
+                assertTrue(!list.getClipToPadding());
+            }
+            // 模拟底部加载提示条显隐改变列表高度，内缩距离仍不能变化。
+            page.findViewById(R.id.loadMoreTip).setVisibility(View.VISIBLE);
+            lay(decor, 384, 640);
+            assertEquals(top, list.getPaddingTop());
+            assertEquals(bottom, list.getPaddingBottom());
+            page.findViewById(R.id.loadMoreTip).setVisibility(View.GONE);
+            lay(decor, 384, 640);
+            assertEquals(top, list.getPaddingTop());
+            assertEquals(bottom, list.getPaddingBottom());
+        }
+    }
+
+    private static MotionEvent crown(float axis) {
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        props.toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.setAxisValue(MotionEvent.AXIS_SCROLL, axis);
+        long now = android.os.SystemClock.uptimeMillis();
+        return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{props}, new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+    }
+
+    private static void lay(View decor, int width, int height) {
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, width, height);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 }

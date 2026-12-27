@@ -261,6 +261,28 @@ public final class ScreenCenterScroll {
     }
 
     /**
+     * 计算圆屏首尾圆弧所需的额外上下内边距（不含容器原始 padding）。
+     *
+     * <p>顶部让首项落到内接圆上边界，底部按屏幕底部安全区留白；只依赖列表顶边、宽度与屏幕尺寸，
+     * 不依赖列表当前高度，避免加载更多提示条等高度变化导致内缩距离来回跳动。列表画面过矮、
+     * 内缩会把可视区域压没时按比例收口，而不是把整段圆屏几何直接丢弃回退到固定内缩。
+     */
+    static int[] resolveRoundEdgePadding(int originalTop, int originalBottom,
+                                         int fixedTop, int fixedBottom, int inset,
+                                         int listTop, int listHeight) {
+        int top = insetWithEdgeMinimum(originalTop, fixedTop, inset - listTop);
+        int bottom = insetWithEdgeMinimum(originalBottom, fixedBottom, inset);
+        int maxAdded = Math.max(0, listHeight - originalTop - originalBottom - 1);
+        int total = top + bottom;
+        if (total > maxAdded) {
+            if (total <= 0 || maxAdded <= 0) return new int[]{0, 0};
+            top = (int) ((long) top * maxAdded / total);
+            bottom = maxAdded - top;
+        }
+        return new int[]{top, bottom};
+    }
+
+    /**
      * 首帧绘制前重算一次并自行摘除监听（一次性，不常驻，无性能/震荡开销）。
      * preDraw 一定发生在 measure/layout 之后，能拿到真实的子项高度与屏幕位置。
      */
@@ -404,7 +426,6 @@ public final class ScreenCenterScroll {
             centerBottom = fixedInsetPadding(gapPx);
         }
 
-        boolean centerTips = centerTop > 0 || centerBottom > 0;
         if (tag instanceof Listeners && ((Listeners) tag).roundEdgeSideMargin >= 0
                 && ScreenProfile.isRoundUi(list.getContext())) {
             ScreenProfile.Profile profile = ScreenProfile.current(list.getContext());
@@ -413,14 +434,12 @@ public final class ScreenCenterScroll {
             int width = Math.max(0, list.getWidth() - original[0] - original[2]
                     - 2 * ((Listeners) tag).roundEdgeSideMargin);
             int inset = RoundGeometry.verticalInsetForWidth(profile.widthPx, profile.heightPx, width);
-            int addTop = insetWithEdgeMinimum(original[1], centerTop, inset - location[1]);
-            int addBottom = insetWithEdgeMinimum(original[3], centerBottom,
-                    location[1] + list.getHeight() + inset - profile.heightPx);
-            if (original[1] + original[3] + addTop + addBottom < list.getHeight()) {
-                centerTop = addTop;
-                centerBottom = addBottom;
-            }
+            int[] round = resolveRoundEdgePadding(original[1], original[3], centerTop, centerBottom,
+                    inset, location[1], list.getHeight());
+            centerTop = round[0];
+            centerBottom = round[1];
         }
+        boolean centerTips = centerTop > 0 || centerBottom > 0;
         applyPadding(list, original, centerTop, centerBottom, centerTips);
     }
 
@@ -769,7 +788,6 @@ public final class ScreenCenterScroll {
             centerTop = holder.bottomOnly ? bottomOnlyTopPadding() : fixedInsetPadding(gapPx);
             centerBottom = holder.bottomOnly ? bottomOnlyPadding(gapPx) : fixedInsetPadding(gapPx);
         }
-        boolean centerTips = centerTop > 0 || centerBottom > 0;
         if (holder.roundEdgeSideMargin >= 0 && ScreenProfile.isRoundUi(scroll.getContext())) {
             ScreenProfile.Profile profile = ScreenProfile.current(scroll.getContext());
             int[] location = new int[2];
@@ -777,15 +795,12 @@ public final class ScreenCenterScroll {
             int width = Math.max(0, scroll.getWidth() - original[0] - original[2]
                     - 2 * holder.roundEdgeSideMargin);
             int inset = RoundGeometry.verticalInsetForWidth(profile.widthPx, profile.heightPx, width);
-            int addTop = holder.bottomOnly ? centerTop
-                    : insetWithEdgeMinimum(original[1], centerTop, inset - location[1]);
-            int addBottom = insetWithEdgeMinimum(original[3], centerBottom,
-                    location[1] + scroll.getHeight() + inset - profile.heightPx);
-            if (original[1] + original[3] + addTop + addBottom < scroll.getHeight()) {
-                centerTop = addTop;
-                centerBottom = addBottom;
-            }
+            int[] round = resolveRoundEdgePadding(original[1], original[3], centerTop, centerBottom,
+                    inset, holder.bottomOnly ? inset : location[1], scroll.getHeight());
+            centerTop = holder.bottomOnly ? centerTop : round[0];
+            centerBottom = round[1];
         }
+        boolean centerTips = centerTop > 0 || centerBottom > 0;
         applyPadding(scroll, original, centerTop, centerBottom, centerTips);
     }
 }

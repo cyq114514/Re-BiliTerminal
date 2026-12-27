@@ -148,4 +148,44 @@ public class ScreenCenterScrollStabilityTest {
             return 10;
         }
     }
+
+    @Test
+    @Config(qualifiers = "w192dp-h320dp-round-xhdpi")
+    public void roundEdgeInsetDoesNotJumpWhenCrownLoadMoreChangesListHeight() {
+        prefs.edit().putBoolean(com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED, true)
+                .commit();
+        Activity round = Robolectric.buildActivity(Activity.class).setup().get();
+        RecyclerView list = new RecyclerView(round);
+        list.setLayoutManager(new LinearLayoutManager(round));
+        list.setAdapter(new FixedAdapter());
+        round.setContentView(list);
+
+        layoutAt(list, 384, 600);
+        ScreenCenterScroll.applyWithRoundEdge(list, 0);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        int roundTop = list.getPaddingTop();
+        int roundBottom = list.getPaddingBottom();
+        assertTrue("圆屏应得到上下安全内缩", roundTop > 0 && roundBottom > 0);
+
+        // 模拟表冠触底后底部加载状态条出现/消失，列表高度变化（600 → 560）
+        layoutAt(list, 384, 560);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("高度变化不应改变顶部圆屏内缩", roundTop, list.getPaddingTop());
+        assertEquals("高度变化不应改变底部圆屏内缩", roundBottom, list.getPaddingBottom());
+
+        // 表冠滚动中若外部改写 padding/clip，仍应自愈回同一组圆屏内缩
+        list.setPadding(0, 0, 0, 0);
+        list.setClipToPadding(true);
+        list.scrollBy(0, 12);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(roundTop, list.getPaddingTop());
+        assertEquals(roundBottom, list.getPaddingBottom());
+        assertFalse(list.getClipToPadding());
+    }
+
+    private static void layoutAt(View view, int width, int height) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, width, height);
+    }
 }
