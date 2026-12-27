@@ -62,6 +62,7 @@ class HiwearFailureSummaryTest(unittest.TestCase):
         expected = [f"HiWear failed automaticMenuAndRecommendation HiwearAutomaticContract.java:{n}"
                     for n in (221, 222, 223, 224)]
         self.assertEqual(failed_locations(report(trace)), expected)
+        self.assertEqual(failed_locations(report(trace).replace(b"\n", b"\r\n")), expected)
         self.assertEqual(failed_locations(report(ACCOUNT_FRAME + "\n", method="explicitAccountAttachmentSquareNormal",
                                                   test="HiwearAccountDeviceTest")),
                          ["HiWear failed explicitAccountAttachmentSquareNormal HiwearAccountUiContract.java:103"])
@@ -70,6 +71,18 @@ class HiwearFailureSummaryTest(unittest.TestCase):
                       FRAME.replace(":221", ":0"), FRAME.replace(":221", ":100000"),
                       FRAME + " SECRET", ACCOUNT_FRAME):
             self.assertEqual(failed_locations(report(frame + "\n")), [])
+        # Ordinary CRLF is valid, but bare CR and decoded numeric CR references
+        # cannot manufacture a line boundary that looks like a real stack frame.
+        framed = report("prefix\n" + FRAME + "\n")
+        self.assertEqual(failed_locations(framed.replace(b"prefix\n", b"prefix\r")), [])
+        for encoded in (b"&#13;", b"&#xD;", b"&#x0d;", b"&#13;&#10;"):
+            self.assertEqual(failed_locations(framed.replace(b"prefix\n", b"prefix" + encoded)), [])
+        self.assertEqual(failed_locations(
+            b'<?xml version="1.0" encoding="ISO-8859-1"?>' + framed), [])
+        self.assertEqual(failed_locations(
+            b'<?xml version="1.0" encoding="UTF-8"?>' + framed),
+            ["HiWear failed automaticMenuAndRecommendation HiwearAutomaticContract.java:221"])
+        self.assertEqual(failed_locations(framed.replace(b"prefix", b"prefix\xff")), [])
         for value in (report(FRAME), report(FRAME + "\n", failure=False),
                       report(FRAME + "\n", duplicate=True), report(FRAME + "\n", skip=True),
                       report(FRAME + "\n", method="other"), report(FRAME + "\n", test="Unknown"),

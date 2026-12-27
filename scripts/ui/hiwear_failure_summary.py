@@ -92,12 +92,27 @@ def failed_locations(xml_bytes):
     """Bind fixed package, class, file, line to a unique failing JUnit method."""
     if not xml_bytes or len(xml_bytes) > JUNIT_LIMIT:
         return []
-    # The original Android listener writes UTF-8. Reject alternate encodings
-    # and XML entities before parsing; this is an optional diagnostic.
-    if b"\x00" in xml_bytes or re.search(rb"<!\s*(?:DOCTYPE|ENTITY)\b", xml_bytes, re.I):
+    # The original Android listener writes UTF-8. XML's automatic EOL
+    # normalization would otherwise turn a lone CR into a fabricated stack
+    # line boundary. Normalize genuine CRLF explicitly, reject leftover CR
+    # and non-UTF-8 before parsing. This is only optional red attribution.
+    xml_bytes = xml_bytes.replace(b"\r\n", b"\n")
+    if b"\r" in xml_bytes or b"\x00" in xml_bytes:
         return []
     try:
-        root = ET.fromstring(xml_bytes)
+        xml_text = xml_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return []
+    declaration = re.match(r"\A\ufeff?<\?xml(?=[ \t\n])[^?]*\?>", xml_text)
+    if declaration:
+        encoding = re.search(r"""\bencoding[ \t\n]*=[ \t\n]*(['"])([^'"]+)\1""",
+                             declaration[0])
+        if encoding and encoding[2].lower() != "utf-8":
+            return []
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_text, re.I):
+        return []
+    try:
+        root = ET.fromstring(xml_text)
     except (ET.ParseError, ValueError):
         return []
     if root.tag != "testsuites" or len(root) != 1:
@@ -116,7 +131,10 @@ def failed_locations(xml_bytes):
         if len(failures) != 1 or case.find("skipped") is not None or case.find("error") is not None:
             continue
         failure = failures[0]
-        if len(failure) or not failure.text or not failure.text.endswith("\n"):
+        # Numeric XML references can decode into CR even after literal line
+        # endings were checked. Never interpret such a trace as physical lines.
+        if (len(failure) or not failure.text or not failure.text.endswith("\n")
+                or "\r" in failure.text):
             continue
         # Do not inspect or print failure-message attributes, input text or
         # arbitrary stacks. Only exact class/file bindings with bounded lines.
