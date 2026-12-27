@@ -1,6 +1,8 @@
 import unittest
 
-from hiwear_native import classify
+from unittest.mock import patch
+import subprocess
+from hiwear_native import classify, collect
 from evidence import verify_result
 
 RESULT = (b"INSTRUMENTATION_RESULT: shortMsg=Native crash\n"
@@ -28,7 +30,11 @@ class NativeDiagnostic(unittest.TestCase):
             self.assertEqual(classify(RESULT, SUITE, raw),"API21 native lastStep=menu-open")
 
     def test_no_unbound_or_replayed_diagnostic(self):
-        for raw in (LOG+LOG,LOG.replace("observer","reopen"),LOG.replace("round","square"),
+        for failure in (subprocess.TimeoutExpired("adb", 5, output=LOG.encode()),
+                        subprocess.CalledProcessError(1, "adb", output=LOG.encode())):
+            with patch("hiwear_native.subprocess.check_output", side_effect=failure):
+                self.assertIsNone(collect(RESULT, SUITE))
+        for raw in (LOG.rstrip(),LOG+"I/HiwearAutoStep( 1234): round menu-title\n", LOG+LOG,LOG.replace("observer","reopen"),LOG.replace("round","square"),
                     LOG.replace("1234): round menu","1235): round menu"),LOG+"x"*1048576):
             self.assertIsNone(classify(RESULT, SUITE, raw))
         for result in (RESULT+RESULT,RESULT.replace(b": 0",b": -1"),RESULT.replace(b"Native crash",b"other")):

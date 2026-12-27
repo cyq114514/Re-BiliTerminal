@@ -430,8 +430,7 @@ run_suite() {
     # Only the synthetic API21 AVD, after the original evidence gate failed.
     # Filter in memory. Neither raw guest logs nor native addresses are exported.
     if (( proof_rc != 0 )) && [[ $API == 21 && $suite =~ ^hiwear-auto-(square|round)$ ]]; then
-        timeout 5 adb logcat -b main -b system -b crash -d -v brief -s HiwearAutoStep:I DEBUG:I '*:S' 2>/dev/null |
-            python3 -B scripts/legacy-resources/hiwear_native.py "$out" "$suite" || :
+        python3 -B scripts/legacy-resources/hiwear_native.py "$out" "$suite" || :
     fi
     if (( proof_rc != 0 )) && [[ $suite != hiwear-auto-square && $suite != hiwear-auto-round ]]; then
         # Print only fixed test filenames and numeric locations, never guest

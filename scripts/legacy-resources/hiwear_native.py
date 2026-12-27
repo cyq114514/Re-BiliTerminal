@@ -1,6 +1,7 @@
 """Red-only, API21 synthetic-AVD native fault classification. No raw log export."""
 import re
 import sys
+import subprocess
 from pathlib import Path
 
 from evidence import hiwear_auto_failure_diagnostic
@@ -14,7 +15,7 @@ PID = r"([1-9][0-9]{0,6})"
 
 
 def classify(result, suite, raw):
-    if suite not in ("hiwear-auto-square", "hiwear-auto-round") or len(raw) > 1048576:
+    if suite not in ("hiwear-auto-square", "hiwear-auto-round") or len(raw) > 1048576 or not raw.endswith("\n"):
         return
     if not hiwear_auto_failure_diagnostic(result, suite, "21").endswith(" platformPair=Native-crash"):
         return
@@ -23,6 +24,8 @@ def classify(result, suite, raw):
     for line in raw.replace("\r\n", "\n").split("\n"):
         step = re.fullmatch(r"I/HiwearAutoStep *\( *"+PID+r"\): "+shape+r" ([a-z-]{1,24})", line)
         if step:
+            if any(line.startswith("pid: ") for _,line in debug):
+                return
             steps.append(step.groups())
         item = re.fullmatch(r"[IF]/DEBUG *\( *"+PID+r"\): ([ -~]{1,1024})", line)
         if item and steps:
@@ -40,7 +43,9 @@ def classify(result, suite, raw):
     if not match or any(p != logger for p,_ in debug[start:]):
         return summary
     tid, name = match.groups()
-    thread = "main" if tid == pid else "render" if name == "RenderThread" else "other"
+    roles = {"RenderThread": "render", "HeapTaskDaemon": "heap", "FinalizerDaemon": "finalizer",
+             "ReferenceQueueD": "reference", "JDWP": "debugger", "Signal Catcher": "signal"}
+    thread = "main" if tid == pid else roles.get(name, "other")
     lines = [s for _,s in debug[start+1:]]
     signals = [s for s in lines if s.startswith("signal ")]
     if len(signals) != 1:
@@ -61,8 +66,19 @@ def classify(result, suite, raw):
     return summary + (" libs="+",".join(frames) if frames else "")
 
 
+def collect(result, suite):
+    if not hiwear_auto_failure_diagnostic(result, suite, "21").endswith(" platformPair=Native-crash"):
+        return
+    try:
+        raw = subprocess.check_output(["adb", "logcat", "-b", "main", "-b", "system", "-b", "crash",
+                                       "-d", "-v", "brief", "-s", "HiwearAutoStep:I", "DEBUG:I", "*:S"],
+                                      stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return
+    return classify(result, suite, raw.decode("ascii", "replace"))
+
+
 if __name__ == "__main__":
-    report = classify(Path(sys.argv[1]).read_bytes(), sys.argv[2],
-                      sys.stdin.buffer.read(1048577).decode("ascii", "replace"))
+    report = collect(Path(sys.argv[1]).read_bytes(), sys.argv[2])
     if report:
         print(report)
