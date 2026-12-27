@@ -363,7 +363,7 @@ class Test(unittest.TestCase):
         self.assertIn("if: matrix.api != 19",wf)
         for shard,serial in (("au","5554"),("core","5556")):
             self.assertIn("avd-name: dash_"+shard+"${{ matrix.api }}\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
-            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
+            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
         self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}",wf)
 
 class CoverLifecycleEvidenceTest(unittest.TestCase):

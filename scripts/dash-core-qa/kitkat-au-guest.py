@@ -5,6 +5,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ci_emulator.preflight import InventoryFailure, inspect_inventory
+
 STAGES = {"au-boot", "core-boot", "pre-square", "post-square", "pre-round", "post-round", "au-end", "core-end", "core-failure"}
 PROCESS = "android.process.acore"
 FOCUS = re.compile(r"^\s*mCurrentFocus=Window\{[0-9a-fA-F]+ (?:u\d+ )?Application Error: android\.process\.acore\}\s*$")
@@ -105,6 +108,25 @@ def main(stage, out, run=adb):
         evidence = {"avd":avd,"serial":serial,"geometry":g,"stage":stage}
         (out / ("kitkat-geometry-" + stage + ".json")).write_text(json.dumps(evidence) + "\n")
         check_geometry(g, shard == "core")
+        if stage.endswith("-boot") and (out / "kitkat-os-failed.txt").exists():
+            # Positive boot-only evidence before returning control to APK setup.
+            # Do not dismiss dialogs, query contacts data, install, or run any app.
+            try:
+                raw = run("shell", "pm list packages; echo REBILI_EXIT=$?")
+                counts = inspect_inventory(raw.encode("ascii"), "REBILI_EXIT=")
+            except UnicodeError:
+                print("KITKAT_BOOT_INVENTORY category=INVALID_REMOTE_TERMINAL", file=sys.stderr)
+                raise ValueError("API19 infrastructure crash without clean pre-APK inventory") from None
+            except InventoryFailure as exc:
+                print("KITKAT_BOOT_INVENTORY category=" + exc.category, file=sys.stderr)
+                raise ValueError("API19 infrastructure crash without clean pre-APK inventory") from None
+            print("KITKAT_BOOT_INVENTORY category=CLEAN package_count=%d relocation_count=%d" %
+                  (counts["package_count"], counts["relocation_count"]), file=sys.stderr)
+            (out / "kitkat-preapk-os-failed.json").write_text(json.dumps({
+                "schema": 1, "serial": serial, "stage": stage, "avd": avd,
+                "inventory_clean": True, "device_checks": "NOT_RUN",
+            }) + "\n")
+            raise ValueError("API19 infrastructure crash during verified pre-APK boot")
     if stage.endswith("-end") and (out / "kitkat-os-failed.txt").exists():
         raise ValueError("API19 infrastructure crash; see scoped OS evidence")
 

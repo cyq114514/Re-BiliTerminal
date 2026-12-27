@@ -3,6 +3,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'scripts/ci-isolate-emulator.sh'
+      - 'scripts/ci_emulator/**'
       - '.github/workflows/watch-video-picker.yml'
       - 'app/src/main/java/**/BuiltinImagePickerActivity.java'
       - 'app/src/main/java/**/LocalListActivity.java'

@@ -221,9 +221,23 @@ wait() { return 1; }
         fixture_manifest=root/"app/src/androidTest/AndroidManifest.xml"
         app=ET.parse(fixture_manifest).getroot().find("application")
         self.assertEqual(app.get(ns+"testOnly"),"true")
-        services=app.findall("service")
-        self.assertEqual(len(services),1)
-        service=services[0]
+        services={v.get(ns+"name"):v for v in app.findall("service")}
+        rotary=FIXTURE.split("/",1)[1]
+        hiwear="com.RobinNotBad.BiliClient.hiwear.HiwearFixtureImeService"
+        self.assertEqual(set(services),{rotary,hiwear})
+        service=services[rotary]
+        self.assertIsNone(service.get(ns+"enabled"))
+        account=services[hiwear]
+        self.assertEqual(account.get(ns+"enabled"),"@bool/hiwear_fixture_ime_enabled")
+        self.assertEqual(account.get(ns+"permission"),"android.permission.BIND_INPUT_METHOD")
+        self.assertEqual(account.get(ns+"exported"),"true")
+        self.assertEqual(account.find("intent-filter/action").get(ns+"name"),"android.view.InputMethod")
+        self.assertEqual(account.find("meta-data").get(ns+"resource"),"@xml/hiwear_fixture_ime")
+        for folder,enabled in (("values","false"),("values-v30","true"),("values-v31","false")):
+            value=ET.parse(root/"app/src/androidTest/res"/folder/"hiwear_fixture.xml").getroot().find("bool")
+            self.assertEqual(value.get("name"),"hiwear_fixture_ime_enabled")
+            self.assertEqual(value.text,enabled)
+        self.assertNotIn(hiwear,main_manifest.read_text())
         self.assertEqual(service.get(ns+"name"),FIXTURE.split("/",1)[1])
         self.assertEqual(service.get(ns+"permission"),"android.permission.BIND_INPUT_METHOD")
         self.assertEqual(service.get(ns+"exported"),"true")

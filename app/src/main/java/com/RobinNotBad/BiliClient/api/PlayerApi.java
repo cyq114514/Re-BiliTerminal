@@ -830,7 +830,47 @@ public class PlayerApi {
     static void getBangumiForDownload(PlayerData data, PgcRequest request)
             throws IOException, JSONException {
         clearDownloadCandidate(data);
-        getBangumi(data, false, false, request, 0, false, true);
+        getBangumi(data, false, false, url -> {
+            JSONObject response = request.get(url);
+            // Cache links must come from a successful response. A denial is not a
+            // schema mismatch and must never send the download down the v1 fallback.
+            JSONObject result = response == null ? null : response.optJSONObject("result");
+            JSONObject info = result == null ? null : result.optJSONObject("video_info");
+            if (response == null || !"0".equals(String.valueOf(response.opt("code")))
+                    || result == null || (url.startsWith(PGC_PLAYURL_V2) && info == null)
+                    || !allowsFullCache(result)
+                    || blockedCacheStream(result) || blockedCacheStream(info)
+                    || blockedCacheStream(result.optJSONObject("arc"))) {
+                throw new JSONException("番剧缓存链接不可用");
+            }
+            return response;
+        }, 0, false, true);
+    }
+
+    /** Optional v2 gate: absent for older schemas; when present, require a full episode. */
+    private static boolean allowsFullCache(JSONObject result) {
+        if (!result.has("play_check")) return true;
+        JSONObject check = result.optJSONObject("play_check");
+        if (check == null) return false;
+        if (check.has("can_play") && !Boolean.TRUE.equals(check.opt("can_play"))) return false;
+        if (check.has("play_detail") && !"PLAY_WHOLE".equals(check.opt("play_detail"))) return false;
+        return check.isNull("limit_play_reason") || "".equals(check.opt("limit_play_reason"));
+    }
+
+    private static boolean blockedCacheStream(JSONObject stream) {
+        if (stream == null) return false;
+        if (stream.has("code") && !"0".equals(String.valueOf(stream.opt("code")))) return true;
+        if (!stream.isNull("not_playable_reason")) return true;
+        if (stream.has("allow_download")) {
+            String value = String.valueOf(stream.opt("allow_download"));
+            if (!"1".equals(value) && !"true".equals(value)) return true;
+        }
+        for (String flag : new String[]{"is_preview", "is_drm"}) {
+            if (!stream.has(flag)) continue;
+            String value = String.valueOf(stream.opt(flag));
+            if (!"0".equals(value) && !"false".equals(value)) return true;
+        }
+        return false;
     }
 
     /** 换清晰度沿用播放器当前位置，不再查询历史，播放失败时强制单文件。 */
@@ -901,6 +941,13 @@ public class PlayerApi {
                 && !stream.durl.get(0).url.isEmpty();
     }
 
+    // For caching, presence of the segment list decides whether v1 is needed.
+    // Validate its *entire* shape and its primary + backup candidates below.
+    private static boolean hasPgcFile(PlayUrlData stream, boolean download) {
+        return download ? stream != null && stream.durl != null && !stream.durl.isEmpty()
+                : hasDurl(stream);
+    }
+
     /**
      * 番剧取流 + 续播位置。
      *
@@ -960,6 +1007,8 @@ public class PlayerApi {
             if (playerData.dashData == null && (v2 == null || !hasDurl(v2.video_info))) {
                 v2 = requestBangumiV2(playerData, params, false, request, 0, false);
             }
+            if (exactDownload && (v2 == null || v2.video_info == null))
+                throw new JSONException("番剧缓存响应格式无效");
             if (v2 != null) {
                 stream = v2.video_info;
                 PgcBusinessInfo business = v2.play_view_business_info;
@@ -990,14 +1039,17 @@ public class PlayerApi {
             ProgressDiag.log("番剧取流", "v2 网络异常，快速失败不回退 v1: " + e);
             throw e;
         } catch (Exception e) {
+            // Cache requests fail closed on denied, malformed or ambiguous responses.
+            if (exactDownload) throw new JSONException("获取番剧缓存地址失败");
             //响应解析失败（服务端返回了非预期结构）才回退 v1：接口形态可能变化，老接口还能撑一阵
             ProgressDiag.log("番剧取流", "v2 响应异常，回退 v1: " + e);
         }
-        if (playerData.dashData == null && !hasDurl(stream)) {
+        if (exactDownload && otherEpisode) throw new DownloadQualityUnavailable();
+        if (playerData.dashData == null && !hasPgcFile(stream, exactDownload)) {
             ProgressDiag.log("番剧取流", "v2 未取到 durl，回退 v1（本轮无集级进度字段）epid=" + playerData.epid);
             PlayUrlResult v1 = GsonUtil.fromJson(
                     request.get(PGC_PLAYURL_V1 + params).toString(), PlayUrlResult.class);
-            if (v1 == null || !hasDurl(v1.result))
+            if (v1 == null || !hasPgcFile(v1.result, exactDownload))
                 throw new JSONException("获取番剧播放地址失败");
             stream = v1.result;
             watchProgress = null;
@@ -1006,7 +1058,7 @@ public class PlayerApi {
         }
         if (exactDownload) {
             if (stream.durl.size() != 1) throw new SegmentedDownload();
-            if (otherEpisode || (playerData.qn > 0 && stream.quality != playerData.qn))
+            if (stream.durl.get(0) == null || (playerData.qn > 0 && stream.quality != playerData.qn))
                 throw new DownloadQualityUnavailable();
         }
         //续播解析用的集身份：优先调用方给的 epid，缺失时用服务端回显的 ep_id。

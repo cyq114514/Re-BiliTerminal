@@ -10,6 +10,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci_scope"))
 from plan import SHA, candidate
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ci_emulator.preflight import failure_receipt
 
 JAVA = "com/RobinNotBad/BiliClient/"
 APP = "app/src/main/java/" + JAVA
@@ -39,7 +41,7 @@ def select(paths):
     for p in paths:
         if (p in PILOT_FILES or p in BUILD_FILES or p == TEST + "service/CacheRangeEvidence.java" or p.endswith((".gradle", ".gradle.kts")) or
                 p.startswith(("gradle/", "ijkplayer-java/", "app/libs/", "app/src/main/cpp/",
-                              "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/")) or
+                              "app/src/main/jniLibs/", "app/src/debug/java/", "scripts/ci_scope/", "scripts/ci_emulator/")) or
                 (p.startswith(APP) and p[len(APP):].startswith(DEPS)) or
                 (p.startswith(TEST) and p[len(TEST):].startswith(TESTS))):
             return "SELECTED"
@@ -162,6 +164,15 @@ def report(env, directory):
                     continue
                 logs.extend(x for x in events if isinstance(x, str) and
                             (x in allowed or re.fullmatch(r"INSTRUMENTATION_(?:STATUS_)?CODE: -?[0-9]{1,3}", x)))
+    verdict = Path(env.get("PILOT_VERDICT", ""))
+    if (payload["status"] != "PASS" and env.get("EMULATOR_OUTCOME") == "failure"
+            and "verified_build" in payload and env.get("PILOT_PREFLIGHT_DIR") and not logs
+            and (not verdict.exists() or (verdict.is_file() and verdict.stat().st_size == 0))):
+        proof = failure_receipt(env["PILOT_PREFLIGHT_DIR"], sha=env.get("GITHUB_SHA"),
+                                run=env.get("GITHUB_RUN_ID"), run_attempt=env.get("GITHUB_RUN_ATTEMPT"),
+                                serial="emulator-5554", api="26", expected_abi="x86")
+        if proof is not None:
+            payload["preflight_failure"] = proof
     payload["protocol_events"] = logs[:60]
     (report_dir / "evidence.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

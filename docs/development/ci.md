@@ -267,3 +267,22 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 `Legacy resource and Vinland compatibility` 的设备 job 在已检出的候选上失败时，尽可能随原始产物保存 `legacy-evidence/triage.json`。它只记录经过校验的 SHA、run/attempt、API、固定阶段及分类，不收集远端响应、私密路径或额外系统日志。交接、下载、SDK/AVD、隔离和安装阶段未开始设备断言，记 **NOT_RUN**。设备断言开始后的错误（含截图、超时和清理）一律 **UNVERIFIED**，不可仅凭阶段名判为产品/夹具问题：需结合原始断言、截图和同一候选复核。取消、checkout/runner 强制结束或上传故障可能没有回执；缺失不是通过。不依靠异常文本猜测外部服务错误。
 首次 ADB root 遇到已知启动期 transport closed 时，现有一次性重试保留脱敏的首错标记；其他错误不重试。无产品断言、安装、UI 测试或工作流因此自动重跑。任何诊断均不影响失败退出码。
+
+
+### 共享模拟器预检（独立稳定性升级，宿主阶段）
+
+`scripts/ci-isolate-emulator.sh` 使用 `scripts/ci_emulator/preflight.py` 统一 Standard、Legacy、Indexed DASH、Short、Animeko 五条主设备通道的**装包前**身份与传输检查。只允许 GitHub-hosted 的 disposable AVD；固定 serial、核对真实 get-state / QEMU / 启动状态 / SDK / 清洁包清单，root 仅延续原有离线 fence 权限，重连后重新确认 serial/QEMU/API/UID。API19 的 shell-v1 本地退出码不足以证明命令成功，固定远端退出见证和唯一字段均须满足；正规 CRLF/CRCRLF 可兼容，内部控制字符、重复/缺失见证或错误 SDK 均失败。旧机型和不同圆/方 screen 的真实像素、设备几何、触摸、截图仍由原对应验收断言承担，预检不证明屏幕形状、存储挂载、真实文件选择器/输入法、产品可用或真机。不统一授予存储/用户权限，不改 contacts/SELinux/TLS 或清除数据。各 lane 只在实际用到特定存储路由时按自己的 fixture 回执验证；旧系统外部存储等待不应全局加到无需 SD 卡的测试。
+
+每次 probe 最长 10s；保留既有 root 15s、wait-for-device 30s 和 firewall 验收，不放宽 fence。仅两种**命令绑定的确切**瞬时传输故障（get-state 的 device offline、root 的 unable to connect/closed）可共享一次重试预算，记录原始确切短错误与两次 rc。未知 transport、权限失败或证据错误均不重试。回执为 `emulator-preflight-<serial>-attemptN.json`（Short 同名带 short-result 前缀），含 SHA/run/attempt、API、固定分类、原始安全故障信号；只能记 **READY_FOR_FENCE** 或 **FAILURE**，设备检查 **NOT_RUN**、不证明 egress fence 或合并。Standard 状态保留历史 `INFRA_FAILED`（证据不完整），新增 `failure_classification/device_execution`：只有同 SHA/API 且完整 preflight failure 回执才列明确装包前原因；真实断言失败保持红；未知/缺失/不合法记录一律 UNVERIFIED。
+
+Indexed API19 原有 acore fresh guest 重跑机制只允许 clean pre-APK boot：精确 OS crash、真实命名/serial/geometry、清洁包清单、同轮预检回执且未消费传输 retry、未开始 APK 安装，缺一不可。第一轮 OS 原始证据仍独立归档；后一轮保持完整原 UI/播放验收；若安装后、实际行为/截图/证据阶段出错，即使也出现 acore marker，不重试整轮。第一次 retry guest 若再遇 transient ADB，预算已经用完。其他各 lane 不自动重跑其设备或产品断言。
+
+正常额外消耗仅为少量只读 adb probes；受影响共用脚本改动需要扩大既有相关矩阵，不改变普通业务 PR 路由。旧版手表真实 boot/截图、实际 GitHub CPU/耗时及成本需本分支 Actions 验证，本地模拟 ADB 只能验证编排和失败边界。
+
+
+全部 GitHub-hosted 入口必须有明确的预期 SDK：普通矩阵及历史手表/刷新/推荐/网页测试由其已有 API 参数提供；Cache Pilot 还保留 x86 约束（通用 baseline/candidate 调用须自行传 `CI_EXPECTED_API`，不能从实际 guest 反推期望值）。未提供或冲突均 fail closed。每条实际设备 lane 把 preflight 回执写入现有上传目录；历史 Qookie 仅另上传短期脱敏 JSON。不同 fixture 若共用 runner/serial，分别使用各自输出目录；Indexed 通过 attempt1/2 分开，Cache baseline/candidate 默认各自的目录。预检只做身份、传输、已有 root/fence 前置动作，不触碰 contacts、权限、实际测试内容。
+
+标准报告和 Cache 的 NOT_RUN 诊断须匹配真实 `GITHUB_SHA`、`GITHUB_RUN_ID`、`GITHUB_RUN_ATTEMPT`、期望 API、指定 serial、唯一 filename、preflight attempt1 及固定 phase/category；Cache 还核对 x86，且无设备 verdict 或协议事件。旧 run 即使 SHA 相同、错误端口、重复或错名文件、错误阶段及缺失证据均不分类为已确认的装包前失败。Cache 仍只上传已有 `evidence.json` 的固定字段，不上传原始 preflight 或协议 trace。任何设备/断言红不因分类变通过。
+
+
+装包前重启的最终许可只接受 hosted 环境中非空、非零 SHA 以及正数 run/attempt、四份完整且唯一的 boot-only 普通文件和成功完成的原 preflight 回执（完整 schema、phase=complete/rc=0）。任何额外阶段产物、重复 JSON 键、软链接或不存在的身份均拒绝，不凭缺失值相等确认重试。Standard 的 NOT_RUN 还要求无 cold-start 失败标志、目录里无实际执行的任何冲突证据；空/坏 XML、原始 instrumentation/stages、device info、截图目录等存在时如实为 UNVERIFIED，保留原 FAIL。

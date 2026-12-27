@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.ui;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -68,10 +69,34 @@ final class HiwearManualAnnouncementContract {
     private final CountDownLatch inFlight = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
     private final java.util.List<String> receipts=new java.util.ArrayList<>();
-    private String caseTag;
+    private String caseTag,markerPaintDiagnostic="not attempted";
+    private final StringBuilder bottomDrags = new StringBuilder();
     private Activity about;
     private Activity page;
+    // Dalvik can reuse an identity hash once a retired Activity is collected.
+    // Keep the exact frame owner alive until the final restoration probes.
+    private Activity firstPage;
     private Instrumentation.ActivityMonitor monitor;
+    private final java.util.ArrayDeque<String> backTrace=new java.util.ArrayDeque<>();
+    private Activity diagnosticResumed;
+    private boolean backAttempted,backDiagnosticRegistered;
+    // Six bits: about/page focused, about/page resumed, about/page finishing.
+    // -1 means no sample; the values are observations, never test evidence.
+    private int backBefore=-1, backAfter=-1, backFailure=-1;
+    private String backPhase="before-back";
+    private final Application.ActivityLifecycleCallbacks backLifecycle=new Application.ActivityLifecycleCallbacks() {
+        private void event(Activity a,String kind) {
+            if(a==about||a==page)try{backNote("lifecycle "+kind+" "+activityState(a));}
+            catch(Throwable unavailable){backNote("lifecycle "+kind+" unavailable="+unavailable.getClass().getSimpleName());}
+        }
+        @Override public void onActivityCreated(Activity a,Bundle state){}
+        @Override public void onActivityStarted(Activity a){event(a,"started");}
+        @Override public void onActivityResumed(Activity a){diagnosticResumed=a;event(a,"resumed");}
+        @Override public void onActivityPaused(Activity a){event(a,"paused");if(diagnosticResumed==a)diagnosticResumed=null;}
+        @Override public void onActivityStopped(Activity a){event(a,"stopped");}
+        @Override public void onActivityDestroyed(Activity a){event(a,"destroyed");if(diagnosticResumed==a)diagnosticResumed=null;}
+        @Override public void onActivitySaveInstanceState(Activity a,Bundle b){}
+    };
 
     HiwearManualAnnouncementContract(Instrumentation runner) {
         this.runner = runner;
@@ -104,6 +129,7 @@ final class HiwearManualAnnouncementContract {
         final int originalMetrics=context.getResources().getDisplayMetrics().densityDpi;
         DensityWitness initialDensity=null,rebuilt=null,ordinary=null;
         Throwable failure=null;
+        Application application=(Application)context.getApplicationContext();
         Field field = HiwearAnnouncementApi.class.getDeclaredField("client");
         field.setAccessible(true);
         Object oldClient = field.get(null);
@@ -146,6 +172,8 @@ final class HiwearManualAnnouncementContract {
                     .code(code).message("synthetic").body(ResponseBody.create(JSON, json)).build();
         }).build();
         try {
+            try{onMain(()->application.registerActivityLifecycleCallbacks(backLifecycle));backDiagnosticRegistered=true;}
+            catch(Throwable unavailable){backNote("registration unavailable="+unavailable.getClass().getSimpleName());}
             field.set(null, synthetic);
             // About's existing developer-avatar requests are unrelated: deny them locally for this test.
             net.set(new OkHttpClient.Builder().addInterceptor(chain -> new Response.Builder()
@@ -167,12 +195,16 @@ final class HiwearManualAnnouncementContract {
             require(reads.get() == 0, "About must not make an announcement request");
             awaitStableView(about, entry);
             tap(about, entry, "entry");
-            page = runner.waitForMonitorWithTimeout(monitor, 10000L);
+            firstPage = page = runner.waitForMonitorWithTimeout(monitor, 10000L);
             require(page != null, "manual entry must open announcement page");
             runner.waitForIdleSync();
             require(!page.isFinishing(), "manual page must remain visible");
             awaitOwnedWindow(page);
             onMain(() -> {
+                if(Build.VERSION.SDK_INT>=21 && page.getPackageManager().hasSystemFeature("android.hardware.type.watch")){
+                    require(!android.view.WindowManager.LayoutParams.mayUseInputMethod(page.getWindow().getAttributes().flags),
+                            "read-only Wear announcement must not target the keyboard");
+                }
                 require(ScreenProfile.isRoundUi(page) == "round".equals(shape), "actual selected layout");
                 float observed = page.getResources().getDisplayMetrics().density;
                 require(Math.abs(observed - physicalDensity * scale) <= physicalDensity * scale * .025f,
@@ -195,7 +227,9 @@ final class HiwearManualAnnouncementContract {
             require(scrollY(page)>initial,"actual crown scroll advanced");
             int crown=scrollY(page);
             physicalScroll(page,Math.max(32,viewport(page).height()/2));
-            require(scrollY(page)>crown,"actual touch scroll advanced");
+            int touched = scrollY(page);
+            require(touched>crown,"actual touch scroll advanced");
+            bottomDrags.append(crown).append(',').append(touched).append(';');
             onMain(()->{
                 TextView text=page.findViewById(R.id.hiwear_announcement_body);
                 android.text.Layout layout=text.getLayout();
@@ -217,13 +251,19 @@ final class HiwearManualAnnouncementContract {
             hold.set(true);
             tap(page, button, null);
             require(inFlight.await(5, TimeUnit.SECONDS), "held request reached transport");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            backAttempted=true;
+            backObserve("held-before-single-system-back",false);
+            sendSingleBack();
+            backObserve("held-system-back-returned",false);
             runner.waitForIdleSync();
+            backObserve("held-idle",false);
             release.countDown();
             long deadline = SystemClock.uptimeMillis() + 10000;
             while (busyFlag.get() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(40);
             require(!busyFlag.get(), "retired request must release global load slot");
+            backObserve("held-await-original-about",false);
             awaitOwnedWindow(about);
+            backObserve("held-original-about-witnessed",false);
             require(page.isFinishing()||page.isDestroyed(),"actual back closed first announcement");
             retire(page);
             require(reads.get() == 3, "dismissal must not start more requests");
@@ -242,14 +282,23 @@ final class HiwearManualAnnouncementContract {
             tap(page, awaitView(page, R.id.hiwear_announcement_load), null);
             waitForText(page, HEAD, END);
             require(reads.get() == 4, "new explicit load succeeded after cancellation");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            backObserve("second-before-single-system-back",false);
+            sendSingleBack();
+            backObserve("second-system-back-returned",false);
             runner.waitForIdleSync();
+            backObserve("second-await-original-about",false);
             awaitOwnedWindow(about);
+            backObserve("second-original-about-witnessed",false);
             require(page.isFinishing()||page.isDestroyed(),"actual second back closed announcement");
             retire(page);
         } catch (Exception | AssertionError t) {
-            failure=t;throw t;
+            failure=t;
+            if(!backAttempted)emitBoundedFailure(t);
+            if(backAttempted)saveBackFailure(t);
+            throw t;
         } finally {
+            if(backDiagnosticRegistered)try{onMain(()->application.unregisterActivityLifecycleCallbacks(backLifecycle));}
+            catch(Throwable unavailable){if(failure!=null)failure.addSuppressed(unavailable);}
             release.countDown();
             try {
                 if(monitor!=null)runner.removeMonitor(monitor);
@@ -293,9 +342,105 @@ final class HiwearManualAnnouncementContract {
             }
         }
         require(initialDensity!=null&&rebuilt!=null&&ordinary!=null&&reads.get()==4,"complete restored fixture");
+        require(firstPage!=null && firstPage!=page && firstPage!=initialDensity.activity
+                && firstPage!=rebuilt.activity && firstPage!=ordinary.activity,
+                "announcement and density probes must have distinct owners");
         writeReceipts("HIWEAR_MANUAL "+caseTag+" reads="+reads.get()+" explicit=true denial=true retired=true touch=true crown=true"
                 +" density="+initialDensity.metrics+" owners="+System.identityHashCode(initialDensity.activity)+","
                 +System.identityHashCode(rebuilt.activity)+","+System.identityHashCode(ordinary.activity)+" restored=true");
+    }
+
+    /** Diagnostic only: record monotonic pre-cleanup ownership and lifecycle,
+     * never emit or certify a successful return or change the single Back route. */
+    private synchronized void backNote(String line) {
+        if(backTrace.size()>=64)backTrace.removeFirst();
+        backTrace.addLast(SystemClock.uptimeMillis()+" "+line);
+    }
+
+    private String activityState(Activity a) {
+        if(a==null)return "none";
+        View decor=a.getWindow().getDecorView();
+        int id=-1;
+        if(decor.isAttachedToWindow()){
+            android.view.accessibility.AccessibilityNodeInfo info=decor.createAccessibilityNodeInfo();
+            if(info!=null)try{id=info.getWindowId();}finally{info.recycle();}
+        }
+        return (a==about?"about":a==page?"announcement":"other-own")+
+                " activity="+System.identityHashCode(a)+" decor="+System.identityHashCode(decor)+
+                " token="+(decor.getWindowToken()==null?0:System.identityHashCode(decor.getWindowToken()))+
+                " window="+id+" focused="+a.hasWindowFocus()+" attached="+decor.isAttachedToWindow()+
+                " shown="+decor.isShown()+" finishing="+a.isFinishing()+" destroyed="+a.isDestroyed()+
+                " changingConfig="+a.isChangingConfigurations();
+    }
+
+    private void sendSingleBack() {
+        // Inject one physical key sequence with a shared down time, including on Wear.
+        long down=SystemClock.uptimeMillis();
+        int keyboard=android.view.KeyCharacterMap.VIRTUAL_KEYBOARD;
+        runner.sendKeySync(new KeyEvent(down,down,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,
+                0,0,keyboard,0,0,InputDevice.SOURCE_KEYBOARD));
+        runner.sendKeySync(new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,
+                0,0,keyboard,0,0,InputDevice.SOURCE_KEYBOARD));
+    }
+
+    private void backObserve(String phase,boolean fullRegistry) {
+        try{
+            if(!fullRegistry)backPhase=phase;
+            onMain(()->{
+                int bits=(about!=null&&about.hasWindowFocus()?1:0)|(page!=null&&page.hasWindowFocus()?2:0)
+                        |(about!=null&&diagnosticResumed==about?4:0)|(page!=null&&diagnosticResumed==page?8:0)
+                        |(about!=null&&about.isFinishing()?16:0)|(page!=null&&page.isFinishing()?32:0);
+                if(phase.endsWith("before-single-system-back")){backBefore=bits;backAfter=-1;}
+                if(phase.endsWith("system-back-returned"))backAfter=bits;
+                if(fullRegistry)backFailure=bits;
+                backNote(phase+" resumed="+activityState(diagnosticResumed)+" original="+activityState(about)+
+                        " page="+activityState(page)+" backDisabled="+context.getSharedPreferences("default",0).getBoolean("back_disable",false)+
+                        " keyBindingEnabled="+context.getSharedPreferences("default",0).getBoolean(
+                                com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.REFIX_KEY_BINDING_ENABLE,false));
+            });
+            android.view.accessibility.AccessibilityNodeInfo root=runner.getUiAutomation().getRootInActiveWindow();
+            if(root==null)backNote(phase+" activeRoot=absent");
+            else try{
+                boolean refreshed=root.refresh();CharSequence pkg=root.getPackageName();
+                backNote(phase+" activeRoot="+root.getWindowId()+" refreshed="+refreshed+" own="+
+                        (pkg!=null&&context.getPackageName().contentEquals(pkg))+" visible="+root.isVisibleToUser());
+            }finally{root.recycle();}
+            if(fullRegistry&&Build.VERSION.SDK_INT>=21)backNote(phase+" "+Api21.diagnostic(runner,context.getPackageName()));
+        }catch(Throwable unavailable){backNote(phase+" observationUnavailable="+unavailable.getClass().getSimpleName());}
+    }
+
+    private void emitBoundedFailure(Throwable t) {
+        // Emit fixed numeric diagnostics only. Never log a message, username,
+        // URL, window title or raw sidecar, nor send a successful test result.
+        try{
+            int line=0,caller=0;
+            for(StackTraceElement frame:t.getStackTrace()){
+                if(frame.getClassName().equals(HiwearManualAnnouncementContract.class.getName())){
+                    int n=frame.getLineNumber();
+                    if(n>0&&n<=4096){if(line==0)line=n;else{caller=n;break;}}
+                }
+            }
+            Bundle b=new Bundle();
+            b.putString("hiwear_boundary","v1 "+caseTag+" "+backPhase+" "+line+" "+caller+
+                    " "+backBefore+" "+backAfter+" "+backFailure);
+            runner.sendStatus(2,b); // IN_PROGRESS, never a test-finished/pass status
+        }catch(RuntimeException ignored){/* best-effort only, do not replace t */}
+    }
+
+    private void saveBackFailure(Throwable failure) {
+        // This is deliberately called BEFORE release/retire/restoration in finally.
+        // No extra sleep, no additional Back or relaunch, no foreign window capture.
+        backObserve("first-failure-before-cleanup",true);
+        emitBoundedFailure(failure);
+        try{
+            File dir=new File(context.getFilesDir(),"hiwear-manual");
+            if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("back diagnostic dir");
+            StringBuilder raw=new StringBuilder("HIWEAR_BACK_DIAGNOSTIC_ONLY schema=1 tag="+caseTag+"\n");
+            synchronized(this){for(String entry:backTrace)raw.append(entry).append('\n');}
+            try(FileOutputStream out=new FileOutputStream(new File(dir,"hiwear-"+caseTag+"-back-diagnostics.txt"))){
+                out.write(raw.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }catch(Throwable unavailable){failure.addSuppressed(unavailable);}
     }
 
     private static void sendRotary(Activity activity) {
@@ -347,7 +492,8 @@ final class HiwearManualAnnouncementContract {
     private void retire(Activity activity) {
         if (activity == null) return;
         onMain(() -> { if (!activity.isDestroyed() && !activity.isFinishing()) activity.finish(); });
-        long deadline=SystemClock.uptimeMillis()+6500;
+        // API 29 has taken 10 seconds from PAUSED to DESTROYED under load.
+        long deadline=SystemClock.uptimeMillis()+15000;
         while (SystemClock.uptimeMillis()<deadline) {
             boolean[] retired={false};
             onMain(() -> retired[0]=activity.isDestroyed() && !activity.getWindow().getDecorView().isAttachedToWindow());
@@ -377,6 +523,34 @@ final class HiwearManualAnnouncementContract {
     }
     @androidx.annotation.RequiresApi(21)
     private static final class Api21 {
+        static String diagnostic(Instrumentation runner,String ownPackage) {
+            android.app.UiAutomation automation=runner.getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
+            if(info==null)return "registry=unavailable";
+            int prior=info.flags,flag=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=null;
+            try{
+                if((prior&flag)==0){info.flags=prior|flag;automation.setServiceInfo(info);}
+                windows=automation.getWindows();
+                StringBuilder result=new StringBuilder("registry count="+windows.size());
+                for(int i=0;i<Math.min(12,windows.size());i++){
+                    android.view.accessibility.AccessibilityWindowInfo w=windows.get(i);
+                    Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+                    android.view.accessibility.AccessibilityNodeInfo root=w.getRoot();
+                    boolean refreshed=false,own=false,shown=false;
+                    if(root!=null)try{refreshed=root.refresh();CharSequence pkg=root.getPackageName();
+                        own=pkg!=null&&ownPackage.contentEquals(pkg)&&root.getWindowId()==w.getId();shown=root.isVisibleToUser();
+                    }finally{root.recycle();}
+                    result.append(" [").append(w.getId()).append(':').append(w.getType()).append(':')
+                            .append(w.isActive()).append(':').append(w.isFocused()).append(':').append(bounds.toShortString())
+                            .append(":fresh=").append(refreshed).append(":own=").append(own).append(":visible=").append(shown).append(']');
+                }
+                return result.toString();
+            }finally{
+                if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();
+                if((prior&flag)==0){info.flags=prior;automation.setServiceInfo(info);}
+            }
+        }
         static boolean exact(Instrumentation runner,Activity activity,int id) {
             android.app.UiAutomation automation=runner.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
@@ -439,8 +613,17 @@ final class HiwearManualAnnouncementContract {
     private int scrollY(Activity a){
         int[] y={0};onMain(()->y[0]=scroller(a).getScrollY());return y[0];
     }
+    private static int endStroke(int requested, int range, int offset, int slop) {
+        int remaining = range - offset;
+        return remaining > 0 && requested > remaining
+                ? Math.min(requested, remaining + slop) : requested;
+    }
+
     /** Only physical swipes in the owned, gesture-safe viewport; no requestRectangleOnScreen or scrollTo. */
     private void physicalScroll(Activity activity,int wanted) {
+        physicalScroll(activity, wanted, false);
+    }
+    private void physicalScroll(Activity activity,int wanted,boolean approachingEnd) {
         require(wanted!=0,"nonzero gesture");
         awaitOwnedWindow(activity);
         Rect area=viewport(activity);
@@ -449,7 +632,19 @@ final class HiwearManualAnnouncementContract {
         while(lo<hi&&!OfflineFeedDeviceEvidence.inside(activity,x,lo))lo+=2;
         while(hi>lo&&!OfflineFeedDeviceEvidence.inside(activity,x,hi))hi-=2;
         require(hi-lo>24,"safe physical stroke available");
-        int distance=Math.min(Math.abs(wanted),hi-lo-4);
+        // A short final line may need only a few more pixels, even though
+        // centring it would require dragging hundreds of pixels past the end.
+        // Keep a real stroke, including the device's touch slop, within this
+        // same viewport. Only a complete glyph and two real frames can pass.
+        int[] request = {wanted};
+        if (approachingEnd && wanted > 0) onMain(() -> {
+            ScrollView scroll = scroller(activity);
+            if (scroll.canScrollVertically(1)) {
+                int slop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+                request[0] = endStroke(wanted, scrollRange(scroll), scroll.getScrollY(), slop);
+            }
+        });
+        int distance=Math.min(Math.abs(request[0]),hi-lo-4);
         distance=Math.max(16,distance);
         require(distance<=hi-lo,"gesture fits");
         int from=wanted>0?(lo+hi+distance)/2:(lo+hi-distance)/2;
@@ -470,6 +665,9 @@ final class HiwearManualAnnouncementContract {
         SystemClock.sleep(100);
     }
     private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a,TextView text,String marker) {
+        return markerGlyph(a, text, marker, null);
+    }
+    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a, TextView text, String marker, Rect diagnosticInk) {
         if(marker==null)return OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
         android.text.Layout layout=text.getLayout();
         if(layout==null)return null;
@@ -511,6 +709,10 @@ final class HiwearManualAnnouncementContract {
                 alpha[i]>>>=24;
                 if(alpha[i]<96)continue;
                 int px=left+x,py=top+y;
+                if (diagnosticInk != null) {
+                    diagnosticInk.union(px, py, px + 1, py + 1);
+                    continue;
+                }
                 if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(a,px,py))return null;
                 ink.union(px,py,px+1,py+1);complete++;
             }
@@ -559,6 +761,7 @@ final class HiwearManualAnnouncementContract {
             while(SystemClock.uptimeMillis()<until){
                 int id=ownedWindow(a);
                 OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString());
                 if(target!=null){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
                     if(frame!=null){
@@ -566,7 +769,11 @@ final class HiwearManualAnnouncementContract {
                         try{
                             OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
                             double[] score=target.score(frame);
-                            boolean good=target.same(latest)&&ownedWindow(a)==id&&score[0]>=.45&&score[1]>=20;
+                            int after=ownedWindow(a);
+                            boolean good=target.same(latest)&&after==id&&score[0]>=.45&&score[1]>=20;
+                            markerPaintDiagnostic+=" frame="+frame.getWidth()+"x"+frame.getHeight()+
+                                    " afterDecor="+after+" same="+target.same(latest)+" q="+score[0]+","+score[1]+
+                                    " previousSame="+target.same(previous)+" previousDecor="+priorWindow;
                             if(good&&priorWindow==id&&target.same(previous)&&priorScore!=null&&previousFrame!=null){
                                 Painted accepted=new Painted(a,id,target,previousFrame,frame,priorScore,score);
                                 previousFrame=null;retain=true;return accepted;
@@ -576,6 +783,7 @@ final class HiwearManualAnnouncementContract {
                             previous=good?target:null;priorScore=good?score:null;priorWindow=good?id:-1;
                         }finally{if(!retain)frame.recycle();}
                     }else{
+                        markerPaintDiagnostic+=" compositor absent";
                         if(previousFrame!=null)previousFrame.recycle();
                         previousFrame=null;previous=null;priorScore=null;priorWindow=-1;
                     }
@@ -620,8 +828,10 @@ final class HiwearManualAnnouncementContract {
             int delta=target-desired;
             if(Math.abs(delta)<12)delta=delta<0?-16:16;
             int before=scrollY(a);
-            physicalScroll(a,delta);
-            if(scrollY(a)==before){if(++stalled>=2)break;}else stalled=0;
+            physicalScroll(a, delta, END.equals(marker) && !profile.roundUi);
+            int after = scrollY(a);
+            if (END.equals(marker)) bottomDrags.append(before).append(',').append(after).append(';');
+            if(after==before){if(++stalled>=2)break;}else stalled=0;
         }
         int[] textPosition = new int[2];
         text.getLocationOnScreen(textPosition);
@@ -661,9 +871,82 @@ final class HiwearManualAnnouncementContract {
         throw last;
     }
     private void captureMarker(Activity a,String stage,String marker) throws Exception {
-        TextView text=awaitView(a,R.id.hiwear_announcement_body);
+        TextView text=awaitView(a,R.id.hiwear_announcement_body);markerPaintDiagnostic="not attempted";
         try(Painted proof=reveal(a,text,marker)){save(a,stage,proof);}
+        catch(AssertionError failed){
+            // Failure-only trace: do not vary the proven Stage1 glyph/mask thresholds,
+            // or replace any expected receipt with this optional, real compositor PNG.
+            String details=markerPaintDiagnostic;int[] y={-1};Rect shown=new Rect(),window=new Rect(),controls=new Rect();
+            try{
+                onMain(()->{y[0]=scroller(a).getScrollY();OfflineFeedDeviceEvidence.screenBounds(text,shown);
+                    OfflineFeedDeviceEvidence.screenBounds(a.findViewById(R.id.hiwear_announcement_attachment_actions),controls);
+                    a.getWindow().getDecorView().getWindowVisibleDisplayFrame(window);});
+                int before=ownedWindow(a);details+=" viewport="+tryViewport(a)+" body="+shown+" scrollY="+y[0]+
+                        " window="+window+" attachmentControls="+controls+" decorBefore="+before;
+                if(before>=0){
+                    Bitmap bitmap=OfflineFeedDeviceEvidence.capture(runner,a);
+                    if(bitmap!=null)try {
+                        if(ownedWindow(a)==before)saveOriginal(bitmap,"hiwear-"+caseTag+"-"+stage+"-first-failure.png");
+                        else details+=" retired-before-capture";
+                    }finally{bitmap.recycle();}
+                }
+            }catch(Throwable unavailable){failed.addSuppressed(unavailable);details+=" diagnostic="+unavailable.getClass().getSimpleName();}
+            try{
+                File folder=new File(context.getFilesDir(),"hiwear-manual");
+                if(!folder.isDirectory()&&!folder.mkdirs())throw new java.io.IOException("diagnostics dir");
+                try(FileOutputStream out=new FileOutputStream(new File(folder,"hiwear-"+caseTag+"-"+stage+"-marker-diagnostics.txt"))){
+                    out.write(("HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag="+caseTag+" stage="+stage+"\n"+details+"\n")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }catch(Throwable unavailable){failed.addSuppressed(unavailable);}
+            throw failed;
+        }
+        finally {
+            if (runner instanceof KitkatWatchUiDeviceTest && Build.VERSION.SDK_INT == 21
+                    && "square-100".equals(caseTag) && END.equals(marker)) {
+                try { bottomGeometry(a, text); }
+                catch (AssertionError | RuntimeException ignored) { /* preserve the original result */ }
+            }
+        }
     }
+    private static int scrollRange(ScrollView scroll) {
+        return Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight()
+                + scroll.getPaddingTop() + scroll.getPaddingBottom());
+    }
+
+    // Diagnostic only. Record the actual API21 square fixture's final geometry,
+    // including ink outside the visible viewport. Never save a substitute image.
+    private void bottomGeometry(Activity a, TextView text) {
+        String[] line = {null};
+        onMain(() -> {
+            ScrollView scroll = scroller(a);
+            View child = scroll.getChildAt(0);
+            View decor = a.getWindow().getDecorView();
+            if (!a.hasWindowFocus() || !text.isShown() || text.getRootView() != decor
+                    || scroll.getWindowToken() != decor.getWindowToken()
+                    || text.getWindowToken() == null || text.getWindowToken() != decor.getWindowToken()) return;
+            boolean identity = true;
+            for (View v = text; v != null; v = v.getParent() instanceof View ? (View)v.getParent() : null)
+                identity &= v.getMatrix().isIdentity() && v.getAlpha() >= .99f;
+            Rect viewport = new Rect(), ink = new Rect();
+            if (!OfflineFeedDeviceEvidence.screenBounds(scroll, viewport)) return;
+            viewport.top += scroll.getPaddingTop();
+            viewport.bottom -= scroll.getPaddingBottom();
+            int range = scrollRange(scroll);
+            markerGlyph(a, text, END, ink);
+            line[0] = "child=" + child.getBottom() + "," + child.getHeight()
+                    + " range=" + range + " y=" + scroll.getScrollY()
+                    + " forward=" + scroll.canScrollVertically(1) + " identity=" + identity
+                    + " viewport=" + viewport.flattenToString() + " ink=" + ink.flattenToString()
+                    + " drags=" + bottomDrags;
+        });
+        if (line[0] == null) return;
+        File file = new File(context.getFilesDir(), "hiwear-manual/bottom-square-100.txt");
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write((line[0] + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (IOException ignored) { /* optional diagnostics only */ }
+    }
+
     private String saveOriginal(Bitmap frame,String name) throws Exception {
         ByteArrayOutputStream png=new ByteArrayOutputStream();
         require(frame.compress(Bitmap.CompressFormat.PNG,100,png),"original frame encode");

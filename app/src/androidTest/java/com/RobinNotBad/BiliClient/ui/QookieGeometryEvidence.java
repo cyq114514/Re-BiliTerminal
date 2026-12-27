@@ -114,6 +114,8 @@ final class QookieGeometryEvidence {
             hud.invalidate();
         });
         long end = SystemClock.uptimeMillis() + 9000;
+        QookieFocusDiagnostics.Marker focusMarker=android.os.Build.VERSION.SDK_INT==19
+                ?new QookieFocusDiagnostics.Marker(host,id,orbit):null;
         boolean warningAcknowledged = false;
         while (!rendered.await(100, TimeUnit.MILLISECONDS) && SystemClock.uptimeMillis() < end) {
             if (!warningAcknowledged && android.os.Build.VERSION.SDK_INT == 28 && Api28DebugWarning.acknowledge(inst))
@@ -121,6 +123,7 @@ final class QookieGeometryEvidence {
             inst.runOnMainSync(() -> view[0].invalidate());
         }
         if (rendered.getCount()!=0) {
+            if(focusMarker!=null)focusMarker.failure(); // exact end of failed original wait, before diagnostics.
             String[] detail={""};
             inst.runOnMainSync(() -> {
                 QookieHudView hud=view[0];
@@ -135,17 +138,30 @@ final class QookieGeometryEvidence {
                         +" hudFocus="+hud.hasWindowFocus()+" hostFocus="+host.hasWindowFocus()+" finishing="+host.isFinishing()
                         +" destroyed="+host.isDestroyed()+" lifecycle="+lifecycle;
             });
-            android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+            QookieFocusDiagnostics.Snapshot exact=null;
             boolean ours=false; int ownedWindow=-1;
-            if(root!=null) try {
-                ours=root.getPackageName()!=null && host.getPackageName().contentEquals(root.getPackageName());
-                if(ours) ownedWindow=root.getWindowId();
-                // Only fixed component metadata: never inspect text or unknown window contents.
-                detail[0]+=" activeOwnPackage="+ours+" rootClass="+root.getClassName()+" ownWindow="+ownedWindow;
-            } finally {root.recycle();}
+            if(focusMarker!=null){
+                exact=QookieFocusDiagnostics.observe(inst,host,view[0]);
+                detail[0]+=focusMarker.receipt()+exact.receipt();
+            }else{
+                android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+                if(root!=null) try {
+                    ours=root.getPackageName()!=null && host.getPackageName().contentEquals(root.getPackageName());
+                    if(ours) ownedWindow=root.getWindowId();
+                    detail[0]+=" activeOwnPackage="+ours+" rootClass="+root.getClassName()+" ownWindow="+ownedWindow;
+                } finally {root.recycle();}
+            }
             String msg="actual focused HUD pre-draw not delivered " + id + " orbit=" + orbit + " " + detail[0];
             Bundle failed=new Bundle();failed.putString("stream", "QOOKIE_HUD_ATTACH_FAILED "+msg);inst.sendStatus(2,failed);
-            if(ours && ownedWindow>=0) try {
+            if(focusMarker!=null){
+                try{
+                    Bitmap screen=QookieFocusDiagnostics.capture(inst,host,view[0],exact);
+                    if(screen!=null)try{saveBitmap(host.getFilesDir(),"qookie-attach-failure",screen);}finally{screen.recycle();}
+                }catch(Exception|AssertionError diagnostic){
+                    Bundle supplement=new Bundle();supplement.putString("stream","QOOKIE_HUD_ATTACH_DIAGNOSTIC_UNAVAILABLE");
+                    inst.sendStatus(2,supplement);
+                }
+            }else if(ours && ownedWindow>=0) try {
                 Bitmap screen=inst.getUiAutomation().takeScreenshot();
                 if(screen!=null)try {
                     android.view.accessibility.AccessibilityNodeInfo after=inst.getUiAutomation().getRootInActiveWindow();

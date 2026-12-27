@@ -4,6 +4,7 @@ name: CI 2.0 advisory scope
 on:
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -63,7 +64,11 @@ jobs:
       - name: Test classification and exact-candidate handling
         id: selftests
         working-directory: scripts/ci_scope
-        run: python3 -B -m unittest -v test_plan.ScopeTests test_host_workflow.ValidatorTests test_whitespace.WhitespaceTests
+        run: python3 -B -m unittest -v test_plan.ScopeTests test_host_workflow.ValidatorTests test_whitespace.WhitespaceTests test_risk
+      - name: Freeze risk and final evidence requirements (shadow; no jobs suppressed)
+        env:
+          RISK_OUTPUT: ${{ runner.temp }}/ci-risk-plan.json
+        run: python3 -B scripts/ci_scope/risk.py
       - name: Report planned suites (not executed)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -76,6 +81,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-scope-plan-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-scope-plan.json
+          path: |
+            ${{ runner.temp }}/ci-scope-plan.json
+            ${{ runner.temp }}/ci-risk-plan.json
           if-no-files-found: error
           retention-days: 7

@@ -312,7 +312,34 @@ final class RecommendCardsAcceptance {
         } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
     }
 
+    // No window text, screenshots or interaction with unknown KitKat windows.
+    // A process-name match is only a diagnostic hint, never a dismissal policy.
+    private String kitkatFocusEvidence() {
+        AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return "root=absent";
+        try {
+            if (!root.refresh()) return "root=stale";
+            int id = root.getWindowId();
+            String owner = String.valueOf(root.getPackageName());
+            if (!"android".equals(owner))
+                return "root=" + (target.getPackageName().equals(owner) ? "app" : "other");
+            boolean acoreMention = false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("android.process.acore")) {
+                try {
+                    acoreMention |= id >= 0 && node.getWindowId() == id && node.isVisibleToUser()
+                            && "android".equals(String.valueOf(node.getPackageName()));
+                } finally { node.recycle(); }
+            }
+            return "root=android frame=" + "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()))
+                    + " rootVisible=" + root.isVisibleToUser() + " acoreMention=" + acoreMention;
+        } finally { root.recycle(); }
+    }
+
     private String focusEvidence(Activity owner, int scale) {
+        if (Build.VERSION.SDK_INT == 19) {
+            try { return kitkatFocusEvidence(); }
+            catch (RuntimeException unavailable) { return "root=unavailable"; }
+        }
         if (Build.VERSION.SDK_INT != 30) return activeWindow();
         StringBuilder report = new StringBuilder();
         try {
@@ -354,43 +381,139 @@ final class RecommendCardsAcceptance {
         return pixels;
     }
 
-    // A partial title in one screenshot is expected only if the overflow actually scrolls.
-    private void verifyCoverMotion(RecyclerView list, int scale) {
-        TextView[] labels = new TextView[2];
-        Bitmap[] initial = new Bitmap[2];
-        boolean[] overflow = new boolean[2], moved = new boolean[2];
-        ui(() -> {
-            View row = list.getLayoutManager().findViewByPosition(0);
-            labels[0] = row.findViewById(R.id.text_title);
-            labels[1] = row.findViewById(R.id.text_upname);
-            for (int n = 0; n < labels.length; n++) {
-                TextView text = labels[n];
-                Rect visible = new Rect();
-                require(text.getGlobalVisibleRect(visible) && visible.height() > 0, "label obscured " + n);
-                initial[n] = textFrame(text);
-                int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
-                overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
-                if (overflow[n]) require(text.isSelected()
-                        && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
-            }
-        });
-        long until = SystemClock.uptimeMillis() + 5000;
-        while (((overflow[0] && !moved[0]) || (overflow[1] && !moved[1])) && SystemClock.uptimeMillis() < until) {
-            SystemClock.sleep(200);
+    // Keep the local draw assertion and require a change in the same visible screen region.
+    // Never restart a finite marquee or count a replacement row/window as movement.
+    private final class CoverMotion {
+        final RecommendActivity feed;
+        final TextView[] labels = new TextView[2];
+        final Rect[] regions = new Rect[2];
+        final int[][] initial = new int[2][], visible = new int[2][];
+        final String[] content = new String[2];
+        android.os.IBinder token;
+        final boolean[] overflow = new boolean[2];
+        final CoverMotionEvidence evidence = new CoverMotionEvidence(SystemClock.elapsedRealtime());
+
+        CoverMotion(RecommendActivity feed) {
+            this.feed = feed;
             ui(() -> {
+                View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+                token = feed.getWindow().getDecorView().getWindowToken();
+                labels[0] = row.findViewById(R.id.text_title);
+                labels[1] = row.findViewById(R.id.text_upname);
                 for (int n = 0; n < labels.length; n++) {
-                    if (!overflow[n] || moved[n]) continue;
-                    Bitmap frame = textFrame(labels[n]);
-                    moved[n] = !frame.sameAs(initial[n]);
-                    frame.recycle();
+                    TextView text = labels[n];
+                    regions[n] = region(text);
+                    content[n] = text.getText().toString();
+                    int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+                    overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
+                    if (overflow[n]) require(text.isSelected()
+                            && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
                 }
             });
+            capture().recycle();
         }
-        for (int n = 0; n < labels.length; n++) {
-            initial[n].recycle();
-            stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]);
-            require(!overflow[n] || moved[n], "clipped static label " + n);
+
+        Rect region(TextView text) {
+            Rect bounds = new Rect();
+            int[] xy = new int[2];
+            text.getLocationOnScreen(xy);
+            View snack = feed.findViewById(com.google.android.material.R.id.snackbar_text);
+            require(feed.hasWindowFocus() && text.hasWindowFocus() && text.isShown()
+                    && text.getRootView() == feed.getWindow().getDecorView()
+                    && (snack == null || !snack.isShown())
+                    && text.getGlobalVisibleRect(bounds), "obscured cover label");
+            int[] root = new int[2];
+            text.getRootView().getLocationOnScreen(root);
+            bounds.offset(root[0], root[1]);
+            require(bounds.intersect(xy[0] + text.getCompoundPaddingLeft(), xy[1],
+                    xy[0] + text.getWidth() - text.getCompoundPaddingRight(), xy[1] + text.getHeight())
+                    && bounds.intersect(0, 0, 240, 240), "no visible text pixels");
+            return bounds;
         }
+
+        void checkOwner(int n) {
+            View row = feed.recyclerView.getLayoutManager().findViewByPosition(0);
+            TextView text = labels[n];
+            require(row != null && row.findViewById(text.getId()) == text
+                    && token != null && text.getWindowToken() == token
+                    && content[n].contentEquals(text.getText()) && regions[n].equals(region(text)),
+                    "cover label changed owner, content or position " + n);
+        }
+
+        Bitmap capture() {
+            ui(() -> { for (int n = 0; n < labels.length; n++) checkOwner(n); });
+            Bitmap screen = i.getUiAutomation().takeScreenshot();
+            long capturedAt = SystemClock.elapsedRealtime();
+            require(screen != null, "missing cover screen");
+            try {
+                // Even a late second frame is returned for the original PNG export.
+                boolean[] changes = sample(screen);
+                ui(() -> { for (int n = 0; n < labels.length; n++) checkOwner(n); });
+                evidence.record(capturedAt, SystemClock.elapsedRealtime(), changes);
+                return screen;
+            } catch (RuntimeException | Error failure) {
+                screen.recycle();
+                throw failure;
+            }
+        }
+
+        int[] pixels(Bitmap image, Rect r, int x, int y) {
+            int[] values = new int[r.width() * r.height()];
+            image.getPixels(values, 0, r.width(), x, y, r.width(), r.height());
+            return values;
+        }
+
+        boolean[] sample(Bitmap screen) {
+            boolean[] changes = new boolean[labels.length];
+            require(screen.getWidth() == 240 && screen.getHeight() == 240, "missing cover screen");
+            Bitmap readable = screen.copy(Bitmap.Config.ARGB_8888, false);
+            require(readable != null, "unreadable cover screen");
+            try {
+                ui(() -> {
+                    for (int n = 0; n < labels.length; n++) {
+                        checkOwner(n);
+                        if (!overflow[n] || evidence.moved[n]) continue;
+                        TextView text = labels[n];
+                        Rect r = regions[n];
+                        int[] xy = new int[2];
+                        text.getLocationOnScreen(xy);
+                        int[] shown = pixels(readable, r, r.left, r.top);
+                        Bitmap frame = textFrame(text);
+                        try {
+                            int[] ink = pixels(frame, r, r.left - xy[0], r.top - xy[1]);
+                            if (visible[n] == null) {
+                                visible[n] = shown;
+                                initial[n] = ink;
+                            } else {
+                                changes[n] = CoverMotionEvidence.visibleMotion(r.left, r.top, r.width(), wearFixture,
+                                        initial[n], ink, visible[n], shown);
+                            }
+                        } finally { frame.recycle(); }
+                    }
+                });
+            } finally { readable.recycle(); }
+            return changes;
+        }
+
+        void verify(int scale) {
+            boolean[] moved = evidence.moved;
+            long until = evidence.start + CoverMotionEvidence.WINDOW_MS;
+            while (!evidence.expired && ((overflow[0] && !moved[0]) || (overflow[1] && !moved[1]))
+                    && SystemClock.elapsedRealtime() + 200 < until) {
+                SystemClock.sleep(200);
+                if (SystemClock.elapsedRealtime() >= until) break;
+                capture().recycle();
+            }
+            for (int n = 0; n < labels.length; n++) {
+                stage("scale=" + scale + " label=" + n + " overflow=" + overflow[n] + " moved=" + moved[n]
+                        + " samples=" + evidence.samples + " elapsedMs=" + (SystemClock.elapsedRealtime() - evidence.start)
+                        + " capturedMs=" + (evidence.acquired - evidence.start)
+                        + " checkedMs=" + (evidence.completed - evidence.start) + " expired=" + evidence.expired);
+                require(!evidence.expired, "cover frame outside 5000ms window");
+                require(!overflow[n] || moved[n], "clipped static label " + n);
+            }
+        }
+
     }
 
     private void verifyScrolledTap(RecyclerView list, int scale, int mode, boolean round) {
@@ -465,11 +588,16 @@ final class RecommendCardsAcceptance {
             if (settings == null) throw new AssertionError("settings launch timed out: " + focusEvidence(feed, scale));
             stage("settings launched, mode=" + mode);
             long focusDeadline = SystemClock.elapsedRealtime() + 45000;
-            boolean[] interactive = {false};
+            boolean[] interactive = {false}, state = new boolean[3];
             boolean selectedTask = false;
             do {
-                ui(() -> interactive[0] = settings.hasWindowFocus() && settings.recyclerView != null
-                        && settings.recyclerView.isLaidOut() && settings.recyclerView.getLayoutManager() != null);
+                ui(() -> {
+                    RecyclerView recycler = settings.recyclerView;
+                    state[0] = settings.hasWindowFocus();
+                    state[1] = recycler != null && recycler.isLaidOut();
+                    state[2] = recycler != null && recycler.getLayoutManager() != null;
+                    interactive[0] = state[0] && state[1] && state[2];
+                });
                 if (!interactive[0]) {
                     acknowledgeRoundIntro();
                     if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
@@ -477,7 +605,8 @@ final class RecommendCardsAcceptance {
                 }
             } while (!interactive[0] && SystemClock.elapsedRealtime() < focusDeadline);
             if (!interactive[0]) throw new AssertionError("settings is not interactive; destroyed="
-                    + settings.isDestroyed() + " " + focusEvidence(settings, scale));
+                    + settings.isDestroyed() + " focus=" + state[0] + " laidOut=" + state[1]
+                    + " manager=" + state[2] + " " + focusEvidence(settings, scale));
             RecyclerView list = settings.recyclerView;
             ui(() -> ((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(1,0));
             i.waitForIdleSync();
@@ -512,35 +641,36 @@ final class RecommendCardsAcceptance {
                 require(mode == 2 ? rv.getLayoutManager() instanceof GridLayoutManager
                         && ((GridLayoutManager)rv.getLayoutManager()).getSpanCount() == 2
                         : !(rv.getLayoutManager() instanceof GridLayoutManager), "column count");
-                ((LinearLayoutManager)rv.getLayoutManager()).scrollToPositionWithOffset(0,0);
+                if (mode != 1) ((LinearLayoutManager)rv.getLayoutManager()).scrollToPositionWithOffset(0,0);
             });
-            i.waitForIdleSync();
-            SystemClock.sleep(250);
-            ui(() -> {
-                RecyclerView rv = feed.recyclerView;
-                View first = rv.getLayoutManager().findViewByPosition(0);
-                require(first != null && first.getWidth() > 0, "no visible card");
-                if (mode == 2) {
-                    View second = rv.getLayoutManager().findViewByPosition(1);
-                    require(second != null && first.getTop() == second.getTop() && first.getRight() <= second.getLeft()
-                            && first.getLeft() >= 0 && second.getRight() <= rv.getWidth(), "grid bounds");
-                    if ("round".equals(args.getString("shape"))) require(roundHitArea(first, scale) && roundHitArea(second, scale),
-                            "a real 24dp hit area is not available on both round-face tiles");
-                    TextView title = first.findViewById(R.id.text_title);
-                    View frame = first.findViewById(R.id.grid_cover_frame);
-                    Rect t = new Rect(), f = new Rect();
-                    require(title.getGlobalVisibleRect(t) && frame.getGlobalVisibleRect(f) && t.top >= f.bottom && t.width() >= 20,
-                            "title and cover overlap/clipped");
-                } else if (mode == 1) {
-                    require(first.findViewById(R.id.cover_shade) != null && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
-                }
-            });
+            if (mode != 1) {
+                i.waitForIdleSync();
+                SystemClock.sleep(250);
+                ui(() -> {
+                    RecyclerView rv = feed.recyclerView;
+                    View first = rv.getLayoutManager().findViewByPosition(0);
+                    require(first != null && first.getWidth() > 0, "no visible card");
+                    if (mode == 2) {
+                        View second = rv.getLayoutManager().findViewByPosition(1);
+                        require(second != null && first.getTop() == second.getTop() && first.getRight() <= second.getLeft()
+                                && first.getLeft() >= 0 && second.getRight() <= rv.getWidth(), "grid bounds");
+                        if ("round".equals(args.getString("shape"))) require(roundHitArea(first, scale) && roundHitArea(second, scale),
+                                "a real 24dp hit area is not available on both round-face tiles");
+                        TextView title = first.findViewById(R.id.text_title);
+                        View frame = first.findViewById(R.id.grid_cover_frame);
+                        Rect t = new Rect(), f = new Rect();
+                        require(title.getGlobalVisibleRect(t) && frame.getGlobalVisibleRect(f) && t.top >= f.bottom && t.width() >= 20,
+                                "title and cover overlap/clipped");
+                    }
+                });
+            }
             if (mode != 0) {
                 // Do not capture a foreground Snackbar or an unfocused screen.
                 long until = SystemClock.elapsedRealtime() + 24000;
                 boolean selectedFeedTask = false;
                 final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
+                long coverScroll = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
@@ -550,6 +680,24 @@ final class RecommendCardsAcceptance {
                         clean[0] = focusAndSnack[0] && !focusAndSnack[1];
                     });
                     if (clean[0]) {
+                        // Recommendation layout preserves the prior scrolled anchor. Bring row
+                        // zero into view once, after the Snackbar, so its finite marquee is
+                        // observed during the same clean interval as the saved screenshot.
+                        if (mode == 1 && coverScroll == 0) {
+                            coverScroll = SystemClock.elapsedRealtime();
+                            ui(() -> ((LinearLayoutManager)feed.recyclerView.getLayoutManager())
+                                    .scrollToPositionWithOffset(0, 0));
+                            i.waitForIdleSync();
+                            SystemClock.sleep(250);
+                            ui(() -> {
+                                RecyclerView rv = feed.recyclerView;
+                                View first = rv.getLayoutManager().findViewByPosition(0);
+                                require(first != null && first.getWidth() > 0, "no visible card");
+                                require(first.findViewById(R.id.cover_shade) != null
+                                        && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
+                            });
+                            continue;
+                        }
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
                     } else {
@@ -568,14 +716,16 @@ final class RecommendCardsAcceptance {
                             + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
                             + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
+                if (mode == 1) stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll));
+                CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
                 i.waitForIdleSync(); SystemClock.sleep(150);
-                Bitmap shot = i.getUiAutomation().takeScreenshot();
+                Bitmap shot = motion == null ? i.getUiAutomation().takeScreenshot() : motion.capture();
                 require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
                 File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");
                 try (Base64OutputStream out = new Base64OutputStream(new FileOutputStream(file), Base64.NO_WRAP)) {
                     require(shot.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot");
                 } finally { shot.recycle(); }
-                if (mode == 1) verifyCoverMotion(feed.recyclerView, scale);
+                if (motion != null) motion.verify(scale);
                 verifyScrolledTap(feed.recyclerView, scale, mode, wearFixture);
             }
         }

@@ -10,9 +10,11 @@ case "$api/$shape" in 19/legacy-square|21/phone|28/round|30/square) ;; *) exit 2
 if [[ $api/$shape == 28/round ]]; then
     export ANDROID_SERIAL=emulator-5556  # Port owned by this workflow's manual Wear AVD.
 else
-    serial=$(adb get-serialno); export ANDROID_SERIAL="$serial"
+    serial=$(timeout 10 adb get-serialno); export ANDROID_SERIAL="$serial"
 fi
-bash scripts/ci-isolate-emulator.sh
+dest=settings-evidence
+mkdir "$dest"
+CI_EXPECTED_API="$api" CI_PREFLIGHT_DIR="$dest" bash scripts/ci-isolate-emulator.sh
 device() { timeout 150s adb -s "$ANDROID_SERIAL" "$@"; }
 prop() { device shell getprop "$1" | tr -d '\r'; }
 [[ "$(prop ro.kernel.qemu)" == 1 || "$(prop ro.boot.qemu)" == 1 ]]
@@ -26,8 +28,6 @@ grep -Fxq 'package:android' <<< "$installed"
 if grep -Fxq "package:$app" <<< "$installed" || grep -Fxq "package:$app.test" <<< "$installed"; then
     echo "target or instrumentation already installed; refusing to modify it" >&2; exit 1
 fi
-dest=settings-evidence
-mkdir "$dest"
 device shell svc wifi disable
 device shell svc data disable
 device shell svc power stayon true

@@ -1,12 +1,38 @@
 import tempfile
+import re
 import unittest
 import json
 from pathlib import Path
-from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_rotary_screenshots,
-                      canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files)
+from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
+                      canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
+                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS)
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_watch_failure_fields_are_bounded_diagnostics_not_passes(self):
+        examples = [
+            ("actual horizontal filter swipe did not move: ", "readableFilter",
+             "WL_FILTER slop=15 screen=240,240 round=false strip=218,46 child=240 pad=8,8 "
+             "offset=0,0 range=38 y=45 sentX=210,194,192,190,188,186,186 active=true attached=true "
+             "sameRoot=true focus=true verticalAncestor=false"),
+            ("failure must retain exact original menu; ", "awaitConfirmation",
+             "WL_CONFIRM xy=105,157 before=0,1,0 after=0,1,0 final=0,1,0 owner=confirm attached=true,true")]
+        for reason, method, marker in examples:
+            # The source result may contain arbitrary user-like payloads. Never echo it.
+            first = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: " + reason + "SECRET https://private.invalid"
+            frame = "    at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract." + method + "(WatchLaterMenuContract.java:931)"
+            lines = [first, marker, frame, "INSTRUMENTATION_CODE: 0"]
+            suite = "watch-later-removal-round"
+            self.assertIn(marker, terminal_diagnostic(lines, suite))
+            self.assertNotIn("SECRET", terminal_diagnostic(lines, suite))
+            with self.assertRaises(ValueError):
+                verify_result("\n".join(lines), "28", suite, "180")
+            for invalid in ([first, marker + " EXTRA", frame, lines[-1]], [first, marker, "fake", lines[-1]],
+                            [first, marker, frame, marker, lines[-1]], lines+[first], lines[:-1],
+                            [first, marker.replace("=0,", "=123456,"), frame, lines[-1]]):
+                self.assertNotIn(" WL_", terminal_diagnostic(invalid, suite))
+            self.assertNotIn(" WL_", terminal_diagnostic(lines, "legacy-resources"))
+
     @staticmethod
     def qookie_receipts():
         # Literal independent case ordering and representative measurements, not
@@ -139,11 +165,257 @@ class LegacyEvidence(unittest.TestCase):
         return frames + "INSTRUMENTATION_RESULT: stream=PASS " + suite.replace("-", " ") + \
                " SDK " + api + "\nINSTRUMENTATION_CODE: -1\n"
 
+    @staticmethod
+    def watch_transcript(mode="options", shape="square", scale="180", api="19", digest="a"*64, overflow=True):
+        prefix=f"watch-later-{shape}-{scale}-{mode}"
+        parts=[]
+        def frame(name,diagnostic=False):
+            quality="diagnostic" if diagnostic else "score=0.700000 contrast=35.000"
+            parts.append(f"WATCH_LATER_FRAME {prefix}-{name} 240x240 {digest} {quality}")
+        def pair(name):
+            frame(name+"-first");frame(name)
+        def stage(name):
+            parts.append(f"WATCH_LATER_STAGE {prefix} {name}")
+        if mode=="options":
+            frame("opened",True)
+            if overflow:
+                parts.append(f"WATCH_LATER_CROWN {prefix} overflow=1 direction=forward before=0:50:0 after=0:37:13")
+                frame("crown",True)
+            else:parts.append(f"WATCH_LATER_CROWN {prefix} overflow=0 direction=none before=0:50:0 after=0:50:0")
+            for i in range(4):
+                pair(f"option{i}");stage(f"option{i}")
+            pair("cancel");stage("cancel")
+            if scale=="100":stage("ordinary")
+        else:
+            if scale=="100":stage("filter")
+            stage("ordinary");pair("confirm")
+            for name in ("cancelled","failed","success"):pair(name);stage(name)
+            for problem in ("http","null-row","missing-aid","zero-aid","null-list"):stage("read-"+problem)
+            pair("malformed");pair("reread");stage("reread")
+            for name in ("http-failed","missing-failed","null-failed","deferred","repeated"):
+                pair(name);stage(name)
+        stage("complete")
+        return "".join("INSTRUMENTATION_STATUS: stream="+line+"\n\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in parts) + (
+          f"INSTRUMENTATION_RESULT: stream=PASS watch later {mode} {shape} SDK {api}\nINSTRUMENTATION_CODE: -1\n")
+
+    def test_watch_later_exact_order_and_fail_closed_receipts(self):
+        for api in ("19","21","28"):
+            for mode in ("options","removal"):
+                for shape in ("square","round"):
+                    for scale in ("100","150","180"):
+                        suite=f"watch-later-{mode}-{shape}"
+                        good=self.watch_transcript(mode,shape,scale,api)
+                        verify_result(good,api,suite,scale)
+                        if mode=="options":
+                            verify_result(self.watch_transcript(mode,shape,scale,api,overflow=False),api,suite,scale)
+                        for bad in (good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
+                                    good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
+                                    good.replace("INSTRUMENTATION_STATUS: stream=","",1),
+                                    good.replace(" 240x240 "," 241x240 ",1),
+                                    good.replace(f"{scale}-{mode} ",f"999-{mode} ",1),
+                                    good.replace(" complete"," incomplete"),
+                                    good.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_CODE: 0"),
+                                    "INSTRUMENTATION_STATUS: stream=arbitrary\nINSTRUMENTATION_STATUS_CODE: 0\n"+good,
+                                    "INSTRUMENTATION_STATUS_CODE: 2\n"+good,
+                                    good.replace("score=0.700000 contrast=35.000","score=0.440000 contrast=35.000",1),
+                                    good.replace("score=0.700000 contrast=35.000","score=0.700000 contrast=19.000",1),
+                                    good.replace("score=0.700000 contrast=35.000","diagnostic",1),
+                                    good.replace("after=0:37:13","after=0:50:0",1),
+                                    good.replace("direction=forward","direction=backward",1),
+                                    re.sub(r"INSTRUMENTATION_STATUS: stream=WATCH_LATER_FRAME [^\n]+-first [^\n]*\n\nINSTRUMENTATION_STATUS_CODE: 2\n","",good,count=1)):
+                            if bad==good:continue
+                            with self.assertRaises(ValueError):verify_result(bad,api,suite,scale)
+                        first=good.split("INSTRUMENTATION_STATUS_CODE: 2\n",1)[0]+"INSTRUMENTATION_STATUS_CODE: 2\n"
+                        with self.assertRaises(ValueError):verify_result(first+good,api,suite,scale)
+        alien=self.watch_transcript().split("INSTRUMENTATION_RESULT:",1)[0]
+        with self.assertRaises(ValueError):verify_result(alien+self.transcript(),"19","codename","100")
+
+    def test_watch_later_binds_original_png_bytes_and_dimensions(self):
+        import hashlib,random,struct,zlib
+        def chunk(tag,payload):
+            return struct.pack(">I",len(payload))+tag+payload+struct.pack(">I",zlib.crc32(tag+payload))
+        randomizer=random.Random(84)
+        raw=b"".join(b"\0"+bytes(randomizer.randrange(256) for _ in range(240)) for _ in range(240))
+        png=(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,0,0,0,0))
+             +chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
+        digest=hashlib.sha256(png).hexdigest()
+        text=self.watch_transcript("removal","round","180","19",digest)
+        with tempfile.TemporaryDirectory() as temp:
+            directory=Path(temp)
+            names=("confirm","cancelled","failed","success","malformed","reread","http-failed","missing-failed","null-failed","deferred","repeated")
+            for name in names:
+                for suffix in ("-first",""):
+                    (directory/f"watch-later-round-180-removal-{name}{suffix}.png").write_bytes(png)
+            verify_watch_images(text,"19","watch-later-removal-round","180",directory)
+            first=directory/"watch-later-round-180-removal-confirm-first.png"
+            first.write_bytes(png[:-1])
+            with self.assertRaises(ValueError):verify_watch_images(text,"19","watch-later-removal-round","180",directory)
+            first.write_bytes(png)
+            with self.assertRaises(ValueError):verify_watch_images(text.replace(digest,"b"*64),"19","watch-later-removal-round","180",directory)
+            first.unlink()
+            with self.assertRaises(FileNotFoundError):verify_watch_images(text,"19","watch-later-removal-round","180",directory)
+
     def test_receipts(self):
         for api in ("19", "21", "28"):
             for suite, scale in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("rotary-sensitivity", "180")):
                 with self.subTest(api=api, suite=suite, scale=scale):
                     verify_result(self.transcript(suite, api, scale), api, suite, scale)
+
+    @staticmethod
+    def account_records(shape,scale,digests=None,native="0"):
+        digests=digests or {stage:("f"*64,"f"*64) for stage in ACCOUNT_STAGES}
+        logical=int(shape=="round")
+        out=[]
+        for i,(stage,state,consents) in enumerate(zip(ACCOUNT_STAGES,ACCOUNT_CHECKED,ACCOUNT_CONSENTS)):
+            owner,window=(111,31) if i<6 else (222,32)
+            first,second=digests[stage]
+            out.append(f"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha={first},{second} px=240x240 "
+                       f"owner={owner} window={window} native={native} logical={logical} "
+                       f"viewport=0,20,240,240 point=120,110 ink=90,90,150,130 q=700,720 contrast=50,45 checked={state} consentMask={consents} scroll={10*i}")
+        out.append(f"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
+                   "backup=true history=true exported=true sharedChooser=true restored=true width=240 height=240")
+        return out
+
+    @staticmethod
+    def account_envelope(records,mode):
+        if mode=="legacy":return "".join("INSTRUMENTATION_STATUS: stream="+r+"\nINSTRUMENTATION_STATUS_CODE: 0\n" for r in records)
+        return "".join("INSTRUMENTATION_STATUS: stream=\n"+r+"\n\nINSTRUMENTATION_STATUS_CODE: 2\n" for r in records)
+
+    @staticmethod
+    def standard_result():
+        # Raw AndroidJUnitRunner final stream envelope observed on R2 real standard UI:
+        # result stream line, multiline Time/OK, then one terminal -1. Synthetic fixture below.
+        return "INSTRUMENTATION_RESULT: stream=\n\nTime: 783.52\n\nOK (85 tests)\n\n\nINSTRUMENTATION_CODE: -1\n"
+
+    def test_account_requires_both_actual_shape_receipts(self):
+        good=self.account_envelope(self.account_records("square","180")+self.account_records("round","180"),"legacy")+self.transcript("hiwear-account","19","180")
+        verify_result(good,"19","hiwear-account","180")
+        standard=self.account_envelope(self.account_records("round","180")+self.account_records("square","100"),"standard")+self.standard_result()
+        self.assertEqual(set(account_raw(standard,"standard",expected_native="0")),{("square","100"),("round","180")})
+        # Actual Android may use valid window 0, unlike undefined Integer.MAX_VALUE.
+        self.assertEqual(len(account_raw(standard.replace("window=31","window=0"),"standard",expected_native="0")),2)
+        legacy_result=self.transcript("hiwear-account","19","180")
+        legacy_records=self.account_envelope(self.account_records("square","180")+self.account_records("round","180"),"legacy")
+        standard_records=self.account_envelope(self.account_records("round","180")+self.account_records("square","100"),"standard")
+        # Every account progress pair must be before *any* actual result, not just -1.
+        for mode,terminal,records,scale in (("legacy",legacy_result,legacy_records,"180"),
+                                           ("standard",self.standard_result(),standard_records,None)):
+            result_only=terminal.rsplit("INSTRUMENTATION_CODE: -1",1)[0]
+            moved=result_only+records+"INSTRUMENTATION_CODE: -1\n"
+            valid=records+terminal
+            invalid=[moved,records,valid+"ACCOUNT_UI_FRAME\n",valid.replace("window=31","window=2147483647")]
+            for malformed in ("ACCOUNT_UI_FRAME","ACCOUNT_UI_FRAM","ACCOUNT_UI"):
+                invalid.append(valid.replace("INSTRUMENTATION_CODE: -1",malformed+"\nINSTRUMENTATION_CODE: -1"))
+                invalid.append(malformed+"\n"+valid)
+                invalid.append("INSTRUMENTATION_STATUS: stream="+malformed+"\n"+valid)
+            for bad in invalid:
+                with self.assertRaises(ValueError):account_raw(bad,mode,scale,expected_native="0")
+        # Standard uses true multiline progress 2; legacy exclusively uses direct progress 0.
+        inline_standard=standard.replace("INSTRUMENTATION_STATUS: stream=\nACCOUNT_UI","INSTRUMENTATION_STATUS: stream=ACCOUNT_UI")
+        with self.assertRaises(ValueError):account_raw(inline_standard,"standard",expected_native="0")
+        for bad in (good.replace(self.account_envelope(self.account_records("round","180"),"legacy"),""),
+                    good.replace("account-round","account-square"),good.replace("restored=true","restored=false",1),
+                    good.replace("px=240x240","px=320x240",1),good.replace("q=700,720","q=44,720",1),
+                    good.replace("contrast=50,45","contrast=0,45",1),good.replace("checked=0","checked=1",1),
+                    good.replace("consentMask=0","consentMask=1",1),
+                    good.replace("owner=222 window=32","owner=111 window=31"),
+                    good.replace("ink=90,90,150,130","ink=220,220,235,235",1),
+                    good.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 1",1)):
+            # The off-circle ink mutation must apply to a round receipt, not the
+            # physically valid square screen; rewrite specifically if only square changed.
+            if "ink=220,220,235,235" in bad:
+                bad=bad.replace("ink=220,220,235,235","ink=90,90,150,130",1)
+                rows=bad.splitlines()
+                for i,line in enumerate(rows):
+                    if "ACCOUNT_UI_FRAME account-round" in line:
+                        rows[i]=line.replace("ink=90,90,150,130","ink=220,220,235,235");break
+                bad="\n".join(rows)+"\n"
+            with self.assertRaises(ValueError):verify_result(bad,"19","hiwear-account","180")
+
+    def test_account_hosted_wear_requires_exact_test_ime_commit_and_restoration(self):
+        records=self.account_records("round","180")+self.account_records("square","100")
+        old=self.account_envelope(records,"standard")+self.standard_result()
+        self.assertEqual(len(account_raw(old,"standard",expected_native="0")),2)
+        with self.assertRaises(ValueError):account_raw(old,"standard",expected_native="0",expected_ime=True)
+        tail=" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN"
+        actual=self.account_envelope([r+tail if r.startswith("ACCOUNT_UI account-") else r for r in records],"standard")+self.standard_result()
+        self.assertEqual(len(account_raw(actual,"standard",expected_native="0",expected_ime=True)),2)
+        with self.assertRaises(ValueError):account_raw(actual,"standard",expected_native="0")
+        for bad in (actual.replace("fixtureImeCommits=8","fixtureImeCommits=7",1),
+                    actual.replace("imeRestored=true","imeRestored=false",1),
+                    actual.replace("stockHandwriting=NOT_RUN","stockHandwriting=PASS",1),
+                    actual.replace(tail,"",1),actual.replace(tail,tail+tail,1)):
+            with self.assertRaises(ValueError):account_raw(bad,"standard",expected_native="0",expected_ime=True)
+
+    def test_account_native_mask_viewport_and_matrix_identity(self):
+        # The old center-only gate accepted a rectangle whose top-right corner is clipped.
+        center="point=120,110 ink=90,90,150,130"
+        corner="point=170,55 ink=110,25,230,85"
+        assert (170-120)**2+(55-120)**2<118**2 and (229-120)**2+(25-120)**2>118**2
+        def run(native,square=None,round_=None,expected=None):
+            square=square or self.account_records("square","100",native=native)
+            round_=round_ or self.account_records("round","180",native=native)
+            raw=self.account_envelope(square+round_,"standard")+self.standard_result()
+            return account_raw(raw,"standard",expected_native=expected if expected is not None else native)
+        # Exactly the same ink is legitimate on a true rectangle in square UI.
+        sq=lambda n:[r.replace(center,corner) for r in self.account_records("square","100",native=n)]
+        self.assertEqual(len(run("0",sq("0"))),2)
+        self.assertEqual(len(run("1")),2)
+        for native,square,round_,expected in [
+                ("1",sq("1"),None,"1"),("1",None,None,"0"),("0",None,None,"1"),
+                ("0",None,[r.replace(center,corner) for r in self.account_records("round","180")],"0"),
+                ("0",[r.replace("native=0","native=1",1) if i==1 else r for i,r in enumerate(sq("0"))],None,"0"),
+                ("1",[r.replace("logical=0","logical=1") for r in self.account_records("square","100",native="1")],None,"1"),
+                ("0",[r.replace("viewport=0,20,240,240","viewport=0,95,240,240") for r in sq("0")],None,"0"),
+                ("0",[r.replace("point=170,55","point=5,55") for r in sq("0")],None,"0"),
+                ("0",None,None,"")]:
+            with self.assertRaises(ValueError):run(native,square,round_,expected)
+
+    def test_account_raw_binding_and_decoded_nonblank_opaque_pixels(self):
+        import hashlib,struct,zlib
+        def png(kind="good",width=240,height=240):
+            def chunk(tag,data):return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data))
+            rows=[]
+            for y in range(height):
+                row=bytearray([0])
+                for x in range(width):
+                    value=220 if kind!="black" and (x+y)%2 else 4 if kind!="black" else 0
+                    row.extend((value,value,value,128 if kind=="transparent" and x==100 and y==100 else 255))
+                rows.append(row)
+            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",width,height,8,6,0,0,0))+
+                    chunk(b"IDAT",zlib.compress(b"".join(rows)))+chunk(b"IEND",b""))
+        with tempfile.TemporaryDirectory() as temp:
+            folder=Path(temp);sidecar=folder/"account.txt";raw=folder/"raw.txt"
+            valid=png();digest=hashlib.sha256(valid).hexdigest()
+            digests={stage:(digest,digest) for stage in ACCOUNT_STAGES}
+            for stage in ACCOUNT_STAGES:
+                for suffix in ("-first",""):
+                    (folder/f"hiwear-account-square-100-{stage}{suffix}.png").write_bytes(valid)
+            round_records=self.account_records("round","180",digests)
+            def bind(d):
+                records=self.account_records("square","100",d)
+                sidecar.write_text("\n".join(records)+"\n")
+                raw.write_text(self.account_envelope(round_records+records,"standard")+self.standard_result())
+            bind(digests)
+            verify_account_files(folder,sidecar,raw,"square","100","standard","0")
+            # Still-real opaque PNGs and matching sidecar cannot authorize post-result or
+            # malformed raw receipts. The temporal boundary is an independent required gate.
+            normal_raw=raw.read_text();progress=normal_raw.split("INSTRUMENTATION_RESULT: stream=",1)[0]
+            terminal=self.standard_result()
+            result_only=terminal.rsplit("INSTRUMENTATION_CODE: -1",1)[0]
+            for wrong in (result_only+progress+"INSTRUMENTATION_CODE: -1\n",
+                          normal_raw.replace("INSTRUMENTATION_CODE: -1","ACCOUNT_UI_FRAM\nINSTRUMENTATION_CODE: -1"),
+                          normal_raw.replace("window=31","window=2147483647")):
+                raw.write_text(wrong)
+                with self.assertRaises(ValueError):verify_account_files(folder,sidecar,raw,"square","100","standard","0")
+            raw.write_text(normal_raw)
+            sidecar.write_text(sidecar.read_text().replace("contrast=50,45","contrast=51,45",1))
+            with self.assertRaisesRegex(ValueError,"differs from exact raw"):verify_account_files(folder,sidecar,raw,"square","100","standard","0")
+            for variant in (png("black"),png("transparent"),png(width=239)):
+                (folder/"hiwear-account-square-100-remember-first.png").write_bytes(variant)
+                altered=dict(digests);altered["remember"]=(hashlib.sha256(variant).hexdigest(),digest)
+                bind(altered)
+                with self.assertRaises(ValueError):verify_account_files(folder,sidecar,raw,"square","100","standard","0")
 
     @staticmethod
     def hiwear_shape_records(shape, scale, hashes=None):
@@ -156,6 +428,31 @@ class LegacyEvidence(unittest.TestCase):
         records.append(f"HIWEAR_MANUAL {shape}-{scale} reads=4 explicit=true denial=true retired=true "
                        "touch=true crown=true density=160 owners=311,322,333 restored=true")
         return records
+
+    def test_runner_failure_identifies_stage_without_message_or_untrusted_frames(self):
+        result = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: secret\n"
+        frame = "\tat com.RobinNotBad.BiliClient.ui.Example.secret(HiwearManualAnnouncementContract.java:171)\n"
+        for raw, category in (("", "missing"), (result * 2, "multiple"),
+                              (result.replace("FAIL", "INVALID"), "unexpected"),
+                              (result + frame.replace("HiwearManualAnnouncementContract", "secret"),
+                               "runner-fail frames=unavailable"),
+                              (result + frame * 6, "runner-fail frames=" +
+                               ",".join(["HiwearManualAnnouncementContract:171"] * 4))):
+            with self.assertRaises(ValueError) as error:
+                verify_result(raw, "21", "hiwear-manual", "180")
+            self.assertEqual(str(error.exception),
+                             "missing or ambiguous runner result api=21 suite=hiwear-manual scale=180 " + category)
+
+    def test_codename_diagnostic_only_reports_known_flags_and_frames(self):
+        flags = ("focus=false,resumed=true,destroyed=false,attached=true,sameToken=true,"
+                 "warningAck=false,finishing=false,visibleRequired=false")
+        raw = ("INSTRUMENTATION_RESULT: stream=FAIL: secret," + flags + ",activePackage=secret\n"
+               " at com.RobinNotBad.BiliClient.ui.CodenameAcceptance.awaitView(CodenameAcceptance.java:230)\n")
+        for payload, detail in ((raw, " " + flags), (raw.replace("resumed=true", "resumed=secret"), "")):
+            with self.assertRaises(ValueError) as error:
+                verify_result(payload, "28", "codename", "180")
+            self.assertEqual(str(error.exception), "missing or ambiguous runner result api=28 suite=codename "
+                             "scale=180 runner-fail frames=CodenameAcceptance:230" + detail)
 
     def test_hiwear_manual_requires_both_real_shape_receipts(self):
         for api in ("19","21","28"):
@@ -179,13 +476,75 @@ class LegacyEvidence(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_result(bad,api,"hiwear-manual",scale)
 
+    @staticmethod
+    def png(color):
+        import struct,zlib
+        def chunk(kind,value):
+            return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
+        return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
+                +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+
+    def test_hiwear_transfer(self):
+        import base64
+        import hashlib
+        import subprocess
+        from unittest.mock import patch
+        from evidence_transfer import transfer
+
+        original = self.png((1, 2, 3))
+        damaged = original[:-13] + bytes([original[-13] ^ 1]) + original[-12:]
+        digest = hashlib.sha256(original).hexdigest()
+        bad_digest = hashlib.sha256(damaged).hexdigest()
+        app = "com.RobinNotBad.BiliClient.re.test"
+        def encode(data):
+            return base64.b64encode(data) + b":HIWEAR_EXIT=0\n"
+        bad, good = encode(damaged), encode(original)
+        wrong = encode(self.png((7, 8, 9)))
+        for expected, replies, calls, success in (
+                (digest, [good], 1, True),
+                (digest, [good[:-1] + b"\r\n"], 1, True),
+                (digest, [good[:-1] + b"\r\r\n"], 1, True),
+                (digest, [base64.b64encode(original)], 1, False),
+                (digest, [bad[:-2] + b"1\n", good], 1, False),
+                (digest, [good + b":HIWEAR_EXIT=0\n"], 1, False),
+                (digest, [good[:30] + b"\r\n" + good[30:]], 1, False),
+                (digest, [bad, good[:-2] + b"1\n"], 2, False),
+                (digest, [bad, good], 2, True),
+                (digest, [bad, bad, good], 2, False),
+                (bad_digest, [bad, good], 1, False),
+                (digest, [wrong, good], 1, False),
+                (digest, [bad, wrong], 2, False),
+                (digest, [b"", good], 1, False),
+                (digest, [b"cat: error", good], 1, False),
+                (digest, [subprocess.CalledProcessError(1, "adb"), good], 1, False)):
+            with self.subTest(expected=expected, calls=calls), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                body = "".join("INSTRUMENTATION_STATUS: stream=" + record + "\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                               for shape in ("square", "round")
+                               for record in self.hiwear_shape_records(shape, "100"))
+                (folder / "hiwear-manual-100.txt").write_text(
+                    body.replace("5"*64, expected, 1) + self.transcript("hiwear-manual", "21", "100"))
+                target = folder / "hiwear-square-100-entry.png"
+                args = folder, app, "21", "square", "100", "entry"
+                with patch("subprocess.check_output", side_effect=replies) as read:
+                    if success:
+                        transfer(*args)
+                        self.assertEqual(target.read_bytes(), original)
+                    else:
+                        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                            transfer(*args)
+                        self.assertFalse(target.exists())
+                    self.assertEqual(read.call_count, calls)
+                    for call in read.call_args_list:
+                        self.assertEqual(call.args[0], ["adb", "shell",
+                            f"run-as {app} cat files/hiwear-manual/{target.name}.b64; echo :HIWEAR_EXIT=$?"])
+                    if calls == 2:
+                        record = json.loads((folder / f"{target.name}.read-1.json").read_text())
+                        self.assertEqual(record["received"], bad_digest)
+
     def test_hiwear_actual_png_digest_and_dimension_binding(self):
-        import hashlib,struct,zlib
-        def png(color):
-            def chunk(kind,value):
-                return struct.pack(">I",len(value))+kind+value+struct.pack(">I",zlib.crc32(kind+value))
-            return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",240,240,8,2,0,0,0))
-                    +chunk(b"IDAT",zlib.compress((b"\0"+bytes(color)*240)*240))+chunk(b"IEND",b""))
+        import hashlib
+        png = self.png
         with tempfile.TemporaryDirectory() as directory:
             folder=Path(directory);hashes=[]
             for j,stage in enumerate(("entry","before","loaded","bottom")):

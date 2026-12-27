@@ -266,11 +266,8 @@ public class SettingsBackupTypesTest {
                 "dev_catgirl_apikey",
                 "privacy_lock_password_hash", "rb_token", "rb_tid", "rb_device",
                 "home_app_recommend_access_key", "home_app_recommend_sign", "wbi_mixin_key",
-                "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid",
-                // HiWear 会话 Cookie（旧版 SP 键）与账号身份/资料缓存：默认导出也必须剔除
-                "hiwear_login_cookies", "hiwear_login_username", "hiwear_login_user_id",
-                "hiwear_login_icon_url", "hiwear_login_display_text",
-                "hiwear_login_post_count", "hiwear_login_registration_time", "hiwear_login_trophy_points"
+                "_uuid", "buvid3", "buvid4", "buvid_fp", "b_lsid", "b_nut", "app_buvid"
+                // HiWear 本机凭据不参与任何备份导出/导入，由 hiwearSessionAndTrustDoNotTravelInEitherBackupMode 单独钉死
         };
         SharedPreferences.Editor ed = sp.edit();
         for (String k : credentialKeys) ed.putString(k, "SHOULD_NOT_EXPORT_" + k);
@@ -293,6 +290,54 @@ public class SettingsBackupTypesTest {
         assertEquals(credentialKeys.length + 1, SettingsBackupUtil.importFromJson(fullJson));
         for (String k : credentialKeys)
             assertEquals("SHOULD_NOT_EXPORT_" + k, sp.getString(k, null));
+    }
+
+    @Test
+    public void hiwearSessionAndTrustDoNotTravelInEitherBackupMode() throws Exception {
+        File store = new File(ctx.getNoBackupFilesDir(),"hiwear/session-v1");
+        assertTrue(store.getParentFile().isDirectory() || store.getParentFile().mkdirs());
+        Files.write(store.toPath(),"LOCAL_ONLY_FIXTURE".getBytes(StandardCharsets.UTF_8));
+        final String[] local = {"hiwear_login_cookies", "hiwear_login_username",
+                "hiwear_login_user_id", "hiwear_login_icon_url", "hiwear_login_display_text", "hiwear_login_post_count",
+                "hiwear_login_registration_time", "hiwear_login_trophy_points", "hiwear_login_prompt_shown"};
+        for (String key : local) sp.edit().putString(key, "PRIVATE_FIXTURE_" + key).commit();
+        sp.edit().putString("theme_seed_color", "KEEP").commit();
+        for (boolean full : new boolean[]{false, true}) {
+            File file = SettingsBackupUtil.exportToFile(ctx, full);
+            assertNotNull(file);
+            String raw = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            org.json.JSONObject exported = new org.json.JSONObject(raw);
+            assertEquals("KEEP", exported.getString("theme_seed_color"));
+            assertFalse(raw.contains("LOCAL_ONLY_FIXTURE"));
+            for (String key : local) {
+                assertFalse(exported.has(key));
+                assertFalse(exported.getJSONObject("_types").has(key));
+                assertFalse(raw.contains("PRIVATE_FIXTURE_" + key));
+            }
+        }
+        // A prior preview backup must not install/replace a local account or trust state.
+        org.json.JSONObject incoming = new org.json.JSONObject();
+        org.json.JSONObject types = new org.json.JSONObject();
+        for (String key : local) { incoming.put(key, "IMPORTED"); types.put(key, "s"); }
+        types.put("hiwear_login_future_device_key", "s"); // metadata-only
+        incoming.put("_types", types);
+        incoming.put("snackbar_enable", true);
+        int[] skipped = new int[1];
+        assertEquals(1, SettingsBackupUtil.importFromJson(incoming.toString(), skipped));
+        assertEquals(local.length, skipped[0]);
+        for (String key : local) assertEquals("PRIVATE_FIXTURE_" + key, sp.getString(key, null));
+        assertFalse(sp.getString("__backup_types", "").contains("hiwear_login_"));
+        assertEquals("LOCAL_ONLY_FIXTURE",new String(Files.readAllBytes(store.toPath()),StandardCharsets.UTF_8));
+        assertTrue(sp.getBoolean("snackbar_enable", false));
+        // Older/corrupt backups can have no usable type map; no form may restore HiWear.
+        for (Object malformed : new Object[]{"hiwear_login_cookies", new org.json.JSONArray().put("hiwear_login_username")}) {
+            incoming.put("_types", malformed);
+            assertEquals(1,SettingsBackupUtil.importFromJson(incoming.toString(),skipped));
+            assertEquals(local.length,skipped[0]);
+            assertFalse(sp.contains("__backup_types"));
+            for(String key:local)assertEquals("PRIVATE_FIXTURE_"+key,sp.getString(key,null));
+            assertEquals("LOCAL_ONLY_FIXTURE",new String(Files.readAllBytes(store.toPath()),StandardCharsets.UTF_8));
+        }
     }
 
     @Test

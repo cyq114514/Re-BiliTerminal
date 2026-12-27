@@ -21,6 +21,12 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         if (arguments != null && arguments.containsKey("musicFixture")
                 && name.equals("com.RobinNotBad.BiliClient.activity.music.MusicPlayerActivity")) {
+            if(intent!=null&&intent.getBooleanExtra("com.RobinNotBad.BiliClient.test.API28_MUSIC_WARNING_PROBE",false)){
+                if(Build.VERSION.SDK_INT!=28||!"round".equals(arguments.getString("musicFixture")))
+                    throw new IllegalAccessException("API28 round warning probe only");
+                return (Activity)getClass().getClassLoader().loadClass(
+                        "com.RobinNotBad.BiliClient.activity.music.Api28MusicWarningProbe$ProbeActivity").newInstance();
+            }
             return (Activity)getClass().getClassLoader().loadClass(
                     "com.RobinNotBad.BiliClient.activity.music.MusicDeviceAcceptance$FixturePage").newInstance();
         }

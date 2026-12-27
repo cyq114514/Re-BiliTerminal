@@ -23,6 +23,7 @@ import android.widget.TextView;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.Api28DebugWarning;
 import com.RobinNotBad.BiliClient.ui.PlayerMoreSortTouch;
+import com.RobinNotBad.BiliClient.ui.FailureWindowWitness;
 import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.activity.settings.MusicPlayerMoreSortActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity;
@@ -121,11 +122,17 @@ final class AudioGainDeviceChecks {
         return result.toString();
     }
 
+    private interface FocusFailure { String witness(View failed,long waitedMs); }
+
     private static void awaitTargetFocus(Instrumentation inst, View v) throws Exception {
+        awaitTargetFocus(inst,v,null);
+    }
+
+    private static void awaitTargetFocus(Instrumentation inst, View v,FocusFailure diagnostic) throws Exception {
         require(v != null, "missing control");
         boolean[] focused = {false};
         boolean warned = false;
-        long end = SystemClock.elapsedRealtime() + 4500L;
+        long started=SystemClock.elapsedRealtime(), end=started+4500L;
         do {
             ui(inst, () -> focused[0] = v.hasWindowFocus());
             if (focused[0]) return;
@@ -135,7 +142,8 @@ final class AudioGainDeviceChecks {
             }
             SystemClock.sleep(120);
         } while (SystemClock.elapsedRealtime() < end);
-        throw new AssertionError("target window never focused id=" + v.getId() + focusOwner(inst, v));
+        String detail=diagnostic==null?focusOwner(inst,v):diagnostic.witness(v,SystemClock.elapsedRealtime()-started);
+        throw new AssertionError("target window never focused id=" + v.getId() + detail);
     }
 
     /** A focus callback can precede the first layout/transition frame on API 28. */
@@ -1303,9 +1311,12 @@ final class AudioGainDeviceChecks {
     }
 
     private static void awaitRoundPlay(Instrumentation inst,Activity a) throws Exception {
+        awaitRoundPlay(inst,a,null);
+    }
+    private static void awaitRoundPlay(Instrumentation inst,Activity a,FocusFailure diagnostic) throws Exception {
         awaitPage(inst,a,R.id.pagePlay,R.id.pageMore);
         awaitPage(inst,a,R.id.pagePlay,R.id.pageLyric);
-        awaitTargetFocus(inst,a.findViewById(R.id.pagePlay));
+        awaitTargetFocus(inst,a.findViewById(R.id.pagePlay),diagnostic);
         PlayerMoreSortTouch.ownedWindow(inst,a);
     }
 
@@ -1338,7 +1349,10 @@ final class AudioGainDeviceChecks {
     }
 
     private static void ensurePaused(Instrumentation inst,Activity a) throws Exception {
-        awaitRoundPlay(inst,a);
+        ensurePaused(inst,a,null);
+    }
+    private static void ensurePaused(Instrumentation inst,Activity a,FocusFailure diagnostic) throws Exception {
+        awaitRoundPlay(inst,a,diagnostic);
         if(playing(a)) {
             IjkMediaPlayer owner=actualNative(a);
             Rect hit=reachPlay(inst,a,a.findViewById(R.id.btnPlay));
@@ -2498,7 +2512,9 @@ final class AudioGainDeviceChecks {
         int level=am.getStreamVolume(AudioManager.STREAM_MUSIC);
         require(au!=null && au.appliedPercent==41,"missing prepared AU gain");
         requireWatchViewport(au);
-        ensurePaused(inst,au);
+        ensurePaused(inst,au,(failed,waited)->" AU_FOCUS_WITNESS"+FailureWindowWitness.capture(inst,au,failed,
+                ()->MusicDeviceAcceptance.opened==au&&au.fixtureResumed,waited,
+                "au-animation-music-focus-timeout-failure.b64",()->actualWatchFrame(inst)));
         seekByTouch(inst,au,.06f);
         animatedLyrics(inst,au,MusicPlayerActivity.class);
         verifyRefocus(inst,au,MusicPlayerActivity.class);

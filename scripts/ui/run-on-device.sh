@@ -27,12 +27,12 @@ TEST_APK=$(find "$APK_DIR" -type f -iname '*androidTest*.apk' 2>/dev/null | head
 [ -n "$TEST_APK" ] || { stage "找不到 androidTest APK（${APK_DIR}）"; exit 2; }
 
 stage "wait for adb"
-adb wait-for-device
+timeout 30 adb wait-for-device
 for _ in $(seq 1 60); do
-    [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+    [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
     sleep 5
 done
-[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || { stage "模拟器未完成启动"; exit 3; }
+[ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] || { stage "模拟器未完成启动"; exit 3; }
 # 此脚本会清空测试包数据；不可误用在 USB 真机上。
 if [ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" != "1" ] \
     && [ "$(adb shell getprop ro.boot.qemu | tr -d '\r')" != "1" ]; then
@@ -190,8 +190,22 @@ fi
 TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest RotarySensitivityDeviceTest)
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
-TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest)
+TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest HiwearAccountDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
+# Separate API30 test-only IME, never selected on real devices or the API28 rotary lane.
+HIWEAR_WEAR_IME=none
+HIWEAR_IME_SERIAL=
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      "$UI_API" == 30 && ( "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == round-watch ) &&
+      "$PKG" == com.RobinNotBad.BiliClient.re.test &&
+      "$(adb get-serialno | tr -d '\r')" =~ ^emulator-555[46]$ &&
+      "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" == 30 ]]; then
+    HIWEAR_IME_SERIAL="$(adb get-serialno | tr -d '\r')"
+    [[ "$HIWEAR_IME_SERIAL" =~ ^emulator-555[46]$ && "${ANDROID_SERIAL:-$HIWEAR_IME_SERIAL}" == "$HIWEAR_IME_SERIAL" ]]
+    export ANDROID_SERIAL="$HIWEAR_IME_SERIAL"
+    TEST_ARGS+=(-e hiwearFixtureIme hosted-wear-30)
+    HIWEAR_WEAR_IME=hosted-wear-30
+fi
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
@@ -318,12 +332,22 @@ if printf '%s\n' "${TEST_CLASSES[@]}" | grep -Fxq OfflineFeedPlaybackDeviceTest;
 else
     adb logcat -c || true
 fi
+HIWEAR_IME_HOST_EXIT=0
+if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
+    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
+fi
 set +e
-timeout 1200 adb shell am instrument -w -r \
+# Both Watch Later and HiWear now collect complete paired frames. Keep
+# individual deadlines unchanged and reserve time for both suites.
+timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?
+if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
+    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT"
+    HIWEAR_IME_HOST_EXIT=$?
+fi
 set -e
 stage "instrumentation exit=$INSTRUMENT_EXIT"
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
@@ -332,15 +356,52 @@ fi
 
 stage "pull screenshots / reports / logcat"
 SHOT_TMP="$REPORT/.shots-tmp"
+# Only the new Watch Later gate relies on SHA-bound originals. Clear any
+# stale files with its synthetic names; leave every other screenshot untouched.
+WATCH_LATER_EVIDENCE_EXIT=0
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    find "$REPORT/screenshots" -maxdepth 1 -type f -name 'watch-later-*.png' -delete
+    if [[ -d "$SHOT_TMP" ]]; then
+        find "$SHOT_TMP" -type f -name 'watch-later-*.png' -delete
+    fi
+    rm -f "$REPORT/watch-later-evidence.json"
+fi
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
-HIWEAR_CAPTURE_EXIT=0
+# Classified existing exporter errors from the isolated synthetic run, no raw payload.
+timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
+    python3 -B scripts/legacy-resources/hiwear_backup_diag.py > "$REPORT/hiwear-backup-error-category.txt" || :
+HIWEAR_CAPTURE_EXIT=$HIWEAR_IME_HOST_EXIT
 mkdir -p "$REPORT/hiwear-manual"
 for shape_scale in square-100 round-180; do
     shape=${shape_scale%-*}; scale=${shape_scale#*-}
     receipt="$REPORT/hiwear-manual/hiwear-$shape_scale.txt"
     adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale.txt" > "$receipt" || HIWEAR_CAPTURE_EXIT=2
+    # Back diagnostic is never a successful receipt; capture the original
+    # pre-cleanup state even when system Back failed to return to About.
+    diag="$REPORT/hiwear-manual/hiwear-$shape_scale-back-diagnostics.txt"
+    if adb exec-out run-as "$PKG" cat "files/hiwear-manual/hiwear-$shape_scale-back-diagnostics.txt" >"$diag.tmp" 2>/dev/null &&
+        grep -Fxq "HIWEAR_BACK_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$diag.tmp" &&
+        [[ $(wc -c <"$diag.tmp") -le 65536 ]]; then
+        mv "$diag.tmp" "$diag"
+    else
+        rm -f "$diag.tmp"
+    fi
+    for marker_stage in loaded bottom; do
+        stem="hiwear-$shape_scale-$marker_stage"
+        diag="$REPORT/hiwear-manual/$stem-marker-diagnostics.txt"
+        if adb exec-out run-as "$PKG" cat "files/hiwear-manual/$stem-marker-diagnostics.txt" >"$diag.tmp" 2>/dev/null &&
+            grep -Fxq "HIWEAR_MARKER_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale stage=$marker_stage" "$diag.tmp" &&
+            [[ $(wc -c <"$diag.tmp") -le 16384 ]]; then
+            mv "$diag.tmp" "$diag"
+            adb exec-out run-as "$PKG" cat "files/hiwear-manual/$stem-first-failure.png.b64" 2>/dev/null |
+                python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/hiwear-manual/$stem-first-failure.png" ||
+                printf 'HiWear marker failure PNG unavailable: %s\n' "$stem" >&2
+        else
+            rm -f "$diag.tmp"
+        fi
+    done
     for stage in entry before loaded bottom; do
         for suffix in -first ""; do
             name="hiwear-$shape_scale-$stage$suffix.png"
@@ -349,6 +410,33 @@ for shape_scale in square-100 round-180; do
         done
     done
     python3 -B scripts/legacy-resources/evidence.py hiwear-frames "$REPORT/screenshots" "$receipt" "$shape" "$scale" || HIWEAR_CAPTURE_EXIT=2
+    # Failure-only raw geometry/ownership trace and exact compositor capture.
+    # Missing optional diagnostics never count as a pass; required account proofs below
+    # still independently enforce every frame, raw result and original PNG hash.
+    mkdir -p "$REPORT/hiwear-account-diagnostics"
+    diag="hiwear-account-$shape_scale-diagnostics.txt"
+    tmp="$REPORT/hiwear-account-diagnostics/$diag.tmp"
+    if adb exec-out run-as "$PKG" cat "files/hiwear-account/$diag" >"$tmp" 2>/dev/null &&
+        grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$tmp" &&
+        [[ $(wc -c <"$tmp") -le 131072 ]]; then
+        mv "$tmp" "$REPORT/hiwear-account-diagnostics/$diag"
+        name="hiwear-account-$shape_scale-first-failure.png"
+        adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" 2>/dev/null |
+            python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/hiwear-account-diagnostics/$name" ||
+            printf 'HiWear first-failure PNG unavailable: %s\n' "$name" >&2
+    else
+        rm -f "$tmp"
+    fi
+    for stage in remember trust remember-on provider challenge trust-on history-file history; do
+        for suffix in -first ""; do
+            name="hiwear-account-$shape_scale-$stage$suffix.png"
+            adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" | \
+                python3 -B scripts/legacy-resources/evidence.py screenshot "$REPORT/screenshots/$name" || HIWEAR_CAPTURE_EXIT=2
+        done
+    done
+    account_receipt="$REPORT/hiwear-manual/hiwear-account-$shape_scale.txt"
+    adb exec-out run-as "$PKG" cat "files/hiwear-account/hiwear-account-$shape_scale.txt" > "$account_receipt" || HIWEAR_CAPTURE_EXIT=2
+    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$REPORT/instrumentation.txt" "$shape" "$scale" standard "$UI_ROUND" "$HIWEAR_WEAR_IME" || HIWEAR_CAPTURE_EXIT=2
 done
 WATCH_VISUAL_CAPTURE_EXIT=0
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
@@ -378,6 +466,14 @@ else
         "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || true
 fi
 adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
+# Watch Later's method statuses and private original PNGs are mandatory on
+# the four hosted standard lanes, including the before/after negative fixture.
+# If ordinary instrumentation failed, retain that original result's priority.
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    stage "verify Watch Later exact method/frame evidence"
+    python3 -B scripts/ui/verify-watch-later-standard.py "$REPORT" "$PKG" \
+        > "$REPORT/watch-later-evidence-run.txt" 2>&1 || WATCH_LATER_EVIDENCE_EXIT=$?
+fi
 adb logcat -d -v threadtime > "$REPORT/logcat/all-threadtime.txt" 2>/dev/null || true
 adb logcat -d -b crash -v threadtime > "$REPORT/logcat/crash-buffer.txt" 2>/dev/null || true
 adb shell dumpsys activity activities > "$REPORT/dumpsys-activities.txt" 2>/dev/null || true
@@ -400,6 +496,15 @@ python3 scripts/ui/make-report.py \
     --commit "${GITHUB_SHA:-}" \
     --instrumentation-exit "$INSTRUMENT_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} > "$REPORT/report-build.txt" 2>&1 || REPORT_EXIT=$?
 cat "$REPORT/report-build.txt"
+if (( REPORT_EXIT != 0 || WATCH_LATER_EVIDENCE_EXIT != 0 )); then
+    # Only known fixture source filenames and line numbers from the original
+    # execution; no user/device text, no replay, and no change to exit status.
+    grep -Eo '(WatchLaterMenuContract|UiSmokeTest|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$REPORT/instrumentation.txt" | sort -u | head -20 || :
+fi
+if [[ -n "$METHOD_CONTRACT" ]]; then
+    printf '\n- Watch Later original screenshot integrity: exit %s; see watch-later-evidence.json and watch-later-evidence-run.txt.\n' \
+        "$WATCH_LATER_EVIDENCE_EXIT" >> "$REPORT/job-summary.md"
+fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
 fi
@@ -425,7 +530,9 @@ if [[ "$REPORT_EXIT" == 0 && "${GITHUB_ACTIONS:-}" == true &&
 fi
 
 case "$REPORT_EXIT" in
-    0) stage "RESULT=PASS" ;;
+    0) if (( WATCH_LATER_EVIDENCE_EXIT != 0 )); then
+           stage "RESULT=FAILED（稍后再看原始截图证据未通过）"
+       else stage "RESULT=PASS"; fi ;;
     1) stage "RESULT=FAILED（存在失败用例）" ;;
     *) stage "RESULT=INFRA_FAILED（仪器化未完成或专项未执行）" ;;
 esac
@@ -461,4 +568,5 @@ if (( HIWEAR_CAPTURE_EXIT != 0 )); then exit "$HIWEAR_CAPTURE_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
 if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
 if (( OFFLINE_PATH_EXIT != 0 )); then exit "$OFFLINE_PATH_EXIT"; fi
-exit "$FIXTURE_EXIT"
+if (( FIXTURE_EXIT != 0 )); then exit "$FIXTURE_EXIT"; fi
+exit "$WATCH_LATER_EVIDENCE_EXIT"

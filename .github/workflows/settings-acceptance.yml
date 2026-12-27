@@ -129,6 +129,7 @@ jobs:
           path: |
             settings-evidence/*.png
             settings-evidence/results.txt
+            settings-evidence/emulator-preflight-*.json
             settings-evidence/diff/
           if-no-files-found: warn
           retention-days: 7

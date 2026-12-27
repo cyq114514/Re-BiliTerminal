@@ -69,6 +69,21 @@
                 android:text="来源：HiWear 公开公告帖。仅在点击加载时联网；无需登录。"
                 android:autoLink="none"
                 android:linksClickable="false" />
+
+            <LinearLayout
+                android:id="@+id/hiwear_announcement_attachment_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/hiwear_announcement_account"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="HiWear 账号与已保存附件"
+                android:minHeight="40dp"
+                android:textAllCaps="false"
+                android:textSize="12sp" />
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
 </RelativeLayout>

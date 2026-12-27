@@ -322,6 +322,138 @@ def verify_hiwear_files(folder,transcript,shape,scale):
             check(hashlib.sha256(data).hexdigest()==digest,"HiWear screenshot digest mismatch")
             check(screenshot(base64.b64encode(data))==data,"invalid original PNG")
             check(struct.unpack(">II",data[16:24])==(width,height),"HiWear screenshot dimensions mismatch")
+def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
+    """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
+    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+    # API19's boxed linker emits a benign startup warning on stdout before the
+    # instrumentation stream. It has no owner and must not be parsed as a receipt.
+    nonempty = [(index, line) for index, line in enumerate(lines)
+                if line.strip() and not line.startswith("WARNING: linker: ")]
+    stream = "INSTRUMENTATION_STATUS: stream="
+    codes = set()
+    frames = {}
+    found = []
+    if mode is None:
+        check(not any("WATCH_LATER_" in line for line in lines), "unexpected Watch Later evidence")
+        return codes, frames
+    prefix = f"watch-later-{mode[2]}-{scale}-{mode[1]}"
+    # No arbitrary status0/status2, unknown markers, leading/trailing garbage,
+    # unpaired multiline streams or hidden duplicate phases in this new runner.
+    progress = [(index,line) for index,line in nonempty if index<result_index]
+    pos=0
+    overflow=None
+    while pos<len(progress):
+        index,line=progress[pos]
+        check(line.startswith(stream), "unexpected or orphan Watch Later stream")
+        message=line[len(stream):]
+        if not message:
+            pos+=1
+            check(pos<len(progress),"truncated Watch Later stream")
+            _,message=progress[pos]
+        pos+=1
+        check(pos<len(progress),"orphan Watch Later status")
+        code_index,code=progress[pos]
+        check(code=="INSTRUMENTATION_STATUS_CODE: 2","wrong/unpaired Watch Later status")
+        codes.add(code_index)
+        pos+=1
+        stage=re.fullmatch(r"WATCH_LATER_STAGE "+re.escape(prefix)+r" ([a-z0-9-]+)",message)
+        frame=re.fullmatch(r"WATCH_LATER_FRAME "+re.escape(prefix)+
+                           r"-([a-z0-9-]+) ([1-9][0-9]{0,3})x([1-9][0-9]{0,3}) ([0-9a-f]{64})"
+                           r" (diagnostic|score=([0-9]+(?:\.[0-9]+)?) contrast=([0-9]+(?:\.[0-9]+)?))",message)
+        crown=re.fullmatch(r"WATCH_LATER_CROWN "+re.escape(prefix)+
+                           r" overflow=([01]) direction=(none|forward|backward)"
+                           r" before=(\d+):(-?\d+):(-?\d+) after=(\d+):(-?\d+):(-?\d+)",message)
+        check(sum(x is not None for x in (stage,frame,crown))==1,"malformed Watch Later receipt")
+        if stage:
+            found.append("stage:"+stage[1])
+        elif frame:
+            name=frame[1]
+            check(name not in frames,"duplicate Watch Later frame")
+            diagnostic=frame[5]=="diagnostic"
+            check(diagnostic == (name in ("opened","crown")),"diagnostic cannot satisfy actual glyph proof")
+            if not diagnostic:
+                check(.45<=float(frame[6])<=1.000001 and 20<=float(frame[7])<=255,
+                      "actual complete glyph/blank score below threshold")
+            frames[name]=(int(frame[2]),int(frame[3]),frame[4])
+            found.append("frame:"+name)
+        else:
+            check(mode[1]=="options" and overflow is None,"duplicate or unexpected crown receipt")
+            overflow=int(crown[1])
+            direction=crown[2]
+            before=tuple(int(crown[i]) for i in (3,4,5))
+            after=tuple(int(crown[i]) for i in (6,7,8))
+            # Actual first visible row and its top, not estimated offset alone.
+            movement=(after[0]>before[0])-(after[0]<before[0]) if after[0]!=before[0] else (before[1]>after[1])-(before[1]<after[1])
+            check((overflow==0 and direction=="none" and before==after)
+                  or (overflow==1 and ((direction=="forward" and movement>0) or (direction=="backward" and movement<0))),
+                  "unproven actual crown overflow/direction")
+            found.append("crown")
+    if require_terminal:
+        terminal=[line for index,line in nonempty if index>=result_index]
+        check(len(terminal)==2 and terminal[0].startswith("INSTRUMENTATION_RESULT: stream=")
+              and terminal[1]=="INSTRUMENTATION_CODE: -1", "post-terminal Watch Later evidence")
+    else:
+        # Standard callers already verified the actual AndroidJUnitRunner
+        # method start and successful terminal; never invent a Legacy result.
+        check(result_index==len(lines), "unconsumed Watch Later method progress")
+    def pair(name): return ["frame:"+name+"-first","frame:"+name]
+    if mode[1]=="options":
+        check(overflow is not None,"missing actual crown overflow disposition")
+        expected=["frame:opened","crown"]
+        if overflow:expected.append("frame:crown")
+        for i in range(4):expected+=pair(f"option{i}")+[f"stage:option{i}"]
+        expected+=pair("cancel")+["stage:cancel"]
+        if scale=="100":expected.append("stage:ordinary")
+    else:
+        expected=["stage:filter"] if scale=="100" else []
+        expected+=["stage:ordinary"]+pair("confirm")
+        for name in ("cancelled","failed","success"):expected+=pair(name)+["stage:"+name]
+        expected+=["stage:read-"+x for x in ("http","null-row","missing-aid","zero-aid","null-list")]
+        expected+=pair("malformed")+pair("reread")+["stage:reread"]
+        for name in ("http-failed","missing-failed","null-failed","deferred","repeated"):
+            expected+=pair(name)+["stage:"+name]
+    check(found==expected+["stage:complete"],"missing/reordered/repeated Watch Later evidence")
+    geometries={size[:2] for size in frames.values()}
+    check(len(geometries)==1 and (api!="19" or geometries=={(240,240)}),"inconsistent physical Watch Later screenshots")
+    return codes,frames
+
+
+def verify_watch_images(text, api, suite, scale, directory):
+    verify_result(text, api, suite, scale)
+    lines = text.splitlines()
+    end = next(i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:"))
+    _, frames = watch_later_progress(lines, end, suite, api, scale)
+    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+    check(mode is not None, "not a Watch Later suite")
+    prefix = f"watch-later-{mode[2]}-{scale}-{mode[1]}"
+    verify_watch_frame_files(frames,prefix,directory)
+
+
+def verify_watch_frame_files(frames,prefix,directory,expected_size=None,fetch=None):
+    """Same original PNG integrity for legacy and standard Watch Later only.
+    An optional standard caller can retrieve a missing exact fixture file.
+    A mismatching present file is never overwritten by a fallback.
+    """
+    names=set()
+    for name,(w,h,digest) in frames.items():
+        filename=f"{prefix}-{name}.png"
+        check(re.fullmatch(r"watch-later-(?:round|square)-(?:100|150|180)-(?:options|removal)-[a-z0-9-]+\.png",filename) is not None,
+              "invalid Watch Later fixture filename")
+        path=directory/filename
+        check(not path.is_symlink(), "unexpected Watch Later screenshot link")
+        missing=not path.exists()
+        if missing and fetch is not None:
+            raw=fetch(filename)
+        else:
+            raw=path.read_bytes()
+        check(expected_size is None or (w,h)==expected_size,"Watch Later receipt dimensions differ from actual device")
+        check(hashlib.sha256(raw).hexdigest()==digest and len(raw)>=500
+              and (int.from_bytes(raw[16:20],"big"),int.from_bytes(raw[20:24],"big"))==(w,h)
+              and screenshot(base64.b64encode(raw))==raw,"missing or changed original Watch Later PNG")
+        if missing:
+            path.write_bytes(raw)
+        names.add(filename)
+    return names
 
 def verify_rotary_receipts(lines, terminal, api):
     """Require the three physical field frames PLUS each actual parent-return
@@ -554,16 +686,241 @@ def verify_rotary_receipts(lines, terminal, api):
           "extra or orphan rotary status envelope")
 
 
+ACCOUNT_STAGES=("remember","trust","remember-on","provider","challenge","trust-on","history-file","history")
+ACCOUNT_CHECKED=(0,0,1,1,-1,1,-1,-1)
+ACCOUNT_CONSENTS=(0,0,1,1,1,2,0,0)
+
+
+def account_frames(records,shape,scale,expected_native,expected_ime=False):
+    check(expected_native in ("0","1"),"unknown native account matrix profile")
+    check(shape in ("square","round") and scale in ("100","180"),"unexpected account profile")
+    check(len(records)==len(ACCOUNT_STAGES)+1,"missing/repeated account frame or summary")
+    frames=[]
+    for row,stage,checked,consents in zip(records,ACCOUNT_STAGES,ACCOUNT_CHECKED,ACCOUNT_CONSENTS):
+        pattern=(rf"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha=([0-9a-f]{{64}}),([0-9a-f]{{64}})"
+                 r" px=([1-9][0-9]*)x([1-9][0-9]*) owner=(-?[1-9][0-9]*) window=([0-9]+)"
+                 r" native=([01]) logical=([01]) viewport=([0-9]+),([0-9]+),([0-9]+),([0-9]+) point=([0-9]+),([0-9]+)"
+                 r" ink=([0-9]+),([0-9]+),([0-9]+),([0-9]+)"
+                 r" q=([0-9]+),([0-9]+) contrast=([0-9]+),([0-9]+) checked=(-?\d+) consentMask=([0-3]) scroll=([0-9]+)")
+        m=re.fullmatch(pattern,row)
+        check(m is not None,"invalid/out-of-order actual account glyph receipt")
+        first,second=m[1],m[2]
+        width,height,owner,window=map(int,m.groups()[2:6])
+        native,logical=m.groups()[6:8]
+        vl,vt,vr,vb,x,y,left,top,right,bottom=map(int,m.groups()[8:18])
+        q1,q2,c1,c2,state,consentMask,scroll=map(int,m.groups()[18:])
+        check(0<=window<2147483647 and width<=2048 and height<=2048 and width*height<=3500000 and
+              0<=left<right<=width and 0<=top<bottom<=height and
+              8<=(right-left)*(bottom-top)<=200000 and
+              450<=q1<=1000 and 450<=q2<=1000 and 20<=c1<=255 and 20<=c2<=255
+              and state==checked and consentMask==consents,"account glyph geometry/correlation/control state invalid")
+        check(native==expected_native and logical==("1" if shape=="round" else "0"),
+              "observed native/selected account shapes differ from matrix")
+        check(0<=vl<=left<right<=vr<=width and 0<=vt<=top<bottom<=vb<=height and
+              left<=x<right and top<=y<bottom and x==(left+right)//2 and y==(top+bottom)//2,
+              "account glyph or evidence point outside attached viewport")
+        if native=="1" or logical=="1":
+            radius=min(width,height)//2-2
+            pts=((left,top),(right-1,top),(left,bottom-1),(right-1,bottom-1),(x,y))
+            check(radius>0 and all((px-width//2)**2+(py-height//2)**2<=radius**2 for px,py in pts),
+                  "account glyph extents/point outside physical or selected circle")
+        frames.append((stage,first,second,width,height,owner,window,(left,top,right,bottom)))
+    summary=re.fullmatch(rf"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
+                         r"backup=true history=true exported=true sharedChooser=true restored=true width=([1-9][0-9]*) height=([1-9][0-9]*)"+
+                         (r" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN" if expected_ime else ""),records[-1])
+    check(summary is not None,"missing actual account completion/restore receipt")
+    dims={(f[3],f[4]) for f in frames}
+    check(dims=={(int(summary[1]),int(summary[2]))},"mixed account screenshot dimensions")
+    old={(f[5],f[6]) for f in frames[:6]};new={(f[5],f[6]) for f in frames[6:]}
+    check(len(old)==1 and len(new)==1 and next(iter(old))[0]!=next(iter(new))[0],"wrong account/reopened activity owner")
+    return frames
+
+
+def account_raw(text,mode,scale=None,*,expected_native,expected_ime=False):
+    check(mode in ("legacy","standard") and (not expected_ime or mode=="standard"),"bad account receipt source")
+    lines=[line for line in text.splitlines() if line.strip()]
+    actual_results=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:")]
+    terminals=[i for i,line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
+    check(bool(actual_results) and len(terminals)==1 and terminals[0]==len(lines)-1 and
+          lines[terminals[0]]=="INSTRUMENTATION_CODE: -1" and 0<actual_results[0]<terminals[0] and
+          all(i<terminals[0] for i in actual_results),"missing/reordered actual account result or terminal")
+    boundary=actual_results[0]
+    if mode=="legacy":
+        check(len(actual_results)==1 and re.fullmatch(r"INSTRUMENTATION_RESULT: stream=PASS hiwear account SDK (19|21|28)",lines[boundary]) is not None,
+              "missing actual legacy account result")
+    else:
+        # Actual AndroidJUnitRunner raw format observed in existing device runs.
+        # Its JUnit verdict remains separately checked by the existing CI report.
+        check(sum(lines[i]=="INSTRUMENTATION_RESULT: stream=" for i in actual_results)==1,
+              "missing actual AndroidJUnitRunner result stream")
+    records=[];pairs=[]
+    marker="INSTRUMENTATION_STATUS: stream="
+    code="INSTRUMENTATION_STATUS_CODE: "+("0" if mode=="legacy" else "2")
+    for i,line in enumerate(lines):
+        # Every known prefix, even truncated or malformed markers, must be accounted for.
+        # Nothing account-related may appear after the first actual final result.
+        if "ACCOUNT_UI" not in line:continue
+        check(i<boundary and i+1<boundary,"post-result/orphan account proof")
+        if mode=="legacy":
+            check(line.startswith(marker+"ACCOUNT_UI"),"orphan/malformed legacy account proof")
+            value=line[len(marker):]
+        else:
+            check(i>0 and lines[i-1]==marker and line.startswith("ACCOUNT_UI"),"orphan/malformed standard account proof")
+            value=line
+        check(value.startswith("ACCOUNT_UI_FRAME account-") or value.startswith("ACCOUNT_UI account-"),
+              "invalid/truncated account marker")
+        check(lines[i+1]==code,"invalid account progress status")
+        records.append(value);pairs.append(i+1)
+    check(len(records)==2*(len(ACCOUNT_STAGES)+1),"missing/duplicated raw account shape receipts")
+    if mode=="legacy":
+        check([i for i,line in enumerate(lines) if line==code]==pairs,"unexpected account fixture status")
+    blocks=[records[i:i+len(ACCOUNT_STAGES)+1] for i in (0,len(ACCOUNT_STAGES)+1)]
+    keys=[];out={}
+    for block in blocks:
+        header=re.match(r"ACCOUNT_UI_FRAME account-(square|round)-(100|180) ",block[0])
+        check(header is not None,"missing raw account shape identity")
+        key=(header[1],header[2]);keys.append(key)
+        out[key]=(block,account_frames(block,*key,expected_native,expected_ime))
+    expected=[("square",scale),("round",scale)] if mode=="legacy" else [("square","100"),("round","180")]
+    check(keys==expected if mode=="legacy" else set(keys)==set(expected),"wrong/mixed raw account shapes")
+    return out
+
+
+def decoded_account_ink(data,width,height,ink):
+    """Validate original native RGB/RGBA8 compositor PNG, CRC, exact bounded zlib,
+    scanline filters, opacity and real contrast in the asserted full-glyph rectangle."""
+    check(0<len(data)<=8*1024*1024 and screenshot(base64.b64encode(data))==data,"invalid account PNG")
+    check(struct.unpack(">II",data[16:24])==(width,height),"account PNG off-shape")
+    pos,channels,parts,ended,closed=8,None,[],False,False
+    while pos<len(data):
+        size,tag=struct.unpack(">I4s",data[pos:pos+8]);end=pos+size+12;chunk=data[pos+8:end-4]
+        if tag==b"IHDR":
+            w,h,depth,mode,comp,filt,interlace=struct.unpack(">IIBBBBB",chunk)
+            check(pos==8 and (w,h,depth,comp,filt,interlace)==(width,height,8,0,0,0) and mode in (2,6),"account PNG mode/geometry")
+            channels=3 if mode==2 else 4
+        elif tag==b"tRNS":raise ValueError("transparent account screen")
+        elif tag==b"IDAT":
+            check(channels is not None and not closed,"nonconsecutive account PNG pixels");parts.append(chunk)
+        elif tag==b"IEND":ended=True;check(end==len(data),"account PNG trailer")
+        else:
+            if parts:closed=True
+            check(bool(tag[0]&32),"unexpected critical account PNG chunk")
+        pos=end
+    check(ended and channels and parts,"account PNG missing data")
+    stride=width*channels;size=height*(stride+1)
+    try:
+        decoder=zlib.decompressobj();raw=decoder.decompress(b"".join(parts),size+1)
+    except zlib.error as exc:raise ValueError("invalid account compressed pixels") from exc
+    check(len(raw)==size and decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,"wrong account pixel stream")
+    prior=bytearray(stride);values=[]
+    left,top,right,bottom=ink
+    for y in range(height):
+        offset=y*(stride+1);mode=raw[offset];row=bytearray(raw[offset+1:offset+1+stride])
+        check(mode<=4,"unknown account scanline filter")
+        for i in range(stride):
+            a=row[i-channels] if i>=channels else 0;b=prior[i];c=prior[i-channels] if i>=channels else 0
+            if mode==1:pred=a
+            elif mode==2:pred=b
+            elif mode==3:pred=(a+b)//2
+            elif mode==4:
+                p=a+b-c;pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+                pred=a if pa<=pb and pa<=pc else b if pb<=pc else c
+            else:pred=0
+            row[i]=(row[i]+pred)&255
+        if channels==4:check(row[3::4].count(255)==width,"nonopaque account compositor frame")
+        if top<=y<bottom:
+            for x in range(left,right):
+                i=x*channels;values.append((row[i]+2*row[i+1]+row[i+2])//4)
+        prior=row
+    check(bool(values),"missing account glyph pixels")
+    low,high=min(values),max(values)
+    check(high-low>=20 and sum(v>=low+10 for v in values)>=8
+          and sum(v<=high-10 for v in values)>=8,"blank/low-contrast actual account glyph pixels")
+
+
+def verify_account_files(folder,receipt,raw,shape,scale,mode,expected_native,expected_ime=False):
+    grouped=account_raw(raw.read_text(),mode,scale if mode=="legacy" else None,expected_native=expected_native,expected_ime=expected_ime)
+    records,frames=grouped[(shape,scale)]
+    check(receipt.read_text().splitlines()==records,"account sidecar differs from exact raw instrumentation receipts")
+    for stage,first,second,width,height,owner,window,ink in frames:
+        for suffix,digest in (("-first",first),("",second)):
+            data=(folder/f"hiwear-account-{shape}-{scale}-{stage}{suffix}.png").read_bytes()
+            check(hashlib.sha256(data).hexdigest()==digest,"account screenshot digest mismatch")
+            decoded_account_ink(data,width,height,ink)
+
+
+def watch_failure_fields(lines, result, suite):
+    """Only data captured by the failing fixture, never its raw assertion or exception text."""
+    if not re.fullmatch(r"watch-later-removal-(square|round)", suite):
+        return ""
+    index = lines.index(result)
+    if index + 2 >= len(lines) or lines[-1:] != ["INSTRUMENTATION_CODE: 0"]:
+        return ""
+    marker = lines[index + 1]
+    if sum(line.startswith(("WL_CONFIRM", "WL_FILTER")) for line in lines) != 1:
+        return ""
+    number, flag = r"[0-9]{1,5}", r"(?:true|false)"
+    pair, counts = f"{number},{number}", f"{number},{number},{number}"
+    if result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: actual horizontal filter swipe did not move: "):
+        method = "readableFilter"
+        pattern = (rf"WL_FILTER slop={number} screen={pair} round={flag} strip={pair} child=(?:-1|{number}) "
+                   rf"pad={pair} offset={pair} range={number} y={number} sentX=(?:{number},){{6}}{number} "
+                   rf"active={flag} attached={flag} sameRoot={flag} focus={flag} verticalAncestor={flag}")
+    elif result.startswith("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: failure must retain exact original menu; "):
+        method = "awaitConfirmation"
+        pattern = (rf"WL_CONFIRM xy={pair} before={counts} after={counts} final={counts} "
+                   rf"owner=(?:confirm|menu|other) attached={flag},{flag}")
+    else:
+        return ""
+    if not re.fullmatch(r"\s*at com\.RobinNotBad\.BiliClient\.ui\.WatchLaterMenuContract\."+method
+                        +r"\(WatchLaterMenuContract\.java:[1-9][0-9]{0,4}\)", lines[index + 2]):
+        return ""
+    return (" " + marker) if re.fullmatch(pattern, marker) else ""
+
+
+def terminal_diagnostic(lines, suite=""):
+    # The runner includes stack traces in stream=FAIL. Never echo its message,
+    # arguments, window titles, package names outside the fixture, or arbitrary text.
+    results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
+    if len(results) != 1:
+        return "missing" if not results else "multiple"
+    if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
+        return "unexpected"
+    frames = []
+    for line in lines:
+        match = re.fullmatch(
+            r"\s*at com\.RobinNotBad\.BiliClient\.ui\.[\w.$<>]+\("
+            r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
+            r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
+            r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
+        if match:
+            frames.append(match[1] + ":" + match[2])
+            if len(frames) == 4:
+                break
+    details = ""
+    if any(frame.startswith("CodenameAcceptance:") for frame in frames):
+        flags = re.search(r",focus=(?:true|false),resumed=(?:true|false),destroyed=(?:true|false)"
+                          r",attached=(?:true|false),sameToken=(?:true|false),warningAck=(?:true|false)"
+                          r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
+        if flags:
+            details = " " + flags[0][1:-1]
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
-    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("rotary-sensitivity", "180")),
+    check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
+          (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
+           and scale in ("100","150","180")),
           "unexpected suite or scale")
     lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
     # Framework instrumentation custom runner uses Activity.RESULT_OK == -1.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
-    check(results == ["INSTRUMENTATION_RESULT: stream=" + expected], "missing or ambiguous runner result")
+    if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
+        raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
+                         + terminal_diagnostic(lines, suite))
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
@@ -572,7 +929,8 @@ def verify_result(text, api, suite, scale):
     check(not any(fragment in text for fragment in bad), "instrumentation reported a failure")
     result_index = lines.index(results[0])
     sort_codes = sort_diagnostic_progress(lines, result_index, suite)
-    qookie_progress(lines, result_index, suite, api, sort_codes)
+    watch_codes, _ = watch_later_progress(lines, result_index, suite, api, scale)
+    qookie_progress(lines, result_index, suite, api, sort_codes | watch_codes)
     if suite == "player-more-sort":
         expected_sort = [f"PLAYER_MORE_SORT player-more-{target}-{scale} actualEntry=true untouched=true cancelled=true drag=true recreated=true reopened=true isolated=true"
                          for target in ("audio", "music")]
@@ -605,6 +963,12 @@ def verify_result(text, api, suite, scale):
                 stages.append(line[len(marker):])
         check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
               "missing, repeated or out-of-order comment pagination stages")
+    if suite=="hiwear-account":
+        grouped=account_raw(text,"legacy",scale,expected_native="0")  # pinned Nexus One / wearos_square legacy lanes
+        dims={(f[3],f[4]) for _,frames in grouped.values() for f in frames}
+        check(len(dims)==1 and (api!="19" or dims=={(240,240)}),"wrong account screenshot dimensions")
+    elif any("ACCOUNT_UI " in line or "ACCOUNT_UI_FRAME " in line for line in lines):
+        raise ValueError("unexpected account receipt in another suite")
     if suite == "hiwear-manual":
         hiwear_transcript(text, api, scale)
     elif any("HIWEAR_" in line for line in lines):
@@ -615,6 +979,10 @@ def verify_result(text, api, suite, scale):
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"
                           for page in ("about", "page", "page-bottom")], "missing or stale rendered screens")
+
+
+class CorruptChunk(ValueError):
+    """PNG envelope present but an internal length or CRC is invalid."""
 
 
 def screenshot(encoded):
@@ -631,9 +999,9 @@ def screenshot(encoded):
         size = int.from_bytes(data[offset:offset + 4], "big")
         tag = data[offset + 4:offset + 8]
         end = offset + 8 + size
-        check(end + 4 <= len(data) and
-              zlib.crc32(data[offset + 4:end]) == int.from_bytes(data[end:end + 4], "big"),
-              "truncated/corrupt PNG chunk")
+        if (end + 4 > len(data) or
+                zlib.crc32(data[offset + 4:end]) != int.from_bytes(data[end:end + 4], "big")):
+            raise CorruptChunk("truncated/corrupt PNG chunk")
         if offset == 8:
             check(tag == b"IHDR" and size == 13, "invalid PNG header")
         elif tag == b"IHDR":
@@ -677,8 +1045,16 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "screenshot":
         Path(argv[1]).write_bytes(screenshot(sys.stdin.buffer.read()))
         return
+    if len(argv) in (8,9) and argv[0] == "hiwear-account-frames":
+        route=argv[8] if len(argv)==9 else "none"
+        check(route in ("none","hosted-wear-30"),"unknown account input route")
+        verify_account_files(Path(argv[1]), Path(argv[2]), Path(argv[3]), argv[4], argv[5], argv[6], argv[7],route=="hosted-wear-30")
+        return
     if len(argv) == 5 and argv[0] == "hiwear-frames":
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
+        return
+    if len(argv) == 6 and argv[0] == "watch-images":
+        verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
         return
     if len(argv) == 4 and argv[0] == "rotary-screenshots":
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))

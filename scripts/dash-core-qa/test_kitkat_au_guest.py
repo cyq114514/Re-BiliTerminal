@@ -18,6 +18,7 @@ class Guest:
         self.override = None
         self.window = "mCurrentFocus=Window{42 u0 com.example/Fake}"
         self.logs = ""
+        self.packages = "package:android\npackage:com.example.synthetic"
         self.window_status = self.log_status = "\r\nREBILI_EXIT=0\r\r\n"
         self.calls = []
         self.shard = "au"
@@ -33,6 +34,8 @@ class Guest:
             return RELOC + "Physical density: " + str(self.scale) + "\r\n"
         if a == ("shell", "dumpsys window windows; echo REBILI_EXIT=$?"):
             return self.window + self.window_status
+        if a == ("shell", "pm list packages; echo REBILI_EXIT=$?"):
+            return self.packages + "\r\nREBILI_EXIT=0\r\n"
         if a == ("shell", "logcat -d -v brief -s AndroidRuntime:E '*:S'; echo REBILI_EXIT=$?"):
             return self.logs + self.log_status
         raise AssertionError("unexpected guest action")
@@ -92,6 +95,50 @@ class Test(unittest.TestCase):
         self.adb.window = "mCurrentFocus=null"
         with self.assertRaisesRegex(ValueError,"infrastructure crash"):self.stage("au-end")
         self.assertTrue(json.loads((self.out / "kitkat-os-pre-square.json").read_text())["os_dialog"])
+    def test_retryable_boot_requires_real_clean_guest_and_stops_before_install(self):
+        self.adb.window = "mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+        with self.assertRaisesRegex(ValueError,"verified pre-APK"):
+            self.stage("au-boot")
+        proof=json.loads((self.out/"kitkat-preapk-os-failed.json").read_text())
+        self.assertEqual(proof["device_checks"],"NOT_RUN")
+        self.assertIs(proof["inventory_clean"],True)
+        self.assertEqual(proof["stage"],"au-boot")
+
+    def test_actual_legacy_linker_warning_still_requires_clean_inventory_and_remote_success(self):
+        self.adb.window = "mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+        self.adb.packages = RELOC + "package:android\r\r\npackage:com.example.synthetic"
+        with self.assertRaisesRegex(ValueError,"verified pre-APK"):
+            self.stage("au-boot")
+        proof=json.loads((self.out/"kitkat-preapk-os-failed.json").read_text())
+        self.assertIs(proof["inventory_clean"],True)
+
+    def test_noise_never_hides_dirty_or_conflicting_package_evidence(self):
+        samples=["package:android\npackage:com.RobinNotBad.BiliClient.re.test",
+                 "package:android\npackage:android",
+                 "package:android\nREBILI_EXIT=0",
+                 "package:android\nREBILI_EXIT=1",
+                 "package:android\nWARNING: linker: UNRELATED diagnostic",
+                 "package:android\npackage:two bad",
+                 "package:andro\rid",
+                 ""]
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.adb.packages=RELOC+sample
+                self.adb.window="mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+                with self.assertRaisesRegex(ValueError,"clean pre-APK inventory"):
+                    self.stage("au-boot")
+                self.assertFalse((self.out/"kitkat-preapk-os-failed.json").exists())
+
+    def test_dirty_or_unknown_boot_not_retryable(self):
+        for inventory in ("package:android\npackage:com.RobinNotBad.BiliClient.re.test",
+                          "Bad data", "package:android\npackage:android"):
+            with self.subTest(inventory=inventory):
+                self.adb.packages=inventory
+                self.adb.window="mCurrentFocus=Window{42 u0 Application Error: android.process.acore}"
+                with self.assertRaisesRegex(ValueError,"clean pre-APK inventory"):
+                    self.stage("au-boot")
+                self.assertFalse((self.out/"kitkat-preapk-os-failed.json").exists())
+
     def test_core_failure_observes_actual_acore_without_end_or_dialog_interaction(self):
         self.adb.shard = "core"; self.adb.size = "320x640"
         self.stage("core-boot")

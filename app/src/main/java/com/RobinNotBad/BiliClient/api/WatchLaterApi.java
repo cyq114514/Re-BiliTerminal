@@ -7,6 +7,7 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.StringUtil;
 import com.google.gson.annotations.SerializedName;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -65,9 +66,50 @@ public class WatchLaterApi {
     public static ArrayList<VideoCard> getWatchLaterList(int viewed) throws IOException, JSONException {
         String json = NetWorkUtil.getJson(
                 "https://api.bilibili.com/x/v2/history/toview/web?viewed=" + viewed).toString();
+        return parseList(json, false);
+    }
+
+    /** This page reconciles confirmed removals against the server. A failed read
+     * must not masquerade as an empty list and erase all other visible rows.
+     * The legacy API remains unchanged for other call sites. */
+    public static ArrayList<VideoCard> getWatchLaterListForPage(int viewed) throws IOException, JSONException {
+        String url = "https://api.bilibili.com/x/v2/history/toview/web?viewed=" + viewed;
+        try (Response response = NetWorkUtil.get(url)) {
+            if (!response.isSuccessful() || response.body() == null)
+                throw new IOException("稍后再看列表请求失败");
+            JSONObject json = new JSONObject(response.body().string());
+            Object code = json.opt("code");
+            JSONObject data = json.optJSONObject("data");
+            JSONArray rows = data == null ? null : data.optJSONArray("list");
+            if (!(code instanceof Integer || code instanceof Long) || ((Number) code).longValue() != 0
+                    || rows == null)
+                throw new IOException("稍后再看列表返回异常");
+            // One malformed identity must not silently replace the user's whole
+            // list. Explicit [] is the known empty result; null/missing is not.
+            long[] aids = new long[rows.length()];
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                Object aid = row == null ? null : row.opt("aid");
+                if (!(aid instanceof Integer || aid instanceof Long) || ((Number) aid).longValue() <= 0)
+                    throw new IOException("稍后再看列表稿件标识异常");
+                aids[i] = ((Number) aid).longValue();
+            }
+            ArrayList<VideoCard> cards = parseList(json.toString(), true);
+            if (cards.size() != aids.length) throw new IOException("稍后再看列表稿件解析失败");
+            for (int i = 0; i < cards.size(); i++) {
+                if (cards.get(i).aid != aids[i]) throw new IOException("稍后再看列表稿件标识不一致");
+            }
+            return cards;
+        }
+    }
+
+    private static ArrayList<VideoCard> parseList(String json, boolean strict) throws IOException {
         ApiResponse<WatchLaterData> resp = GsonUtil.fromJson(json, new com.google.gson.reflect.TypeToken<ApiResponse<WatchLaterData>>(){}.getType());
         ArrayList<VideoCard> list = new ArrayList<>();
-        if (resp == null || !resp.isSuccess() || resp.data == null || resp.data.list == null) return list;
+        if (resp == null || !resp.isSuccess() || resp.data == null || resp.data.list == null) {
+            if (strict) throw new IOException("稍后再看列表解析失败");
+            return list;
+        }
         for (WatchLaterItem item : resp.data.list) {
             if (item == null) continue;
             String upName = item.owner != null ? item.owner.name : "";
@@ -116,6 +158,25 @@ public class WatchLaterApi {
     public static int delete(long aid) throws IOException, JSONException {
         String per = "aid=" + aid + "&csrf=" + NetWorkUtil.getLoginCsrf();
         return GsonUtil.fromJson(Objects.requireNonNull(NetWorkUtil.post("https://api.bilibili.com/x/v2/history/toview/del", per, NetWorkUtil.webHeaders).body()).string(), ApiResponse.class).code;
+    }
+
+    /** The item-owned menu may retire only on a confirmed server success.
+     * Existing detail/default-card callers retain their legacy API behavior. */
+    public static int deleteForPage(long aid) throws IOException, JSONException {
+        if (aid <= 0) throw new IOException("稍后再看稿件标识异常");
+        String per = "aid=" + aid + "&csrf=" + NetWorkUtil.getLoginCsrf();
+        try (Response response = NetWorkUtil.post("https://api.bilibili.com/x/v2/history/toview/del",
+                per, NetWorkUtil.webHeaders)) {
+            if (!response.isSuccessful() || response.body() == null)
+                throw new IOException("稍后再看移除请求失败");
+            Object code = new JSONObject(response.body().string()).opt("code");
+            if (!(code instanceof Integer || code instanceof Long))
+                throw new IOException("稍后再看移除返回异常");
+            long actual = ((Number) code).longValue();
+            if (actual < Integer.MIN_VALUE || actual > Integer.MAX_VALUE)
+                throw new IOException("稍后再看移除返回异常");
+            return (int) actual;
+        }
     }
 
     public static int add(long aid) throws IOException, JSONException {

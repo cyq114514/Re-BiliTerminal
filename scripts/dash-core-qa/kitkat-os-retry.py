@@ -6,7 +6,7 @@ directory creation race during boot. Android crashes ``android.process.acore``
 before the APK is installed, so this is emulator infrastructure, not a product
 failure. The evidence guard stays strict:
 
-* only the exact marker written by ``kitkat-au-guest.py`` is retryable;
+* only a fresh, verified boot-only OS marker before APK installation is retryable;
 * the failed attempt stays in the uploaded artifact;
 * one fresh guest (``-wipe-data``) gets exactly one second attempt;
 * all other failures are terminal and the workflow's final AU/CORE gate stays.
@@ -15,10 +15,13 @@ failure. The evidence guard stays strict:
 from __future__ import annotations
 
 import argparse
+import errno
+import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -34,10 +37,78 @@ def output_root(env: dict[str, str]) -> Path:
     return Path(env.get("DASH_REWRITE_OUTPUT", "dash-core-qa-device"))
 
 
-def marker_is_acore(attempt: Path) -> bool:
+def boot_acore_retryable(attempt: Path, shard: str, env: dict[str, str]) -> bool:
+    """Only fresh and complete hosted pre-APK evidence may authorize a retry."""
+    def bounded(path: Path) -> bytes:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("not an ordinary receipt")
+        with path.open("rb") as stream:
+            data = stream.read(16385)
+        if len(data) > 16384:
+            raise ValueError("oversize receipt")
+        return data
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate receipt field")
+            result[key] = value
+        return result
+
+    def record(path):
+        return json.loads(bounded(path), object_pairs_hook=unique)
+
+    def exact(actual, expected):
+        # Python regards True as 1; JSON canonical comparison is type-sensitive.
+        return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
     try:
-        return (attempt / "kitkat-os-failed.txt").read_bytes() == MARKER
-    except (OSError, UnicodeError):
+        sha, run, num = (env.get(k, "") for k in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+        if (env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted"
+                or not re.fullmatch(r"[0-9a-f]{40}", sha) or sha == "0" * 40
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", run)
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", num)):
+            return False
+        serial = "emulator-" + ("5554" if shard == "au" else "5556")
+        avd, stage = "dash_" + shard + "19", shard + "-boot"
+        crash_name = "kitkat-os-" + stage + ".json"
+        geo_name = "kitkat-geometry-" + stage + ".json"
+        # The actual boot failure exits before creating any APK/media/test
+        # outputs. A later or unknown artifact contradicts boot-only evidence.
+        required = {"kitkat-os-failed.txt", "kitkat-preapk-os-failed.json", geo_name, crash_name}
+        if (env.get("ANDROID_SERIAL") != serial or attempt.is_symlink()
+                or attempt.parent.is_symlink() or not attempt.is_dir()
+                or {p.name for p in attempt.iterdir()} != required):
+            return False
+        if bounded(attempt / "kitkat-os-failed.txt") != MARKER:
+            return False
+        proof = record(attempt / "kitkat-preapk-os-failed.json")
+        if not exact(proof, {"schema":1, "serial":serial, "stage":stage, "avd":avd,
+                             "inventory_clean":True, "device_checks":"NOT_RUN"}):
+            return False
+        geo = record(attempt / geo_name)
+        if not exact(geo, {"serial":serial, "avd":avd, "stage":stage, "geometry":[
+                {"Physical":"240x240" if shard=="au" else "320x640"}, {"Physical":"160"}]}):
+            return False
+        crash = record(attempt / crash_name)
+        if (not isinstance(crash, dict) or set(crash) != {"os_dialog","acore_crash","acore_frames"}
+                or type(crash["os_dialog"]) is not bool or type(crash["acore_crash"]) is not bool
+                or not (crash["os_dialog"] or crash["acore_crash"])
+                or not isinstance(crash["acore_frames"], list) or len(crash["acore_frames"]) > 24
+                or not all(isinstance(frame, str) and re.fullmatch(r"[A-Za-z0-9_.$<>]+", frame)
+                           for frame in crash["acore_frames"])):
+            return False
+        # One retry across transport+boot; validate the complete, fixed schema
+        # of the same actual hosted invocation rather than accepting None == None.
+        meta = record(attempt.parent / f"emulator-preflight-{serial}-attempt1.json")
+        return exact(meta, {"schema":1, "preflight_only":True, "preflight":"READY_FOR_FENCE",
+                     "serial":serial, "expected_api":"19", "observed_api":"19",
+                     "expected_abi":None, "observed_abi":None, "retries":[],
+                     "device_checks":"NOT_RUN", "merge_authorized":False, "sha":sha,
+                     "run":run, "run_attempt":num, "preflight_attempt":"1",
+                     "category":"NONE", "phase":"complete", "rc":0})
+    except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
         return False
 
 
@@ -60,14 +131,53 @@ def _adb(serial: str, *args: str) -> list[str]:
     return ["adb", "-s", serial, *args]
 
 
-def _avd_locks(env: dict[str, str], avd: str) -> tuple[Path, ...]:
+def _avd_lock_count(env: dict[str, str], avd: str) -> int | None:
     avd_home = env.get("ANDROID_AVD_HOME")
     if not avd_home:
         avd_home = str(Path(env.get("HOME", ".")) / ".android" / "avd")
     directory = Path(avd_home) / (avd + ".avd")
-    if not directory.is_dir():
-        return ()
-    return tuple(directory.glob("*.lock"))
+    # Missing/unreadable AVD is not proof that all locks cleared.
+    try:
+        return sum(entry.name.endswith(".lock") for entry in directory.iterdir())
+    except OSError:
+        return None
+
+
+def _transport_state(run, env: dict[str, str], serial: str, timeout: float) -> str:
+    # get-state also errors on ambiguous/failed adb calls. Only a successful
+    # empty inventory of this isolated runner proves the transport is gone.
+    try:
+        result = run(["adb", "devices"], env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "query-timeout"
+    if result.returncode != 0:
+        return "query-error"
+    lines = result.stdout.splitlines()
+    if not lines or lines[0] != "List of devices attached":
+        return "unknown"
+    rows = [row for row in lines[1:] if row]
+    if not rows:
+        return "absent"
+    if len(rows) == 1:
+        fields = rows[0].split()
+        if len(fields) == 2 and fields[0] == serial:
+            return fields[1] if fields[1] in {"device", "offline", "unauthorized"} else "present"
+    return "unexpected-inventory"
+
+
+def _loopback_port(port: int) -> str:
+    # Never contact the guest or listen. A successful exclusive bind proves
+    # that the console/adb port can be reused, even if adb dropped its row
+    # before the emulator process stopped. Ignore only unavailable IPv6.
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                probe.bind((address, port))
+        except OSError as err:
+            if family == socket.AF_INET6 and err.errno in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+                continue
+            return "busy" if err.errno == errno.EADDRINUSE else "unknown"
+    return "free"
 
 
 def restart_emulator(
@@ -79,6 +189,7 @@ def restart_emulator(
     popen=subprocess.Popen,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    port_state=_loopback_port,
 ) -> None:
     serial = env.get("ANDROID_SERIAL", "")
     match = SERIAL.fullmatch(serial)
@@ -98,26 +209,28 @@ def restart_emulator(
 
     # Stop the failed guest and wait for both adb and the AVD locks to clear.
     # Never start a second instance while the old one still owns the AVD.
-    run(
-        _adb(serial, "emu", "kill"),
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
     deadline = monotonic() + 120
-    while monotonic() < deadline:
-        state = run(
-            _adb(serial, "get-state"),
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        stopped = state.returncode != 0 or state.stdout.strip() != "device"
-        if stopped and not _avd_locks(env, avd):
+    try:
+        kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=20).returncode
+    except subprocess.TimeoutExpired:
+        kill = "timeout"
+    transport, locks = "not-queried", None
+    console = data = "not-queried"
+    while (remaining := deadline - monotonic()) > 0:
+        transport = _transport_state(run, env, serial, min(5, remaining))
+        locks = _avd_lock_count(env, avd)
+        console, data = port_state(int(port)), port_state(int(port) + 1)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
             break
-        sleep(1)
-    else:
-        raise RuntimeError("KitKat guest did not stop; refusing to launch a second one")
+        if transport == "absent" and locks == 0 and console == data == "free":
+            break
+        sleep(min(1, remaining))
+    if remaining <= 0:
+        raise RuntimeError("KitKat guest shutdown timeout; refusing to launch a second one "
+                           "(emu-kill=%s, adb=%s, avd-locks=%s, console-port=%s, adb-port=%s)"
+                           % (kill, transport, "unknown" if locks is None else locks, console, data))
     sleep(2)
 
     log_path = root / "kitkat-os-retry" / (shard + "-attempt2-emulator.log")
@@ -194,11 +307,16 @@ def retry_once(
     root: Path | None = None,
 ) -> int:
     base = root if root is not None else output_root(env)
-    result = run_attempt_fn(debug, tests, shard, env)
+    first_env = dict(env, CI_EXPECTED_API="19", CI_PREFLIGHT_ATTEMPT="1")
+    # The output of an earlier attempt must never authorize a new retry.
+    if (base / shard).exists():
+        print("[kitkat-os-retry] stale shard evidence; refusing to replay", flush=True)
+        return 1
+    result = run_attempt_fn(debug, tests, shard, first_env)
     if result == 0:
         return 0
     attempt = base / shard
-    if not marker_is_acore(attempt):
+    if not boot_acore_retryable(attempt, shard, first_env):
         return result
     archive = base / "kitkat-os-retry" / (shard + "-attempt1")
     if archive.exists():
@@ -220,7 +338,7 @@ def retry_once(
     except Exception as error:  # Keep the failed run, but never mask the reason.
         print("[kitkat-os-retry] %s: fresh guest unavailable: %s" % (shard, error), flush=True)
         return 1
-    return run_attempt_fn(debug, tests, shard, env)
+    return run_attempt_fn(debug, tests, shard, dict(env, CI_EXPECTED_API="19", CI_PREFLIGHT_ATTEMPT="2"))
 
 
 def main(argv: list[str] | None = None) -> int:
