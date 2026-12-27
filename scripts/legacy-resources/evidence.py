@@ -914,12 +914,29 @@ def terminal_diagnostic(lines, suite=""):
     return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
 
 
+HIWEAR_AUTO_SUITES = ("hiwear-auto-square", "hiwear-auto-round")
+
+
+def hiwear_auto_text(raw):
+    """Accept exact UTF-8 LF/CRLF framing without repairing damaged receipts."""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="strict")
+    check(isinstance(raw, str), "invalid automatic announcement transcript")
+    # The bytes-to-text boundary must preserve literal CR until after complete
+    # CRLF pairs are normalized. str.splitlines() accepts other separators
+    # (including VT, FF, NEL), and universal newline mode accepts lone CR.
+    text = raw.replace("\r\n", "\n")
+    check(text.endswith("\n") and not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]", text),
+          "invalid automatic announcement transcript framing")
+    return text
+
+
 def hiwear_auto_receipts(text, api, suite, scale):
     """Only the two exact real pointer cases and final OFF receipt are accepted."""
     check(api in ("19", "21", "28") and scale == "180" and suite in
-          ("hiwear-auto-square", "hiwear-auto-round"), "unknown automatic announcement case")
+          HIWEAR_AUTO_SUITES, "unknown automatic announcement case")
     shape = suite.rsplit("-", 1)[1]
-    compact = [line for line in text.splitlines() if line.strip()]
+    compact = [line for line in hiwear_auto_text(text).split("\n") if line.strip()]
     terminal = f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}"
     check(compact[-2:] == [terminal, "INSTRUMENTATION_CODE: -1"] and compact.count(terminal) == 1,
           "automatic announcement lacks exact successful terminal")
@@ -938,6 +955,7 @@ def hiwear_auto_receipts(text, api, suite, scale):
     digest = r"([0-9a-f]{64})"
     rectangle = r"([0-9]{1,5},[0-9]{1,5},[0-9]{1,5},[0-9]{1,5})"
     records = []
+    profiles = []
     for line,case,requests in zip(pairs,("menu","recommend"),(2,4)):
         m = re.fullmatch(f"HIWEAR_AUTO {shape}-180 {case} w="+n+" h="+n+" physicalDpi="+n+" dpi="+n
                          +f" native=0 logical={int(shape=='round')} window="+n+" x="+n+" y="+n
@@ -961,7 +979,8 @@ def hiwear_auto_receipts(text, api, suite, scale):
         hashes=m.groups()[8:12]
         check(hashes[2]!=hashes[3], "automatic announcement modal never changed")
         records.append((case,w,h,hashes,title_ink,touch_ink))
-    check(records[0][1:3]==records[1][1:3],"inconsistent physical device geometry")
+        profiles.append((w,h,physical,dpi))
+    check(profiles[0] == profiles[1], "inconsistent physical device geometry or density")
     return records
 
 
@@ -981,9 +1000,13 @@ def verify_result(text, api, suite, scale):
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
           (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
            and scale in ("100","150","180")) or
-          (suite in ("hiwear-auto-square","hiwear-auto-round") and scale=="180"),
+          (suite in HIWEAR_AUTO_SUITES and scale=="180"),
           "unexpected suite or scale")
-    lines = text.splitlines()
+    if suite in HIWEAR_AUTO_SUITES:
+        text = hiwear_auto_text(text)
+        lines = text.split("\n")
+    else:
+        lines = text.splitlines()
     expected = "PASS " + suite.replace("-", " ") + " SDK " + api
     # Framework instrumentation custom runner uses Activity.RESULT_OK == -1.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -1041,7 +1064,7 @@ def verify_result(text, api, suite, scale):
         raise ValueError("unexpected account receipt in another suite")
     if suite == "hiwear-manual":
         hiwear_transcript(text, api, scale)
-    elif suite in ("hiwear-auto-square","hiwear-auto-round"):
+    elif suite in HIWEAR_AUTO_SUITES:
         hiwear_auto_receipts(text,api,suite,scale)
     elif any("HIWEAR_" in line for line in lines):
         raise ValueError("unexpected HiWear receipt in another suite")
@@ -1126,7 +1149,7 @@ def main(argv):
         verify_hiwear_files(Path(argv[1]), Path(argv[2]), argv[3], argv[4])
         return
     if len(argv) == 6 and argv[0] == "hiwear-auto-images":
-        verify_hiwear_auto_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
+        verify_hiwear_auto_images(Path(argv[1]).read_bytes(), *argv[2:5], Path(argv[5]))
         return
     if len(argv) == 6 and argv[0] == "watch-images":
         verify_watch_images(Path(argv[1]).read_text(), *argv[2:5], Path(argv[5]))
@@ -1135,7 +1158,7 @@ def main(argv):
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
         return
     if len(argv) == 5 and argv[0] == "result":
-        verify_result(Path(argv[1]).read_text(), *argv[2:])
+        verify_result(Path(argv[1]).read_bytes() if argv[3] in HIWEAR_AUTO_SUITES else Path(argv[1]).read_text(), *argv[2:])
         return
     if argv == ["producer"]:
         binding = producer_binding(os.environ)

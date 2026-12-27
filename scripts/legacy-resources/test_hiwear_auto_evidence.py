@@ -2,10 +2,11 @@
 import hashlib
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 import zlib
-from evidence import verify_result, verify_hiwear_auto_images
+from evidence import main as evidence_main, verify_result, verify_hiwear_auto_images
 
 
 def png(seed, blank=False, width=240, height=240):
@@ -64,6 +65,78 @@ class HiwearAutoEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_result(normal,"19","hiwear-auto-square","180")
 
+    def test_raw_utf8_line_boundaries_and_density_binding(self):
+        digests = {"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        normal = envelope("round",digests,api="21").encode("utf-8")
+        positives=(normal, normal.replace(b"\n",b"\r\n"))
+        bad_boundaries = [normal.replace(b"SDK 21\nINSTRUMENTATION_CODE", b"SDK 21"+separator+b"INSTRUMENTATION_CODE") for separator in
+                          (b"\r",b"\v",b"\f",b"\xc2\x85",b"\xe2\x80\xa8",b"\xe2\x80\xa9")]
+        negatives = [
+            normal[:-1],
+            normal.replace(b"physicalDpi=160",b"physicalDpi=16\r0",1),
+            normal.replace(b"physicalDpi=160",b"physicalDpi=16\x000",1),
+            normal.replace(b"HIWEAR_AUTO ",b"HIWEAR_AUTO \xff",1),
+            normal.replace(b"physicalDpi=160 dpi=288",b"physicalDpi=161 dpi=289",1),
+            normal.replace(b"physicalDpi=160 dpi=288",b"physicalDpi=160 dpi=287",1),
+        ]+bad_boundaries
+        with tempfile.TemporaryDirectory() as td:
+            source=Path(td)/"transcript.txt"
+            args=["result",str(source),"21","hiwear-auto-round","180"]
+            for content in positives:
+                verify_result(content,"21","hiwear-auto-round","180")
+                source.write_bytes(content)
+                evidence_main(args)
+            for content in negatives:
+                # Both direct and on-disk paths must reject; no universal-newline
+                # conversion, invalid UTF-8 decoding, control removal or repair.
+                with self.subTest(content=content[:65]):
+                    with self.assertRaises(ValueError):
+                        verify_result(content,"21","hiwear-auto-round","180")
+                    source.write_bytes(content)
+                    with self.assertRaises(ValueError):
+                        evidence_main(args)
+
+    def test_actual_run_suite_preserves_new_transcript_raw_and_old_behavior(self):
+        digests = {"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        normal = envelope("square",digests).encode("utf-8").replace(b"\n",b"\r\n")
+        root=Path(__file__).resolve().parents[2]
+        script=(root/"scripts/legacy-resources/device.sh").read_text()
+        body=script[script.index("run_suite() {"):script.index("\nphase device-exercise")]
+        with tempfile.TemporaryDirectory() as td:
+            temp=Path(td); (temp/"legacy-evidence").mkdir()
+            (temp/"scripts").symlink_to(root/"scripts", target_is_directory=True)
+            incoming=temp/"guest.txt"
+            command=r"""
+set -Eeuo pipefail
+API=19
+app=synthetic
+runner=synthetic
+adb(){ if [[ $1 == shell && $2 == am && $3 == instrument ]]; then cat guest.txt; fi; }
+timeout(){ shift 3; "$@"; }
+BODY
+run_suite "$1" "$2"
+""".replace("BODY",body)
+            # Only the command producing the actual transcript is synthetic.
+            # The device.sh branch, saved evidence and Python CLI are real.
+            for suite,scale,raw,expected_rc,expected_bytes in (
+                ("hiwear-auto-square","180",normal,0,normal),
+                ("hiwear-auto-square","180",normal.replace(b"physicalDpi=160",b"physicalDpi=16\r0",1),1,None),
+                ("hiwear-auto-square","180",normal[:-2],1,None),
+                ("codename","100",
+                 b"CODENAME codename-100 captured about\r\nCODENAME codename-100 captured page\r\n"
+                 b"CODENAME codename-100 captured page-bottom\r\n"
+                 b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\r\nINSTRUMENTATION_CODE: -1\r\n",
+                 0,b"CODENAME codename-100 captured about\nCODENAME codename-100 captured page\n"
+                   b"CODENAME codename-100 captured page-bottom\n"
+                   b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\nINSTRUMENTATION_CODE: -1\n")):
+                with self.subTest(suite=suite,expected_rc=expected_rc):
+                    incoming.write_bytes(raw)
+                    proc=subprocess.run(["bash","-c",command,"test",suite,scale], cwd=temp,
+                                        capture_output=True, timeout=20)
+                    self.assertEqual(proc.returncode,expected_rc,proc.stderr.decode("utf-8"))
+                    self.assertEqual((temp/"legacy-evidence"/f"{suite}-{scale}.txt").read_bytes(),
+                                     raw if expected_bytes is None else expected_bytes)
+
     def test_original_png_crc_hash_geometry_and_contrast(self):
         with tempfile.TemporaryDirectory() as td:
             folder=Path(td)
@@ -76,6 +149,13 @@ class HiwearAutoEvidenceTest(unittest.TestCase):
             normal=envelope("square",digests)
             verify_result(normal,"19","hiwear-auto-square","180")
             verify_hiwear_auto_images(normal,"19","hiwear-auto-square","180",folder)
+            raw=folder/"transcript.txt"
+            args=["hiwear-auto-images",str(raw),"19","hiwear-auto-square","180",str(folder)]
+            raw.write_bytes(normal.encode().replace(b"\n",b"\r\n"))
+            evidence_main(args)
+            raw.write_bytes(normal.encode().replace(b"SDK 19\nINSTRUMENTATION_CODE",b"SDK 19\rINSTRUMENTATION_CODE"))
+            with self.assertRaises(ValueError):
+                evidence_main(args)
             path=folder/"hiwear-auto-square-180-menu-touch.png"
             original=path.read_bytes()
             for bad in (png(7),original[:-1]):

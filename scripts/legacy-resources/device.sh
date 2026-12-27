@@ -408,7 +408,13 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round ]]; then
+        # Preserve the new mandatory evidence verbatim: deleting embedded CR
+        # could turn a malformed field into an apparently valid receipt.
+        timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
+    else
+        timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" | tr -d '\r' >"$out"
+    fi
     if [[ -n $observer ]]; then
         kill "$observer" 2>/dev/null || :
         wait "$observer" 2>/dev/null || :
@@ -491,7 +497,7 @@ for shape in square round; do
     python3 -B scripts/legacy-resources/evidence.py hiwear-auto-images "legacy-evidence/$suite-180.txt" "$API" "$suite" 180 legacy-evidence
     hiwear_auto_pending=
 done
-printf 'API %s: actual automatic announcement Menu/Recommend, real touch and original PNG at 1.8×; native square and logical round; offline fixture. Not physical round hardware.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
+printf 'API %s: actual automatic announcement Menu/Recommend, real touch and original PNG at 1.8×; non-round AVD, logical square/round (API19 physical 240×240); offline fixture. Not physical round hardware.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
 current_suite=qookie-frame-transfer
 # Real Android Canvas renders saved by the isolated fixture. Keep the same private
 # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
