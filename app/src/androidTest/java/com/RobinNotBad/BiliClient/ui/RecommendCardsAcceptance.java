@@ -332,6 +332,10 @@ final class RecommendCardsAcceptance {
         }
         return "other";
     }
+    static boolean knownAcoreCrash(int sdk, boolean attempted, boolean liveWaitingSettings,
+                                   boolean same, String kind) {
+        return sdk == 19 && !attempted && liveWaitingSettings && same && "acore-crash".equals(kind);
+    }
     // END PURE KITKAT SYSTEM ERROR IDENTITY
 
     // AOSP android-4.4_r1.2 AppErrorDialog/AppNotRespondingDialog both
@@ -373,7 +377,10 @@ final class RecommendCardsAcceptance {
 
     // No window text, screenshots or interaction with unknown KitKat windows.
     // A process-name match is only a diagnostic hint, never a dismissal policy.
-    private String kitkatFocusEvidence() {
+    private String kitkatFocusEvidence() { return kitkatFocusEvidence(null); }
+
+    // Optional observation only. Never interact from the diagnostic.
+    private String kitkatFocusEvidence(AccessibilityNodeInfo[] exactCrash) {
         AccessibilityNodeInfo root = i.getUiAutomation().getRootInActiveWindow();
         if (root == null) return "root=absent";
         try {
@@ -392,7 +399,7 @@ final class RecommendCardsAcceptance {
             boolean frame = "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()));
             String prefix = "root=android frame=" + frame
                     + " rootVisible=" + root.isVisibleToUser() + " acoreMention=" + acoreMention;
-            // Only this offline API19 failure diagnostic inspects the active
+            // Only this offline API19 classifier inspects the active
             // root. Classify the precise known fixture process, not all crash,
             // permission/consent or generic Android dialogs.
             if (id < 0 || id == Integer.MAX_VALUE || !frame || !root.isVisibleToUser() || !acoreMention) return prefix + " exactError=other";
@@ -417,6 +424,8 @@ final class RecommendCardsAcceptance {
                         && java.util.Arrays.equals(a,systemErrorNodes(again,anr,false,"android:id/message"))
                         && java.util.Arrays.equals(ok,systemErrorNodes(again,close,true,"android:id/button1"))
                         && java.util.Arrays.equals(w,systemErrorNodes(again,wait,true,"android:id/button2"));
+                if (exactCrash != null && same && "acore-crash".equals(kind))
+                    exactCrash[0] = AccessibilityNodeInfo.obtain(again);
             } finally { again.recycle(); }
             return prefix + " exactError=" + (same ? kind : "other") + " resources=" + resources
                     + " sameRoot=" + same + " crash=" + c[0] + "," + c[1]
@@ -461,6 +470,45 @@ final class RecommendCardsAcceptance {
             finally { root.recycle(); }
         } catch (Exception | AssertionError ex) { report.append(" diagnostic=").append(ex.getClass().getSimpleName()); }
         return report.append(' ').append(activeWindow()).toString();
+    }
+
+    // One acknowledgement per isolated KitKat test process. No ANR, app
+    // crash, unidentified window, generic OK, activity restart or test retry.
+    private boolean acoreAttempted;
+    private void acknowledgeAcore(RecommendSearchSettingsActivity settings,long deadline) {
+        if (Build.VERSION.SDK_INT != 19 || acoreAttempted) return;
+        AccessibilityNodeInfo[] observed = {null};
+        try {
+            kitkatFocusEvidence(observed);
+            AccessibilityNodeInfo root = observed[0];
+            if (root == null) return;
+            String close = systemErrorText("force_close", false);
+            if (close == null) return;
+            List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(close);
+            try {
+                if (nodes.size() != 1) return;
+                AccessibilityNodeInfo button = nodes.get(0);
+                boolean[] waiting = {false};
+                ui(() -> waiting[0] = !settings.isDestroyed() && !settings.isFinishing()
+                        && settings.getWindow().getDecorView().isAttachedToWindow() && !settings.hasWindowFocus());
+                AccessibilityNodeInfo[] fresh = {null};
+                try {
+                    kitkatFocusEvidence(fresh);
+                    boolean same = fresh[0] != null && root.equals(fresh[0])
+                            && root.getWindowId() == fresh[0].getWindowId();
+                    if (!knownAcoreCrash(Build.VERSION.SDK_INT, acoreAttempted, waiting[0], same,
+                            fresh[0] == null ? "other" : "acore-crash")) return;
+                    if (!button.refresh() || !"android:id/button1".equals(button.getViewIdResourceName())
+                            || !exactSystemNode(close, String.valueOf(button.getText()), true,
+                            String.valueOf(button.getPackageName()), String.valueOf(button.getClassName()),
+                            root.getWindowId(), button.getWindowId(), button.isVisibleToUser(),
+                            button.isEnabled(), button.isClickable()) || SystemClock.elapsedRealtime() >= deadline) return;
+                    acoreAttempted = true;
+                    stage("API19 confirmed android.process.acore system crash at settings; one close attempt");
+                    require(button.performAction(AccessibilityNodeInfo.ACTION_CLICK), "confirmed system crash did not close");
+                } finally { if (fresh[0] != null) fresh[0].recycle(); }
+            } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
+        } finally { if (observed[0] != null) observed[0].recycle(); }
     }
 
     private Bitmap textFrame(TextView text) {
@@ -702,6 +750,8 @@ final class RecommendCardsAcceptance {
                 });
                 if (!interactive[0]) {
                     acknowledgeRoundIntro();
+                    if (!state[0] && state[1] && state[2] && Build.VERSION.SDK_INT == 19)
+                        acknowledgeAcore(settings,focusDeadline);
                     if (!selectedTask && Build.VERSION.SDK_INT == 30) selectedTask = foregroundFromWearStart(settings);
                     SystemClock.sleep(100);
                 }

@@ -1,4 +1,4 @@
-"""Compile and exercise the pure identity used only for red KitKat focus diagnostics."""
+"""Compile and exercise the pure identity for KitKat focus diagnostics and the isolated exact crash action."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -37,6 +37,13 @@ class KitkatSystemEvidenceTest(unittest.TestCase):
                 require(!exactSystemNode(exact,exact,true,"android","android.widget.Button",1,1,true,false,true));
                 require(!exactSystemNode(exact,exact,true,"android","android.widget.Button",1,1,true,true,false));
                 require(!exactSystemNode(exact,exact,true,"android","android.widget.TextView",1,1,true,true,true));
+                for (int mask=0;mask<16;mask++) {
+                    for (String kind : new String[]{"acore-crash","acore-anr","other",null}) {
+                        boolean observed=knownAcoreCrash((mask&1)==0?19:30,(mask&2)!=0,
+                                (mask&4)==0,(mask&8)==0,kind);
+                        require(observed==(mask==0 && "acore-crash".equals(kind)));
+                    }
+                }
                 require(kitkatErrorKind(true,true,1,0,1,0).equals("acore-crash"));
                 require(kitkatErrorKind(true,true,0,1,1,1).equals("acore-anr"));
                 require(kitkatErrorKind(true,false,1,0,1,0).equals("other"));
@@ -61,6 +68,16 @@ class KitkatSystemEvidenceTest(unittest.TestCase):
         self.assertIn('!node.refresh()', evidence)
         self.assertIn('id == Integer.MAX_VALUE', evidence)
         self.assertIn('(same ? kind : "other")',evidence)
+        action=source.split("private void acknowledgeAcore(",1)[1].split("private Bitmap textFrame(",1)[0]
+        self.assertEqual(action.count("button.performAction("),1)
+        self.assertLess(action.index("acoreAttempted = true"),action.index("button.performAction("))
+        self.assertIn("kitkatFocusEvidence(observed)",action)
+        self.assertIn("kitkatFocusEvidence(fresh)",action)
+        self.assertIn("root.equals(fresh[0])",action)
+        self.assertIn('!"android:id/button1".equals(button.getViewIdResourceName())',action)
+        self.assertIn("SystemClock.elapsedRealtime() >= deadline",action)
+        self.assertIn("exactSystemNode(close",action)
+        self.assertNotIn("sendPointerSync",action)
         # The diagnostic carries only finite labels, booleans and bounded
         # counts; no unrecognised text, process or ID is included in its print.
         report=evidence.split('return prefix + " exactError="',1)[1].split(";",1)[0]
