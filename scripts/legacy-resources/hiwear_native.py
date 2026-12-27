@@ -46,7 +46,11 @@ def classify(result, suite, raw):
     tid, name = match.groups()
     roles = {"RenderThread": "render", "HeapTaskDaemon": "heap", "FinalizerDaemon": "finalizer",
              "ReferenceQueueD": "reference", "JDWP": "debugger", "Signal Catcher": "signal"}
+    roles.update({"GCDaemon":"gc", "HeapTrimmerDaem":"trim", "DefaultDispatch":"dispatcher",
+                  "FinalizerWatchd":"watchdog", "ReferenceQueueD":"reference"})
     thread = "main" if tid == pid else roles.get(name, "other")
+    if tid != pid and re.fullmatch(r"Binder_[0-9A-F]{1,4}", name):
+        thread = "binder"
     lines = [s for _,s in debug[start+1:]]
     signals = [s for s in lines if s.startswith("signal ")]
     if len(signals) != 1:
@@ -58,13 +62,25 @@ def classify(result, suite, raw):
     if lines.count("backtrace:") != 1:
         return summary
     frames = []
+    categories = []
+    # Only known ART subsystem names, never the native PC, offset or raw symbol.
+    symbols = {"gc::":"gc", "verifier::":"verify", "ClassLinker::":"class-link",
+               "interpreter::":"interpreter", "JNI::":"jni", "Thread::":"thread",
+               "mirror::":"mirror", "Monitor::":"monitor", "Runtime::":"runtime",
+               "StackVisitor::":"stack", "instrumentation::":"instrumentation"}
     for i, line in enumerate(lines[lines.index("backtrace:")+1:][:4]):
         frame = re.fullmatch(r" +#0"+str(i)+r" +pc +[0-9a-f]{8} +([^ ]+)(?: .*)?", line)
         if not frame:
             break
         lib = re.fullmatch(r"/system/lib/(lib[A-Za-z0-9_]+)\.so", frame[1])
         frames.append(lib[1] if lib and lib[1] in LIBS else "other")
-    return summary + (" libs="+",".join(frames) if frames else "")
+        if frames[-1] == "libart":
+            for prefix, category in symbols.items():
+                if "(art::"+prefix in line:
+                    categories.append(str(i)+"-"+category)
+                    break
+    return (summary + (" libs="+",".join(frames) if frames else "")
+            + (" art="+",".join(categories) if categories else ""))
 
 
 def collect(result, suite):

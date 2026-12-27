@@ -45,7 +45,7 @@ jobs:
           cp subject/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/
           git -C subject log -1 --format='%H %T' > comparison.txt
           sha256sum pair/*.apk | tee -a comparison.txt
-      - name: Fresh isolated API21, original order through both automatic profiles
+      - name: Fresh isolated API21, both automatic profiles before manual and account
         run: bash scripts/legacy-resources/contrast-284.sh
       - uses: actions/upload-artifact@v4
         if: always()

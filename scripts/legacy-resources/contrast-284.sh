@@ -168,6 +168,21 @@ run_suite() {
     printf 'LEGACY_SUITE_VERIFIED %s\n' "$last_suite"
 }
 phase device-exercise
+# Fixed order contrast only. Never use these results for the mandatory gate.
+for shape in square round; do
+    suite="hiwear-auto-$shape"
+    hiwear_auto_pending="$shape"
+    run_suite "$suite" 180 150
+    for action in menu recommend; do
+        for stage in title touch-first touch after; do
+            current_suite="hiwear-auto-frame-$shape-$action-$stage"
+            copy_menu_shot "hiwear-auto-$shape-180-$action-$stage.png" hiwear-auto
+        done
+    done
+    current_suite="hiwear-auto-receipt-$shape"
+    python3 -B scripts/legacy-resources/evidence.py hiwear-auto-images "legacy-evidence/$suite-180.txt" "$API" "$suite" 180 legacy-evidence
+    hiwear_auto_pending=
+done
 run_suite legacy-resources 100
 hiwear_manual_started=1
 run_suite hiwear-manual 100
@@ -209,21 +224,4 @@ for scale in 100 180; do
         python3 -B scripts/legacy-resources/evidence.py hiwear-frames legacy-evidence \
             "legacy-evidence/hiwear-manual-$scale.txt" "$shape" "$scale"
     done
-done
-# Reuse the existing three old-API AVDs, after the original manual/account
-# portrait and PNG contracts. Each high-scale logical profile starts a fresh
-# app process via run_suite; no new emulator or real network/account.
-for shape in square round; do
-    suite="hiwear-auto-$shape"
-    hiwear_auto_pending="$shape"
-    run_suite "$suite" 180 150
-    for action in menu recommend; do
-        for stage in title touch-first touch after; do
-            current_suite="hiwear-auto-frame-$shape-$action-$stage"
-            copy_menu_shot "hiwear-auto-$shape-180-$action-$stage.png" hiwear-auto
-        done
-    done
-    current_suite="hiwear-auto-receipt-$shape"
-    python3 -B scripts/legacy-resources/evidence.py hiwear-auto-images "legacy-evidence/$suite-180.txt" "$API" "$suite" 180 legacy-evidence
-    hiwear_auto_pending=
 done

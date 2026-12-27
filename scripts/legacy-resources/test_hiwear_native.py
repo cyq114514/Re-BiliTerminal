@@ -22,6 +22,9 @@ class NativeDiagnostic(unittest.TestCase):
     def test_same_pid_only_fixed_categories(self):
         self.assertEqual(classify(RESULT, SUITE, LOG),
                          "API21 native lastStep=menu-open thread=render signal=SIGSEGV libs=libhwui,other")
+        art = LOG.replace("RenderThread", "DefaultDispatch").replace("libhwui.so (SECRET)", "libart.so (art::gc::SECRET)")
+        self.assertEqual(classify(RESULT, SUITE, art),
+                         "API21 native lastStep=menu-open thread=dispatcher signal=SIGSEGV libs=libart,other art=0-gc")
         with self.assertRaises(ValueError):
             verify_result(RESULT, "21", SUITE, "180")
         for raw in (LOG.replace("pid: 1234","pid: 1235"), LOG.replace(".test ", ".other "),
