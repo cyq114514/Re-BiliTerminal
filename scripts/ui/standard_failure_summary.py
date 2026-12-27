@@ -137,54 +137,7 @@ def failure_ids(xml_bytes, selected):
     return failures[:MAX_FAILURES]
 
 
-def interrupted(raw, selected):
-    """Only name a last observed start, never infer which test caused an interruption."""
-    if not raw or not selected or not raw.endswith(b"\n"):
-        return []
-    text = raw.decode("utf-8").replace("\r\n", "\n")
-    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]",text):
-        return []
-    fields, current, count, total = {}, None, 0, None
-    for line in text.split("\n"):
-        if line.startswith("INSTRUMENTATION_RESULT:"):
-            break
-        if line.startswith("INSTRUMENTATION_STATUS: "):
-            key, sep, value = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
-            if not sep or key in fields:
-                return []
-            fields[key] = value
-        elif line.startswith("INSTRUMENTATION_STATUS_CODE:"):
-            if line == "INSTRUMENTATION_STATUS_CODE: 1":
-                name = (fields.get("class"), fields.get("test"))
-                total = total or fields.get("numtests")
-                count += 1
-                if (current or name not in selected or fields.get("current") != str(count)
-                        or fields.get("id") != "AndroidJUnitRunner" or fields.get("numtests") != total
-                        or not re.fullmatch(r"[1-9]\d{0,2}",total or "") or not count <= int(total) <= MAX_CASES):
-                    return []
-                current = name
-            elif line in ("INSTRUMENTATION_STATUS_CODE: 0", "INSTRUMENTATION_STATUS_CODE: -1",
-                          "INSTRUMENTATION_STATUS_CODE: -2", "INSTRUMENTATION_STATUS_CODE: -3",
-                          "INSTRUMENTATION_STATUS_CODE: -4"):
-                if not current or current != (fields.get("class"), fields.get("test")):
-                    return []
-                current = None
-            else:
-                return []
-            fields = {}
-    if current and not fields:
-        return [f"Standard interrupted last-start={current[0]}#{current[1]} index={count} outcome=unknown"]
-    return []
-
-
 def main(argv):
-    if len(argv)==3 and argv[0]=="interrupted":
-        try:
-            for row in interrupted(bounded(argv[1], JUNIT_LIMIT), selected_methods(argv[2])):
-                print(row)
-        except (OSError, ValueError, UnicodeError):
-            return 1
-        return 0
     if len(argv) != 2:
         return 2
     try:
