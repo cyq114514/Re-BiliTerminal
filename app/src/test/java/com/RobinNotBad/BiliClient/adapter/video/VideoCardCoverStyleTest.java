@@ -59,7 +59,13 @@ public class VideoCardCoverStyleTest {
     }
 
     @Test public void narrowCoverReclaimsIconWidthAndRestoresItWhenWidened() {
-        TextView author = new TextView(context());
+        android.widget.LinearLayout row = new android.widget.LinearLayout(context());
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        TextView views = new TextView(row.getContext());
+        views.setText("1 万");
+        row.addView(views, new android.widget.LinearLayout.LayoutParams(60,32));
+        TextView author = new TextView(row.getContext());
+        row.addView(author, new android.widget.LinearLayout.LayoutParams(0,32,1f));
         author.setPadding(0,0,0,0);
         author.setTextSize(TypedValue.COMPLEX_UNIT_PX,20);
         author.setText("合成作者");
@@ -71,9 +77,11 @@ public class VideoCardCoverStyleTest {
         author.setCompoundDrawablesRelative(icon,null,null,null);
         VideoCardHolder.fitAuthorIcon(author);
         for (int width : new int[]{41, 80, 41}) {
-            author.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+            row.measure(android.view.View.MeasureSpec.makeMeasureSpec(60 + width, android.view.View.MeasureSpec.EXACTLY),
                     android.view.View.MeasureSpec.makeMeasureSpec(32, android.view.View.MeasureSpec.EXACTLY));
-            author.layout(0,0,width,32);
+            row.layout(0,0,60 + width,32);
+            assertEquals(width, author.getWidth());
+            assertEquals(views.getRight(), author.getLeft());
             assertEquals(width == 41 ? null : icon, author.getCompoundDrawablesRelative()[0]);
             assertEquals(width == 41 ? 41 : 58, width - author.getCompoundPaddingLeft() - author.getCompoundPaddingRight());
             assertEquals("合成作者", author.getText().toString());
