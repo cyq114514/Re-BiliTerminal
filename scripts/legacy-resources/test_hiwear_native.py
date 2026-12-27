@@ -25,6 +25,11 @@ class NativeDiagnostic(unittest.TestCase):
         art = LOG.replace("RenderThread", "DefaultDispatch").replace("libhwui.so (SECRET)", "libart.so (art::gc::SECRET)")
         self.assertEqual(classify(RESULT, SUITE, art),
                          "API21 native lastStep=menu-open thread=dispatcher signal=SIGSEGV libs=libart,other art=0-gc")
+        for malformed in (art.replace("(art::","(wrong (art::"),art.replace("(art::","extra (art::"),
+                          art.replace("signal 11","backtrace:\nI/DEBUG   (   99): signal 11")):
+            hint=classify(RESULT,SUITE,malformed)
+            self.assertNotIn("art=",hint)
+            self.assertNotIn("SECRET",hint)
         with self.assertRaises(ValueError):
             verify_result(RESULT, "21", SUITE, "180")
         for raw in (LOG.replace("pid: 1234","pid: 1235"), LOG.replace(".test ", ".other "),

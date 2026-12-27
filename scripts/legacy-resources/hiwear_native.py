@@ -8,6 +8,7 @@ from evidence import hiwear_auto_failure_diagnostic
 
 STEPS = ["observer"] + [host+"-"+step for host in ("menu", "recommend")
                         for step in ("open", "title", "button", "tap", "after", "retire")] + ["reopen"]
+STEPS.insert(STEPS.index("recommend-open"), "menu-collect")
 STEPS.insert(STEPS.index("recommend-title")+1, "recommend-feed")
 LIBS = {"libc", "libart", "libhwui", "libandroid_runtime", "libskia", "libbinder",
         "libgui", "libGLESv2", "libGLESv2_enc", "libEGL", "libutils", "libui",
@@ -53,7 +54,7 @@ def classify(result, suite, raw):
         thread = "binder"
     lines = [s for _,s in debug[start+1:]]
     signals = [s for s in lines if s.startswith("signal ")]
-    if len(signals) != 1:
+    if len(signals) != 1 or lines[0] != signals[0]:
         return summary
     signal = re.fullmatch(r"signal (?:11 \(SIGSEGV\)|6 \(SIGABRT\)|7 \(SIGBUS\)|4 \(SIGILL\)|8 \(SIGFPE\)), code .*", signals[0])
     if not signal:
@@ -76,7 +77,8 @@ def classify(result, suite, raw):
         frames.append(lib[1] if lib and lib[1] in LIBS else "other")
         if frames[-1] == "libart":
             for prefix, category in symbols.items():
-                if "(art::"+prefix in line:
+                if re.fullmatch(r" +#0"+str(i)+r" +pc +[0-9a-f]{8} +/system/lib/libart\.so +\(art::"
+                                +re.escape(prefix)+r"[A-Za-z_][ -~]*\)",line):
                     categories.append(str(i)+"-"+category)
                     break
     return (summary + (" libs="+",".join(frames) if frames else "")

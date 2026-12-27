@@ -201,6 +201,17 @@ final class HiwearLegacyAutomaticContract {
             assertEquals(key(3),p.getString(MINOR,""));badge(page,true,"later");
             step("menu-retire");
             receipt("menu",page,dismiss,2);retire(page);page=null;
+            if(Build.VERSION.SDK_INT==21){
+                // Reclaim the completed menu's frame buffers at a quiescent
+                // boundary, before the next activity starts allocating frames.
+                // Never collect during a title deadline or a pointer sequence.
+                runner.waitForIdleSync();
+                main(()->assertTrue(dialog()==null && managerField(managerHostField)==null
+                        && managerField(managerActiveField)==null));
+                assertFalse(inFlight.get());
+                step("menu-collect");
+                System.gc();
+            }
             assertTrue(p.edit().remove(OK).commit());
             step("recommend-open");
             page=open(RecommendActivity.class);String[] read=touch(page,"已读","recommend");

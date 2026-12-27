@@ -249,6 +249,13 @@ public final class HiwearAccountUiContract {
             // Return/re-enter through the same notice: only local history, no automatic requests.
             int before=writes.get()+queries.get()+gets.get();
             Activity retired=page;
+            // No further editor action is needed. Verify the original keyboard
+            // and two hidden-window samples before BACK transfers ownership.
+            // The finally path still verifies restoration on every exit.
+            if(fixtureIme!=null){
+                fixtureIme.restore();
+                require(fixtureIme.complete(),"eight commits and original IME before leaving account");
+            }
             try(AutoCloseable observer=observeNotice()){
                 runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
