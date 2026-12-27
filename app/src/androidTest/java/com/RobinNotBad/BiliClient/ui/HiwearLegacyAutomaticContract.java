@@ -154,15 +154,15 @@ final class HiwearLegacyAutomaticContract {
             page=open(MenuActivity.class);String[] dismiss=touch(page,"稍后","menu");
             assertEquals(2,calls.get());assertEquals(0,invalid.get());
             assertTrue(p.contains(OK)&&!p.contains(FAIL));assertFalse(p.contains(READ));
-            assertEquals(key(3),p.getString(MINOR,""));badge(page,true);
+            assertEquals(key(3),p.getString(MINOR,""));badge(page,true,"later");
             receipt("menu",page,dismiss,2);retire(page);page=null;
             assertTrue(p.edit().remove(OK).commit());
             page=open(RecommendActivity.class);String[] read=touch(page,"已读","recommend");
             assertEquals(4,calls.get());assertEquals(0,invalid.get());
             assertEquals(key(2),p.getString(READ,""));assertEquals(key(3),p.getString(MINOR,""));
             receipt("recommend",page,read,4);retire(page);page=null;
-            page=open(MenuActivity.class);badge(page,true);assertEquals(4,calls.get());
-            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,false);
+            page=open(MenuActivity.class);badge(page,true,"reopen");assertEquals(4,calls.get());
+            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,false,"off");
             assertEquals(key(2),p.getString(READ,""));assertEquals(4,calls.get());assertEquals(0,invalid.get());
             OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
             status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=0");
@@ -233,7 +233,7 @@ final class HiwearLegacyAutomaticContract {
         main(a::finish);
         assertTrue("actual activity retired",OfflineFeedDeviceEvidence.await(5000,a::isDestroyed));
     }
-    private void badge(Activity a,boolean shown){
+    private void badge(Activity a,boolean shown,String phase){
         OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);
         RecyclerView grid=a.findViewById(R.id.menu_grid);
         assertNotNull(grid);
@@ -250,7 +250,35 @@ final class HiwearLegacyAutomaticContract {
             assertNotNull("real announcement badge",value);
             assertEquals(shown?View.VISIBLE:View.GONE,value.getVisibility());
             if(shown){assertTrue("1".contentEquals(value.getText()));
-                Rect actual=new Rect();assertTrue(OfflineFeedDeviceEvidence.screenBounds(value,actual)&&safe(actual));}
+                Rect actual=new Rect();
+                boolean visible=OfflineFeedDeviceEvidence.screenBounds(value,actual);
+                if(!visible||!safe(actual)){
+                    // Preserve the actual safety assertion. These bounded fields
+                    // distinguish framebuffer vs resource/window coordinates,
+                    // clipping, and whether a legitimate scroll could help.
+                    String detail="HIWEAR_AUTO_BADGE_UNAVAILABLE";
+                    try{
+                        ScreenProfile.Profile p=ScreenProfile.current(a);
+                        int[] root=new int[2],at=new int[2];
+                        grid.getRootView().getLocationOnScreen(root);value.getLocationOnScreen(at);
+                        Rect viewport=new Rect();OfflineFeedDeviceEvidence.screenBounds(grid,viewport);
+                        boolean transformed=false;
+                        for(View v=value;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
+                            transformed|=!v.getMatrix().isIdentity();
+                        String depth=visible?Integer.toString((int)Math.ceil(RoundGeometry.maxCornerDepth(actual,
+                                physical.widthPixels/2,physical.heightPixels/2,
+                                RoundGeometry.radius(physical.widthPixels,physical.heightPixels)-2))):"na";
+                        detail="HIWEAR_AUTO_BADGE "+shape+" "+phase+" physical="+physical.widthPixels+","+physical.heightPixels
+                                +" profile="+p.widthPx+","+p.heightPx+" origin="+root[0]+","+root[1]
+                                +" viewport="+rect(viewport)+" padding="+grid.getPaddingLeft()+","+grid.getPaddingTop()
+                                +","+grid.getPaddingRight()+","+grid.getPaddingBottom()
+                                +" badgeAt="+at[0]+","+at[1]+" badgeSize="+value.getWidth()+","+value.getHeight()
+                                +" visible="+(visible?1:0)+" bounds="+rect(actual)+" depth="+depth
+                                +" transformed="+(transformed?1:0)+" scroll="+(grid.canScrollVertically(-1)?1:0)+","
+                                +(grid.canScrollVertically(1)?1:0);
+                    }catch(RuntimeException ignored){/* do not replace the original assertion */}
+                    throw new AssertionError(detail);
+                }}
         });
     }
 
@@ -277,13 +305,46 @@ final class HiwearLegacyAutomaticContract {
         Owned(Dialog d,View r,IBinder t,int id){dialog=d;root=r;token=t;window=id;}
         boolean same(Owned o){return o!=null&&dialog==o.dialog&&root==o.root&&token==o.token&&window==o.window;}
     }
-    private Owned observed(){
+    /** Counters for the first 15s title predicate only, never a success witness.
+     * Stages are ordered: polls, present, focus, windowId, message, layout,
+     * matrix, viewport, size, ink, glyph, active, frameOwner, frame. */
+    private static final class TitleProbe{
+        final int[] count=new int[14];
+        long area=0;
+        final Rect shown=new Rect(),scroll=new Rect();
+        int bestCoverage=0,bestContrast=0,lastWindow=-1;
+        void hit(int stage){count[stage]++;}
+        void score(double[] s){
+            // Floor the pair from the same sampled frame: a near miss
+            // must not be reported as meeting either real threshold.
+            int cov=(int)Math.floor(Math.max(0,Math.min(1,s[0]))*1000);
+            int contrast=(int)Math.floor(Math.max(0,Math.min(255,s[1])));
+            if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
+                bestCoverage=cov;bestContrast=contrast;
+            }
+        }
+        String values(){
+            StringBuilder out=new StringBuilder();
+            for(int n:count){if(out.length()>0)out.append(',');out.append(n);}
+            return "counts="+out+" window="+lastWindow+" area="+area+" shown="+rect(shown)+" scroll="+rect(scroll)
+                    +" score="+bestCoverage+","+bestContrast;
+        }
+    }
+    private Owned observed(){return observed(null);}
+    private Owned observed(TitleProbe proof){
         Dialog d=dialog();if(d==null||!d.isShowing()||d.getWindow()==null)return null;
+        if(proof!=null)proof.hit(1);
         View root=d.getWindow().getDecorView();IBinder t=root.getWindowToken();
         if(t==null||!root.hasWindowFocus()||!root.isAttachedToWindow()||!root.isShown())return null;
+        if(proof!=null)proof.hit(2);
         AccessibilityNodeInfo node=root.createAccessibilityNodeInfo();
         if(node==null)return null;
-        try{return node.getWindowId()<0?null:new Owned(d,root,t,node.getWindowId());}
+        try{
+            if(proof!=null)proof.lastWindow=node.getWindowId();
+            if(node.getWindowId()<0)return null;
+            if(proof!=null)proof.hit(3);
+            return new Owned(d,root,t,node.getWindowId());
+        }
         finally{node.recycle();}
     }
     private boolean exactActive(Owned o){
@@ -295,19 +356,26 @@ final class HiwearLegacyAutomaticContract {
         finally{active.recycle();}
         Owned[] again={null};main(()->again[0]=observed());return o.same(again[0]);
     }
-    private OfflineFeedDeviceEvidence.EntryTarget titleGlyph(Owned o){
+    private OfflineFeedDeviceEvidence.EntryTarget titleGlyph(Owned o,TitleProbe proof){
         TextView message=o.root.findViewById(R.id.dialog_message);
         if(message==null||!message.isAttachedToWindow()||message.getWindowToken()!=o.token
                 ||!message.getText().toString().startsWith("LATEST\n"))return null;
+        proof.hit(4);
         Layout layout=message.getLayout();
         if(layout==null||layout.getLineCount()<1||layout.getEllipsisCount(0)!=0||!"LATEST".equals(
                 layout.getText().subSequence(0,layout.getLineEnd(0)).toString().trim()))return null;
+        proof.hit(5);
         for(View v=message;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
             if(!v.getMatrix().isIdentity())return null;
+        proof.hit(6);
         Rect shown=viewport(message),scroll=viewport(o.root.findViewById(R.id.dialog_scroll));
+        proof.shown.set(shown);proof.scroll.set(scroll);
         if(shown.isEmpty()||!shown.intersect(scroll))return null;
+        proof.hit(7);
         final int margin=3,w=message.getWidth()+2*margin,h=message.getHeight()+2*margin;
+        proof.area=Math.max(proof.area,(long)w*h);
         if(w<8||h<8||(long)w*h>200000)return null;
+        proof.hit(8);
         int[] origin=new int[2];message.getLocationOnScreen(origin);origin[0]-=margin;origin[1]-=margin;
         int topOffset=margin+message.getTotalPaddingTop()-message.getScrollY();
         Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
@@ -322,12 +390,14 @@ final class HiwearLegacyAutomaticContract {
                     shown.left,shown.top,shown.right,shown.bottom,scroll.left,scroll.top,scroll.right,scroll.bottom,
                     physical.widthPixels,physical.heightPixels,false,round);
             if(b==null)return null;
+            proof.hit(9);
             Rect ink=new Rect(origin[0]+b[0],origin[1]+b[1],origin[0]+b[2],origin[1]+b[3]),crop=new Rect(ink);
             crop.inset(-2,-2);
             if(!crop.intersect(shown)||!crop.intersect(origin[0],origin[1]+top,origin[0]+w,origin[1]+bottom))return null;
             int[] mask=new int[crop.width()*crop.height()];
             for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
                 mask[y*crop.width()+x]=alpha[(crop.top-origin[1]+y)*w+crop.left-origin[0]+x];
+            proof.hit(10);
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,mask);
         }finally{template.recycle();}
     }
@@ -338,13 +408,18 @@ final class HiwearLegacyAutomaticContract {
         return glyph!=null&&safe(glyph.ink)?glyph:null;
     }
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
+        return realFrame(o,glyph,null);
+    }
+    private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
         if(!exactActive(o))return null;
+        if(proof!=null)proof.hit(12);
         Bitmap frame=runner.getUiAutomation().takeScreenshot();
         if(frame==null)return null;
         if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o)){
             frame.recycle();return null;
         }
         double[] score=glyph.score(frame);
+        if(proof!=null){proof.hit(13);proof.score(score);}
         if(score[0]<.45||score[1]<20){frame.recycle();return null;}
         return frame;
     }
@@ -352,11 +427,14 @@ final class HiwearLegacyAutomaticContract {
         long end=SystemClock.uptimeMillis()+15000;
         Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
         String titleSha=null,firstSha=null,hitSha=null,titleInk=null,touchInk=null;int x=0,y=0,window=-1,strokes=0;
+        TitleProbe titleProof=new TitleProbe();
         while(SystemClock.uptimeMillis()<end){
-            main(()->{owner[0]=observed();glyph[0]=owner[0]==null?null:titleGlyph(owner[0]);});
+            titleProof.hit(0);
+            main(()->{owner[0]=observed(titleProof);glyph[0]=owner[0]==null?null:titleGlyph(owner[0],titleProof);});
             if(glyph[0]!=null&&exactActive(owner[0])){
+                titleProof.hit(11);
                 Owned o=owner[0];OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
-                Bitmap shot=realFrame(o,g);
+                Bitmap shot=realFrame(o,g,titleProof);
                 if(shot!=null){try{titleSha=save(phase,"title",shot);titleInk=rect(g.ink);}finally{shot.recycle();}break;}
             }else if(owner[0]!=null&&strokes<2&&exactActive(owner[0])){
                 Owned o=owner[0];int[] offset={0};
@@ -365,7 +443,8 @@ final class HiwearLegacyAutomaticContract {
             }
             SystemClock.sleep(80);
         }
-        assertNotNull("complete latest title in actual owned compositor",titleSha);
+        if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
+                +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values());
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
         while(SystemClock.uptimeMillis()<end){

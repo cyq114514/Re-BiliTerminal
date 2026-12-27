@@ -337,22 +337,77 @@ HIWEAR_IME_HOST_EXIT=0
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
 fi
-set +e
+INSTRUMENT_EXIT=0
+# Explicitly capture expected command failures. set +e alone does not disable
+# the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
 timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
-    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
-INSTRUMENT_EXIT=$?
+    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
-    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT"
-    HIWEAR_IME_HOST_EXIT=$?
+    ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
-set -e
-stage "instrumentation exit=$INSTRUMENT_EXIT"
+ORIGINAL_FAILURE=$INSTRUMENT_EXIT
+if (( ORIGINAL_FAILURE == 0 )); then ORIGINAL_FAILURE=$HIWEAR_IME_HOST_EXIT; fi
+# Preserve the already-observed nonzero result even if an optional diagnostic
+# or the host report filesystem subsequently fails.
+if (( ORIGINAL_FAILURE != 0 )); then
+    trap 'exit "$ORIGINAL_FAILURE"' ERR
+    stage "instrumentation exit=$INSTRUMENT_EXIT; fixture IME host exit=$HIWEAR_IME_HOST_EXIT" || :
+else
+    stage "instrumentation exit=$INSTRUMENT_EXIT; fixture IME host exit=$HIWEAR_IME_HOST_EXIT"
+fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     offline_log_finish "$REPORT/offline-feed-path-audit.json" || OFFLINE_PATH_EXIT=$?
+fi
+
+# A command/fixture retirement failure is not a completed test suite. Capture
+# bounded read-only evidence, keep the original nonzero rc, and do not launch
+# fresh fixture work on a potentially failed guest. The ordinary success path
+# still verifies every original mandatory receipt.
+if (( ORIGINAL_FAILURE != 0 )); then
+    stage "collect interrupted instrumentation evidence (no replay)" || :
+    if mkdir -p "$REPORT/ui-report"; then
+        if timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
+            > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
+            && [[ -s "$REPORT/ui-report/TEST-ui-smoke.xml" ]]; then
+            cp "$REPORT/ui-report/TEST-ui-smoke.xml" "$REPORT/TEST-ui-smoke.xml" || :
+        else
+            # Preserve any partial original separately; the strict reporter
+            # must still see the real nonzero status even with valid XML.
+            timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-report/TEST-ui-smoke.xml" \
+                "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || :
+        fi
+        python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
+        python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
+        timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$REPORT/.interrupted-shots" >/dev/null 2>&1 || :
+        if [[ -d "$REPORT/.interrupted-shots" ]]; then
+            find "$REPORT/.interrupted-shots" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || :
+            rm -rf "$REPORT/.interrupted-shots" || :
+        fi
+        timeout -k 2 8 adb logcat -d -v threadtime > "$REPORT/logcat/all-threadtime.txt" 2>/dev/null || :
+        timeout -k 2 8 adb logcat -d -b crash -v threadtime > "$REPORT/logcat/crash-buffer.txt" 2>/dev/null || :
+    fi
+    # The actual suite return and IME restoration return are separate. A
+    # successful XML never overrides either one.
+    INTERRUPTED_REPORT_EXIT=0
+    python3 scripts/ui/make-report.py \
+        --report-dir "$REPORT" --device-id "$UI_DEVICE_ID" --label "$UI_LABEL" --api "$UI_API" \
+        --run-url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
+        --commit "${GITHUB_SHA:-}" --instrumentation-exit "$INSTRUMENT_EXIT" \
+        --hiwear-ime-host-exit "$HIWEAR_IME_HOST_EXIT" "${EXPECTED_ARGS[@]}" ${COLD_START_ARGS[@]+"${COLD_START_ARGS[@]}"} \
+        > "$REPORT/report-build.txt" 2>&1 || INTERRUPTED_REPORT_EXIT=$?
+    cat "$REPORT/report-build.txt" || :
+    if [[ -f "$REPORT/job-summary.md" ]]; then
+        printf '\n- Original instrumentation exit %s; HiWear IME host exit %s; report exit %s. Mandatory subsequent screenshot/fixture acceptance UNVERIFIED; no replay.\n' \
+            "$INSTRUMENT_EXIT" "$HIWEAR_IME_HOST_EXIT" "$INTERRUPTED_REPORT_EXIT" >> "$REPORT/job-summary.md" || :
+        if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
+            printf '\n- Interrupted offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md" || :
+        fi
+    fi
+    exit "$ORIGINAL_FAILURE"
 fi
 
 stage "pull screenshots / reports / logcat"
@@ -469,6 +524,7 @@ fi
 # Derive specific HiWear locations from the original unique failed JUnit
 # method, with exact source bindings. Never print arbitrary stack messages.
 python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
+python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
 adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
 # Watch Later's method statuses and private original PNGs are mandatory on
 # the four hosted standard lanes, including the before/after negative fixture.

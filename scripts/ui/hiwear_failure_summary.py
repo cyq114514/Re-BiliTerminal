@@ -109,37 +109,49 @@ def account_summary(data, tag):
     return True, summary
 
 
-def failed_locations(xml_bytes):
-    """Bind fixed package, class, file, line to a unique failing JUnit method."""
+def original_suite(xml_bytes, exact_outer=False):
+    """Strict, bounded, single original UiReportListener suite; no verdict."""
     if not xml_bytes or len(xml_bytes) > JUNIT_LIMIT:
-        return []
+        return None
     # The original Android listener writes UTF-8. XML's automatic EOL
     # normalization would otherwise turn a lone CR into a fabricated stack
     # line boundary. Normalize genuine CRLF explicitly, reject leftover CR
     # and non-UTF-8 before parsing. This is only optional red attribution.
     xml_bytes = xml_bytes.replace(b"\r\n", b"\n")
     if b"\r" in xml_bytes or b"\x00" in xml_bytes:
-        return []
+        return None
     try:
         xml_text = xml_bytes.decode("utf-8")
     except UnicodeDecodeError:
-        return []
+        return None
     declaration = re.match(r"\A\ufeff?<\?xml(?=[ \t\n])[^?]*\?>", xml_text)
     if declaration:
         encoding = re.search(r"""\bencoding[ \t\n]*=[ \t\n]*(['"])([^'"]+)\1""",
                              declaration[0])
         if encoding and encoding[2].lower() != "utf-8":
-            return []
+            return None
     if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", xml_text, re.I):
-        return []
+        return None
     try:
         root = ET.fromstring(xml_text)
     except (ET.ParseError, ValueError):
-        return []
+        return None
     if root.tag != "testsuites" or len(root) != 1:
-        return []
+        return None
     suite = root[0]
+    # New general attribution uses the exact original listener outer shape;
+    # the existing HiWear diagnostic keeps its prior compatible parsing.
+    if exact_outer and (root.attrib or (root.text or "").strip() or (suite.tail or "").strip()):
+        return None
     if suite.tag != "testsuite" or suite.get("name") != "ui-smoke":
+        return None
+    return suite
+
+
+def failed_locations(xml_bytes):
+    """Bind fixed package, class, file, line to a unique failing JUnit method."""
+    suite = original_suite(xml_bytes)
+    if suite is None:
         return []
     output = []
     for key, allowed in CASES.items():

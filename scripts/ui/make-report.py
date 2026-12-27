@@ -27,6 +27,7 @@ def main():
     ap.add_argument("--run-url", default="")
     ap.add_argument("--commit", default="")
     ap.add_argument("--instrumentation-exit", type=int, default=0)
+    ap.add_argument("--hiwear-ime-host-exit", type=int, default=0)
     ap.add_argument("--expect-class", action="append", default=[])
     ap.add_argument("--cold-start-failed", action="store_true")
     add_contract_options(ap)
@@ -60,12 +61,14 @@ def main():
         infra_reason = "启动入口失败，见 cold-start.txt" + ("; " + infra_reason if infra_reason else "")
     elif failures or errors:
         result = "FAIL"
-    elif infra_reason or args.instrumentation_exit:
+    elif infra_reason or args.instrumentation_exit or args.hiwear_ime_host_exit:
         result = "INFRA_FAILED"
         if args.instrumentation_exit:
             infra_reason += ("; " if infra_reason else "") + f"仪器化退出码 {args.instrumentation_exit}"
     else:
         result = "PASS"
+    if args.hiwear_ime_host_exit:
+        infra_reason += ("; " if infra_reason else "") + f"HiWear IME 宿主退出码 {args.hiwear_ime_host_exit}"
 
     # "INFRA_FAILED" is a historical reporter status for incomplete evidence,
     # not a proven root cause. Keep it for consumers and attach an independent
@@ -88,7 +91,8 @@ def main():
                           {p.name for p in rd.iterdir()} <= {expected_file, "infra-failure.txt"})
     except OSError:
         preflight_only = False
-    if result != "PASS" and not parsed and not args.cold_start_failed and preflight_only and len(pins) == 1:
+    if (result != "PASS" and not parsed and not args.cold_start_failed
+            and not args.hiwear_ime_host_exit and preflight_only and len(pins) == 1):
         proof = failure_receipt(rd, sha=args.commit, api=args.api, serial=next(iter(pins)),
                                 run=os.environ.get("GITHUB_RUN_ID"),
                                 run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
@@ -103,7 +107,7 @@ def main():
         # Keep existing numeric fields for older consumers; they are not measurement
         # results if counts_known is false. Human-facing reports say unknown in that case.
         "counts_known": parsed,
-        "evidence_valid": parsed and not infra_reason and not args.instrumentation_exit,
+        "evidence_valid": parsed and not infra_reason and not args.instrumentation_exit and not args.hiwear_ime_host_exit,
         "device_id": args.device_id,
         "label": args.label,
         "api": args.api,
@@ -121,6 +125,7 @@ def main():
         "skipped_methods": sorted(row.id for row in cases.values() if row.status == "SKIP"),
         "strict_skip_contract": args.required or args.contract is not None,
         "instrumentation_exit": args.instrumentation_exit,
+        "hiwear_ime_host_exit": args.hiwear_ime_host_exit,
         "device": device,
         "screenshots": screenshots,
         "diff": {"baseline_available": (frames or {}).get("baseline_available", False),

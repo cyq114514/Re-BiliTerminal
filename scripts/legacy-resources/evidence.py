@@ -931,7 +931,66 @@ def hiwear_auto_text(raw):
     return text
 
 
-def hiwear_auto_failure_diagnostic(raw):
+def hiwear_auto_geometry_diagnostic(header, primary, suite):
+    """Only fixed shape/phase/numeric fields bound to the primary test frame."""
+    if suite not in HIWEAR_AUTO_SUITES:
+        return ""
+    shape=suite.rsplit("-",1)[1]
+    prefix="INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+    if not header.startswith(prefix):
+        return ""
+    marker=header[len(prefix):]
+    methods=set(frame[2] for line,frame in primary
+                if frame[1]=="com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract"
+                and re.fullmatch(r".*\(HiwearLegacyAutomaticContract\.java:[1-9][0-9]{0,4}\)",line))
+    number=r"[0-9]{1,4}"
+    signed=r"-?[0-9]{1,4}"
+    pair=rf"{number},{number}"
+    point=rf"{signed},{signed}"
+    rect=rf"{point},{point}"
+    badge=re.fullmatch(rf"HIWEAR_AUTO_BADGE {shape} (?:later|reopen) physical=({pair}) profile=({pair})"
+                       rf" origin={point} viewport={rect} padding={pair},{pair}"
+                       rf" badgeAt={point} badgeSize=({pair}) visible=([01]) bounds=({rect})"
+                       rf" depth=(na|{signed}) transformed=[01] scroll=[01],[01]",marker)
+    # An exact source frame binds the marker; a message from another
+    # method, nested cause, or pre-result log cannot supply geometry.
+    if badge and any(m=="badge" or re.fullmatch(r"lambda\$badge\$[0-9]+",m) for m in methods):
+        w,h=map(int,badge[1].split(","))
+        pw,ph=map(int,badge[2].split(","))
+        bw,bh=map(int,badge[3].split(","))
+        l,t,r,b=map(int,badge[5].split(","))
+        if 100<=w<=2000 and 100<=h<=2000 and 0<pw<=w and 0<ph<=h:
+            if badge[4]=="0" and badge[6]=="na":
+                return " " + marker  # no actual visible rectangle is claimed
+            if badge[4]=="1" and badge[6]!="na" and bw>0 and bh>0 and l<r and t<b:
+                # Match RoundGeometry.maxCornerDepth's Java float operations.
+                # Exact offscreen and unsafe-arc predicates are independent
+                # of the displayed ceil depth (1 px rounding allowance).
+                radius=min(w,h)//2-2
+                f32=lambda x: struct.unpack("f",struct.pack("f",x))[0]
+                depth=f32(max(f32(math.hypot(x-w//2,y-h//2)) for x in (l,r) for y in (t,b))-radius)
+                unsafe=l<0 or t<0 or r>w or b>h or (shape=="round" and depth>0)
+                if unsafe and abs(int(badge[6])-math.ceil(depth))<=1:
+                    return " " + marker
+    title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
+                       rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
+                       rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number})",marker)
+    if title and "touch" in methods:
+        w,h=map(int,title[1].split(","))
+        counts=list(map(int,title[2].split(",")))
+        window,area,coverage,contrast=map(int,title.groups()[2:])
+        if (100<=w<=2000 and 100<=h<=2000 and counts[0]>0
+                and all(a>=b for a,b in zip(counts,counts[1:]))
+                and -1<=window<=2147483647 and 0<=area<=999999999
+                and 0<=coverage<=1000 and 0<=contrast<=255
+                and (counts[-1]>0 or (coverage,contrast)==(0,0))
+                and not (coverage>=450 and contrast>=20)
+                and (counts[8]==0 or area>=64)):
+            return " " + marker
+    return ""
+
+
+def hiwear_auto_failure_diagnostic(raw, suite=None):
     """Red-only attribution for the framework runner's *actual* failed result.
 
     Android Log.getStackTraceString() normally indents Java stack frames
@@ -1029,7 +1088,8 @@ def hiwear_auto_failure_diagnostic(raw):
         if len(frames) == 4:
             break
     return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
-            + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable"))
+            + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable")
+            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite))
 
 
 def hiwear_auto_receipts(text, api, suite, scale):
@@ -1110,7 +1170,7 @@ def verify_result(text, api, suite, scale):
             # Keep the strict rejection and raw file. The optional bounded
             # diagnostic explains a red result, never repairs it into a pass.
             raise ValueError("invalid automatic announcement transcript framing; "
-                             + hiwear_auto_failure_diagnostic(text)) from None
+                             + hiwear_auto_failure_diagnostic(text,suite)) from None
         lines = text.split("\n")
     else:
         lines = text.splitlines()
@@ -1119,7 +1179,7 @@ def verify_result(text, api, suite, scale):
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
-        diagnostic = (hiwear_auto_failure_diagnostic(text) if suite in HIWEAR_AUTO_SUITES
+        diagnostic = (hiwear_auto_failure_diagnostic(text,suite) if suite in HIWEAR_AUTO_SUITES
                       else terminal_diagnostic(lines, suite))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
                          + diagnostic)

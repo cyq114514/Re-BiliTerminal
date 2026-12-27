@@ -312,6 +312,65 @@ final class RecommendCardsAcceptance {
         } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
     }
 
+    // BEGIN PURE KITKAT SYSTEM ERROR IDENTITY
+    static boolean systemStringIdentity(int id, String pkg, String type, String entry, String requested) {
+        return id > 0 && "android".equals(pkg) && "string".equals(type)
+                && requested != null && requested.equals(entry);
+    }
+    static boolean exactSystemNode(String expected, String actual, boolean button, String owner,
+                                   String type, int rootWindow, int nodeWindow, boolean visible,
+                                   boolean enabled, boolean clickable) {
+        return expected != null && !expected.isEmpty() && expected.equals(actual)
+                && "android".equals(owner) && rootWindow >= 0 && rootWindow < Integer.MAX_VALUE && nodeWindow == rootWindow
+                && visible && (button ? ("android.widget.Button".equals(type) && enabled && clickable)
+                                      : "android.widget.TextView".equals(type));
+    }
+    static String kitkatErrorKind(boolean qualified, boolean resources, int crash, int anr, int close, int wait) {
+        if (qualified && resources && close == 1) {
+            if (crash == 1 && anr == 0 && wait == 0) return "acore-crash";
+            if (crash == 0 && anr == 1 && wait == 1) return "acore-anr";
+        }
+        return "other";
+    }
+    // END PURE KITKAT SYSTEM ERROR IDENTITY
+
+    // AOSP android-4.4_r1.2 AppErrorDialog/AppNotRespondingDialog both
+    // expose the process name. Resolve the exact *current locale* framework
+    // resource rather than guessing its text or clicking a generic OK.
+    private static String systemErrorText(String key, boolean process) {
+        try {
+            android.content.res.Resources res = android.content.res.Resources.getSystem();
+            int id = res.getIdentifier(key, "string", "android");
+            if (id <= 0 || !systemStringIdentity(id, res.getResourcePackageName(id),
+                    res.getResourceTypeName(id), res.getResourceEntryName(id), key)) return null;
+            String value = process ? res.getString(id, "android.process.acore") : res.getString(id);
+            if (value.isEmpty() || (process && (!value.contains("android.process.acore")
+                    || value.equals("android.process.acore")))) return null;
+            return value;
+        } catch (RuntimeException unavailable) { return null; }
+    }
+
+    /** Counts exact text plus exact resource-ID matches, capped at ambiguous=2.
+     * No action is performed and no actual text or unrecognised identifier
+     * is serialized. A node without a reported view ID is not an exact match. */
+    private static int[] systemErrorNodes(AccessibilityNodeInfo root, String expected,
+                                          boolean button, String resourceName) {
+        int[] count = {0, 0};
+        if (expected == null) return count;
+        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(expected);
+        try {
+            for (AccessibilityNodeInfo node : nodes) {
+                if (!node.refresh() || !exactSystemNode(expected, node.getText()==null?null:node.getText().toString(), button,
+                        String.valueOf(node.getPackageName()), String.valueOf(node.getClassName()),
+                        root.getWindowId(), node.getWindowId(), node.isVisibleToUser(),
+                        node.isEnabled(), node.isClickable())) continue;
+                count[0] = Math.min(2, count[0]+1);
+                if (resourceName.equals(node.getViewIdResourceName())) count[1] = Math.min(2, count[1]+1);
+            }
+            return count;
+        } finally { for (AccessibilityNodeInfo node : nodes) node.recycle(); }
+    }
+
     // No window text, screenshots or interaction with unknown KitKat windows.
     // A process-name match is only a diagnostic hint, never a dismissal policy.
     private String kitkatFocusEvidence() {
@@ -330,8 +389,39 @@ final class RecommendCardsAcceptance {
                             && "android".equals(String.valueOf(node.getPackageName()));
                 } finally { node.recycle(); }
             }
-            return "root=android frame=" + "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()))
+            boolean frame = "android.widget.FrameLayout".equals(String.valueOf(root.getClassName()));
+            String prefix = "root=android frame=" + frame
                     + " rootVisible=" + root.isVisibleToUser() + " acoreMention=" + acoreMention;
+            // Only this offline API19 failure diagnostic inspects the active
+            // root. Classify the precise known fixture process, not all crash,
+            // permission/consent or generic Android dialogs.
+            if (id < 0 || id == Integer.MAX_VALUE || !frame || !root.isVisibleToUser() || !acoreMention) return prefix + " exactError=other";
+            String crash = systemErrorText("aerr_process", true), anr = systemErrorText("anr_process", true);
+            String close = systemErrorText("force_close", false), wait = systemErrorText("wait", false);
+            boolean resources = crash != null && anr != null && close != null && wait != null
+                    && !crash.equals(anr) && !close.equals(wait);
+            int[] c = systemErrorNodes(root, crash, false, "android:id/message");
+            int[] a = systemErrorNodes(root, anr, false, "android:id/message");
+            int[] ok = systemErrorNodes(root, close, true, "android:id/button1");
+            int[] w = systemErrorNodes(root, wait, true, "android:id/button2");
+            // More than one text match, even if IDs disagree, is ambiguous.
+            String kind = kitkatErrorKind(true, resources && c[0]==c[1] && a[0]==a[1]
+                    && ok[0]==ok[1] && w[0]==w[1], c[1], a[1], ok[1], w[1]);
+            AccessibilityNodeInfo again = i.getUiAutomation().getRootInActiveWindow();
+            boolean same = false;
+            if (again != null) try {
+                same = again.refresh() && root.equals(again) && again.getWindowId() == id && again.isVisibleToUser()
+                        && "android".equals(String.valueOf(again.getPackageName()))
+                        && "android.widget.FrameLayout".equals(String.valueOf(again.getClassName()));
+                if (same) same = java.util.Arrays.equals(c,systemErrorNodes(again,crash,false,"android:id/message"))
+                        && java.util.Arrays.equals(a,systemErrorNodes(again,anr,false,"android:id/message"))
+                        && java.util.Arrays.equals(ok,systemErrorNodes(again,close,true,"android:id/button1"))
+                        && java.util.Arrays.equals(w,systemErrorNodes(again,wait,true,"android:id/button2"));
+            } finally { again.recycle(); }
+            return prefix + " exactError=" + (same ? kind : "other") + " resources=" + resources
+                    + " sameRoot=" + same + " crash=" + c[0] + "," + c[1]
+                    + " anr=" + a[0] + "," + a[1] + " close=" + ok[0] + "," + ok[1]
+                    + " wait=" + w[0] + "," + w[1];
         } finally { root.recycle(); }
     }
 

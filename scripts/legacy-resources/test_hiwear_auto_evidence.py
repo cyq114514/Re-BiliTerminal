@@ -217,6 +217,58 @@ run_suite "$1" "$2"
         with self.assertRaises(ValueError):
             verify_result(fake_success,"21","hiwear-auto-round","180")
 
+    def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
+        badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "
+               "viewport=0,68,480,776 padding=0,130,0,120 badgeAt=382,210 badgeSize=24,24 "
+               "visible=1 bounds=382,210,406,234 depth=15 transformed=0 scroll=0,1")
+        title=("HIWEAR_AUTO_TITLE square menu physical=280,280 "
+               "counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0 window=23 area=201000 "
+               "shown=0,0,250,140 scroll=0,0,250,140 score=0,0")
+        def failing(marker,method):
+            return ("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "+marker+
+                    "\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract."+method+
+                    "(HiwearLegacyAutomaticContract.java:253)\nINSTRUMENTATION_CODE: 0\n")
+        for marker,method,suite in ((badge,"lambda$badge$12","hiwear-auto-round"),
+                                    (title,"touch","hiwear-auto-square")):
+            raw=failing(marker,method)
+            self.assertIn(marker,hiwear_auto_failure_diagnostic(raw,suite))
+            with self.assertRaises(ValueError) as failure:verify_result(raw,"21",suite,"180")
+            self.assertIn(marker,str(failure.exception))
+            for bad in (raw.replace(marker,marker+" PRIVATE"),
+                        raw.replace(method+"(", "unknown("),
+                        raw.replace(".ui.HiwearLegacyAutomaticContract.",".other.HiwearLegacyAutomaticContract."),
+                        raw.replace("HiwearLegacyAutomaticContract.java:253","Other.java:253"),
+                        raw.replace("INSTRUMENTATION_CODE: 0","INSTRUMENTATION_CODE: -1")):
+                diagnostic=hiwear_auto_failure_diagnostic(bad,suite)
+                self.assertNotIn("HIWEAR_AUTO_",diagnostic)
+                self.assertNotIn("PRIVATE",diagnostic)
+                with self.assertRaises(ValueError):verify_result(bad,"21",suite,"180")
+            self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(raw,
+                "hiwear-auto-square" if suite.endswith("round") else "hiwear-auto-round"))
+        for invalid in (badge.replace("profile=480,728","profile=481,728"),
+                        badge.replace("visible=1","visible=0"),badge.replace("depth=15","depth=na"),
+                        badge.replace("scroll=0,1","scroll=0,2"),
+                        badge.replace("bounds=382,210,406,234","bounds=9999,9999,-9999,-9999"),
+                        badge.replace("bounds=382,210,406,234 depth=15","bounds=230,390,250,410 depth=-200"),
+                        badge.replace("badgeSize=24,24","badgeSize=0,0"),
+                        badge.replace("depth=15","depth=9000")):
+            self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(failing(invalid,"badge"),"hiwear-auto-round"))
+        square=badge.replace("BADGE round","BADGE square")
+        self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(failing(square,"badge"),"hiwear-auto-square"))
+        offscreen=square.replace("bounds=382,210,406,234 depth=15","bounds=-2,390,22,410 depth=5")
+        self.assertIn(offscreen,hiwear_auto_failure_diagnostic(failing(offscreen,"badge"),"hiwear-auto-square"))
+        hidden=badge.replace("visible=1 bounds=382,210,406,234 depth=15","visible=0 bounds=0,0,0,0 depth=na").replace("badgeSize=24,24","badgeSize=0,0")
+        self.assertIn(hidden,hiwear_auto_failure_diagnostic(failing(hidden,"badge"),"hiwear-auto-round"))
+        for invalid in (title.replace("counts=25,25","counts=25,26",1),
+                        title.replace("window=23","window=2147483648"),
+                        title.replace("score=0,0","score=450,20"),
+                        title.replace("score=0,0","score=1001,0"),
+                        title.replace("counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0",
+                                      "counts=25,25,25,25,25,25,25,25,1,1,1,1,1,1").replace("score=0,0","score=450,20"),
+                        title.replace("counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0",
+                                      "counts=25,25,25,25,25,25,25,25,1,0,0,0,0,0").replace("area=201000","area=63")):
+            self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(failing(invalid,"touch"),"hiwear-auto-square"))
+
     def test_original_png_crc_hash_geometry_and_contrast(self):
         with tempfile.TemporaryDirectory() as td:
             folder=Path(td)
