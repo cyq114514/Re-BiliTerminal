@@ -88,6 +88,8 @@ public class RoundPagesTest {
     @Test public void menuOpensAnonymousListAndDetailWithZoomAndCanonicalOriginal() throws Exception {
         prefs.edit().putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, false)
                 .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false).commit();
+        prefs.edit().putBoolean("hiwear_login_prompt_shown", true)
+                .putBoolean(SharedPreferencesUtil.QOOKIE_QUICK_ENABLE, false).commit();
         Intent launch;
         try (var controller = Robolectric.buildActivity(MenuActivity.class).setup()) {
             MenuActivity menu = controller.get();
@@ -140,6 +142,19 @@ public class RoundPagesTest {
             Intent original = Shadows.shadowOf(page).getNextStartedActivity();
             assertEquals("https://bbs.hiwear.net/posts/42/", original.getDataString());
             assertTrue("no implicit read on detail entry", !prefs.contains("hiwear_notice_read"));
+            page.findViewById(R.id.hiwear_announcement_load).performClick();
+            int width = page.getWindow().getDecorView().getWidth();
+            float y = page.getWindow().getDecorView().getHeight() / 2f;
+            android.view.MotionEvent down = android.view.MotionEvent.obtain(0,0,0,width*.75f,y,0);
+            android.view.MotionEvent move = android.view.MotionEvent.obtain(0,60,2,width*.1f,y,0);
+            page.dispatchTouchEvent(down);
+            page.dispatchTouchEvent(move);
+            down.recycle();
+            move.recycle();
+            Intent profile = Shadows.shadowOf(page).getNextStartedActivity();
+            assertEquals(com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity.class.getName(),
+                    profile.getComponent().getClassName());
+            assertTrue(profile.getBooleanExtra("show_profile",false));
         } finally {
             Offline.capture = false;
             Offline.loads.clear();

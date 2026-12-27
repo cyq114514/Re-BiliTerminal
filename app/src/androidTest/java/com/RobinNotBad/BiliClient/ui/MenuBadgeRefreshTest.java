@@ -129,7 +129,7 @@ public class MenuBadgeRefreshTest {
         menu.onActivity(a -> assertEquals(expected, buttonText(a, "messageButton")));
     }
 
-    private static void expectGridBadge(ActivityScenario<MenuActivity> menu, String label, String expected) {
+    static void expectGridBadge(ActivityScenario<MenuActivity> menu, String label, String expected) {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         // An idle message queue does not imply RecyclerView has consumed notifyItemChanged.
         // Wait only for outstanding layout/binding work, never poll until a desired value appears.

@@ -102,7 +102,7 @@ public class HiwearAccountClientTest {
         try { client.interact(owner, notice, like, new HiwearCallSlot()); fail("wrong post"); }
         catch (IOException expected) { assertEquals(1, requests.get()); }
         item.put("id", 8);
-        assertTrue(client.interact(owner, notice, like, new HiwearCallSlot()).contains("已点赞"));
+        assertTrue(client.interact(owner, notice, like, new HiwearCallSlot()).message.contains("已点赞"));
         item.put("isLiked", true);
         try { client.interact(owner, notice, like, new HiwearCallSlot()); fail("already liked"); }
         catch (IOException expected) { assertEquals(4, requests.get()); }
@@ -110,7 +110,17 @@ public class HiwearAccountClientTest {
         try { client.interact(owner, notice, unlike, new HiwearCallSlot()); fail("unconfirmed direction"); }
         catch (IOException expected) { assertEquals(6, requests.get()); }
         result.put("isLiked", false).put("likeCount", 0);
-        assertTrue(client.interact(owner, notice, unlike, new HiwearCallSlot()).contains("已取消赞"));
+        assertTrue(client.interact(owner, notice, unlike, new HiwearCallSlot()).message.contains("已取消赞"));
         assertEquals(8, requests.get());
+        item.put("isLiked", false);
+        for (Object invalid : new Object[]{JSONObject.NULL, "false", 0, true}) {
+            item.put("isDeleted", invalid);
+            int before = requests.get();
+            try { client.interact(owner, notice, like, new HiwearCallSlot()); fail("invalid deletion"); }
+            catch (IOException expected) { assertEquals(before + 1, requests.get()); }
+        }
+        item.put("isDeleted", false).put("content", new JSONObject());
+        try { client.interact(owner, notice, like, new HiwearCallSlot()); fail("not a string"); }
+        catch (IOException expected) { assertEquals(13, requests.get()); }
     }
 }

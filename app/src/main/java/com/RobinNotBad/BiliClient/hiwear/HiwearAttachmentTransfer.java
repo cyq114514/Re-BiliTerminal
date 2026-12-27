@@ -76,12 +76,25 @@ final class HiwearAttachmentTransfer {
     /** Only a positively identified forum attachment; arbitrary body links never receive credentials. */
     File save(Job job, HiwearSessions.Handle h, long attachmentId, String href, String displayName,
               long expectedBytes,String expectedMime,File privateDir,ProgressSink progress) throws IOException {
+        return transfer(job, h, attachmentId, href, displayName, expectedBytes,
+                expectedMime, privateDir, progress, false);
+    }
+
+    File savePublic(Job job, HiwearSessions.Handle h, String url, File dir, ProgressSink sink) throws IOException {
+        HttpUrl parsed = HiwearPublicFiles.validate(url, false);
+        if (parsed == null) throw new IOException("无效的公开链接");
+        return transfer(job, h, 0, url, HiwearPublicFiles.leaf(parsed), 0, "", dir, sink, true);
+    }
+
+    private File transfer(Job job, HiwearSessions.Handle h, long attachmentId, String href, String displayName,
+                          long expectedBytes, String expectedMime, File privateDir, ProgressSink progress,
+                          boolean external) throws IOException {
         job.start(); job.check(h);
         String fallback="attachment-"+attachmentId;
-        if (attachmentId<=0 || expectedBytes<0 || expectedBytes>maxBytes || privateDir==null)
+        if ((!external && attachmentId<=0) || expectedBytes<0 || expectedBytes>maxBytes || privateDir==null)
             throw new IOException("附件信息无效");
         HttpUrl u = href==null || href.isEmpty() ? HiwearSessions.ORIGIN.resolve("/attachments/"+attachmentId+"/") : HttpUrl.parse(href);
-        if (!permitted(u,attachmentId)) throw new IOException("不支持此附件地址");
+        if (!external && !permitted(u,attachmentId)) throw new IOException("不支持此附件地址");
         String name = filename(displayName,fallback);
         File dir=privateDir.getCanonicalFile();
         if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("保存目录不可用");
@@ -95,7 +108,7 @@ final class HiwearAttachmentTransfer {
             partial.delete();
         File tmp=File.createTempFile("hiwear-", ".part", staging);
         // Only first-party attachment paths receive this isolated cookie jar.
-        OkHttpClient transport=base.newBuilder().cookieJar(h.attachmentJar()).build();
+        OkHttpClient transport=external ? HiwearPublicFiles.anonymous(base) : base.newBuilder().cookieJar(h.attachmentJar()).build();
         try {
             Set<HttpUrl> seen = new HashSet<>();
             for(int hop=0; hop<=REDIRECT_LIMIT; hop++) {
@@ -109,7 +122,7 @@ final class HiwearAttachmentTransfer {
                     if(status==301 || status==302 || status==303 || status==307 || status==308) {
                         String loc=res.header("Location");
                         HttpUrl next=loc==null?null:u.resolve(loc);
-                        if(hop==REDIRECT_LIMIT || !permitted(next,attachmentId)) throw new IOException("附件重定向失败");
+                        if(external || hop==REDIRECT_LIMIT || !permitted(next,attachmentId)) throw new IOException("附件重定向失败");
                         u=next; continue;
                     }
                     ResponseBody b=res.body();
@@ -118,7 +131,9 @@ final class HiwearAttachmentTransfer {
                     long declared=b.contentLength();
                     if(declared==0 || declared>maxBytes || (declared>=0 && expectedBytes>0 && declared!=expectedBytes))
                         throw new IOException("附件大小不符");
-                    String type=res.header("Content-Type","");
+                    String type = HiwearAttachmentCatalog.normalizedMime(res.header("Content-Type", ""));
+                    if (type == null || res.headers("Content-Type").size() > 1 || (external && type.isEmpty()))
+                        throw new IOException("无效附件类型");
                     checkMime(type,res.header("Content-Disposition",""),name,expectedBytes);
                     checkExpectedMime(type,expectedMime,name);
                     long n=0, total=declared>=0?declared:expectedBytes>0?expectedBytes:-1;
@@ -201,12 +216,31 @@ final class HiwearAttachmentTransfer {
     private static void checkMediaSignature(byte[] b,int n,String type,String expected,String name)throws IOException {
         String mime=type.split(";",2)[0].trim().toLowerCase(Locale.US);
         if((mime.isEmpty() || mime.equals("application/octet-stream")) && expected!=null)mime=expected;
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".gif") || lower.endsWith(".webp")) {
+            String wanted = lower.endsWith(".gif") ? "image/gif" : "image/webp";
+            checkExpectedMime(mime, wanted, name);
+            mime = wanted;
+        }
+        if (lower.endsWith(".zip") || lower.endsWith(".apk"))
+            checkExpectedMime(mime, "application/zip", name);
+        if (lower.endsWith(".png")) checkExpectedMime(mime,"image/png",name);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) checkExpectedMime(mime,"image/jpeg",name);
+        if (lower.endsWith(".pdf")) checkExpectedMime(mime,"application/pdf",name);
+        if (mime.isEmpty() || mime.equals("application/octet-stream")) {
+            if (lower.endsWith(".png")) mime="image/png";
+            if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) mime="image/jpeg";
+            if (lower.endsWith(".pdf")) mime="application/pdf";
+        }
         boolean ok=true;
         if("image/png".equals(mime))ok=prefix(b,n,0,new byte[]{(byte)0x89,80,78,71,13,10,26,10});
         else if("image/jpeg".equals(mime))ok=prefix(b,n,0,new byte[]{(byte)0xff,(byte)0xd8,(byte)0xff});
         else if("image/gif".equals(mime))ok=prefix(b,n,0,new byte[]{71,73,70,56});
         else if("image/webp".equals(mime))ok=prefix(b,n,0,new byte[]{82,73,70,70})&&prefix(b,n,8,new byte[]{87,69,66,80});
         else if("application/pdf".equals(mime))ok=prefix(b,n,0,new byte[]{37,80,68,70,45});
+        if ("application/zip".equals(mime) || "application/vnd.android.package-archive".equals(mime)
+                || lower.endsWith(".zip") || lower.endsWith(".apk"))
+            ok &= prefix(b,n,0,new byte[]{80,75,3,4});
         if(!ok)throw new IOException("附件媒体格式不符");
     }
     private static boolean prefix(byte[] b,int n,int off,byte[] expected){

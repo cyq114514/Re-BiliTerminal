@@ -87,7 +87,12 @@ public final class HiwearAnnouncementApi {
         public final List<HiwearAnnouncement> announcements;
         public final boolean limited;
 
-        Result(List<HiwearAnnouncement> announcements, boolean limited) {
+        public final int olderEnd;
+        private final int remaining;
+
+        Result(List<HiwearAnnouncement> announcements, boolean limited, int olderEnd, int remaining) {
+            this.olderEnd = olderEnd;
+            this.remaining = remaining;
             this.announcements = Collections.unmodifiableList(announcements);
             this.limited = limited;
         }
@@ -111,6 +116,15 @@ public final class HiwearAnnouncementApi {
         }
     }
 
+    /** Only an explicit history tap may follow a cursor. Never widen the automatic scan. */
+    public static Result older(Result previous, Cancellation stop) throws IOException, JSONException {
+        stop.check();
+        if (previous.olderEnd <= 0 || previous.remaining <= 0) throw new IOException("end");
+        if (!IN_FLIGHT.compareAndSet(false, true)) throw new Busy();
+        try { return scan(client(), stop, null, previous.olderEnd, previous.remaining); }
+        finally { IN_FLIGHT.set(false); }
+    }
+
     // optLong/optInt truncate floats and overflow on malformed identity fields.
     private static long positive(Object raw) {
         if (raw instanceof Long || raw instanceof Integer) return Math.max(0L, ((Number) raw).longValue());
@@ -124,14 +138,18 @@ public final class HiwearAnnouncementApi {
         long total = positive(first.opt("totalPostNum"));
         // Invalid protocol must not become an empty successful page or unbounded arithmetic.
         if (total < 1 || total > 10000000) throw new IOException("invalid page bounds");
+        return scan(transport, stop, total == 1 ? first : null, (int) total, 40 * 50);
+    }
+
+    static Result scan(OkHttpClient transport, Cancellation stop, JSONObject single, int end, int remaining)
+            throws IOException, JSONException {
         List<HiwearAnnouncement> result = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         boolean limited = false;
-        int end = (int) total;
-        for (int page = 0; page < MAX_PAGES && end > 0; page++) {
+        for (int page = 0; page < MAX_PAGES && end > 0 && remaining > 0; page++) {
             stop.check();
-            int start = Math.max(1, end - PAGE_SIZE + 1);
-            JSONObject data = total == 1 ? first : request(transport, stop, start, end);
+            int start = Math.max(1, end - Math.min(PAGE_SIZE, remaining) + 1);
+            JSONObject data = single != null ? single : request(transport, stop, start, end);
             JSONArray posts = data.getJSONArray("posts");
             if (posts.length() > end - start + 1 || posts.length() == 0) throw new IOException("invalid page");
             for (int i = 0; i < posts.length(); i++) {
@@ -158,8 +176,10 @@ public final class HiwearAnnouncementApi {
                 item.likes = Math.max(0, post.optInt("likeCount", 0));
                 JSONArray files = post.optJSONArray("attachments");
                 item.attachmentCount = files == null ? 0 : files.length();
+                com.RobinNotBad.BiliClient.hiwear.HiwearPublicFiles.extract(content, item.files, item.shares);
                 result.add(item);
             }
+            remaining -= end - start + 1;
             end = start - 1;
         }
         Collections.sort(result, (a, b) -> {
@@ -168,10 +188,15 @@ public final class HiwearAnnouncementApi {
             int floor = Integer.compare(b.floor, a.floor);
             return floor != 0 ? floor : Long.compare(b.postId, a.postId);
         });
+        Set<String> numbers = new HashSet<>();
+        for (java.util.Iterator<HiwearAnnouncement> it = result.iterator(); it.hasNext(); ) {
+            HiwearAnnouncement item = it.next();
+            if (!numbers.add(item.authorName + ":" + item.number)) it.remove();
+        }
         limited |= end > 0 || result.size() > MAX_RESULTS;
         if (result.size() > MAX_RESULTS) result = new ArrayList<>(result.subList(0, MAX_RESULTS));
         stop.check();
-        return new Result(result, limited);
+        return new Result(result, limited, remaining > 0 ? end : 0, remaining);
     }
 
     private static JSONObject request(OkHttpClient transport, Cancellation stop, int start, int end)
@@ -241,7 +266,12 @@ public final class HiwearAnnouncementApi {
     private static OkHttpClient client() {
         if (client == null) {
             synchronized (HiwearAnnouncementApi.class) {
-                if (client == null) client = anonymousClientBuilder().build();
+                if (client == null) {
+                    OkHttpClient.Builder builder = anonymousClientBuilder();
+                    if (android.os.Build.VERSION.SDK_INT <= 22)
+                        com.RobinNotBad.BiliClient.util.NetWorkUtil.setOkHttpSsl(builder);
+                    client = builder.build();
+                }
             }
         }
         return client;

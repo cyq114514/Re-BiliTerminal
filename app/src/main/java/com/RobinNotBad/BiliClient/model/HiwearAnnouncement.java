@@ -21,8 +21,22 @@ public class HiwearAnnouncement {
     public int likes, attachmentCount;
     public boolean ambiguousTier, typeSeen, statusSeen;
 
+    public final java.util.List<String> shares = new java.util.ArrayList<>();
+    public final java.util.List<String> files = new java.util.ArrayList<>();
+
+    private static boolean visibleText(String text) {
+        if (text == null) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)
+                    && !Character.isISOControl(c) && Character.getType(c) != Character.FORMAT) return true;
+        }
+        return false;
+    }
+
     public boolean eligible(String tier) {
-        return formatValid && !ambiguousTier && tier.equals(type)
+        return formatValid && visibleText(title) && visibleText(body) && visibleText(number)
+                && !ambiguousTier && tier.equals(type)
                 && (!statusSeen || "有效".equals(status)) && timestamp > 0
                 && postId > 0 && floor > 0 && floor <= 10000000;
     }

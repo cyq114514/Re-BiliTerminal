@@ -85,7 +85,18 @@ final class HiwearAccountClient {
 
     enum Action { PROFILE, LIKE, UNLIKE }
 
-    String interact(HiwearSessions.Handle owner, HiwearAttachmentCatalog.Notice notice,
+    static final class Receipt {
+        final String message;
+        final byte[] avatar;
+        final int count;
+        Receipt(String message, byte[] avatar, int count) {
+            this.message = message;
+            this.avatar = avatar;
+            this.count = count;
+        }
+    }
+
+    Receipt interact(HiwearSessions.Handle owner, HiwearAttachmentCatalog.Notice notice,
                     Action action, HiwearCallSlot slot) throws IOException, JSONException {
         requireOwner(owner, slot);
         if (action == Action.PROFILE) {
@@ -94,14 +105,25 @@ final class HiwearAccountClient {
             requireOwner(owner, slot);
             if (!Boolean.TRUE.equals(info.opt("result")) || !name.equals(info.opt("username")))
                 throw new IOException("资料身份不符");
-            String summary = name + " · 发帖 " + info.optInt("postCount", 0)
+            String title = info.optString("displayText", "").trim();
+            String id = info.optString("id", "");
+            String summary = name + (id.matches("[1-9][0-9]{0,18}") ? " · ID " + id : "")
+                    + (title.isEmpty() ? "" : "\n" + title.substring(0, Math.min(128, title.length())))
+                    + "\n发帖 " + info.optInt("postCount", 0)
                     + " · 奖杯 " + info.optInt("trophyPoints", 0);
             long registered = info.optLong("registrationTime", 0);
             if (registered > 0) summary += "\n注册于 " + java.text.DateFormat.getDateInstance()
                     .format(new java.util.Date(registered));
             if (info.opt("isOnline") instanceof Boolean)
                 summary += info.getBoolean("isOnline") ? " · 在线" : " · 离线";
-            return summary;
+            long last = info.optLong("lastActivityTime", 0);
+            if (last > 0) summary += "\n最后活跃 " + java.text.DateFormat.getDateTimeInstance()
+                    .format(new java.util.Date(last));
+            byte[] avatar = null;
+            try { avatar = HiwearPublicFiles.avatar(base, info.optString("iconUrl", ""), slot); }
+            catch (IOException unavailable) { /* Optional image, keep the verified text. */ }
+            requireOwner(owner, slot);
+            return new Receipt(summary, avatar, -1);
         }
         if (notice == null) throw new IOException("缺少公告");
         // Only this explicit account action may query the viewer's reaction with credentials.
@@ -121,7 +143,8 @@ final class HiwearAccountClient {
         if (!Boolean.TRUE.equals(changed.opt("result")) || !Boolean.valueOf(like).equals(changed.opt("isLiked"))
                 || !(changed.opt("likeCount") instanceof Integer) || changed.getInt("likeCount") < 0)
             throw new IOException("点赞未确认");
-        return (like ? "已点赞" : "已取消赞") + " · 赞 " + changed.getInt("likeCount");
+        int count = changed.getInt("likeCount");
+        return new Receipt((like ? "已点赞" : "已取消赞") + " · 赞 " + count, null, count);
     }
 
     private static void requireOwner(HiwearSessions.Handle owner, HiwearCallSlot slot) throws IOException {

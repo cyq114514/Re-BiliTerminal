@@ -89,6 +89,10 @@ copy_hiwear_failure() {
             if timeout 12 adb shell run-as "$app" cat "files/hiwear-account/$diag" </dev/null 2>/dev/null | tr -d '\r' >"$tmp" &&
                 grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape-$scale" "$tmp" &&
                 [[ $(wc -c <"$tmp") -le 131072 ]]; then
+                # Fixed phase and exception class only. No assertion messages, text or URLs.
+                awk -v tag="$shape-$scale" '/^[0-9]+ [a-z0-9-]+ first-failure [a-zA-Z0-9_]+$/ {
+                    print "HiWear diagnostic",tag,"phase=" $2,"exception=" $4
+                }' "$tmp" >&2
                 mv "$tmp" "legacy-evidence/hiwear-account-diagnostics/$diag"
             else
                 rm -f "$tmp"

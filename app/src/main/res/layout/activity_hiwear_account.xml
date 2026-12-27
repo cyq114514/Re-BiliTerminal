@@ -44,12 +44,25 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:paddingLeft="@dimen/activity_padding_horizontal"
             android:paddingRight="@dimen/activity_padding_horizontal" android:paddingTop="4dp" android:paddingBottom="4dp">
+            <ImageView
+                android:id="@+id/hiwear_avatar"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center_horizontal"
+                android:contentDescription="HiWear 头像"
+                android:visibility="gone" />
             <TextView
                 android:id="@+id/hiwear_account_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textSize="12sp"
                 android:text="正在读取本机登录状态…" />
+            <ProgressBar
+                android:id="@+id/hiwear_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
             <TextView
                 android:id="@+id/hiwear_account_privacy"
                 android:layout_width="match_parent"
@@ -164,25 +177,7 @@
                 android:id="@+id/hiwear_profile"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="查看我的资料"
-                android:minHeight="40dp"
-                android:textSize="12sp"
-                android:textAllCaps="false"
-                android:visibility="gone" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/hiwear_like"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="点赞"
-                android:minHeight="40dp"
-                android:textSize="12sp"
-                android:textAllCaps="false"
-                android:visibility="gone" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/hiwear_unlike"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="取消赞"
+                android:text="查看或刷新我的资料"
                 android:minHeight="40dp"
                 android:textSize="12sp"
                 android:textAllCaps="false"

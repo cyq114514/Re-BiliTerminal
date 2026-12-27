@@ -1,7 +1,7 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.view.WindowManager;
 
@@ -18,7 +18,16 @@ public final class HiwearAnnouncementManager {
     private static Activity host;
     private static HiwearAnnouncementApi.Cancellation active;
     private static HiwearAnnouncement pending;
-    private static AlertDialog dialog;
+    private static Dialog dialog;
+    private static long receivedAt;
+    private static HiwearAnnouncementApi.Result snapshot;
+
+    public static HiwearAnnouncementApi.Result snapshot(long post) {
+        if (post <= 0 || !enabled() || snapshot == null || !cooling(System.currentTimeMillis(), receivedAt, 21600000L))
+            return null;
+        for (HiwearAnnouncement item : snapshot.announcements) if (item.postId == post) return snapshot;
+        return null;
+    }
     private static SharedPreferences observed;
     private static java.util.concurrent.Executor io = CenterThreadPool::run;
     private static java.util.concurrent.Executor main = CenterThreadPool::runOnUiThread;
@@ -39,20 +48,26 @@ public final class HiwearAnnouncementManager {
     public static boolean hasUnreadMinorNotice() {
         return enabled() && !SharedPreferencesUtil.getString(MINOR, "").isEmpty();
     }
-    private static String key(HiwearAnnouncement item) { return "," + item.postId + ","; }
+    // A repost from the same verified account keeps its number. Different publishers
+    // may use overlapping numbering schemes. Base64 cannot inject our delimiter.
+    private static String key(HiwearAnnouncement item) {
+        if (item.number.isEmpty()) return "," + item.postId + ",";
+        byte[] bytes = (item.authorName + ":" + item.number).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return "," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) + ",";
+    }
     public static boolean unread(HiwearAnnouncement item) {
         return !SharedPreferencesUtil.getString(READ, "").contains(key(item));
     }
     public static void read(HiwearAnnouncement item) {
         String id = key(item);
-        if (pending != null && pending.postId == item.postId) pending = null;
+        if (pending != null && key(pending).equals(id)) pending = null;
         String old = SharedPreferencesUtil.getString(READ, "");
         String minors = SharedPreferencesUtil.getString(MINOR, "");
         SharedPreferences.Editor editor = SharedPreferencesUtil.getSharedPreferences().edit();
         if (!old.contains(id)) {
             String next = id + old;
             // Never retain a partial post ID.
-            if (next.length() > 8192) next = next.substring(0, next.lastIndexOf(",,", 8191) + 1);
+            if (next.length() > 131072) next = next.substring(0, next.lastIndexOf(",,", 131071) + 1);
             editor.putString(READ, next);
         }
         editor.putString(MINOR, minors.replace(id, "")).apply();
@@ -75,6 +90,7 @@ public final class HiwearAnnouncementManager {
         }
         if (!enabled()) { disable(); return; }
         if (active != null || dialog != null || page.isFinishing() || page.isDestroyed()) return;
+        expire();
         if (pending != null) { present(page); return; }
         long now = System.currentTimeMillis();
         if (cooling(now, SharedPreferencesUtil.getLong(SUCCESS, 0), 21600000L)
@@ -103,6 +119,7 @@ public final class HiwearAnnouncementManager {
             SharedPreferencesUtil.putLong(FAILURE, System.currentTimeMillis());
             return;
         }
+        snapshot = result;
         accept(result.announcements);
         SharedPreferencesUtil.getSharedPreferences().edit().remove(FAILURE)
                 .putLong(SUCCESS, System.currentTimeMillis()).apply();
@@ -112,6 +129,7 @@ public final class HiwearAnnouncementManager {
     // API orders the entire bounded tail before choosing a tier.
     static void accept(List<HiwearAnnouncement> items) {
         pending = null;
+        receivedAt = System.currentTimeMillis();
         StringBuilder minors = new StringBuilder();
         for (HiwearAnnouncement item : items) {
             if (!unread(item)) continue;
@@ -121,19 +139,46 @@ public final class HiwearAnnouncementManager {
         SharedPreferencesUtil.putString(MINOR, minors.toString());
     }
 
+    private static void expire() {
+        if (pending != null && (!cooling(System.currentTimeMillis(), receivedAt, 21600000L) || !unread(pending)))
+            pending = null;
+    }
+
     public static void present(Activity page) {
+        expire();
         if (page != host || dialog != null || pending == null || !enabled()
                 || page.isFinishing() || page.isDestroyed() || !page.hasWindowFocus()) return;
         HiwearAnnouncement item = pending;
-        AlertDialog popup = new AlertDialog.Builder(page).setTitle("重要公告")
+        com.google.android.material.button.MaterialButton detail =
+                new com.google.android.material.button.MaterialButton(page);
+        detail.setText("详情与附件");
+        detail.setTextSize(12);
+        detail.setSingleLine(false);
+        detail.setEllipsize(null);
+        detail.setOnClickListener(v -> {
+            if (dialog == null || !dialog.isShowing() || host != page || pending != item
+                    || snapshot(item.postId) == null || !v.hasWindowFocus()) return;
+            pending = null;
+            dialog.dismiss();
+            page.startActivity(new android.content.Intent(page,
+                    com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementListActivity.class)
+                    .putExtra("notice_post", item.postId));
+        });
+        Dialog popup = new AdaptiveDialog.Builder(page).setView(detail).fitWatchConfirmation().setTitle("重要公告")
                 .setMessage(item.title + "\n论坛作者：" + item.authorName + "\n" + item.toDetailText())
                 .setPositiveButton("已读", (d, which) -> {
                     if (dialog == d && host == page && enabled() && pending == item
                             && !page.isFinishing() && !page.isDestroyed()
                             && dialog.getWindow().getDecorView().hasWindowFocus()) read(item);
-                }).setCancelable(false).create();
+                }).setNegativeButton("稍后", null).setCancelable(true).create();
         dialog = popup;
-        popup.setOnDismissListener(d -> { if (dialog == d) dialog = null; });
+        popup.setOnDismissListener(d -> {
+            if (dialog == d) {
+                dialog = null;
+                // A user dismissal snoozes until the next scheduled check, without marking read.
+                if (pending == item) pending = null;
+            }
+        });
         try { popup.show(); }
         catch (WindowManager.BadTokenException gone) { dialog = null; }
     }
@@ -145,12 +190,13 @@ public final class HiwearAnnouncementManager {
             old.markCancelled();
             CenterThreadPool.run(old::cancelTransport);
         }
-        AlertDialog shown = dialog;
+        Dialog shown = dialog;
         dialog = null;
         if (shown != null) shown.dismiss();
     }
 
     private static void disable() {
+        snapshot = null;
         pending = null;
         cancel();
     }

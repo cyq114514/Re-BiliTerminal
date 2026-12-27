@@ -79,7 +79,8 @@ final class HiwearAttachmentCatalog {
         JSONArray posts=response.optJSONArray("posts");
         if(posts==null || posts.length()!=1)throw new IOException("公告身份已变更");
         JSONObject p=posts.optJSONObject(0);
-        if(p==null || p.optBoolean("isDeleted",false) || positive(p.opt("id"))!=n.post ||
+        if(p==null || !(p.opt("content") instanceof String) ||
+                (p.has("isDeleted") && !Boolean.FALSE.equals(p.opt("isDeleted"))) || positive(p.opt("id"))!=n.post ||
                 positive(p.opt("position"))!=n.floor || !n.author.equals(p.opt("authorName")) ||
                 !HiwearAnnouncementApi.isAllowedAuthor(p.optString("authorName","")))throw new IOException("公告身份已变更");
         String content=p.optString("content","");
@@ -103,7 +104,9 @@ final class HiwearAttachmentCatalog {
             long bytes=rawSize==null || rawSize==JSONObject.NULL?0:nonnegative(rawSize);
             if(id<=0 || !seen.add(id) || bytes<0 || bytes>HiwearAttachmentTransfer.MAX_BYTES)continue;
             String name=HiwearAttachmentTransfer.filename(item.optString("fileName",""),"attachment-"+id);
-            String type=item.optString("mimeType","").trim().toLowerCase(Locale.US);
+            if (item.has("mimeType") && !(item.opt("mimeType") instanceof String)) continue;
+            String type = normalizedMime(item.optString("mimeType", ""));
+            if (type == null) continue;
             if(type.isEmpty())type="application/octet-stream";
             if(!type.matches("[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}") ||
                     type.startsWith("multipart/") || type.equals("text/html") || type.equals("application/xhtml+xml"))continue;
@@ -114,6 +117,17 @@ final class HiwearAttachmentCatalog {
         }
         return Collections.unmodifiableList(out);
     }
+    static String normalizedMime(String raw) {
+        if (raw.isEmpty()) return "";
+        if (raw.length() > 256 || !raw.matches("(?i)[a-z0-9][a-z0-9.+_-]{0,63}/[a-z0-9][a-z0-9.+_-]{0,63}"
+                + "(?:; *[a-z0-9_-]{1,32}=(?:[a-z0-9._+-]{1,64}|\"[a-z0-9._+ -]{1,64}\"))*")) return null;
+        String[] parts = raw.toLowerCase(Locale.US).split(";");
+        java.util.Set<String> params = new java.util.HashSet<>();
+        for (int i = 1; i < parts.length; i++)
+            if (!params.add(parts[i].substring(0, parts[i].indexOf('=')).trim())) return null;
+        return parts[0];
+    }
+
     private static long positive(Object raw){long n=nonnegative(raw);return n>0?n:-1;}
     private static long nonnegative(Object raw) {
         if(!(raw instanceof Integer || raw instanceof Long || raw instanceof String))return -1;

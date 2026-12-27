@@ -105,6 +105,15 @@ public class HiwearAnnouncementManagerTest {
     private HiwearAnnouncement pending() throws Exception {
         return (HiwearAnnouncement) field(HiwearAnnouncementManager.class, "pending").get(null);
     }
+    @Test public void blankAndInvisibleContentCannotNotify() {
+        for (String blank : new String[]{"", " ", "\u3000", "\u200b", "\u00a0"}) {
+            HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087, "",
+                    "【公告】测试\n【公告类型】重要公告\n" + blank + "\n公告编号：N", 1);
+            item.postId = item.floor = 1;
+            assertFalse(item.eligible("重要公告"));
+        }
+    }
+
     @Test public void defaultOnMixedOrderHostReplacementAndExplicitRead() throws Exception {
         assertFalse(prefs.contains(AUTO));
         assertTrue(enabled());
@@ -127,8 +136,14 @@ public class HiwearAnnouncementManagerTest {
         assertTrue(io.isEmpty());
         HiwearAnnouncement minor = new HiwearAnnouncement();
         minor.postId = 9;
+        minor.authorName = "Qcumber100";
+        minor.number = "9";
         read(minor);
         assertFalse(hasUnreadMinorNotice());
+        minor.postId = 20;
+        assertFalse("same publisher and number", unread(minor));
+        minor.authorName = "你滴勋宗";
+        assertTrue(unread(minor));
     }
     @Test public void busyHasNoCooldownButRealFailureDoes() throws Exception {
         AtomicBoolean busy = (AtomicBoolean) field(HiwearAnnouncementApi.class, "IN_FLIGHT").get(null);

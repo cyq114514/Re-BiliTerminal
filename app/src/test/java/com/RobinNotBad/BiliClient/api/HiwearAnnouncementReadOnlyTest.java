@@ -264,13 +264,53 @@ public class HiwearAnnouncementReadOnlyTest {
         assertTrue(result.announcements.isEmpty());
     }
 
+    @Test public void userPaginationStopsAtTwoThousandAndSuppressesDuplicateNumbers() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        String content = "【公告】测试\n公告类型：重要公告\n正文\n公告编号：N";
+        OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain -> {
+            assertNull(chain.request().header("Cookie"));
+            assertNull(chain.request().header("Authorization"));
+            Buffer body = new Buffer();
+            chain.request().body().writeTo(body);
+            try {
+                JSONObject params = new JSONObject(body.readUtf8()).getJSONObject("params");
+                int index = calls.getAndIncrement();
+                int end = 3000 - 20 * index;
+                assertEquals(end, params.getInt("lastNum"));
+                assertEquals(end - 19, params.getInt("startNum"));
+                String json = page(3000, post(end-1,"Qcumber100",content),post(end,"Qcumber100",content));
+                return new Response.Builder().request(chain.request()).code(200).protocol(Protocol.HTTP_1_1)
+                        .message("fixture").body(ResponseBody.create(JSON, json)).build();
+            } catch (Exception bad) { throw new IOException(bad); }
+        }).build();
+        java.lang.reflect.Field client = HiwearAnnouncementApi.class.getDeclaredField("client");
+        client.setAccessible(true);
+        Object previous = client.get(null);
+        try {
+            client.set(null, fixture);
+            HiwearAnnouncementApi.Cancellation stop = new HiwearAnnouncementApi.Cancellation();
+            HiwearAnnouncementApi.Result result = HiwearAnnouncementApi.scan(fixture, stop, null, 3000, 2000);
+            assertEquals(3, calls.get());
+            assertEquals(1, result.announcements.size());
+            assertEquals(3000, result.announcements.get(0).postId);
+            while (result.olderEnd > 0) {
+                int before = calls.get();
+                result = HiwearAnnouncementApi.older(result, stop);
+                assertTrue(calls.get() <= before + 3);
+            }
+            assertEquals(100, calls.get());
+            try { HiwearAnnouncementApi.older(result, stop); fail(); }
+            catch (IOException end) { assertEquals(100, calls.get()); }
+        } finally { client.set(null, previous); }
+    }
+
     @Test public void malformedIdentitiesCannotBecomeAnImportantPopupByNumericCoercion() throws Exception {
         String text = "【公告】测试\n【公告类型】重要公告\n公告编号：X";
-        String response = page(5, post(1, "Qcumber100", text).put("id", 1.5),
-                post(2, "Qcumber100", text).put("position", 4294967298L),
-                post(3, "Qcumber100", text).put("timestamp", "3.2"),
-                post(4, "Qcumber100", text).put("isDeleted", "unknown"),
-                post(5, "Qcumber100", text).put("id", "5"));
+        String response = page(5, post(1, "Qcumber100", text + "1").put("id", 1.5),
+                post(2, "Qcumber100", text + "2").put("position", 4294967298L),
+                post(3, "Qcumber100", text + "3").put("timestamp", "3.2"),
+                post(4, "Qcumber100", text + "4").put("isDeleted", "unknown"),
+                post(5, "Qcumber100", text + "5").put("id", "5"));
         OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain ->
                 new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(200)
                         .message("fixture").body(ResponseBody.create(JSON, response)).build()).build();

@@ -102,6 +102,13 @@ public final class HiwearSessions {
         private boolean initialSent,inFlight;
         private List<String> allowedProviders=Collections.emptyList();
         private String displayName = "";
+        // Main-thread receipts only, scoped to this exact login. Never serialized.
+        static final class Reaction {
+            final boolean liked;
+            final int count;
+            Reaction(boolean liked, int count) { this.liked = liked; this.count = count; }
+        }
+        final java.util.Map<Long, Reaction> reactions = new java.util.LinkedHashMap<>();
 
         private Handle(HiwearSessions owner, String login, boolean remember, boolean trust) {
             this.owner = owner;

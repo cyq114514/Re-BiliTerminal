@@ -13,11 +13,29 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 /** Explicit account/attachment entry only. No startup hook, system backup domain, storage permission
  * or Bilibili SharedPreferences. A caller should create this on its I/O worker on first open. */
 public final class HiwearPrivateStore {
-    private static HiwearSessions shared;
+    private static volatile HiwearSessions shared;
     private static OkHttpClient transport;
     // An explicit screen only. One network worker with bounded queued work, no permanent thread.
     private static final Executor NETWORK=new ThreadPoolExecutor(0,1,20,TimeUnit.SECONDS,new ArrayBlockingQueue<>(4));
     private HiwearPrivateStore() {}
+
+    public static Boolean reaction(long id) {
+        if (shared == null) return null;
+        HiwearSessions.Handle current = shared.active();
+        HiwearSessions.Handle.Reaction value = current.reactions.get(id);
+        return current.signedIn() && value != null ? value.liked : null;
+    }
+
+    public static int count(long id, int fallback) {
+        HiwearSessions.Handle h = current();
+        if (h == null || !h.signedIn()) return fallback;
+        HiwearSessions.Handle.Reaction value = h.reactions.get(id);
+        return value == null ? fallback : value.count;
+    }
+
+    public static HiwearSessions.Handle current() {
+        return shared == null ? null : shared.active();
+    }
 
     public static synchronized HiwearForeground foreground(Context ctx) {
         Context app=ctx.getApplicationContext();
