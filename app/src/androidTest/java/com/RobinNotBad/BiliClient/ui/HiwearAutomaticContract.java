@@ -63,7 +63,7 @@ final class HiwearAutomaticContract {
         SharedPreferences p = SharedPreferencesUtil.getSharedPreferences();
         assertEquals(0L, p.getLong(SharedPreferencesUtil.mid, 0));
         Map<String, ?> before = p.getAll();
-        String[] keys = {AUTO, OK, FAIL, READ, MINOR, SharedPreferencesUtil.MENU_SORT,
+        String[] keys = {AUTO, OK, FAIL, READ, MINOR, "hiwear_notice_important", SharedPreferencesUtil.MENU_SORT,
                 SharedPreferencesUtil.NEW_UI_DESIGN, SharedPreferencesUtil.QOOKIE_MENU_ENABLE,
                 SharedPreferencesUtil.last_version, SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,
                 "menu_announcement", "tutorial_ver_recommend", "home_app_recommend", "home_app_recommend_sign",
@@ -89,7 +89,7 @@ final class HiwearAutomaticContract {
                 calls.incrementAndGet();
                 return response(chain.request(), payload);
             }).build());
-            assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR)
+            assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR).remove("hiwear_notice_important")
                     .putString(SharedPreferencesUtil.MENU_SORT, "announcement").putBoolean("menu_announcement", true)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN, true)
                     .putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE, false)
@@ -126,7 +126,10 @@ final class HiwearAutomaticContract {
                 MenuBadgeRefreshTest.expectGridBadge(menu, "公告", "1");
                 assertEquals("no extra resume query", 4, calls.get());
                 runner.runOnMainSync(() -> p.edit().putBoolean(AUTO, false).apply());
-                MenuBadgeRefreshTest.expectGridBadge(menu, "公告", null);
+                MenuBadgeRefreshTest.expectGridBadge(menu, "公告", "1");
+                assertFalse(p.getBoolean(AUTO, true));
+                assertEquals(4, calls.get());
+                assertTrue(HiwearAnnouncementManager.hasUnreadNotice());
                 assertTrue(p.edit().remove(OK).remove(READ).commit());
                 runner.runOnMainSync(() -> p.edit().putBoolean(AUTO, true).apply());
                 Field showing = field(HiwearAnnouncementManager.class, "dialog");

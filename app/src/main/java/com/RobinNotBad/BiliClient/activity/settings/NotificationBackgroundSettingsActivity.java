@@ -29,7 +29,7 @@ public class NotificationBackgroundSettingsActivity extends RefreshListActivity 
                 add(new SettingSection("switch", "记住退出页面", SharedPreferencesUtil.RESUME_PAGE_ENABLE,
                         context.getString(R.string.desc_resume_page), "false"));
                 add(new SettingSection("switch", "公告弹窗提醒", SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK,
-                        "默认开启。回到推荐页或主菜单时匿名检查 HiWear 公告，成功后 6 小时内不重复检查。重要公告弹窗，次要公告显示红点。关闭后停止自动查询。", "true"));
+                        "默认开启。回到推荐页或主菜单时匿名检查 HiWear 公告，成功后 6 小时内不重复检查。重要公告弹窗，点「稍后」仍未读。关闭后停止自动查询和弹窗，手动查看仍显示重要及次要公告的未读红点。", "true"));
                 add(new SettingSection("switch", "下载失败合并提醒", DownloadFailureSummary.PREF_KEY,
                         "批量下载遇到多个链接错误时，只在队列结束后汇报一次；不影响进度和成功通知", "false"));
                 add(new SettingSection("switch", "后台/熄屏继续播放", "player_background",

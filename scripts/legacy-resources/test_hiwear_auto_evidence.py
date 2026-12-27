@@ -34,7 +34,7 @@ def envelope(shape,digests,api="19"):
                    f"native=0 logical={int(shape=='round')} window=23 x=120 y=120 strokes=2 "
                    f"title={title} first={first} touch={touch} after={after} titleInk=90,60,150,80 "
                    f"touchInk=90,105,150,135 requests={reads} warningAck=0 warningProbes=0")
-    out.append(f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0")
+    out.append(f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=1 popup=0 active=0")
     progress = "".join(f"INSTRUMENTATION_STATUS: stream=\n\n{line}\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for line in out)
     return progress+f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}\nINSTRUMENTATION_CODE: -1\n"
 
@@ -54,6 +54,9 @@ class HiwearAutoEvidenceTest(unittest.TestCase):
                 normal.replace(" requests=2"," requests=4",1),
                 normal.replace(" round-180 menu "," round-180 recommend ",1),
                 normal.replace("HIWEAR_AUTO_OFF","BAD_OFF"),
+                normal.replace("badge=1 popup=0 active=0", "badge=0 popup=0 active=0"),
+                normal.replace("popup=0", "popup=1"),
+                normal.replace("active=0", "active=1"),
                 normal.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 1",1),
                 normal.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_STATUS_CODE: 0",1),
                 normal.replace("PASS hiwear auto round","FAIL: auto round"),
