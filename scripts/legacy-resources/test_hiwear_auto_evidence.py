@@ -33,7 +33,7 @@ def envelope(shape,digests,api="19"):
         out.append(f"HIWEAR_AUTO {shape}-180 {case} w=240 h=240 physicalDpi=160 dpi=288 "
                    f"native=0 logical={int(shape=='round')} window=23 x=120 y=120 strokes=2 "
                    f"title={title} first={first} touch={touch} after={after} titleInk=90,60,150,80 "
-                   f"touchInk=90,105,150,135 requests={reads}")
+                   f"touchInk=90,105,150,135 requests={reads} warningAck=0 warningProbes=0")
     out.append(f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0")
     progress = "".join(f"INSTRUMENTATION_STATUS: stream=\n\n{line}\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for line in out)
     return progress+f"INSTRUMENTATION_RESULT: stream=PASS hiwear auto {shape} SDK {api}\nINSTRUMENTATION_CODE: -1\n"
@@ -217,13 +217,44 @@ run_suite "$1" "$2"
         with self.assertRaises(ValueError):
             verify_result(fake_success,"21","hiwear-auto-round","180")
 
+    def test_warning_receipts_are_api28_only_once_and_bound_to_original_gate(self):
+        digests={"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        normal=envelope("square",digests,api="28")
+        verify_result(normal,"28","hiwear-auto-square","180")
+        recovered=normal.replace("warningAck=0 warningProbes=0","warningAck=1 warningProbes=3",1)
+        verify_result(recovered,"28","hiwear-auto-square","180")
+        for bad in (
+                recovered.replace("warningAck=0 warningProbes=0","warningAck=1 warningProbes=1",1),
+                recovered.replace("warningAck=0 warningProbes=0","warningAck=0 warningProbes=3",1),
+                recovered.replace("warningProbes=3","warningProbes=03"),
+                normal.replace("warningProbes=0","warningProbes=00",1),
+                recovered.replace("warningProbes=3","warningProbes=0"),
+                recovered.replace("warningProbes=3","warningProbes=61"),
+                normal.replace(" warningAck=0 warningProbes=0","",1),
+                normal.replace("warningAck=0 warningProbes=0","warningAck=2 warningProbes=2",1)):
+            with self.assertRaises(ValueError):verify_result(bad,"28","hiwear-auto-square","180")
+        for api in ("19","21"):
+            wrong=envelope("square",digests,api=api).replace("warningAck=0 warningProbes=0","warningAck=0 warningProbes=1",1)
+            with self.assertRaises(ValueError):verify_result(wrong,api,"hiwear-auto-square","180")
+        # Recognising a platform process crash is never a pass, nor may an
+        # arbitrary shortMsg or extra result be printed in the diagnostic.
+        crash=("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n")
+        unknown=crash.replace("Process crashed.","PRIVATE value")
+        for raw,bit in ((crash,1),(unknown,0)):
+            with self.assertRaises(ValueError) as failure:verify_result(raw,"21","hiwear-auto-square","180")
+            self.assertIn(f"results=1 terminal=canceled crash={bit}",str(failure.exception))
+            self.assertNotIn("PRIVATE",str(failure.exception))
+        self.assertIn("results=0 terminal=canceled",hiwear_auto_failure_diagnostic("INSTRUMENTATION_CODE: 0\n"))
+        self.assertIn("results=2 terminal=canceled",hiwear_auto_failure_diagnostic(
+            crash.replace("INSTRUMENTATION_CODE:", "INSTRUMENTATION_RESULT: shortMsg=PRIVATE\nINSTRUMENTATION_CODE:")))
+
     def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
         badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "
                "viewport=0,68,480,776 padding=0,130,0,120 badgeAt=382,210 badgeSize=24,24 "
                "visible=1 bounds=382,210,406,234 depth=15 transformed=0 scroll=0,1")
         title=("HIWEAR_AUTO_TITLE square menu physical=280,280 "
                "counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0 window=23 area=201000 "
-               "shown=0,0,250,140 scroll=0,0,250,140 score=0,0")
+               "shown=0,0,250,140 scroll=0,0,250,140 score=0,0 late=0 state=1,1,0,2,0,1,1,1,1,0,2,0 warning=0,0")
         def failing(marker,method):
             return ("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "+marker+
                     "\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract."+method+
@@ -259,10 +290,32 @@ run_suite "$1" "$2"
         self.assertIn(offscreen,hiwear_auto_failure_diagnostic(failing(offscreen,"badge"),"hiwear-auto-square"))
         hidden=badge.replace("visible=1 bounds=382,210,406,234 depth=15","visible=0 bounds=0,0,0,0 depth=na").replace("badgeSize=24,24","badgeSize=0,0")
         self.assertIn(hidden,hiwear_auto_failure_diagnostic(failing(hidden,"badge"),"hiwear-auto-round"))
+        recovered_title=title.replace("warning=0,0","warning=1,3")
+        self.assertIn(recovered_title,hiwear_auto_failure_diagnostic(failing(recovered_title,"touch"),"hiwear-auto-square","28"))
+        with self.assertRaises(ValueError) as failure:
+            verify_result(failing(recovered_title,"touch"),"28","hiwear-auto-square","180")
+        self.assertIn(recovered_title,str(failure.exception))
+        # A frame that met signal thresholds only after the 15s deadline
+        # remains RED; its contradictory-looking pair is explainable only
+        # when the actual late flag and nonzero frame counters are present.
+        late_title=title.replace("counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0",
+                                 "counts=25,25,25,25,25,25,25,25,1,1,1,1,1,1").replace(
+                                     "score=0,0 late=0","score=450,20 late=1")
+        self.assertIn(late_title,hiwear_auto_failure_diagnostic(failing(late_title,"touch"),"hiwear-auto-square","28"))
+        with self.assertRaises(ValueError) as failure:
+            verify_result(failing(late_title,"touch"),"28","hiwear-auto-square","180")
+        self.assertIn(late_title,str(failure.exception))
+        self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(
+            failing(late_title.replace("late=1","late=0"),"touch"),"hiwear-auto-square","28"))
+        self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(
+            failing(title.replace("late=0","late=1"),"touch"),"hiwear-auto-square","28"))
         for invalid in (title.replace("counts=25,25","counts=25,26",1),
                         title.replace("window=23","window=2147483648"),
                         title.replace("score=0,0","score=450,20"),
                         title.replace("score=0,0","score=1001,0"),
+                        title.replace("state=1,1,0,2","state=3,1,0,2"),
+                        title.replace("warning=0,0","warning=1,1"), # API21 absent/unknown API must never claim recovery
+                        title.replace("warning=0,0","warning=1,0"),
                         title.replace("counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0",
                                       "counts=25,25,25,25,25,25,25,25,1,1,1,1,1,1").replace("score=0,0","score=450,20"),
                         title.replace("counts=25,25,25,25,25,25,25,25,0,0,0,0,0,0",

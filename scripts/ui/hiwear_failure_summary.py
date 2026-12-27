@@ -106,6 +106,19 @@ def account_summary(data, tag):
             if values[0] <= 80 and sum(values[1:]) == values[0]:
                 counts = " ".join(f"{name}={count}" for name, count in zip(OWNER_PROBES, values[1:]))
                 summary.append(f"HiWear owner timeout {tag} phase={phase} samples={values[0]} {counts}")
+    # The scoped API30 manual attachment fallback has no effect on the
+    # verdict. Accept only its unique fixed count receipt immediately after
+    # the original first failure; never echo paths, window IDs or dump text.
+    if phase == "tap-notice-attachment":
+        position = lines.index(failure[0])
+        manual = [line for line in lines[1:] if b" manual-registry " in line]
+        pattern = (rb"[0-9]{1,12} tap-notice-attachment manual-registry attempts=([1-9][0-9]{0,3})"
+                   rb" accepted=(0|[1-9][0-9]{0,3}) failed=(0|[1-9][0-9]{0,3})")
+        hit = re.fullmatch(pattern, lines[position + 1]) if len(manual) == 1 and position + 1 < len(lines) else None
+        if hit:
+            attempted, accepted, failed = map(int, hit.groups())
+            if accepted + failed == attempted:
+                summary.append(f"HiWear manual registry {tag} attempts={attempted} accepted={accepted} failed={failed}")
     return True, summary
 
 

@@ -78,6 +78,24 @@ class HiwearFailureSummaryTest(unittest.TestCase):
         self.assertEqual(account_summary(HEADER+observed+generic,"square-100"),
                          (True,["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
 
+    def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
+        failure=b"124 tap-notice-attachment first-failure AssertionError\n"
+        receipt=b"125 tap-notice-attachment manual-registry attempts=6 accepted=2 failed=4\n"
+        expected=["HiWear diagnostic square-100 phase=tap-notice-attachment exception=AssertionError",
+                  "HiWear manual registry square-100 attempts=6 accepted=2 failed=4"]
+        self.assertEqual(account_summary(HEADER+failure+receipt,"square-100"),(True,expected))
+        self.assertEqual(account_summary((HEADER+failure+receipt).replace(b"\n",b"\r\n"),"square-100"),(True,expected))
+        for bad in (receipt.replace(b"failed=4",b"failed=3"),
+                    receipt.replace(b"attempts=6",b"attempts=0"),
+                    receipt.replace(b"accepted=2",b"accepted=02"),
+                    receipt.replace(b"accepted=2",b"accepted=secret"),
+                    receipt.replace(b"tap-notice-attachment",b"tap-login"),
+                    receipt.replace(b"failed=4",b"failed=4 secret-id"),
+                    receipt+receipt,b"125 tap-notice-attachment other\n"+receipt):
+            self.assertEqual(account_summary(HEADER+failure+bad,"square-100"),(True,expected[:1]))
+        self.assertEqual(account_summary(HEADER+failure+receipt[:-1],"square-100"),(False,[]))
+        self.assertEqual(account_summary(HEADER+receipt+failure,"square-100"),(True,expected[:1]))
+
     def test_junit_exact_failure_case_source_and_bound(self):
         trace = ("SECRET stack message\n" + FRAME + "\n"
                  + FRAME.replace(":221", ":222") + "\n" + FRAME + "\n"

@@ -931,7 +931,12 @@ def hiwear_auto_text(raw):
     return text
 
 
-def hiwear_auto_geometry_diagnostic(header, primary, suite):
+def hiwear_auto_warning_evidence(api, ack, probes):
+    return (ack in (0,1) and 0<=probes<=60 and ack<=probes
+            and (api=="28" or (ack,probes)==(0,0)))
+
+
+def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
     """Only fixed shape/phase/numeric fields bound to the primary test frame."""
     if suite not in HIWEAR_AUTO_SUITES:
         return ""
@@ -974,23 +979,29 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite):
                     return " " + marker
     title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
                        rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
-                       rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number})",marker)
+                       rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number}) late=([01])"
+                       rf" state=({number}(?:,{number}){{11}}) warning=([01]),(0|[1-9][0-9]?)",marker)
     if title and "touch" in methods:
         w,h=map(int,title[1].split(","))
         counts=list(map(int,title[2].split(",")))
-        window,area,coverage,contrast=map(int,title.groups()[2:])
+        window,area,coverage,contrast=map(int,title.groups()[2:6])
+        late=int(title[7]); state=list(map(int,title[8].split(",")))
+        ack,probes=map(int,title.groups()[8:10])
         if (100<=w<=2000 and 100<=h<=2000 and counts[0]>0
                 and all(a>=b for a,b in zip(counts,counts[1:]))
                 and -1<=window<=2147483647 and 0<=area<=999999999
                 and 0<=coverage<=1000 and 0<=contrast<=255
                 and (counts[-1]>0 or (coverage,contrast)==(0,0))
-                and not (coverage>=450 and contrast>=20)
-                and (counts[8]==0 or area>=64)):
+                and bool(late)==(coverage>=450 and contrast>=20)
+                and (counts[8]==0 or area>=64)
+                and state[0] in (0,1,2) and state[3] in (0,1,2)
+                and all(state[i] in (0,1) for i in (1,2,4,5,6,7,8,9))
+                and hiwear_auto_warning_evidence(api,ack,probes) and probes<=counts[0]):
             return " " + marker
     return ""
 
 
-def hiwear_auto_failure_diagnostic(raw, suite=None):
+def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
     """Red-only attribution for the framework runner's *actual* failed result.
 
     Android Log.getStackTraceString() normally indents Java stack frames
@@ -1018,7 +1029,19 @@ def hiwear_auto_failure_diagnostic(raw, suite=None):
     lines = text.split("\n")[:-1]
     results = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_RESULT:")]
     codes = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_CODE:")]
-    unavailable = "auto-failure diagnostic=unavailable framing=" + ("tab-present" if "\t" in text else "lf")
+    # A complete LF transcript can still lack a valid runner result
+    # (including an Android shortMsg process crash). Distinguish only the
+    # exact known terminal markers and capped envelope counts; no payloads.
+    terminal = ("missing" if not codes else "multiple" if len(codes)!=1 else
+                "canceled" if lines[codes[0]]=="INSTRUMENTATION_CODE: 0" else
+                "ok" if lines[codes[0]]=="INSTRUMENTATION_CODE: -1" else "other")
+    crashed=any(lines[i] in ("INSTRUMENTATION_RESULT: shortMsg=Process crashed.",
+                            "INSTRUMENTATION_RESULT: shortMsg=Process crashed") for i in results)
+    status_error=any(line.startswith(("INSTRUMENTATION_FAILED:","INSTRUMENTATION_ABORTED:",
+                                      "INSTRUMENTATION_STATUS: Error=",
+                                      "INSTRUMENTATION_STATUS: stack=")) for line in lines)
+    unavailable = ("auto-failure diagnostic=unavailable framing=" + ("tab-present" if "\t" in text else "lf")
+                   + f" results={min(2,len(results))} terminal={terminal} crash={int(crashed)} statusError={int(status_error)}")
     if len(results) != 1 or len(codes) != 1 or not results[0] < codes[0]:
         return unavailable
     start, end = results[0], codes[0]
@@ -1089,7 +1112,7 @@ def hiwear_auto_failure_diagnostic(raw, suite=None):
             break
     return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
             + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable")
-            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite))
+            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api))
 
 
 def hiwear_auto_receipts(text, api, suite, scale):
@@ -1117,12 +1140,18 @@ def hiwear_auto_receipts(text, api, suite, scale):
     rectangle = r"([0-9]{1,5},[0-9]{1,5},[0-9]{1,5},[0-9]{1,5})"
     records = []
     profiles = []
+    total_ack=0
     for line,case,requests in zip(pairs,("menu","recommend"),(2,4)):
         m = re.fullmatch(f"HIWEAR_AUTO {shape}-180 {case} w="+n+" h="+n+" physicalDpi="+n+" dpi="+n
                          +f" native=0 logical={int(shape=='round')} window="+n+" x="+n+" y="+n
                          +" strokes="+n+" title="+digest+" first="+digest+" touch="+digest+" after="+digest
-                         +" titleInk="+rectangle+" touchInk="+rectangle+f" requests={requests}",line)
+                         +" titleInk="+rectangle+" touchInk="+rectangle+f" requests={requests}"
+                         +r" warningAck=([01]) warningProbes=(0|[1-9][0-9]?)",line)
         check(m is not None,"wrong, reordered or incomplete automatic announcement evidence")
+        ack,probes=map(int,m.groups()[14:16])
+        check(hiwear_auto_warning_evidence(api,ack,probes) and (total_ack==0 or probes==0),
+              "invalid API28 warning recovery receipt or probes after acknowledgement")
+        total_ack+=ack
         w,h,physical,dpi,owner,x,y,strokes = map(int,m.groups()[:8])
         check(100<=w<=2000 and 100<=h<=2000 and (api!="19" or (w,h,physical)==(240,240,160))
               and 80<=physical<=640 and abs(dpi-int(physical*1.8))<=1 and owner>=0
@@ -1142,6 +1171,7 @@ def hiwear_auto_receipts(text, api, suite, scale):
         records.append((case,w,h,hashes,title_ink,touch_ink))
         profiles.append((w,h,physical,dpi))
     check(profiles[0] == profiles[1], "inconsistent physical device geometry or density")
+    check(total_ack<=1,"API28 debug warning recovery must be one-shot per process")
     return records
 
 
@@ -1170,7 +1200,7 @@ def verify_result(text, api, suite, scale):
             # Keep the strict rejection and raw file. The optional bounded
             # diagnostic explains a red result, never repairs it into a pass.
             raise ValueError("invalid automatic announcement transcript framing; "
-                             + hiwear_auto_failure_diagnostic(text,suite)) from None
+                             + hiwear_auto_failure_diagnostic(text,suite,api)) from None
         lines = text.split("\n")
     else:
         lines = text.splitlines()
@@ -1179,7 +1209,7 @@ def verify_result(text, api, suite, scale):
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
-        diagnostic = (hiwear_auto_failure_diagnostic(text,suite) if suite in HIWEAR_AUTO_SUITES
+        diagnostic = (hiwear_auto_failure_diagnostic(text,suite,api) if suite in HIWEAR_AUTO_SUITES
                       else terminal_diagnostic(lines, suite))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
                          + diagnostic)

@@ -60,13 +60,17 @@ final class HiwearLegacyAutomaticContract {
     private final Context context;
     private final String shape;
     private final boolean round;
-    private final Field dialogField;
+    private final Field dialogField,managerHostField,managerPendingField,managerActiveField;
+    private final WarningRecoveryGate warningRecovery=new WarningRecoveryGate();
     private final AtomicInteger calls=new AtomicInteger(), invalid=new AtomicInteger();
     private final DisplayMetrics physical=new DisplayMetrics();
 
     private HiwearLegacyAutomaticContract(Instrumentation r,String shape)throws Exception{
         runner=r;context=r.getTargetContext();this.shape=shape;round="round".equals(shape);
         dialogField=field(HiwearAnnouncementManager.class,"dialog");
+        managerHostField=field(HiwearAnnouncementManager.class,"host");
+        managerPendingField=field(HiwearAnnouncementManager.class,"pending");
+        managerActiveField=field(HiwearAnnouncementManager.class,"active");
         ((WindowManager)context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(physical);
     }
     static void run(Instrumentation r,String shape)throws Exception{
@@ -90,10 +94,11 @@ final class HiwearLegacyAutomaticContract {
                 android.util.Base64.NO_WRAP)+",";
     }
     private void main(Runnable work){OfflineFeedDeviceEvidence.main(work);}
-    private Dialog dialog(){
-        try{return (Dialog)dialogField.get(null);}
+    private Object managerField(Field f){
+        try{return f.get(null);}
         catch(IllegalAccessException e){throw new AssertionError(e);}
     }
+    private Dialog dialog(){return (Dialog)managerField(dialogField);}
     @SuppressWarnings("unchecked")
     private void run()throws Exception{
         assertTrue(BuildConfig.DEBUG&&("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))
@@ -305,6 +310,26 @@ final class HiwearLegacyAutomaticContract {
         Owned(Dialog d,View r,IBinder t,int id){dialog=d;root=r;token=t;window=id;}
         boolean same(Owned o){return o!=null&&dialog==o.dialog&&root==o.root&&token==o.token&&window==o.window;}
     }
+    // BEGIN PURE API28 WARNING RECOVERY GUARD
+    static final class WarningRecoveryGate{
+        private boolean acknowledged;
+        private int probes;
+        private long nextProbe;
+        static boolean eligible(int sdk,boolean noOwned,boolean noShown,boolean intendedHost,
+                                boolean alive,boolean attached,boolean focused){
+            return sdk==28&&noOwned&&noShown&&intendedHost&&alive&&attached&&!focused;
+        }
+        boolean ready(long now,long deadline){return !acknowledged&&now<deadline&&now>=nextProbe;}
+        boolean begin(long now,long deadline){
+            if(!ready(now,deadline))return false;
+            probes++;nextProbe=now+250;return true;
+        }
+        void completed(boolean exactMatch){if(exactMatch)acknowledged=true;}
+        int probes(){return probes;}
+        boolean acknowledged(){return acknowledged;}
+    }
+    // END PURE API28 WARNING RECOVERY GUARD
+
     /** Counters for the first 15s title predicate only, never a success witness.
      * Stages are ordered: polls, present, focus, windowId, message, layout,
      * matrix, viewport, size, ink, glyph, active, frameOwner, frame. */
@@ -312,23 +337,57 @@ final class HiwearLegacyAutomaticContract {
         final int[] count=new int[14];
         long area=0;
         final Rect shown=new Rect(),scroll=new Rect();
-        int bestCoverage=0,bestContrast=0,lastWindow=-1;
+        int bestCoverage=0,bestContrast=0,lastCoverage=0,lastContrast=0,lastWindow=-1;
+        boolean late=false;
+        // Last same-poll state only: host(0none/1expected/2other), pending,
+        // active, dialog(0none/1allocated/2showing), focus, alive, attached,
+        // enabled, success, failure, accepted/invalid request counts.
+        final int[] state=new int[12];
         void hit(int stage){count[stage]++;}
         void score(double[] s){
             // Floor the pair from the same sampled frame: a near miss
             // must not be reported as meeting either real threshold.
             int cov=(int)Math.floor(Math.max(0,Math.min(1,s[0]))*1000);
             int contrast=(int)Math.floor(Math.max(0,Math.min(255,s[1])));
+            lastCoverage=cov;lastContrast=contrast;
             if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
                 bestCoverage=cov;bestContrast=contrast;
             }
         }
-        String values(){
-            StringBuilder out=new StringBuilder();
-            for(int n:count){if(out.length()>0)out.append(',');out.append(n);}
-            return "counts="+out+" window="+lastWindow+" area="+area+" shown="+rect(shown)+" scroll="+rect(scroll)
-                    +" score="+bestCoverage+","+bestContrast;
+        void lateFrame(){
+            // A qualifying frame returned only after the deadline is not
+            // a witness. Preserve the actual paired score for red diagnosis.
+            late=true;bestCoverage=lastCoverage;bestContrast=lastContrast;
         }
+        private static String numbers(int[] a){
+            StringBuilder out=new StringBuilder();
+            for(int n:a){if(out.length()>0)out.append(',');out.append(n);}
+            return out.toString();
+        }
+        String values(){
+            return "counts="+numbers(count)+" window="+lastWindow+" area="+area+" shown="+rect(shown)+" scroll="+rect(scroll)
+                    +" score="+bestCoverage+","+bestContrast+" late="+(late?1:0)+" state="+numbers(state);
+        }
+    }
+    /** Passive snapshot taken on the same main-thread poll. No request, no
+     * forced manager present, no private text or account values are read. */
+    private void recordTitleState(Activity page,TitleProbe proof){
+        Object host=managerField(managerHostField);
+        Dialog raw=dialog();
+        SharedPreferences prefs=SharedPreferencesUtil.getSharedPreferences();
+        int[] s=proof.state;
+        s[0]=host==null?0:host==page?1:2;
+        s[1]=managerField(managerPendingField)==null?0:1;
+        s[2]=managerField(managerActiveField)==null?0:1;
+        s[3]=raw==null?0:raw.isShowing()?2:1;
+        s[4]=page.hasWindowFocus()?1:0;
+        s[5]=!page.isFinishing()&&!page.isDestroyed()?1:0;
+        View decor=page.getWindow()==null?null:page.getWindow().peekDecorView();
+        s[6]=decor!=null&&decor.isAttachedToWindow()?1:0;
+        s[7]=prefs.getBoolean(AUTO,true)?1:0;
+        s[8]=prefs.contains(OK)?1:0;
+        s[9]=prefs.contains(FAIL)?1:0;
+        s[10]=calls.get();s[11]=invalid.get();
     }
     private Owned observed(){return observed(null);}
     private Owned observed(TitleProbe proof){
@@ -424,27 +483,57 @@ final class HiwearLegacyAutomaticContract {
         return frame;
     }
     private String[] touch(Activity a,String label,String phase)throws Exception{
-        long end=SystemClock.uptimeMillis()+15000;
+        final long titleDeadline=SystemClock.uptimeMillis()+15000;
+        long end=titleDeadline;
         Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
         String titleSha=null,firstSha=null,hitSha=null,titleInk=null,touchInk=null;int x=0,y=0,window=-1,strokes=0;
         TitleProbe titleProof=new TitleProbe();
-        while(SystemClock.uptimeMillis()<end){
+        int beforeProbes=warningRecovery.probes();
+        boolean beforeAck=warningRecovery.acknowledged();
+        while(SystemClock.uptimeMillis()<titleDeadline){
             titleProof.hit(0);
-            main(()->{owner[0]=observed(titleProof);glyph[0]=owner[0]==null?null:titleGlyph(owner[0],titleProof);});
+            main(()->{
+                owner[0]=observed(titleProof);
+                glyph[0]=owner[0]==null?null:titleGlyph(owner[0],titleProof);
+                recordTitleState(a,titleProof);
+            });
+            if(SystemClock.uptimeMillis()>=titleDeadline)break;
+            int[] state=titleProof.state;
+            // Same exact, test-APK-only API28 warning recovery already used
+            // by the legacy manual/account acceptance. The actual Menu/
+            // Recommend focus callback, not the test, must present pending.
+            // No extra sleep or extension to the original 15s title deadline.
+            if(WarningRecoveryGate.eligible(Build.VERSION.SDK_INT,owner[0]==null,state[3]!=2,
+                    state[0]==1,state[5]==1,state[6]==1,state[4]==1)
+                    &&warningRecovery.begin(SystemClock.uptimeMillis(),titleDeadline)){
+                warningRecovery.completed(Api28DebugWarning.acknowledge(runner));
+            }
+            if(SystemClock.uptimeMillis()>=titleDeadline)break;
             if(glyph[0]!=null&&exactActive(owner[0])){
+                if(SystemClock.uptimeMillis()>=titleDeadline)break;
                 titleProof.hit(11);
                 Owned o=owner[0];OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
                 Bitmap shot=realFrame(o,g,titleProof);
-                if(shot!=null){try{titleSha=save(phase,"title",shot);titleInk=rect(g.ink);}finally{shot.recycle();}break;}
+                if(shot!=null){
+                    try{
+                        if(SystemClock.uptimeMillis()>=titleDeadline){titleProof.lateFrame();break;}
+                        titleSha=save(phase,"title",shot);titleInk=rect(g.ink);
+                    }finally{shot.recycle();}
+                    break;
+                }
             }else if(owner[0]!=null&&strokes<2&&exactActive(owner[0])){
                 Owned o=owner[0];int[] offset={0};
                 main(()->offset[0]=((ScrollView)o.root.findViewById(R.id.dialog_scroll)).getScrollY());
-                if(offset[0]>0){swipe(o,false);strokes++;}
+                if(offset[0]>0&&SystemClock.uptimeMillis()<titleDeadline){swipe(o,false);strokes++;}
             }
-            SystemClock.sleep(80);
+            long remaining=titleDeadline-SystemClock.uptimeMillis();
+            if(remaining>0)SystemClock.sleep(Math.min(80,remaining));
         }
+        int warningAck=!beforeAck&&warningRecovery.acknowledged()?1:0;
+        int warningProbes=warningRecovery.probes()-beforeProbes;
         if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
-                +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values());
+                +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
+                +" warning="+warningAck+","+warningProbes);
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
         while(SystemClock.uptimeMillis()<end){
@@ -485,7 +574,8 @@ final class HiwearLegacyAutomaticContract {
             OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);afterSha=save(phase,"after",after);}
         finally{after.recycle();}
         return new String[]{Integer.toString(window),Integer.toString(x),Integer.toString(y),Integer.toString(strokes),
-                titleSha,firstSha,hitSha,afterSha,titleInk,touchInk};
+                titleSha,firstSha,hitSha,afterSha,titleInk,touchInk,
+                Integer.toString(warningAck),Integer.toString(warningProbes)};
     }
     private void swipe(Owned o,boolean forward){
         Rect[] box={null};int[] current={-1};
@@ -530,7 +620,8 @@ final class HiwearLegacyAutomaticContract {
                 +" physicalDpi="+physical.densityDpi+" dpi="+host.getResources().getDisplayMetrics().densityDpi
                 +" native=0 logical="+(round?1:0)+" window="+evidence[0]+" x="+evidence[1]+" y="+evidence[2]
                 +" strokes="+evidence[3]+" title="+evidence[4]+" first="+evidence[5]+" touch="+evidence[6]+" after="+evidence[7]
-                +" titleInk="+evidence[8]+" touchInk="+evidence[9]+" requests="+requests);
+                +" titleInk="+evidence[8]+" touchInk="+evidence[9]+" requests="+requests
+                +" warningAck="+evidence[10]+" warningProbes="+evidence[11]);
     }
     private void status(String line){Bundle b=new Bundle();b.putString("stream","\n"+line+"\n");runner.sendStatus(0,b);}
 }
