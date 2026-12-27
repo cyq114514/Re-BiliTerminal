@@ -63,6 +63,7 @@ public final class HiwearAnnouncementParser {
         List<String> bodyLines = new ArrayList<>();
         boolean titleSeen = false;
         boolean titleMarkerSeen = false;
+        boolean scopeSeen = false;
         for (int i = start; i < lines.length; i++) {
             String line = stripBbCode(lines[i]).trim();
             if (line.isEmpty()) {
@@ -85,11 +86,19 @@ public final class HiwearAnnouncementParser {
             }
             Matcher bracket = BRACKET_FIELD.matcher(line);
             if (bracket.matches()) {
+                if ("适用版本".equals(bracket.group(1))) {
+                    if (scopeSeen) return announcement;
+                    scopeSeen = true;
+                }
                 applyField(announcement, bracket.group(1), bracket.group(2));
                 continue;
             }
             Matcher colon = COLON_FIELD.matcher(line);
             if (colon.matches()) {
+                if ("适用版本".equals(colon.group(1))) {
+                    if (scopeSeen) return announcement;
+                    scopeSeen = true;
+                }
                 applyField(announcement, colon.group(1), colon.group(2));
                 continue;
             }

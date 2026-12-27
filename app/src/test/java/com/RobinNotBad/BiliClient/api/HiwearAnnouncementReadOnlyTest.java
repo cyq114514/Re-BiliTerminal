@@ -384,4 +384,26 @@ public class HiwearAnnouncementReadOnlyTest {
             assertFalse(item.eligible("重要公告"));
         }
     }
+
+    @Test public void versionFilterPrecedesNumberDedupAndImportantSelection() throws Exception {
+        String body = "【公告】合成\n【公告类型】重要公告\n正文\n公告编号：X\n";
+        String response = page(5,
+                post(1,"Qcumber100",body + "【适用版本】全版本"),
+                post(2,"Qcumber100",body + "适用版本：99.0.0以上"),
+                post(3,"Qcumber100",body + "适用版本：99\n【适用版本】全版本"),
+                post(4,"Qcumber100",body + "适用版本：全版本额外"),
+                post(5,"Qcumber100",body.replace("：X","：Y")));
+        OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain -> {
+            assertNull(chain.request().header("Cookie"));
+            assertNull(chain.request().header("Authorization"));
+            return new Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(200)
+                    .message("fixture").body(ResponseBody.create(JSON, response)).build();
+        }).build();
+        HiwearAnnouncementApi.Result result = HiwearAnnouncementApi.fetch(fixture,
+                new HiwearAnnouncementApi.Cancellation());
+        assertEquals(2,result.announcements.size());
+        assertEquals(5,result.announcements.get(0).postId);
+        assertEquals(1,result.announcements.get(1).postId);
+        assertTrue(result.announcements.get(1).eligible("重要公告"));
+    }
 }
