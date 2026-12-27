@@ -16,6 +16,20 @@ PLAYER = UI + "PlayerResumeDeviceTest"
 KNOWN = "playerMoreSortViaActualSettingsAndDrag"
 NON_REQUIRED = "textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused"
 
+class InterruptedEvidence(unittest.TestCase):
+    def test_only_unfinished_known_start_is_named(self):
+        selected=s.selected_methods(SMOKE)
+        fields=dict(id="AndroidJUnitRunner", numtests="85", current="1", test=KNOWN)
+        fields["class"]=SMOKE
+        raw="".join(f"INSTRUMENTATION_STATUS: {k}={v}\n" for k,v in fields.items())
+        start=raw+"INSTRUMENTATION_STATUS_CODE: 1\n"
+        expected=[f"Standard interrupted last-start={SMOKE}#{KNOWN} index=1 outcome=unknown"]
+        self.assertEqual(s.interrupted((start+"INSTRUMENTATION_RESULT: shortMsg=PRIVATE\n").encode(),selected),expected)
+        for bad in (start+start, start.rstrip(), start.replace(KNOWN,"PRIVATE"),start.replace("current=1","current=0"),
+                    start.replace(SMOKE,"other."+SMOKE),raw+start,start+raw+"INSTRUMENTATION_STATUS_CODE: 0\n"):
+            self.assertEqual(s.interrupted(bad.encode(),selected),[])
+
+
 def row(cls, method, kind="", raw=""):
     outcome = f"<{kind} message='SYNTHETIC_PRIVATE'>{escape(raw)}</{kind}>" if kind else ""
     return f'<testcase classname={quoteattr(cls)} name={quoteattr(method)}>{outcome}</testcase>'

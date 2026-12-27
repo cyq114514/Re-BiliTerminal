@@ -369,6 +369,7 @@ fi
 # still verifies every original mandatory receipt.
 if (( ORIGINAL_FAILURE != 0 )); then
     stage "collect interrupted instrumentation evidence (no replay)" || :
+    python3 -B scripts/ui/standard_failure_summary.py interrupted "$REPORT/instrumentation.txt" "$TEST_CSV" >&2 || :
     if mkdir -p "$REPORT/ui-report"; then
         if timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
             > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
