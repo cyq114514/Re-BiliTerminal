@@ -391,6 +391,9 @@ final class RecommendCardsAcceptance {
         final String[] content = new String[2];
         android.os.IBinder token;
         final boolean[] overflow = new boolean[2];
+        final int[] availableWidth = new int[2], lineWidth = new int[2];
+        final CoverMotionEvidence.Observation[] diagnostics = {
+                new CoverMotionEvidence.Observation(), new CoverMotionEvidence.Observation()};
         final CoverMotionEvidence evidence = new CoverMotionEvidence(SystemClock.elapsedRealtime());
 
         CoverMotion(RecommendActivity feed) {
@@ -405,6 +408,8 @@ final class RecommendCardsAcceptance {
                     regions[n] = region(text);
                     content[n] = text.getText().toString();
                     int space = text.getWidth() - text.getCompoundPaddingLeft() - text.getCompoundPaddingRight();
+                    availableWidth[n] = space;
+                    lineWidth[n] = Math.round(text.getLayout().getLineWidth(0));
                     overflow[n] = text.getLayout().getLineWidth(0) > space + 1;
                     if (overflow[n]) require(text.isSelected()
                             && text.getEllipsize() == android.text.TextUtils.TruncateAt.MARQUEE, "disabled marquee " + n);
@@ -486,7 +491,7 @@ final class RecommendCardsAcceptance {
                                 initial[n] = ink;
                             } else {
                                 changes[n] = CoverMotionEvidence.visibleMotion(r.left, r.top, r.width(), wearFixture,
-                                        initial[n], ink, visible[n], shown);
+                                        initial[n], ink, visible[n], shown, diagnostics[n]);
                             }
                         } finally { frame.recycle(); }
                     }
@@ -509,6 +514,13 @@ final class RecommendCardsAcceptance {
                         + " samples=" + evidence.samples + " elapsedMs=" + (SystemClock.elapsedRealtime() - evidence.start)
                         + " capturedMs=" + (evidence.acquired - evidence.start)
                         + " checkedMs=" + (evidence.completed - evidence.start) + " expired=" + evidence.expired);
+                if (evidence.expired || (overflow[n] && !moved[n])) {
+                    // Counts use the same masked pixels and fixed thresholds as the gate.
+                    // A local/compositor change by itself is not proof of horizontal movement.
+                    stage("cover motion diagnostic label=" + n + " viewport=" + regions[n].width()
+                            + "x" + regions[n].height() + " available=" + availableWidth[n]
+                            + " lineWidth=" + lineWidth[n] + " " + diagnostics[n].summary());
+                }
                 require(!evidence.expired, "cover frame outside 5000ms window");
                 require(!overflow[n] || moved[n], "clipped static label " + n);
             }
@@ -670,7 +682,8 @@ final class RecommendCardsAcceptance {
                 boolean selectedFeedTask = false;
                 final boolean[] focusAndSnack = new boolean[2];
                 long cleanSince = 0;
-                long coverScroll = 0;
+                long coverScroll = 0, coverCommand = 0, coverIdle = 0, coverLayout = 0;
+                int cleanResets = 0;
                 while (SystemClock.elapsedRealtime() < until) {
                     boolean[] clean = {false};
                     ui(() -> {
@@ -687,7 +700,9 @@ final class RecommendCardsAcceptance {
                             coverScroll = SystemClock.elapsedRealtime();
                             ui(() -> ((LinearLayoutManager)feed.recyclerView.getLayoutManager())
                                     .scrollToPositionWithOffset(0, 0));
+                            coverCommand = SystemClock.elapsedRealtime() - coverScroll;
                             i.waitForIdleSync();
+                            coverIdle = SystemClock.elapsedRealtime() - coverScroll;
                             SystemClock.sleep(250);
                             ui(() -> {
                                 RecyclerView rv = feed.recyclerView;
@@ -696,11 +711,13 @@ final class RecommendCardsAcceptance {
                                 require(first.findViewById(R.id.cover_shade) != null
                                         && first.getWidth() > rv.getWidth()*0.7f, "not a full cover");
                             });
+                            coverLayout = SystemClock.elapsedRealtime() - coverScroll;
                             continue;
                         }
                         if (cleanSince == 0) cleanSince = SystemClock.elapsedRealtime();
                         if (SystemClock.elapsedRealtime() - cleanSince >= 500) break;
                     } else {
+                        if (cleanSince != 0) cleanResets++;
                         cleanSince = 0;
                         // Returning from settings can put the Wear onboarding task in front
                         // a second time. Select only our own task, once, as at settings launch.
@@ -716,7 +733,11 @@ final class RecommendCardsAcceptance {
                             + " snackbar=" + focusAndSnack[1] + " destroyed=" + feed.isDestroyed()
                             + " " + focusEvidence(feed, scale));
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
-                if (mode == 1) stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll));
+                if (mode == 1) {
+                    stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll)
+                            + " commandMs=" + coverCommand + " idleMs=" + coverIdle
+                            + " layoutMs=" + coverLayout + " cleanResets=" + cleanResets);
+                }
                 CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
                 i.waitForIdleSync(); SystemClock.sleep(150);
                 Bitmap shot = motion == null ? i.getUiAutomation().takeScreenshot() : motion.capture();

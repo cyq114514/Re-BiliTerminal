@@ -35,6 +35,18 @@ class Cases {
         check(!motion(prior, prior, shift));
         check(!CoverMotionEvidence.visibleMotion(0, 0, 48, true, prior, shift, prior, shift));
         check(motion(prior, shift, shift));
+        CoverMotionEvidence.Observation d = new CoverMotionEvidence.Observation();
+        check(!CoverMotionEvidence.visibleMotion(96, 116, 48, true, prior, shift, prior, prior, d));
+        check(d.compared == 1 && d.localPairs == 1 && d.screenPairs == 0 && d.jointPairs == 0);
+        check(!CoverMotionEvidence.visibleMotion(96, 116, 48, true, prior, prior, prior, shift, d));
+        check(d.compared == 2 && d.localPairs == 1 && d.screenPairs == 1 && d.jointPairs == 0);
+        check(!CoverMotionEvidence.visibleMotion(96, 116, 48, true, prior, bright, prior, bright, d));
+        check(d.compared == 3 && d.localPairs == 2 && d.screenPairs == 2 && d.jointPairs == 1);
+        check(!CoverMotionEvidence.visibleMotion(0, 0, 48, true, prior, shift, prior, shift, d));
+        check(d.compared == 4 && d.localPairs == 2 && d.screenPairs == 2 && d.jointPairs == 1);
+        check(CoverMotionEvidence.visibleMotion(96, 116, 48, true, prior, shift, prior, shift, d));
+        check(d.compared == 5 && d.localPairs == 3 && d.screenPairs == 3 && d.jointPairs == 2);
+        // Diagnostic counters cannot commit movement nor make a late pair eligible.
         boolean[] changed = {true, true};
         for (long[] times : new long[][]{{5000,5000},{5001,5002},{4999,5000},{4999,5001},{4500,4499}}) {
             for (int index = 0; index < 3; index++) {

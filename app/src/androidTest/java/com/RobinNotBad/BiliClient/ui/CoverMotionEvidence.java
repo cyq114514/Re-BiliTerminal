@@ -35,9 +35,45 @@ final class CoverMotionEvidence {
         return green(pixel) * (pixel >>> 24) / 255;
     }
 
+    // Failure attribution only: independent local draw/compositor polarity and
+    // the existing joint-polarity prerequisite. Never grants movement.
+    static final class Observation {
+        int compared, localPairs, screenPairs, jointPairs;
+        int maxLocalBright, maxLocalDark, maxScreenBright, maxScreenDark;
+        int maxJointBright, maxJointDark;
+
+        void record(int lb, int ld, int sb, int sd, int jb, int jd) {
+            compared++;
+            if (lb >= 4 && ld >= 4) localPairs++;
+            if (sb >= 4 && sd >= 4) screenPairs++;
+            if (jb >= 4 && jd >= 4) jointPairs++;
+            maxLocalBright = Math.max(maxLocalBright, lb);
+            maxLocalDark = Math.max(maxLocalDark, ld);
+            maxScreenBright = Math.max(maxScreenBright, sb);
+            maxScreenDark = Math.max(maxScreenDark, sd);
+            maxJointBright = Math.max(maxJointBright, jb);
+            maxJointDark = Math.max(maxJointDark, jd);
+        }
+
+        String summary() {
+            return "compared=" + compared + " localPairs=" + localPairs
+                    + " screenPairs=" + screenPairs + " jointPairs=" + jointPairs
+                    + " localMax=" + maxLocalBright + "," + maxLocalDark
+                    + " screenMax=" + maxScreenBright + "," + maxScreenDark
+                    + " jointMax=" + maxJointBright + "," + maxJointDark;
+        }
+    }
+
     static boolean visibleMotion(int left, int top, int width, boolean round,
                                  int[] priorInk, int[] ink, int[] priorScreen, int[] screen) {
+        return visibleMotion(left, top, width, round, priorInk, ink, priorScreen, screen, null);
+    }
+
+    static boolean visibleMotion(int left, int top, int width, boolean round,
+                                 int[] priorInk, int[] ink, int[] priorScreen, int[] screen,
+                                 Observation diagnostics) {
         int brighter = 0, darker = 0;
+        int lb = 0, ld = 0, sb = 0, sd = 0;
         // Compare support independently of brightness. Negative marks pixels outside the glass.
         int[] before = new int[screen.length], after = new int[screen.length];
         for (int p = 0; p < screen.length; p++) {
@@ -53,7 +89,14 @@ final class CoverMotionEvidence {
             int shown = green(screen[p]) - green(priorScreen[p]);
             if (local >= 32 && shown >= 12) brighter++;
             if (local <= -32 && shown <= -12) darker++;
+            if (diagnostics != null) {
+                if (local >= 32) lb++;
+                if (local <= -32) ld++;
+                if (shown >= 12) sb++;
+                if (shown <= -12) sd++;
+            }
         }
+        if (diagnostics != null) diagnostics.record(lb, ld, sb, sd, brighter, darker);
         if (brighter < 4 || darker < 4) return false;
 
         // Score each shift against zero on exactly the same row overlap. Both
