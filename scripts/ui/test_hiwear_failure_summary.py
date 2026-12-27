@@ -54,6 +54,30 @@ class HiwearFailureSummaryTest(unittest.TestCase):
             self.assertEqual(account_summary(HEADER + line, "square-100"),
                              (True, ["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
 
+    def test_owner_timeout_only_counts_same_fixed_failed_touch(self):
+        observed=(b"123 tap-notice-attachment owner-timeout samples=20 decor=2 foreign=1 mismatch=3"
+                  b" hidden=4 changed=1 root=0 legacy=0 registry=8 exact=1\n")
+        failure=b"124 tap-notice-attachment first-failure AssertionError\n"
+        expected_category="HiWear diagnostic square-100 phase=tap-notice-attachment exception=AssertionError"
+        expected_count=("HiWear owner timeout square-100 phase=tap-notice-attachment samples=20"
+                        " decor=2 foreign=1 mismatch=3 hidden=4 changed=1 root=0 legacy=0 registry=8 exact=1")
+        for raw in (HEADER+observed+failure,(HEADER+observed+failure).replace(b"\n",b"\r\n")):
+            self.assertEqual(account_summary(raw,"square-100"),(True,[expected_category,expected_count]))
+        for bad in (observed.replace(b"tap-notice-attachment",b"tap-login"),
+                    observed.replace(b"samples=20",b"samples=99"),
+                    observed.replace(b"registry=8",b"registry=9"),
+                    observed.replace(b"exact=1",b"exact=1 arbitrary-token"),
+                    observed.replace(b"decor=2",b"decor=02"),
+                    observed+observed, observed+b"another-event\n",
+                    observed.replace(b"exact=1",b"exact=256"),
+                    observed.replace(b"foreign=1",b"foreign=secret")):
+            self.assertEqual(account_summary(HEADER+bad+failure,"square-100"),(True,[expected_category]))
+        self.assertEqual(account_summary(HEADER+observed+failure[:-1],"square-100"),(False,[]))
+        self.assertEqual(account_summary(HEADER+observed.replace(b"foreign=1",b"foreign=1\r")+failure,"square-100"),(False,[]))
+        generic=b"124 tap-resource-2131297256 first-failure AssertionError\n"
+        self.assertEqual(account_summary(HEADER+observed+generic,"square-100"),
+                         (True,["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
+
     def test_junit_exact_failure_case_source_and_bound(self):
         trace = ("SECRET stack message\n" + FRAME + "\n"
                  + FRAME.replace(":221", ":222") + "\n" + FRAME + "\n"

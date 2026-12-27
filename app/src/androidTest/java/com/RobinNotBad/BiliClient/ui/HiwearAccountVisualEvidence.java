@@ -157,27 +157,39 @@ public final class HiwearAccountVisualEvidence {
         // Android AccessibilityNodeInfo's undefined window id is Integer.MAX_VALUE.
         return id[0]>=0 && id[0]<Integer.MAX_VALUE?id[0]:-1;
     }
+    // Fixed failure-only categories. No package strings or arbitrary window IDs cross
+    // the host diagnostic boundary. These observations never authorize a touch.
+    private enum OwnerProbe {
+        DECOR, FOREIGN, MISMATCH, HIDDEN, CHANGED, ROOT, LEGACY, REGISTRY, EXACT
+    }
+    private OwnerProbe lastOwnerProbe=OwnerProbe.ROOT;
+    private int ownerResult(int result,OwnerProbe probe){
+        lastOwnerProbe=probe;
+        return result;
+    }
+
     private int ownedWindow(Activity a){
         int local=decorWindow(a);boolean legacyInvisible=false;
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
         if(local<0)local=decorWindow(a);
-        if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return -1;}
+        if(local<0){if(active!=null)active.recycle();ownerNote("decor unavailable after fresh active-root query");return ownerResult(-1,OwnerProbe.DECOR);}
         if(active!=null)try {
             boolean refreshed=active.refresh();int id=active.getWindowId();
             CharSequence pkg=active.getPackageName();
             boolean ours=pkg!=null&&a.getPackageName().contentEquals(pkg),shown=active.isVisibleToUser();
             ownerNote("decor="+local+" root="+id+" pkg="+(pkg==null?"none":pkg)+" refreshed="+refreshed+" visible="+shown);
             if(refreshed){
-                if(id==local&&shown&&ours&&decorWindow(a)==local)return local;
+                if(id==local&&shown&&ours&&decorWindow(a)==local)return ownerResult(local,OwnerProbe.EXACT);
                 legacyInvisible=mayCheckLegacyInvisible(Build.VERSION.SDK_INT,refreshed,ours,id==local,shown,decorWindow(a)==local);
-                if(!legacyInvisible)return -1;
+                if(!legacyInvisible)return ownerResult(-1,pkg==null?OwnerProbe.ROOT:!ours?OwnerProbe.FOREIGN:
+                        id!=local?OwnerProbe.MISMATCH:!shown?OwnerProbe.HIDDEN:OwnerProbe.CHANGED);
             }
             // Foreign reported owner never superseded; no acceptance of the
             // invisible active root itself, even on API21.
-            if(pkg!=null&&!ours)return -1;
+            if(pkg!=null&&!ours)return ownerResult(-1,OwnerProbe.FOREIGN);
         }finally{active.recycle();}
         else ownerNote("decor="+local+" root absent");
-        if(Build.VERSION.SDK_INT<21)return -1;
+        if(Build.VERSION.SDK_INT<21)return ownerResult(-1,OwnerProbe.ROOT);
         if(legacyInvisible){
             PointerWindow first=Api21.pointer(runner,a,local,null);
             boolean sameLocal=decorWindow(a)==local;
@@ -186,15 +198,16 @@ public final class HiwearAccountVisualEvidence {
                     second.known,second.exact,second.ime,first.geometry.equals(second.geometry),
                     sameLocal&&decorWindow(a)==local);
             ownerNote("API21 independent visible registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
-            if(!exact)return -1;
+            if(!exact)return ownerResult(-1,OwnerProbe.LEGACY);
             // The ordinary caller still needs awaitOwner's two observations,
             // paired actual glyph frames, and actual pointer path clearance.
             legacyRegistryActivity=a;legacyRegistryOwner=local;
-            return local;
+            return ownerResult(local,OwnerProbe.EXACT);
         }
         StringBuilder observed=new StringBuilder();boolean exact=Api21.exact(runner,a,local,observed);
         ownerNote("decor="+local+" interactiveRegistryExact="+exact+" registry="+observed);
-        return exact&&decorWindow(a)==local?local:-1;
+        return exact&&decorWindow(a)==local?ownerResult(local,OwnerProbe.EXACT):
+                ownerResult(-1,exact?OwnerProbe.CHANGED:OwnerProbe.REGISTRY);
     }
     /** Density-only witness: a current attached, focused and laid-out Activity
      * is sufficient to read its real resources, even when old accessibility assigns
@@ -413,13 +426,23 @@ public final class HiwearAccountVisualEvidence {
         }
     }
     public int awaitOwner(Activity a){
-        long end=SystemClock.uptimeMillis()+6500;int last=-1;
+        long end=SystemClock.uptimeMillis()+6500;int last=-1,samples=0;
+        int[] counts=new int[OwnerProbe.values().length];
         while(SystemClock.uptimeMillis()<end){
-            int id=ownedWindow(a);if(id>=0&&last==id)return id;
+            int id=ownedWindow(a);
+            samples++;counts[lastOwnerProbe.ordinal()]++;
+            if(id>=0&&last==id)return id;
             last=id;
             if(decorWindow(a)<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(90);
         }
+        // The original deadline, exact-owner checks and failure are unchanged.
+        // Only one complete bounded categorical receipt on this failed await.
+        StringBuilder summary=new StringBuilder("owner-timeout samples=").append(samples);
+        for(OwnerProbe probe:OwnerProbe.values())
+            summary.append(' ').append(probe.name().toLowerCase(java.util.Locale.US)).append('=')
+                    .append(counts[probe.ordinal()]);
+        note(summary.toString());
         throw new AssertionError("no exact active account/announcement window");
     }
     private static Rect pointPath(int x,int y){return new Rect(x,y,x+1,y+1);}

@@ -16,7 +16,12 @@ PHASES = {
     "export-provider-monitor-result", "shot-remember", "shot-trust",
     "shot-remember-on", "shot-provider", "shot-challenge", "shot-trust-on",
     "shot-history-file", "shot-history",
+    "tap-announcement-load", "tap-notice-attachment", "tap-remember", "tap-trust",
+    "tap-login", "tap-login-name", "tap-login-password", "tap-provider", "tap-otp", "tap-verify",
+    "tap-logout", "tap-query", "tap-cancel", "tap-save-cancel-fixture", "tap-save-fixture",
+    "tap-export-fixture", "tap-share-fixture", "tap-editor-other",
 }
+OWNER_PROBES = ("decor", "foreign", "mismatch", "hidden", "changed", "root", "legacy", "registry", "exact")
 EXCEPTIONS = {
     "AssertionError", "IllegalStateException", "IllegalArgumentException",
     "RuntimeException", "IOException", "FileNotFoundException", "SecurityException",
@@ -85,7 +90,23 @@ def account_summary(data, tag):
         return True, []
     # Sidecar contract-line numbers alone do not prove a class/file identity:
     # derive location from the exact runner's legacy stack or JUnit below.
-    return True, [f"HiWear diagnostic {tag} phase={phase} exception={exc}"]
+    summary = [f"HiWear diagnostic {tag} phase={phase} exception={exc}"]
+    # Only a unique, complete categorical owner-timeout immediately before the
+    # first failure in the same fixed phase. Never log registry/owner IDs,
+    # package strings, text or input. These are observations, not verdicts.
+    if exc == "AssertionError" and phase in PHASES:
+        index = lines.index(failure[0])
+        observations = [line for line in lines[1:] if b" owner-timeout " in line]
+        probe = (rb"[0-9]{1,12} " + re.escape(phase.encode("ascii"))
+                 + rb" owner-timeout samples=([1-9][0-9]?)"
+                 + b"".join(b" " + name.encode("ascii") + rb"=(0|[1-9][0-9]?)" for name in OWNER_PROBES))
+        hit = re.fullmatch(probe, lines[index - 1]) if index > 1 and len(observations) == 1 else None
+        if hit is not None:
+            values = list(map(int, hit.groups()))
+            if values[0] <= 80 and sum(values[1:]) == values[0]:
+                counts = " ".join(f"{name}={count}" for name, count in zip(OWNER_PROBES, values[1:]))
+                summary.append(f"HiWear owner timeout {tag} phase={phase} samples={values[0]} {counts}")
+    return True, summary
 
 
 def failed_locations(xml_bytes):

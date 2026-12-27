@@ -151,7 +151,7 @@ public final class HiwearAccountUiContract {
             visual.stage("initial-announcement");
             announcement=runner.startActivitySync(new Intent(context,HiwearAnnouncementActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             runner.waitForIdleSync();require(reads.get()==0 && opens.get()==0,"anonymous entry creates no account/requests");
-            tap(announcement,()->announcement.findViewById(R.id.hiwear_announcement_load));
+            tap(announcement,"announcement-load",()->announcement.findViewById(R.id.hiwear_announcement_load));
             waitFor(()->reads.get()==1 && text(announcement,R.id.hiwear_announcement_body).contains("合成附件"));
             require(opens.get()==0 && writes.get()==0 && queries.get()==0 && gets.get()==0,"public load no authenticated/attachment action");
             openAccount();
@@ -179,19 +179,19 @@ public final class HiwearAccountUiContract {
                         "mere scrolling across editors did not release initial edit policy");
             });
             // Actual independent consent tap, keyboard fixture values after real field taps.
-            tap(page,()->page.findViewById(R.id.hiwear_remember));
+            tap(page,"remember",()->page.findViewById(R.id.hiwear_remember));
             main(()->require(checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"remember only"));
             shot("remember-on",()->page.findViewById(R.id.hiwear_remember),1);
             main(()->require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
                     ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
                     "consent tap alone did not activate editor"));
-            loginFields();tap(page,()->page.findViewById(R.id.hiwear_login));
+            loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             waitFor(()->shown(page,R.id.hiwear_challenge) && writes.get()==1);
             main(()->require(((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildCount()==1,"unsupported push/passkey not offered"));
             require(Boolean.TRUE.equals(keepSeen.get()) && trustSeen.get()==null,"first step remembers, no implicit trust/MFA");
             shot("provider",()->((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildAt(0),1);
             shot("challenge",()->page.findViewById(R.id.hiwear_verify),-1);
-            selectCode();tap(page,()->page.findViewById(R.id.hiwear_verify));
+            selectCode();tap(page,"verify",()->page.findViewById(R.id.hiwear_verify));
             waitFor(()->writes.get()==2 && text(page,R.id.hiwear_account_status).contains("登录成功"));
             require(Boolean.FALSE.equals(trustSeen.get()),"2FA did not implicitly trust");
             File state=new File(privateRoot,"hiwear/session-v1");
@@ -199,41 +199,41 @@ public final class HiwearAccountUiContract {
             String persistent=read(state);
             require(persistent.contains("fixtureAccount")&&!persistent.contains("fixtureTrust")&&!persistent.contains("fixtureSession"),"remember only persisted");
             checkBackup();
-            tap(page,()->page.findViewById(R.id.hiwear_logout));
+            tap(page,"logout",()->page.findViewById(R.id.hiwear_logout));
             waitFor(()->!state.exists() && text(page,R.id.hiwear_account_status).contains("已退出本机"));
             require(!sessions.active().signedIn(),"actual logout clears disk");
             // Capture late request cancellation with real UI cancel touch.
-            holdLogin.set(true);loginFields();tap(page,()->page.findViewById(R.id.hiwear_login));
+            holdLogin.set(true);loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             require(loginStarted.await(8,TimeUnit.SECONDS),"held login reached fake transport");
-            tap(page,()->page.findViewById(R.id.hiwear_cancel));
+            tap(page,"cancel",()->page.findViewById(R.id.hiwear_cancel));
             require(!state.exists()&&!sessions.active().signedIn()&&!shown(page,R.id.hiwear_challenge),"canceled owner immediately anonymous");
             // Queue a replacement before the retired HTTP reply is released. Trust alone is
             // an independent explicit choice; the new provider challenge still needs a real tap.
             main(()->require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"consents reset for new attempt"));
-            tap(page,()->page.findViewById(R.id.hiwear_trust));main(()->require(!checked(R.id.hiwear_remember)&&checked(R.id.hiwear_trust),"trust only"));
+            tap(page,"trust",()->page.findViewById(R.id.hiwear_trust));main(()->require(!checked(R.id.hiwear_remember)&&checked(R.id.hiwear_trust),"trust only"));
             shot("trust-on",()->page.findViewById(R.id.hiwear_trust),1);
             holdLogin.set(false);
-            loginFields();tap(page,()->page.findViewById(R.id.hiwear_login));
+            loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             loginRelease.countDown();
             waitFor(()->shown(page,R.id.hiwear_challenge));
             require(heldLoginReturned.get()&&!state.exists()&&!sessions.active().signedIn(),"actual released retired response cannot persist or replace active MFA");
-            selectCode();tap(page,()->page.findViewById(R.id.hiwear_verify));
+            selectCode();tap(page,"verify",()->page.findViewById(R.id.hiwear_verify));
             waitFor(()->text(page,R.id.hiwear_account_status).contains("登录成功"));
             require(Boolean.FALSE.equals(keepSeen.get()) && Boolean.TRUE.equals(trustSeen.get()),"independent trust choice sent only with code");
             require(state.isFile() && read(state).contains("fixtureTrust")&&!read(state).contains("fixtureAccount"),"trust only persisted");
-            tap(page,()->page.findViewById(R.id.hiwear_logout));waitFor(()->!state.exists() && !sessions.active().signedIn());
+            tap(page,"logout",()->page.findViewById(R.id.hiwear_logout));waitFor(()->!state.exists() && !sessions.active().signedIn());
             // Only the exact per-notice query offers files, no foreign/native-link content.
-            tap(page,()->page.findViewById(R.id.hiwear_query));waitFor(()->queries.get()==1 && findText(page,"保存附件 · good.bin")!=null);
+            tap(page,"query",()->page.findViewById(R.id.hiwear_query));waitFor(()->queries.get()==1 && findText(page,"保存附件 · good.bin")!=null);
             require(findText(page,"foreign.bin")==null && gets.get()==0,"no auto-download or foreign attachment");
-            holdDownload.set(true);tap(page,()->findText(page,"保存附件 · cancelled.bin"));
+            holdDownload.set(true);tap(page,"save-cancel-fixture",()->findText(page,"保存附件 · cancelled.bin"));
             require(downloadStarted.await(8,TimeUnit.SECONDS),"held attachment reached transfer");
             waitFor(()->text(page,R.id.hiwear_account_status).contains("正在保存"));
-            tap(page,()->page.findViewById(R.id.hiwear_cancel));downloadRelease.countDown();holdDownload.set(false);
+            tap(page,"cancel",()->page.findViewById(R.id.hiwear_cancel));downloadRelease.countDown();holdDownload.set(false);
             worker.submit(()->{}).get(10,TimeUnit.SECONDS);runner.waitForIdleSync();
             require(heldDownloadReturned.get()&&!new File(downloadRoot,"cancelled.bin").exists(),"actual released cancelled transfer not published");
             require(!new File(downloadRoot,".hiwear-staging").exists(),"managed partial removed");
-            tap(page,()->page.findViewById(R.id.hiwear_query));waitFor(()->queries.get()==2 && findText(page,"保存附件 · good.bin")!=null);
-            tap(page,()->findText(page,"保存附件 · good.bin"));
+            tap(page,"query",()->page.findViewById(R.id.hiwear_query));waitFor(()->queries.get()==2 && findText(page,"保存附件 · good.bin")!=null);
+            tap(page,"save-fixture",()->findText(page,"保存附件 · good.bin"));
             waitFor(()->new File(downloadRoot,"good.bin").isFile() && findText(page,"另存为 · good.bin")!=null);
             require(Arrays.equals(PAYLOAD,readBytes(new File(downloadRoot,"good.bin"))),"actual downloaded bytes");
             // Return/re-enter through the same notice: only local history, no automatic requests.
@@ -353,7 +353,7 @@ public final class HiwearAccountUiContract {
     private void openAccount()throws Exception{
         monitor=runner.addMonitor(HiwearAccountActivity.class.getName(),null,false);
         Rect before=new Rect();main(()->announcement.getWindow().getDecorView().getWindowVisibleDisplayFrame(before));
-        tap(announcement,()->findText(announcement,"查看公告附件"));
+        tap(announcement,"notice-attachment",()->findText(announcement,"查看公告附件"));
         page=runner.waitForMonitorWithTimeout(monitor,10000);require(page!=null,"real per-notice account screen opened");
         runner.removeMonitor(monitor);monitor=null;runner.waitForIdleSync();
         visual.stage("account-entry-ready");diagnosticTarget=null;
@@ -378,12 +378,14 @@ public final class HiwearAccountUiContract {
         input(R.id.hiwear_login_name,FIXTURE_IDENTITY);input(R.id.hiwear_login_password,FIXTURE_PASSWORD);
     }
     private void selectCode()throws Exception{
-        tap(page,()->{RadioGroup group=page.findViewById(R.id.hiwear_providers);return group.getChildAt(0);});
+        tap(page,"provider",()->{RadioGroup group=page.findViewById(R.id.hiwear_providers);return group.getChildAt(0);});
         input(R.id.hiwear_otp,FIXTURE_CODE);
     }
     private void input(int id,String text)throws Exception{
         inputWindow=-1;
-        tap(page,()->page.findViewById(id));
+        String target=id==R.id.hiwear_login_name?"login-name":id==R.id.hiwear_login_password?"login-password":
+                id==R.id.hiwear_otp?"otp":"editor-other";
+        tap(page,target,()->page.findViewById(id));
         // Direct real tap is verified; this assigns synthetic fixture input, not a real IME acceptance claim.
         final EditText[] editor={null};
         final boolean wear=HiwearAccountVisualEvidence.wearEditorWitness(page);
@@ -702,7 +704,7 @@ public final class HiwearAccountUiContract {
         Instrumentation.ActivityMonitor ownSource=runner.addMonitor(exactFilter,
                 new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(qualified)),true);
         try{
-            tap(page,()->findText(page,"另存为 · good.bin"));
+            tap(page,"export-fixture",()->findText(page,"另存为 · good.bin"));
             visual.stage("export-self-monitor-result");waitFor(()->ownSource.getHits()==1);
             visual.exportDiagnostic("self monitor actual hits="+ownSource.getHits());
             waitFor(()->text(page,R.id.hiwear_account_status).contains("另存未确认"));
@@ -712,7 +714,7 @@ public final class HiwearAccountUiContract {
         Instrumentation.ActivityMonitor chooser=runner.addMonitor(exportFixtureFilter(picker),
                 new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(chosen)),true);
         try{
-            tap(page,()->findText(page,"另存为 · good.bin"));
+            tap(page,"export-fixture",()->findText(page,"另存为 · good.bin"));
             visual.stage("export-provider-monitor-result");waitFor(()->chooser.getHits()==1);
             visual.exportDiagnostic("provider monitor actual hits="+chooser.getHits());
             exportState("result-monitor");
@@ -745,7 +747,7 @@ public final class HiwearAccountUiContract {
         Instrumentation.ActivityMonitor chooser=runner.addMonitor(shareFilter,
                 new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null),true);
         try{
-            tap(page,()->findText(page,"分享 · good.bin"));
+            tap(page,"share-fixture",()->findText(page,"分享 · good.bin"));
             waitFor(()->chooser.getHits()==1);
             require(new File(downloadRoot,"good.bin").isFile(),"explicit chooser retains local completed file; no external recipient");
         }finally{runner.removeMonitor(chooser);}
@@ -790,9 +792,11 @@ public final class HiwearAccountUiContract {
         View[] result={null};main(()->result[0]=finder.get());
         require(result[0] instanceof TextView,"actual label/editor target");return (TextView)result[0];
     }
-    private void tap(Activity a,Find finder)throws Exception{
+    private void tap(Activity a,String action,Find finder)throws Exception{
+        // The diagnostic names the known fixture call site; never emit the
+        // runtime resource ID or view text as a host-visible category.
+        visual.stage("tap-"+action);
         diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
-        visual.stage("tap-resource-"+view.getId());
         if(view instanceof EditText)inputWindow=visual.focusEditor(a,(EditText)view,scrollId(a));
         else if(a==page&&(view.getId()==R.id.hiwear_login||view.getId()==R.id.hiwear_verify))
             visual.tap(a,view,scrollId(a),()->requireSubmissionValues(view.getId()));
