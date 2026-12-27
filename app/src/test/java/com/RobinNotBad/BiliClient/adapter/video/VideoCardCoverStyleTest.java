@@ -58,6 +58,29 @@ public class VideoCardCoverStyleTest {
         return new ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);
     }
 
+    @Test public void narrowCoverReclaimsIconWidthAndRestoresItWhenWidened() {
+        TextView author = new TextView(context());
+        author.setPadding(0,0,0,0);
+        author.setTextSize(TypedValue.COMPLEX_UNIT_PX,20);
+        author.setText("合成作者");
+        author.setSingleLine();
+        author.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        author.setSelected(true);
+        android.graphics.drawable.ColorDrawable icon = new android.graphics.drawable.ColorDrawable();
+        icon.setBounds(0,0,22,22);
+        author.setCompoundDrawablesRelative(icon,null,null,null);
+        VideoCardHolder.fitAuthorIcon(author);
+        for (int width : new int[]{41, 80, 41}) {
+            author.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(32, android.view.View.MeasureSpec.EXACTLY));
+            author.layout(0,0,width,32);
+            assertEquals(width == 41 ? null : icon, author.getCompoundDrawablesRelative()[0]);
+            assertEquals(width == 41 ? 41 : 58, width - author.getCompoundPaddingLeft() - author.getCompoundPaddingRight());
+            assertEquals("合成作者", author.getText().toString());
+            assertEquals(android.text.TextUtils.TruncateAt.MARQUEE, author.getEllipsize());
+        }
+    }
+
     private static RecyclerView cardList(Context context) {
         RecyclerView list = new RecyclerView(context);
         list.setLayoutManager(new LinearLayoutManager(context));
