@@ -36,7 +36,7 @@ class SupplyTest(unittest.TestCase):
             try:
                 for _ in range(2):
                     req=Request(f"http://127.0.0.1:{server.server_port}/supply/video.mp4",
-                                headers={"Range":"bytes=420-455"})
+                                headers={"Range":"bytes=420-455","X-Fixture-Gap":"1"})
                     with urlopen(req,timeout=8) as response:
                         self.assertEqual(response.status,206)
                         self.assertEqual(response.read(),data[420:456])

@@ -61,18 +61,17 @@ def server(folder,port,trace,delay_ms=0):
             raw=self.headers.get('Range'); br=bounds(raw,len(payload))
             if not br:self.send_response(416);self.send_header('Content-Range','bytes */'+str(len(payload)));self.send_header('Content-Length','0');self.end_headers();return
             a,z,status=br; written=0; delay=delay_ms if route=='entry' else 0
-            part=-1;gap=0
+            part=-1;gap=0;tag=0;paused=continued=0
             if route=='supply' and a>=starts[track][0]:
                 part=bisect.bisect_right(starts[track],a)-1
                 # After the seek, fixed per-request latency and two one-off
                 # video outages. Keep the socket and original Range open.
                 if part>=20:delay=535
-                if track=='video':
-                    for i in (36,58):
-                        if a<=starts[track][i]<=z:
-                            with lock:
-                                if i not in gaps:gaps.add(i);gap=1400
-            if delay or gap:time.sleep((delay+gap)/1000)
+                token=self.headers.get("X-Fixture-Gap")
+                if track=='video' and token in ('1','2') and z>a:
+                    with lock:
+                        if token not in gaps:gaps.add(token);gap=1400;tag=int(token)
+            if delay:time.sleep(delay/1000)
             self.send_response(302 if route=='entry' else status)
             if route=='entry':
                 self.send_header('Location','/cdn/'+track+'.mp4');self.send_header('Content-Length','0')
@@ -86,6 +85,11 @@ def server(folder,port,trace,delay_ms=0):
                     cuts=[a]+[i for i in starts[track] if a<i<=z]+[z+1]
                     for i,end in zip(cuts,cuts[1:]):
                         if i!=a and part>=20:time.sleep(.060)
+                        if gap and i==a:
+                            split=i+min(1024,(end-i)//2)
+                            self.wfile.write(payload[i:split]);self.wfile.flush();written+=split-i
+                            paused=time.monotonic_ns();time.sleep(gap/1000);continued=time.monotonic_ns()
+                            i=split
                         self.wfile.write(payload[i:end]);self.wfile.flush();written+=end-i
                 elif route=='cdn':
                     for i in range(a,z+1,16384):
@@ -94,7 +98,7 @@ def server(folder,port,trace,delay_ms=0):
             except (BrokenPipeError,ConnectionResetError,socket.timeout):pass
             finally:
                 end=time.monotonic_ns();emit(dict(track=track,route=route,status=302 if route=='entry' else status,
-                          start_ns=t0,headers_ns=locals().get('head'),end_ns=end,range_requested=raw is not None,lo=a,hi=z,body_bytes=written,connection=self.connection_id,part=part,gap_ms=gap))
+                          start_ns=t0,headers_ns=locals().get('head'),end_ns=end,range_requested=raw is not None,lo=a,hi=z,body_bytes=written,connection=self.connection_id,part=part,gap_ms=gap,gap_id=tag,paused_ns=paused,continued_ns=continued))
     host=http.server.ThreadingHTTPServer(('127.0.0.1',port),Handler);host.daemon_threads=True;return host
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('mode',choices=['info','serve']);p.add_argument('dir',type=Path)

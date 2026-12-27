@@ -140,6 +140,7 @@ public final class FixtureDecoder {
         SSLSocketFactory fixtureTLS=new TestTls12(tls.getSocketFactory());
         OkHttpClient client=new OkHttpClient.Builder().sslSocketFactory(fixtureTLS,tm)
             .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).build();
+        if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
         String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
@@ -210,6 +211,9 @@ public final class FixtureDecoder {
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"enable-accurate-seek",1L);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"accurate-seek-timeout",750L);
             if(supply){
+                // Match PlayerActivity. With FFmpeg's default analysis the nested
+                // demuxer exhausts a half-second fragment during stream probing.
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT,"analyzeduration",100L);
                 p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"packet-buffering",1L);
                 p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"max-buffer-size",1024L*1024);
             }
