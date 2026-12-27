@@ -63,6 +63,22 @@ final class HiwearLegacyAutomaticContract {
     private final Field dialogField,managerHostField,managerPendingField,managerActiveField;
     private final WarningRecoveryGate warningRecovery=new WarningRecoveryGate();
     private final AtomicInteger calls=new AtomicInteger(), invalid=new AtomicInteger();
+    static final class FeedGate {
+        private final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        private volatile boolean rendered;
+        void complete(boolean success){rendered=success;done.countDown();}
+        void await(long millis)throws IOException{
+            try{
+                if(!done.await(millis,java.util.concurrent.TimeUnit.MILLISECONDS)||!rendered)
+                    throw new IOException("offline recommendation not rendered");
+            }catch(InterruptedException interrupted){
+                Thread.currentThread().interrupt();
+                throw new IOException("fixture interrupted",interrupted);
+            }
+        }
+    }
+    private final FeedGate feedGate=new FeedGate();
+    private final AtomicBoolean feedRequested=new AtomicBoolean();
     private final DisplayMetrics physical=new DisplayMetrics();
 
     private HiwearLegacyAutomaticContract(Instrumentation r,String shape)throws Exception{
@@ -136,8 +152,11 @@ final class HiwearLegacyAutomaticContract {
         assertFalse("no previous forum request",inFlight.get());
         Object old=anon.get(null);
         AtomicReference<OkHttpClient> bili=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
-        OkHttpClient original=bili.getAndSet(new OkHttpClient.Builder().addInterceptor(c->
-                response(c.request(),"{\"code\":0,\"data\":{\"items\":[]}}")).build());
+        OkHttpClient original=bili.getAndSet(new OkHttpClient.Builder().addInterceptor(c->{
+            if("app.bilibili.com".equals(c.request().url().host())
+                    &&"/x/v2/feed/index".equals(c.request().url().encodedPath()))feedRequested.set(true);
+            return response(c.request(),"{\"code\":0,\"data\":{\"items\":[]}}");
+        }).build());
         Activity page=null;Throwable primary=null;
         try{
             anon.set(null,new OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).addInterceptor(c->{
@@ -153,7 +172,13 @@ final class HiwearLegacyAutomaticContract {
                             ||(args.getInt("lastNum")!=1&&args.getInt("lastNum")!=4))
                         throw new IOException("not the fixed anonymous fixture request");
                 }catch(Exception denied){invalid.incrementAndGet();throw new IOException("unexpected fixture request");}
-                calls.incrementAndGet();return response(req,payload);
+                // The real resume still initiates the check. Sequence only the synthetic
+                // metadata response, never dispatch to the manager or block the UI.
+                if(calls.incrementAndGet()==3 && Build.VERSION.SDK_INT==21){
+                    feedGate.await(15000);
+                    if(c.call().isCanceled())throw new IOException("fixture canceled");
+                }
+                return response(req,payload);
             }).build());
             assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR)
                     .putString(SharedPreferencesUtil.MENU_SORT,"announcement").putBoolean("menu_announcement",true)
@@ -190,6 +215,7 @@ final class HiwearLegacyAutomaticContract {
             status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=0");
         }catch(Throwable failure){
             primary=failure;
+            feedGate.complete(false);
             try{saveFailure(page);}catch(Throwable unavailable){failure.addSuppressed(unavailable);}
             rethrow(failure);
         }finally{
@@ -513,6 +539,21 @@ final class HiwearLegacyAutomaticContract {
     private String[] touch(Activity a,String label,String phase)throws Exception{
         step(phase+"-title");
         final long titleDeadline=SystemClock.uptimeMillis()+15000;
+        if(Build.VERSION.SDK_INT==21 && a instanceof RecommendActivity){
+            RecommendActivity feed=(RecommendActivity)a;
+            // The feed and the announcement both start in the same cold Activity.
+            // Keep this witness inside the original title budget.
+            assertTrue("offline feed displayed before announcement response",
+                    OfflineFeedDeviceEvidence.await(Math.max(0,titleDeadline-SystemClock.uptimeMillis()),
+                            ()->feedRequested.get() && !feed.isDestroyed() && !feed.isFinishing()
+                                    && feed.hasWindowFocus() && feed.emptyView!=null && feed.emptyView.isShown()
+                                    && feed.emptyView.isLaidOut() && feed.emptyView.getHeight()>0
+                                    && "暂无推荐内容\n下拉刷新重试".contentEquals(feed.emptyView.getText())
+                                    && dialog()==null && managerField(managerHostField)==feed));
+            assertTrue("feed inside title deadline",SystemClock.uptimeMillis()<titleDeadline);
+            step("recommend-feed");
+            feedGate.complete(true);
+        }
         long end=titleDeadline;
         Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
         String titleSha=null,firstSha=null,hitSha=null,titleInk=null,touchInk=null;int x=0,y=0,window=-1,strokes=0;

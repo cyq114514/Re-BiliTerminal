@@ -10,6 +10,36 @@ CONTRACT=ROOT/"app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearLega
 POLICY=ROOT/"app/src/main/java/com/RobinNotBad/BiliClient/util/DebugWarningPolicy.java"
 
 class OldAutoWarningGuardTest(unittest.TestCase):
+    def test_api21_response_needs_rendered_feed_inside_original_budget(self):
+        source=CONTRACT.read_text()
+        gate=source.split("    static final class FeedGate {",1)[1].split("    private final FeedGate",1)[0]
+        with tempfile.TemporaryDirectory() as td:
+            java=Path(td)/"FeedGateCheck.java"
+            java.write_text("import java.io.IOException; class FeedGateCheck { static final class FeedGate {"+gate+r"""
+                static void blocked(FeedGate gate) {
+                    try{gate.await(1);throw new AssertionError();}catch(IOException expected){}
+                }
+                public static void main(String[] args)throws Exception{
+                    FeedGate cold=new FeedGate();
+                    blocked(cold);
+                    cold.complete(false);blocked(cold);
+                    FeedGate ready=new FeedGate();
+                    ready.complete(true);ready.await(1);
+                    Thread.currentThread().interrupt();
+                    blocked(new FeedGate());
+                    if(!Thread.interrupted())throw new AssertionError();
+                }
+            }""")
+            subprocess.run(["java",str(java)],check=True,cwd=td,timeout=20)
+        self.assertIn("calls.incrementAndGet()==3 && Build.VERSION.SDK_INT==21",source)
+        self.assertIn("if(c.call().isCanceled())",source)
+        self.assertIn("feedGate.complete(false);",source)
+        title=source.split("final long titleDeadline=SystemClock.uptimeMillis()+15000",1)[1].split("feedGate.complete(true);",1)[0]
+        for witness in ("feedRequested.get()", "feed.hasWindowFocus()", "feed.emptyView.isShown()",
+                        "feed.emptyView.isLaidOut()", "managerField(managerHostField)==feed",
+                        "SystemClock.uptimeMillis()<titleDeadline"):
+            self.assertIn(witness,title)
+
     def test_actual_gate_and_existing_exact_policy(self):
         source=CONTRACT.read_text()
         guard=source.split("// BEGIN PURE API28 WARNING RECOVERY GUARD",1)[1].split("// END PURE API28 WARNING RECOVERY GUARD",1)[0]

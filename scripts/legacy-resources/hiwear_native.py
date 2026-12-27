@@ -8,6 +8,7 @@ from evidence import hiwear_auto_failure_diagnostic
 
 STEPS = ["observer"] + [host+"-"+step for host in ("menu", "recommend")
                         for step in ("open", "title", "button", "tap", "after", "retire")] + ["reopen"]
+STEPS.insert(STEPS.index("recommend-title")+1, "recommend-feed")
 LIBS = {"libc", "libart", "libhwui", "libandroid_runtime", "libskia", "libbinder",
         "libgui", "libGLESv2", "libGLESv2_enc", "libEGL", "libutils", "libui",
         "libandroidfw", "libjavacore", "libcrypto", "libssl", "libcutils", "libicuuc"}
