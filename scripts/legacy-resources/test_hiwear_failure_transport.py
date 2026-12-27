@@ -21,7 +21,9 @@ class HiwearFailureTransportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             temp=Path(td);(temp/"legacy-evidence").mkdir();(temp/"scripts").symlink_to(root/"scripts",target_is_directory=True)
             local=temp/"files/hiwear-account";local.mkdir(parents=True)
-            genuine="HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\nmeasurement\n"
+            genuine=("HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\n"
+                     "123 shot-remember first-failure AssertionError\n"
+                     "123 shot-remember contract-line 54321\nSECRET fixture data\n")
             (local/"hiwear-account-square-100-diagnostics.txt").write_text(genuine)
             (local/"hiwear-account-round-100-diagnostics.txt").write_text("untrusted remote error despite successful exit\n")
             for shot in ("square-100-first-failure","square-100-remember-first","stranger","square-100-history"):
@@ -52,6 +54,9 @@ exit 23
 """.replace("BODY",body)
             r=subprocess.run(["bash","-c",command],cwd=temp,capture_output=True,text=True,timeout=30)
             self.assertEqual(r.returncode,23,r.stderr)
+            self.assertIn("HiWear diagnostic square-100 phase=shot-remember exception=AssertionError",r.stderr)
+            self.assertNotIn("SECRET",r.stderr)
+            self.assertNotIn("54321",r.stderr)  # unbound sidecar frame never becomes a source line
             out=temp/"legacy-evidence"
             self.assertEqual((out/"hiwear-account-square-100-first-failure.png").read_bytes(),png)
             self.assertEqual((out/"hiwear-account-square-100-remember-first.png").read_bytes(),png)

@@ -1,0 +1,83 @@
+"""Fixed-source, red-only diagnostics; unknown content must never reach CI logs."""
+from pathlib import Path
+import sys
+import unittest
+from xml.etree import ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hiwear_failure_summary import account_summary, failed_locations, UI, ACCOUNT_LIMIT
+
+
+HEADER = b"HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\n"
+FRAME = " at " + UI + "HiwearAutomaticContract.tapPopup(HiwearAutomaticContract.java:221)"
+ACCOUNT_FRAME = " at com.RobinNotBad.BiliClient.hiwear.HiwearAccountUiContract.run(HiwearAccountUiContract.java:103)"
+
+
+def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncementDeviceTest",
+           failure=True, duplicate=False, skip=False):
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite", name="ui-smoke")
+    for _ in range(2 if duplicate else 1):
+        case = ET.SubElement(suite, "testcase", classname=UI + test, name=method)
+        if skip:
+            ET.SubElement(case, "skipped")
+        if failure:
+            ET.SubElement(case, "failure", message="SECRET failure text").text = trace
+    return ET.tostring(root, encoding="UTF-8")
+
+
+class HiwearFailureSummaryTest(unittest.TestCase):
+    def test_account_envelope_and_category(self):
+        body = (b"123 shot-remember first-failure AssertionError\n"
+                b"123 shot-remember contract-line 12345\nSECRET\n")
+        expected = ["HiWear diagnostic square-100 phase=shot-remember exception=AssertionError"]
+        self.assertEqual(account_summary(HEADER + body, "square-100"), (True, expected))
+        self.assertEqual(account_summary((HEADER + body).replace(b"\n", b"\r\n"), "square-100"),
+                         (True, expected))
+        for raw in (body + HEADER, HEADER + HEADER + body, HEADER + body + b"truncated",
+                    HEADER + body.replace(b"AssertionError", b"Assertion\rError"),
+                    HEADER + b"x" * ACCOUNT_LIMIT,
+                    b"HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=round-180\n" + body):
+            self.assertEqual(account_summary(raw, "square-100"), (False, []))
+
+    def test_account_unknown_phase_exception_or_duplicate_failure_has_no_output(self):
+        for line in (b"123 secret-token first-failure AssertionError\n",
+                     b"123 shot-remember first-failure Secret123\n",
+                     b"123 shot-remember first-failure AssertionError trailing-secret\n",
+                     b"123 tap-resource-9999999999 first-failure AssertionError\n",
+                     b"123 " + b"z" * 80 + b" first-failure AssertionError\n",
+                     b"123 shot-remember first-failure AssertionError\n"
+                     b"124 shot-remember first-failure AssertionError\n"):
+            self.assertEqual(account_summary(HEADER + line, "square-100"), (True, []))
+        for resource in (b"-1", b"2131297256"):
+            line = b"123 tap-resource-" + resource + b" first-failure AssertionError\n"
+            self.assertEqual(account_summary(HEADER + line, "square-100"),
+                             (True, ["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
+
+    def test_junit_exact_failure_case_source_and_bound(self):
+        trace = ("SECRET stack message\n" + FRAME + "\n"
+                 + FRAME.replace(":221", ":222") + "\n" + FRAME + "\n"
+                 + FRAME.replace(":221", ":223") + "\n" + FRAME.replace(":221", ":224") + "\n"
+                 + FRAME.replace(":221", ":225") + "\n")
+        expected = [f"HiWear failed automaticMenuAndRecommendation HiwearAutomaticContract.java:{n}"
+                    for n in (221, 222, 223, 224)]
+        self.assertEqual(failed_locations(report(trace)), expected)
+        self.assertEqual(failed_locations(report(ACCOUNT_FRAME + "\n", method="explicitAccountAttachmentSquareNormal",
+                                                  test="HiwearAccountDeviceTest")),
+                         ["HiWear failed explicitAccountAttachmentSquareNormal HiwearAccountUiContract.java:103"])
+        for frame in (FRAME.replace(UI, "com.unknown."), FRAME.replace("tapPopup(", "bad-method("),
+                      FRAME.replace("Contract.java", "Foreign.java"),
+                      FRAME.replace(":221", ":0"), FRAME.replace(":221", ":100000"),
+                      FRAME + " SECRET", ACCOUNT_FRAME):
+            self.assertEqual(failed_locations(report(frame + "\n")), [])
+        for value in (report(FRAME), report(FRAME + "\n", failure=False),
+                      report(FRAME + "\n", duplicate=True), report(FRAME + "\n", skip=True),
+                      report(FRAME + "\n", method="other"), report(FRAME + "\n", test="Unknown"),
+                      b"<!DOCTYPE testsuites [<!ENTITY secret 'value'>]>" + report(FRAME + "\n"),
+                      report(FRAME + "\n").decode().encode("utf-16"),
+                      report(FRAME + "\n")[:-1]):
+            self.assertEqual(failed_locations(value), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

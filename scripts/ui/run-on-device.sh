@@ -345,8 +345,6 @@ timeout 1650 adb shell am instrument -w -r \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1
 INSTRUMENT_EXIT=$?
-# Never print stack messages or fixture inputs. Keep method locations for CI triage.
-grep -Eo 'HiwearAutomaticContract[.]java:[0-9]+' "$REPORT/instrumentation.txt" | head -8 || :
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT"
     HIWEAR_IME_HOST_EXIT=$?
@@ -420,13 +418,8 @@ for shape_scale in square-100 round-180; do
     diag="hiwear-account-$shape_scale-diagnostics.txt"
     tmp="$REPORT/hiwear-account-diagnostics/$diag.tmp"
     if adb exec-out run-as "$PKG" cat "files/hiwear-account/$diag" >"$tmp" 2>/dev/null &&
-        grep -Fxq "HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=$shape_scale" "$tmp" &&
-        [[ $(wc -c <"$tmp") -le 131072 ]]; then
-        # Publish only fixed stage, exception class and source line numbers.
-        awk -v tag="$shape_scale" '/^[0-9]+ [a-z0-9-]+ first-failure [a-zA-Z0-9_]+$/ {
-            print "HiWear diagnostic",tag,"phase=" $2,"exception=" $4
-        }
-        /^[0-9]+ [a-z0-9-]+ contract-line [0-9]+$/ {print "HiWear contract line", $4}' "$tmp" >&2
+        python3 -B scripts/ui/hiwear_failure_summary.py account "$tmp" "$shape_scale" >&2; then
+        # The helper emits only fixed failure categories from a complete envelope.
         mv "$tmp" "$REPORT/hiwear-account-diagnostics/$diag"
         name="hiwear-account-$shape_scale-first-failure.png"
         adb exec-out run-as "$PKG" cat "files/hiwear-account/$name.b64" 2>/dev/null |
@@ -473,6 +466,9 @@ else
     adb pull "/sdcard/Android/data/$PKG/files/ui-report/TEST-ui-smoke.xml" \
         "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || true
 fi
+# Derive specific HiWear locations from the original unique failed JUnit
+# method, with exact source bindings. Never print arbitrary stack messages.
+python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
 adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
 # Watch Later's method statuses and private original PNGs are mandatory on
 # the four hosted standard lanes, including the before/after negative fixture.
