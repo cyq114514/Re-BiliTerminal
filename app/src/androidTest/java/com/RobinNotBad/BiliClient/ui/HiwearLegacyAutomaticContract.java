@@ -36,7 +36,8 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedOutputStream;
+import java.security.DigestOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -469,6 +470,10 @@ final class HiwearLegacyAutomaticContract {
         finally{active.recycle();}
         Owned[] again={null};main(()->again[0]=observed());return o.same(again[0]);
     }
+    static int titleRows(int height,int top,int bottom){
+        if(height<8||top<=0||bottom>=height||bottom-top<4)return 0;
+        return Math.min(height,Math.max(8,bottom+3));
+    }
     private OfflineFeedDeviceEvidence.EntryTarget titleGlyph(Owned o,TitleProbe proof){
         TextView message=o.root.findViewById(R.id.dialog_message);
         if(message==null||!message.isAttachedToWindow()||message.getWindowToken()!=o.token
@@ -491,15 +496,20 @@ final class HiwearLegacyAutomaticContract {
         proof.hit(8);
         int[] origin=new int[2];message.getLocationOnScreen(origin);origin[0]-=margin;origin[1]-=margin;
         int topOffset=margin+message.getTotalPaddingTop()-message.getScrollY();
-        Bitmap template=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        // completeImeLineInk reads only [top,bottom). Preserve the original
+        // full-layout limits, coordinates and guard rows. Do not allocate a
+        // bitmap and int[] for unrelated body lines on every compositor poll.
+        int top=topOffset+layout.getLineTop(0),bottom=topOffset+layout.getLineBottom(0);
+        int rows=titleRows(h,top,bottom);
+        if(rows==0)return null;
+        Bitmap template=Bitmap.createBitmap(w,rows,Bitmap.Config.ARGB_8888);
         try{
             Canvas canvas=new Canvas(template);
             canvas.translate(margin+message.getCompoundPaddingLeft()-message.getScrollX(),topOffset);
             layout.draw(canvas);
-            int[] alpha=new int[w*h];template.getPixels(alpha,0,w,0,0,w,h);
+            int[] alpha=new int[w*rows];template.getPixels(alpha,0,w,0,0,w,rows);
             for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
-            int top=topOffset+layout.getLineTop(0),bottom=topOffset+layout.getLineBottom(0);
-            int[] b=HiwearAccountVisualEvidence.completeImeLineInk(alpha,w,h,top,bottom,origin[0],origin[1],
+            int[] b=HiwearAccountVisualEvidence.completeImeLineInk(alpha,w,rows,top,bottom,origin[0],origin[1],
                     shown.left,shown.top,shown.right,shown.bottom,scroll.left,scroll.top,scroll.right,scroll.bottom,
                     physical.widthPixels,physical.heightPixels,false,round);
             if(b==null)return null;
@@ -706,14 +716,19 @@ final class HiwearLegacyAutomaticContract {
         e.setSource(InputDevice.SOURCE_TOUCHSCREEN);try{runner.sendPointerSync(e);}finally{e.recycle();}
     }
     private String save(String phase,String kind,Bitmap frame)throws Exception{
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,bytes));
-        byte[] raw=bytes.toByteArray();File dir=new File(context.getFilesDir(),"hiwear-auto");
+        // Hash the original PNG bytes before encoding. Keep only bounded
+        // stream buffers instead of raw PNG + its copy + a full Base64 array.
+        File dir=new File(context.getFilesDir(),"hiwear-auto");
         assertTrue(dir.isDirectory()||dir.mkdirs());
-        try(FileOutputStream f=new FileOutputStream(new File(dir,"hiwear-auto-"+shape+"-180-"+phase+"-"+kind+".png.b64"))){
-            f.write(android.util.Base64.encode(raw,android.util.Base64.NO_WRAP));
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        File file=new File(dir,"hiwear-auto-"+shape+"-180-"+phase+"-"+kind+".png.b64");
+        try(FileOutputStream out=new FileOutputStream(file);
+            DigestOutputStream png=new DigestOutputStream(new BufferedOutputStream(
+                    new android.util.Base64OutputStream(out,android.util.Base64.NO_WRAP),8192),digest)){
+            assertTrue(frame.compress(Bitmap.CompressFormat.PNG,100,png));
         }
-        StringBuilder sha=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(raw))
-            sha.append(String.format(java.util.Locale.US,"%02x",b&255));
+        StringBuilder sha=new StringBuilder(64);
+        for(byte b:digest.digest())sha.append(Character.forDigit((b>>>4)&15,16)).append(Character.forDigit(b&15,16));
         return sha.toString();
     }
     private static String rect(Rect r){return r.left+","+r.top+","+r.right+","+r.bottom;}
