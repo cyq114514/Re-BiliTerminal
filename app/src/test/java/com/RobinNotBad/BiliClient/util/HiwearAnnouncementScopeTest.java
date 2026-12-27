@@ -18,9 +18,11 @@ public class HiwearAnnouncementScopeTest {
 
     @Test
     public void blankAndAllScopesMatchEveryVersion() {
-        for (String scope : new String[]{null, "", "   ", "全部版本", "所有版本", "全部", "所有", "*"}) {
+        for (String scope : new String[]{null, "", "   ", "全部版本", "所有版本", "全版本", "任意版本",
+                "不限版本", "不限", "全平台", "全部平台", "所有平台", "通用", "全部", "所有", "全", "*"}) {
             assertTrue("scope=" + scope, HiwearAnnouncementScope.matches(scope, "1.6.1"));
             assertTrue("scope=" + scope, HiwearAnnouncementScope.matches(scope, "0.0.1"));
+            assertTrue("scope=" + scope, HiwearAnnouncementScope.matches(scope, "1.6.1-BETA27"));
         }
     }
 

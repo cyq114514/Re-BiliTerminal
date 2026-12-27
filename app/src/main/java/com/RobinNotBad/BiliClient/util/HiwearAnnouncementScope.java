@@ -146,6 +146,11 @@ public final class HiwearAnnouncementScope {
 
     private static boolean isAll(String scope) {
         return "全部版本".equals(scope) || "所有版本".equals(scope)
-                || "全部".equals(scope) || "所有".equals(scope) || "*".equals(scope);
+                || "全版本".equals(scope) || "任意版本".equals(scope)
+                || "不限版本".equals(scope) || "不限".equals(scope)
+                || "全平台".equals(scope) || "全部平台".equals(scope) || "所有平台".equals(scope)
+                || "通用".equals(scope)
+                || "全部".equals(scope) || "所有".equals(scope) || "全".equals(scope)
+                || "*".equals(scope);
     }
 }
