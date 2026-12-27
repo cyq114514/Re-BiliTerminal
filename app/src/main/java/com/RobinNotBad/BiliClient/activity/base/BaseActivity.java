@@ -551,12 +551,22 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
-    /** 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。 */
+    /**
+     * 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。
+     *
+     * <p>2026-12 内缩稳定性修复：不再自己挂一个 setPadding 监听器（它会和
+     * {@link ScreenCenterScroll} 的内缩监听互相覆盖，导致来回滚动/表冠滚动时内缩消失、
+     * 内容重新被圆角裁切）。RecyclerView/ScrollView 统一交给 {@code ScreenCenterScroll}
+     * 合并计算固定内缩与圆屏边缘行程；仅非常规容器才退回旧的本地实现。
+     */
     protected void allowRoundEdgeScroll(ViewGroup list) {
-        if (!screenProfile.roundUi) return;
+        if (list == null || screenProfile == null || !screenProfile.roundUi) return;
+        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+        if (ScreenCenterScroll.applyRoundEdge(list, side)) return;
+
+        //兜底：非 RecyclerView/ScrollView 的自定义容器仍按旧逻辑只补边缘行程
         int originalTop = list.getPaddingTop();
         int originalBottom = list.getPaddingBottom();
-        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
         list.setClipToPadding(false);
         list.addOnLayoutChangeListener((view, left, top, right, bottom, ol, ot, or, ob) -> {
             int[] location = new int[2];
@@ -567,7 +577,6 @@ public class BaseActivity extends AppCompatActivity {
                             - view.getPaddingRight() - 2 * side));
             int start = Math.max(originalTop, inset - location[1]);
             int end = Math.max(originalBottom, location[1] + height + inset - screenProfile.heightPx);
-            // 用户调大边距或窗口变矮时不能残留上次的滚动余量。
             if (start + end >= height) {
                 start = originalTop;
                 end = originalBottom;
