@@ -85,6 +85,10 @@ class OldAutoWarningGuardTest(unittest.TestCase):
         # Check the actual integration — the approved helper is the only
         # acknowledgement path, inside the bound guard, not a direct
         # manager call or extra title retry.
+        self.assertLess(source.index('assertNotNull("connected window observer",runner.getUiAutomation())'),
+                        source.index('page=open(MenuActivity.class)'))
+        self.assertIn('if(node.getWindowId()<0)return null;',source)
+        self.assertIn('active.getWindowId()!=o.window',source)
         self.assertEqual(source.count("Api28DebugWarning.acknowledge(runner)"),1)
         guarded=source.split("if(WarningRecoveryGate.eligible(",1)[1].split("if(glyph[0]!=null",1)[0]
         self.assertIn("Build.VERSION.SDK_INT,owner[0]==null,state[3]!=2",guarded)

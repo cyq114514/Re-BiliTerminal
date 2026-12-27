@@ -105,6 +105,10 @@ final class HiwearLegacyAutomaticContract {
                 &&"com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName()));
         assertTrue(Build.VERSION.SDK_INT==19||Build.VERSION.SDK_INT==21||Build.VERSION.SDK_INT==28);
         if(Build.VERSION.SDK_INT==19)assertTrue("actual 240x240 KitKat framebuffer",physical.widthPixels==240&&physical.heightPixels==240);
+        // Connect before the first decor is attached. The API 28 in-process warning
+        // path need not use UiAutomation; waiting for a valid accessibility ID
+        // before connecting it would deadlock the window identity check.
+        assertNotNull("connected window observer",runner.getUiAutomation());
         SharedPreferences p=SharedPreferencesUtil.getSharedPreferences();
         assertTrue(p.getLong(SharedPreferencesUtil.mid,0L)==0L
                 &&p.getString(SharedPreferencesUtil.cookies,"").isEmpty());
@@ -244,6 +248,9 @@ final class HiwearLegacyAutomaticContract {
         assertNotNull(grid);
         assertTrue("layout settled",OfflineFeedDeviceEvidence.await(3000,
                 ()->!grid.hasPendingAdapterUpdates()&&!grid.isLayoutRequested()));
+        // Keep the original main-thread measurement, but report its failure from
+        // this named method so D8 lambda renaming cannot hide the exact source.
+        String[] unsafe={null};
         main(()->{
             assertTrue(grid.isShown());TextView value=null;
             for(int i=0;i<grid.getChildCount();i++){
@@ -282,9 +289,10 @@ final class HiwearLegacyAutomaticContract {
                                 +" transformed="+(transformed?1:0)+" scroll="+(grid.canScrollVertically(-1)?1:0)+","
                                 +(grid.canScrollVertically(1)?1:0);
                     }catch(RuntimeException ignored){/* do not replace the original assertion */}
-                    throw new AssertionError(detail);
+                    unsafe[0]=detail;
                 }}
         });
+        if(unsafe[0]!=null)throw new AssertionError(unsafe[0]);
     }
 
     private boolean safe(Rect r){
