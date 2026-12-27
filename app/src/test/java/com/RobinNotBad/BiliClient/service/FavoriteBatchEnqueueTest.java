@@ -122,6 +122,18 @@ public class FavoriteBatchEnqueueTest {
         }
     }
 
+    @Test public void favoriteAuAudioKeepsItsTypeAndSharesTheQueueKey() {
+        VideoCard au = card(0);
+        au.type = "audio";
+        assertEquals(0, DownloadService.startDownloadBatchSync(Collections.singletonList(au), 16, "video", 1));
+        assertEquals(1, DownloadService.startDownloadBatchSync(Arrays.asList(au, au), 16, "audio_only", 0));
+        try (Cursor rows = db.rawQuery("select download_type from download where aid=10 and cid=0", null)) {
+            assertEquals(1, rows.getCount());
+            assertTrue(rows.moveToFirst());
+            assertEquals("au_audio", rows.getString(0));
+        }
+    }
+
     @Test public void failedRowsAreNotReplacedAndOnlyNewEpisodesCountTowardLimit() {
         db.execSQL("insert into download(aid,cid,state,qn,title) values(10,20,'error',80,'keep')");
         assertEquals(1, DownloadService.startDownloadBatchSync(

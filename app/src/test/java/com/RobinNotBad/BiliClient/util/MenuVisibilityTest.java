@@ -49,9 +49,16 @@ public class MenuVisibilityTest {
         }
         assertEquals(17, MenuVisibility.launchId("movie"));
         assertEquals(18, MenuVisibility.launchId("follow_videos"));
-        assertEquals(19, MenuVisibility.launchId("announcement"));
+        assertEquals(19, MenuVisibility.launchId("music"));
+        assertEquals(20, MenuVisibility.launchId("announcement"));
         assertEquals("", MenuVisibility.launchKey(-1));
         assertEquals("", MenuVisibility.launchKey(Integer.MAX_VALUE));
+    }
+
+    @Test public void musicEntryIsAppendedEnabledAndAvailableSignedOut() {
+        assertTrue(MenuVisibility.defaultEnabled("music"));
+        assertTrue(MenuVisibility.allowed("music", false));
+        assertFalse(MenuVisibility.fixed("music"));
     }
 
     @Test public void orderIgnoresMissingAndDuplicateEntriesWithoutResettingKnownEntries() {

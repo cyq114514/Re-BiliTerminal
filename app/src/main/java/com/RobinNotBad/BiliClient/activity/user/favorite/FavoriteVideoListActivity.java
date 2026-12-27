@@ -314,7 +314,8 @@ public class FavoriteVideoListActivity extends RefreshListActivity {
     private void chooseDownloadAll() {
         int loaded = 0;
         for (VideoCard card : videoList) {
-            if (card != null && card.aid > 0 && card.cid > 0 && !card.invalid) loaded++;
+            if (card != null && card.aid > 0 && !card.invalid
+                    && (card.cid > 0 || ("audio".equals(card.type) && card.cid == 0))) loaded++;
         }
         if (loaded == 0) {
             MsgUtil.showMsg("当前列表没有可下载的稿件");
