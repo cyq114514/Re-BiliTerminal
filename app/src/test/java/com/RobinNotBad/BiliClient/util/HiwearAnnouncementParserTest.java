@@ -60,6 +60,19 @@ public class HiwearAnnouncementParserTest {
     }
 
     @Test
+    public void detailTextOmitsPublisherFallbackWhenNoticeHasNoSignature() {
+        HiwearAnnouncement a = HiwearAnnouncementParser.parse(6055L, "",
+                "【公告】合成附件\n合成公开正文\n公告编号：FIXTURE-1\n最后更新：FIXTURE-END", 0L);
+        a.authorName = "Qcumber100";
+
+        assertEquals("Qcumber100", a.displayAuthor());
+        String text = a.toDetailText();
+        assertFalse(text.contains("发布人："));
+        assertFalse(text.contains("Qcumber100"));
+        assertTrue(text.contains("合成公开正文"));
+    }
+
+    @Test
     public void acceptsHalfWidthColonsAndColonStyleFields() {
         String raw = "【公告类型】: 版本更新\n"
                 + "【适用版本】: 1.5.2 及以上\n"
