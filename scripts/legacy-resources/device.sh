@@ -427,9 +427,11 @@ run_suite() {
     fi
     local proof_rc=0
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale" || proof_rc=$?
-    if (( proof_rc != 0 )); then
+    if (( proof_rc != 0 )) && [[ $suite != hiwear-auto-square && $suite != hiwear-auto-round ]]; then
         # Print only fixed test filenames and numeric locations, never guest
         # payloads or exception text. These are hints, not runner evidence.
+        # The automatic suite already uses an envelope-bound red-only
+        # diagnostic in evidence.py; never fall back to substring matching.
         grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
     if (( proof_rc != 0 )); then return "$proof_rc"; fi

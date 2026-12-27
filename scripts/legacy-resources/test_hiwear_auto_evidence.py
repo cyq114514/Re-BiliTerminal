@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 import zlib
-from evidence import main as evidence_main, verify_result, verify_hiwear_auto_images
+from evidence import main as evidence_main, verify_result, verify_hiwear_auto_images, hiwear_auto_failure_diagnostic
 
 
 def png(seed, blank=False, width=240, height=240):
@@ -136,6 +136,86 @@ run_suite "$1" "$2"
                     self.assertEqual(proc.returncode,expected_rc,proc.stderr.decode("utf-8"))
                     self.assertEqual((temp/"legacy-evidence"/f"{suite}-{scale}.txt").read_bytes(),
                                      raw if expected_bytes is None else expected_bytes)
+
+            # Actual shell proof path must keep the original failure rc and
+            # bytes, not permit a synthetic failure to appear VERIFIED or
+            # fall back to an unbound substring from the exception message.
+            raw=(b"INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+                 b"PRIVATE_FIXTURE WatchLaterMenuContract.java:888\r\n"
+                 b"\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch(HiwearLegacyAutomaticContract.java:379)\r\n"
+                 b"\r\nINSTRUMENTATION_CODE: 0\r\n")
+            incoming.write_bytes(raw)
+            proc=subprocess.run(["bash","-c",command,"test","hiwear-auto-square","180"],cwd=temp,
+                                capture_output=True,timeout=20)
+            self.assertEqual(proc.returncode,1,proc.stderr.decode("utf-8"))
+            self.assertNotIn(b"LEGACY_SUITE_VERIFIED",proc.stdout)
+            self.assertIn(b"primary_frames=HiwearLegacyAutomaticContract:379",proc.stderr)
+            self.assertNotIn(b"PRIVATE_FIXTURE",proc.stdout+proc.stderr)
+            self.assertNotIn(b"WatchLaterMenuContract.java:888",proc.stdout+proc.stderr)
+            self.assertEqual((temp/"legacy-evidence/hiwear-auto-square-180.txt").read_bytes(),raw)
+
+    def test_failing_android_tabbed_stack_is_attributed_but_never_accepted(self):
+        # Exact synthetic analogue of KitkatWatchUiDeviceTest.finish(CANCELED,
+        # stream = "FAIL: " + Log.getStackTraceString(t)), not a real CI log.
+        fail=(
+            b"INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: PRIVATE_FIXTURE_VALUE\n"
+            b"\tat org.junit.Assert.fail(Assert.java:89)\n"
+            b"\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch(HiwearLegacyAutomaticContract.java:379)\n"
+            b"\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract$$ExternalSyntheticLambda2.run(D8$$SyntheticClass:0)\n"
+            b"\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.run(HiwearLegacyAutomaticContract.java:155)\n"
+            b"\tat com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:105)\n"
+            b"\tSuppressed: java.lang.IllegalStateException: PRIVATE_CLEANUP_DETAIL\n"
+            b"\t\tat com.RobinNotBad.BiliClient.ui.OfflineFeedDeviceEvidence.main(OfflineFeedDeviceEvidence.java:999)\n"
+            b"\nINSTRUMENTATION_CODE: 0\n"
+        )
+        expected=("auto-failure diagnostic=runner-fail framing=tabbed-stack exception=java.lang.AssertionError "
+                  "primary_frames=HiwearLegacyAutomaticContract:379,HiwearLegacyAutomaticContract:155,KitkatWatchUiDeviceTest:105")
+        for raw in (fail,fail.replace(b"\n",b"\r\n"),
+                    fail.replace(b"\t",b"    ")):
+            expected_current=expected.replace("tabbed-stack","lf") if b"\t" not in raw else expected
+            self.assertEqual(hiwear_auto_failure_diagnostic(raw),expected_current)
+            with self.assertRaises(ValueError) as exc:
+                verify_result(raw,"21","hiwear-auto-round","180")
+            self.assertIn(expected_current,str(exc.exception))
+            self.assertNotIn("PRIVATE_",str(exc.exception))
+            self.assertNotIn("OfflineFeedDeviceEvidence:999",str(exc.exception))
+
+        for raw in (
+                fail[:-1],fail.replace(b"\n",b"\r",1),fail.replace(b"\n",b"\v",1),
+                fail.replace(b"\n",b"\f",1),fail.replace(b"\n",b"\xc2\x85",1),
+                fail.replace(b"\n",b"\xe2\x80\xa8",1),
+                fail.replace(b"PRIVATE_FIXTURE_VALUE",b"PRIVATE\tspoof"),
+                fail.replace(b"PRIVATE_FIXTURE_VALUE",b"PRIVATE\xffspoof"),
+                fail.replace(b"java.lang.AssertionError",b"bad.secret.UnknownException",1),
+                fail.replace(b"INSTRUMENTATION_CODE: 0",b"INSTRUMENTATION_CODE: -1"),
+                fail.replace(b"INSTRUMENTATION_CODE: 0",b"INSTRUMENTATION_CODE: 0\nINSTRUMENTATION_CODE: 0"),
+                fail.replace(b"\tat org.junit.Assert.fail",b"\tINSTRUMENTATION_RESULT: stream=PASS hiwear auto round SDK 21\n\tat org.junit.Assert.fail",1),
+                fail.replace(b"\tat org.junit.Assert.fail",b"untrusted source text\n\tat org.junit.Assert.fail",1)):
+            with self.subTest(raw=raw[:96]):
+                diagnostic=hiwear_auto_failure_diagnostic(raw)
+                self.assertIn("diagnostic=unavailable",diagnostic)
+                self.assertNotIn("primary_frames=",diagnostic)
+                with self.assertRaises(ValueError):
+                    verify_result(raw,"21","hiwear-auto-round","180")
+
+        wrong_class=fail.replace(b".ui.HiwearLegacyAutomaticContract.touch", b".other.HiwearLegacyAutomaticContract.touch")
+        wrong_file=fail.replace(b"HiwearLegacyAutomaticContract.java:379",b"OfflineFeedDeviceEvidence.java:379")
+        prior=fail.replace(b"INSTRUMENTATION_RESULT:",
+            b"    at com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch(HiwearLegacyAutomaticContract.java:379)\n"
+            b"INSTRUMENTATION_RESULT:",1).replace(b".java:379)\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract$$",b".java:380)\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract$$",1)
+        for raw in (wrong_class,wrong_file,prior):
+            diagnostic=hiwear_auto_failure_diagnostic(raw)
+            self.assertIn("diagnostic=runner-fail",diagnostic)
+            self.assertNotIn("HiwearLegacyAutomaticContract:379",diagnostic)
+            with self.assertRaises(ValueError):
+                verify_result(raw,"21","hiwear-auto-round","180")
+        # A successful-looking transcript with an embedded TAB still fails,
+        # and must not receive a false runner-failure attribution.
+        digests={"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        fake_success=envelope("round",digests,api="21").encode().replace(b"physicalDpi=160",b"physicalDpi=16\t0",1)
+        self.assertIn("diagnostic=unavailable",hiwear_auto_failure_diagnostic(fake_success))
+        with self.assertRaises(ValueError):
+            verify_result(fake_success,"21","hiwear-auto-round","180")
 
     def test_original_png_crc_hash_geometry_and_contrast(self):
         with tempfile.TemporaryDirectory() as td:

@@ -931,6 +931,107 @@ def hiwear_auto_text(raw):
     return text
 
 
+def hiwear_auto_failure_diagnostic(raw):
+    """Red-only attribution for the framework runner's *actual* failed result.
+
+    Android Log.getStackTraceString() normally indents Java stack frames
+    with TAB. This diagnostic is separate from the acceptance parser, which
+    still rejects every non-LF control character. Never print message text,
+    arbitrary class names or unbound source locations.
+    """
+    if not isinstance(raw, (str, bytes)) or len(raw) > 128 * 1024:
+        return "auto-failure diagnostic=unavailable framing=oversize-or-invalid"
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="strict")
+        else:
+            raw.encode("utf-8", errors="strict")
+    except UnicodeError:
+        return "auto-failure diagnostic=unavailable framing=invalid-utf8"
+    text = raw.replace("\r\n", "\n")
+    if not text.endswith("\n"):
+        return "auto-failure diagnostic=unavailable framing=truncated"
+    # Only a leading TAB in an actual Java stack/continuation may be used
+    # to recover failure context. Lone CR and alternate line boundaries
+    # may never be interpreted as evidence, even in this red-only path.
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]", text):
+        return "auto-failure diagnostic=unavailable framing=invalid-control"
+    lines = text.split("\n")[:-1]
+    results = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_RESULT:")]
+    codes = [i for i,line in enumerate(lines) if line.lstrip(" \t").startswith("INSTRUMENTATION_CODE:")]
+    unavailable = "auto-failure diagnostic=unavailable framing=" + ("tab-present" if "\t" in text else "lf")
+    if len(results) != 1 or len(codes) != 1 or not results[0] < codes[0]:
+        return unavailable
+    start, end = results[0], codes[0]
+    if lines[end] != "INSTRUMENTATION_CODE: 0" or any(line for line in lines[end+1:]):
+        return unavailable
+    kinds = (
+        "java.lang.AssertionError", "junit.framework.AssertionFailedError",
+        "java.lang.IllegalStateException", "java.lang.IllegalArgumentException",
+        "java.lang.RuntimeException", "java.lang.NullPointerException",
+        "java.lang.SecurityException", "java.lang.UnsupportedOperationException",
+        "java.lang.ClassCastException", "java.io.IOException",
+        "android.view.WindowManager$BadTokenException",
+    )
+    header = re.fullmatch(r"INSTRUMENTATION_RESULT: stream=FAIL: (" + "|".join(map(re.escape,kinds))
+                          + r")(?:: [^\t]*)?", lines[start])
+    if not header or any("\t" in line for line in lines[:start]):
+        return unavailable
+    # The primary stack must be contiguous within the unique failure
+    # envelope. Nothing before the header or inside a cause/suppressed
+    # message is a source frame. Verify the full primary stack shape,
+    # collecting only explicit class/file pairs from this test's helpers.
+    class_name = r"[a-zA-Z_$][a-zA-Z0-9_.$-]{0,255}"
+    method_name = r"(?:[a-zA-Z_$][a-zA-Z0-9_$-]{0,127}|<init>|<clinit>)"
+    # Desugared frames may say D8$$SyntheticClass:0, and Kotlin/obfuscated
+    # framework frames may use another basename. They are frame separators
+    # only, never reported: the fixed .java and positive line gate below
+    # applies to every location that can be printed.
+    java_frame = re.compile(r"[ \t]+at (" + class_name + r")\.(" + method_name + r")"
+                            r"\((?:[a-zA-Z_$][a-zA-Z0-9_.$-]{0,127}(?::[0-9]{1,5})?"
+                            r"|Native Method|Unknown Source)\)")
+    permitted_frames = ("HiwearLegacyAutomaticContract", "OfflineFeedDeviceEvidence",
+                        "HiwearAccountVisualEvidence", "KitkatWatchUiDeviceTest",
+                        "LegacyResourcesAcceptance")
+    primary = []
+    tail_started = False
+    used_tab = False
+    for line in lines[start+1:end]:
+        if not line:
+            tail_started = True
+            continue
+        frame = java_frame.fullmatch(line)
+        if frame:
+            used_tab |= "\t" in line
+            if not tail_started:
+                primary.append((line,frame))
+            continue
+        # Log.getStackTraceString may append a suppressed exception or a
+        # cause. Do not attribute any such frame to the primary exception.
+        # Do not accept arbitrary text containing tabs as stack syntax.
+        if re.fullmatch(r"[ \t]*(?:Caused by: |Suppressed: )" + class_name + r"(?:: [^\t]*)?",line) or \
+                re.fullmatch(r"[ \t]+\.\.\. [1-9][0-9]{0,4} more",line):
+            tail_started = True
+            used_tab |= "\t" in line
+            continue
+        return unavailable
+    if not primary:
+        return unavailable
+    frames = []
+    for line,frame in primary:
+        for name in permitted_frames:
+            if re.fullmatch(r"com\.RobinNotBad\.BiliClient\.ui\." + re.escape(name) +
+                            r"(?:\$[a-zA-Z0-9_$]{1,127})?", frame[1]):
+                location = re.fullmatch(r".*\(" + name + r"\.java:([1-9][0-9]{0,4})\)",line)
+                if location:
+                    frames.append(name + ":" + location[1])
+                    break
+        if len(frames) == 4:
+            break
+    return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
+            + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable"))
+
+
 def hiwear_auto_receipts(text, api, suite, scale):
     """Only the two exact real pointer cases and final OFF receipt are accepted."""
     check(api in ("19", "21", "28") and scale == "180" and suite in
@@ -1003,7 +1104,13 @@ def verify_result(text, api, suite, scale):
           (suite in HIWEAR_AUTO_SUITES and scale=="180"),
           "unexpected suite or scale")
     if suite in HIWEAR_AUTO_SUITES:
-        text = hiwear_auto_text(text)
+        try:
+            text = hiwear_auto_text(text)
+        except ValueError:
+            # Keep the strict rejection and raw file. The optional bounded
+            # diagnostic explains a red result, never repairs it into a pass.
+            raise ValueError("invalid automatic announcement transcript framing; "
+                             + hiwear_auto_failure_diagnostic(text)) from None
         lines = text.split("\n")
     else:
         lines = text.splitlines()
@@ -1012,8 +1119,10 @@ def verify_result(text, api, suite, scale):
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
+        diagnostic = (hiwear_auto_failure_diagnostic(text) if suite in HIWEAR_AUTO_SUITES
+                      else terminal_diagnostic(lines, suite))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
-                         + terminal_diagnostic(lines, suite))
+                         + diagnostic)
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and
           not any(line.strip() for line in lines[ends[0] + 1:]), "missing/conflicting terminal code")
     check(lines.index(results[0]) < ends[0], "out-of-order terminal")
