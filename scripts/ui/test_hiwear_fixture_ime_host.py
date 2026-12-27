@@ -171,6 +171,15 @@ class ImeHostTest(unittest.TestCase):
             with patch.dict(h.os.environ,{name:value}):
                 with self.assertRaises(ValueError):h.guest(Guest())
 
+    def test_fork_hosted_repository_is_accepted_but_workflow_must_match(self):
+        fork="qqcumber100/Re-BiliTerminal"
+        with patch.dict(h.os.environ,{"GITHUB_REPOSITORY":fork,
+                "GITHUB_WORKFLOW_REF":fork+"/.github/workflows/ci.yml@refs/heads/main"}):
+            self.assertEqual(h.guest(Guest())["workflow"],fork+"/.github/workflows/ci.yml@refs/heads/main")
+        with patch.dict(h.os.environ,{"GITHUB_REPOSITORY":fork,
+                "GITHUB_WORKFLOW_REF":"cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@refs/heads/main"}):
+            with self.assertRaises(ValueError):h.guest(Guest())
+
     def test_actual_wrong_avd_or_nonwear_characteristic_is_refused(self):
         for attr,value in (("avd","round-watch"),("family","default")):
             guest=Guest();setattr(guest,attr,value)

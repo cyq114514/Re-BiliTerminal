@@ -22,6 +22,7 @@ TARGET = "com.RobinNotBad.BiliClient.re.test"
 TEST = TARGET + ".test"
 FIXTURE = TEST + "/com.RobinNotBad.BiliClient.hiwear.HiwearFixtureImeService"
 ROTARY = TEST + "/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
+HOSTED_REPOS={"cyq114514/Re-BiliTerminal","qqcumber100/Re-BiliTerminal"}
 STOCK = {"com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
          "com.google.android.apps.handwriting.ime"}
 
@@ -37,13 +38,14 @@ def guest(call=adb):
     attempt=os.environ.get("GITHUB_RUN_ATTEMPT","")
     workflow=os.environ.get("GITHUB_WORKFLOW_REF","")
     avd=os.environ.get("UI_AVD")
+    repo=os.environ.get("GITHUB_REPOSITORY") or ""
     expected={"round-watch":("wearos_small_round","1"),"square-watch":("wearos_square","0")}
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-            and os.environ.get("GITHUB_REPOSITORY")=="cyq114514/Re-BiliTerminal"
+            and repo in HOSTED_REPOS
             and os.environ.get("UI_API") == "30" and profile in expected
             and os.environ.get("UI_TARGET")=="android-wear" and os.environ.get("UI_ARCH")=="x86"
             and (os.environ.get("UI_PROFILE"),os.environ.get("UI_ROUND"))==expected[profile]
-            and avd==profile and workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
+            and avd==profile and workflow.startswith(repo+"/.github/workflows/ci.yml@")
             and bool(workflow.partition("@")[2])
             and os.environ.get("UI_PKG", TARGET) == TARGET
             and serial in {"emulator-5554", "emulator-5556"} and pinned==serial
