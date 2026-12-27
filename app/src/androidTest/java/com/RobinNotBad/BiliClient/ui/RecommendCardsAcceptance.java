@@ -521,6 +521,30 @@ final class RecommendCardsAcceptance {
 
     // Keep the local draw assertion and require a change in the same visible screen region.
     // Never restart a finite marquee or count a replacement row/window as movement.
+    private void awaitCoverRow(RecommendActivity feed,long deadline) {
+        CoverMotionEvidence.RowReady ready=new CoverMotionEvidence.RowReady();
+        boolean[] settled={false};
+        while(SystemClock.elapsedRealtime()<deadline){
+            ui(()->{
+                RecyclerView list=feed.recyclerView;
+                View row=list.getLayoutManager().findViewByPosition(0);
+                Rect visible=new Rect();
+                boolean laidOut=row!=null && row.isLaidOut() && row.isAttachedToWindow()
+                        && row.getWindowToken()==feed.getWindow().getDecorView().getWindowToken()
+                        && row.hasWindowFocus() && row.isShown() && row.getGlobalVisibleRect(visible)
+                        && list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE && !list.isAnimating()
+                        && !list.isLayoutRequested() && !list.hasPendingAdapterUpdates()
+                        && !row.isLayoutRequested() && row.findViewById(R.id.cover_shade)!=null
+                        && row.getWidth()>list.getWidth()*0.7f;
+                settled[0]=ready.sample(SystemClock.elapsedRealtime(),deadline,row,list.getWindowToken(),
+                        laidOut,visible.left,visible.top,visible.width(),visible.height());
+            });
+            if(settled[0])return;
+            SystemClock.sleep(32);
+        }
+        throw new AssertionError("cover row never settled before the original screen deadline");
+    }
+
     private final class CoverMotion {
         final RecommendActivity feed;
         final TextView[] labels = new TextView[2];
@@ -841,9 +865,8 @@ final class RecommendCardsAcceptance {
                             ui(() -> ((LinearLayoutManager)feed.recyclerView.getLayoutManager())
                                     .scrollToPositionWithOffset(0, 0));
                             coverCommand = SystemClock.elapsedRealtime() - coverScroll;
-                            i.waitForIdleSync();
+                            awaitCoverRow(feed,until);
                             coverIdle = SystemClock.elapsedRealtime() - coverScroll;
-                            SystemClock.sleep(250);
                             ui(() -> {
                                 RecyclerView rv = feed.recyclerView;
                                 View first = rv.getLayoutManager().findViewByPosition(0);
@@ -875,11 +898,12 @@ final class RecommendCardsAcceptance {
                 if (mode == 2 && "round".equals(args.getString("shape"))) checkRoundMask(feed);
                 if (mode == 1) {
                     stage("cover scroll to sample ms=" + (SystemClock.elapsedRealtime() - coverScroll)
-                            + " commandMs=" + coverCommand + " idleMs=" + coverIdle
+                            + " commandMs=" + coverCommand + " rowStableMs=" + coverIdle
                             + " layoutMs=" + coverLayout + " cleanResets=" + cleanResets);
                 }
                 CoverMotion motion = mode == 1 ? new CoverMotion(feed) : null;
-                i.waitForIdleSync(); SystemClock.sleep(150);
+                if (motion == null) i.waitForIdleSync();
+                SystemClock.sleep(150);
                 Bitmap shot = motion == null ? i.getUiAutomation().takeScreenshot() : motion.capture();
                 require(shot != null && shot.getWidth() == 240 && shot.getHeight() == 240, "expected 240px screen");
                 File file = new File(target.getFilesDir(), "rec-" + scale + "-" + mode + ".png.b64");

@@ -3,6 +3,27 @@ package com.RobinNotBad.BiliClient.ui;
 /** Shared by the device fixture and deterministic host tests. Times are elapsedRealtime milliseconds. */
 final class CoverMotionEvidence {
     static final long WINDOW_MS = 5000;
+    /** Two observations of the same attached row after the scroll command.
+     * Waiting for the entire main queue can outlast a finite marquee. */
+    static final class RowReady {
+        private Object row, window;
+        private int x,y,width,height;
+        private long since;
+
+        boolean sample(long now,long deadline,Object next,Object token,boolean laidOut,
+                       int left,int top,int w,int h) {
+            if(now>=deadline || next==null || token==null || !laidOut || w<=0 || h<=0){
+                row=null;
+                return false;
+            }
+            if(next!=row || token!=window || left!=x || top!=y || width!=w || height!=h || now<since){
+                row=next;window=token;x=left;y=top;width=w;height=h;since=now;
+                return false;
+            }
+            return now-since>=250;
+        }
+    }
+
     final long start;
     final boolean[] moved = new boolean[2];
     int samples;
