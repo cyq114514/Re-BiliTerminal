@@ -222,6 +222,36 @@ public class ScreenCenterScrollStabilityTest {
         assertFalse(scroll.getClipToPadding());
     }
 
+    @Test public void viewPagerDetailGetsFirstLayoutBeforeWindowButNotAfterDetachOrRestore() {
+        ScrollView detail = new ScrollView(activity);
+        detail.setClipToPadding(true);
+        ScreenCenterScroll.applyDetailScrollView(detail);
+        assertFalse(detail.isAttachedToWindow());
+        layoutAt(detail, 280, 280);
+        int gap = ScreenCenterScroll.gapPixels(detail.getResources());
+        assertTrue(gap > 0);
+        assertEquals(gap, detail.getPaddingTop());
+        assertEquals(gap, detail.getPaddingBottom());
+        assertFalse(detail.getClipToPadding());
+        FrameLayout parent = new FrameLayout(activity);
+        activity.setContentView(parent);
+        parent.addView(detail);
+        layoutAt(parent, 280, 280);
+        assertEquals(gap, detail.getPaddingBottom());
+        parent.removeView(detail);
+        detail.setPadding(0, 0, 0, 0);
+        layoutAt(detail, 300, 300);
+        assertEquals(0, detail.getPaddingBottom());
+        parent.addView(detail);
+        layoutAt(parent, 300, 300);
+        assertEquals(gap, detail.getPaddingTop());
+        ScreenCenterScroll.restore(detail);
+        layoutAt(detail, 280, 280);
+        assertEquals(0, detail.getPaddingTop());
+        assertEquals(0, detail.getPaddingBottom());
+        assertTrue(detail.getClipToPadding());
+    }
+
     @Test public void detachedListCannotBeChangedByOldWindow() {
         FrameLayout parent = new FrameLayout(activity);
         activity.setContentView(parent);

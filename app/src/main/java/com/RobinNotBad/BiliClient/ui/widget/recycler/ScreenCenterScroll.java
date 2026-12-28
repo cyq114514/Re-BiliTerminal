@@ -258,6 +258,9 @@ public final class ScreenCenterScroll {
         Insets insets = new Insets(view);
         view.setTag(R.id.screen_center_retry_count, insets);
         view.addOnAttachStateChangeListener(insets);
+        // A ViewPager may measure and lay out a freshly inflated detail before
+        // it owns any window. Listen on the view itself, never its floating tree.
+        insets.watchLayout();
         if (view.isAttachedToWindow()) insets.watch();
         return insets;
     }
@@ -268,7 +271,7 @@ public final class ScreenCenterScroll {
             ViewTreeObserver.OnPreDrawListener, View.OnLayoutChangeListener {
         final ViewGroup host;
         int side = -1;
-        boolean center, bottomOnly;
+        boolean center, bottomOnly, watchingLayout;
         ViewTreeObserver observer;
 
         Insets(ViewGroup host) { this.host = host; }
@@ -279,14 +282,21 @@ public final class ScreenCenterScroll {
             update();
         }
 
+        void watchLayout() {
+            if (watchingLayout) return;
+            watchingLayout = true;
+            host.addOnLayoutChangeListener(this);
+        }
+
         void watch() {
             if (observer != null) return;
-            host.addOnLayoutChangeListener(this);
+            watchLayout();
             observer = host.getViewTreeObserver();
             observer.addOnPreDrawListener(this);
         }
 
         void unwatch() {
+            watchingLayout = false;
             host.removeOnLayoutChangeListener(this);
             if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
             observer = null;
@@ -302,7 +312,7 @@ public final class ScreenCenterScroll {
 
         @Override public void onLayoutChange(View v, int l, int t, int r, int b,
                                              int oldL, int oldT, int oldR, int oldB) {
-            if (observer != null && current()) update();
+            if (watchingLayout && current()) update();
         }
 
         @Override public boolean onPreDraw() {
