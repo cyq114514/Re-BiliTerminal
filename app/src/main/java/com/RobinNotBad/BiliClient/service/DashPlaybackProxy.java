@@ -48,11 +48,24 @@ public final class DashPlaybackProxy implements Closeable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final AtomicBoolean closing = new AtomicBoolean();
     private final Set<Peer> peers = Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private final OkHttpClient client = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
-            .followRedirects(false).followSslRedirects(false)
-            .dns(new NetWorkUtil.Inet4Selector())
-            .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH))
-            .build();
+    private final OkHttpClient client;
+    private final boolean checkedShort;
+
+    private static OkHttpClient transport(boolean checked, okhttp3.Interceptor fixture) {
+        OkHttpClient.Builder builder = NetWorkUtil.setOkHttpSsl(new OkHttpClient.Builder())
+                .followRedirects(false).followSslRedirects(false);
+        if (!checked) return builder.dns(new NetWorkUtil.Inet4Selector())
+                .addInterceptor(new HttpTraceInterceptor(HttpTrace.TYPE_DASH)).build();
+        if (fixture != null) {
+            if (!com.RobinNotBad.BiliClient.BuildConfig.DEBUG) throw new IllegalArgumentException();
+            builder.addInterceptor(fixture);
+        }
+        return builder.proxy(java.net.Proxy.NO_PROXY).cookieJar(okhttp3.CookieJar.NO_COOKIES)
+                .authenticator(okhttp3.Authenticator.NONE).proxyAuthenticator(okhttp3.Authenticator.NONE)
+                .retryOnConnectionFailure(false)
+                .dns(com.RobinNotBad.BiliClient.util.PublicAddressDns.checked(okhttp3.Dns.SYSTEM))
+                .build();
+    }
 
     public DashPlaybackProxy(String video, String audio, long duration) throws IOException {
         this(video, audio, duration, null, null);
@@ -87,7 +100,21 @@ public final class DashPlaybackProxy implements Closeable {
 
     private DashPlaybackProxy(String video, String audio, long duration,
                               List<String> videos, List<String> audios, boolean anonymous) throws IOException {
-        this.video = candidates(video, videos);
+        this(video, audio, duration, videos, audios, anonymous, false, null);
+    }
+
+    public static DashPlaybackProxy checkedShortMedia(String selected, List<String> alternatives,
+                                                       okhttp3.Interceptor fixture) throws IOException {
+        return new DashPlaybackProxy(selected, null, 0, alternatives, null, true, true, fixture);
+    }
+
+    private DashPlaybackProxy(String video, String audio, long duration, List<String> videos,
+                              List<String> audios, boolean anonymous, boolean checked,
+                              okhttp3.Interceptor fixture) throws IOException {
+        checkedShort = checked;
+        this.video = checked ? ShortMediaOrigin.candidates(video, videos) : candidates(video, videos);
+        if (checked && this.video.isEmpty()) throw new IOException("无可用的官方媒体地址");
+        client = transport(checked, fixture);
         this.anonymous = anonymous;
         this.audio = audio == null ? null : candidates(audio, audios);
         this.duration = duration;
@@ -217,8 +244,10 @@ public final class DashPlaybackProxy implements Closeable {
         HttpTrace.Chain traceChain = HttpTrace.newChainIfEnabled();
         for (int i = 0; i < urls.size(); i++) {
             HttpUrl url = urls.get(i);
+            Set<HttpUrl> seen = checkedShort ? new java.util.HashSet<>() : null;
             for (int hop = 0; hop <= 3; hop++) {
                 if (server.isClosed()) return null;
+                if (seen != null && !seen.add(url)) break;
                 Request.Builder request = new Request.Builder().url(url).header("Accept-Encoding", "identity");
                 HttpTrace.tagRequest(request, traceChain, HttpTrace.TYPE_DASH);
                 java.util.Map<String, String> headers = upstreamHeaders(url);
@@ -249,7 +278,9 @@ public final class DashPlaybackProxy implements Closeable {
                     Logu.w("ijk-proxy", track + " #" + i + " HTTP " + response.code());
                     String location = response.header("Location");
                     if (!response.isRedirect() || location == null) break;
-                    HttpUrl next = trustedRedirect(url, location);
+                    if (checkedShort && response.headers("Location").size() != 1) break;
+                    HttpUrl next = checkedShort ? ShortMediaOrigin.redirect(url, location)
+                            : trustedRedirect(url, location);
                     if (next == null) break;
                     url = next;
                 } finally {

@@ -59,16 +59,27 @@ public class ShortVideoLoadDeviceTest {
     }
 
     private static void run(Instrumentation runner, boolean sameOnRefresh, boolean transport, boolean legacySoft) throws Exception {
+        run(runner, sameOnRefresh, transport, legacySoft, false);
+    }
+
+    static void enhanced(Instrumentation runner) throws Exception {
+        run(runner, false, false, false, true);
+    }
+
+    private static void run(Instrumentation runner, boolean sameOnRefresh, boolean transport,
+                            boolean legacySoft, boolean enhanced) throws Exception {
         Context ctx = runner.getTargetContext();
         SharedPreferences prefs = ctx.getSharedPreferences("default", Context.MODE_PRIVATE);
         Map<String, ?> before = prefs.getAll();
-        String[] keys = {"short_video_home_feed","short_video_prebuffer","player_codec","short_video_seen_aids","wbi_mixin_key","last_wbi_time"};
+        String[] keys = {"short_video_home_feed","short_video_prebuffer","player_codec","short_video_seen_aids","wbi_mixin_key","last_wbi_time","short_video_fork_policy"};
         byte[] media = PlayerBatteryAudioDeviceTest.readFixture(new File(ctx.getFilesDir(),"player-battery-audio-fixture.mp4"));
         AtomicInteger rejects = new AtomicInteger(), reads = new AtomicInteger(), queries = new AtomicInteger();
         AtomicReference<String> qn = new AtomicReference<>();
         AtomicBoolean wrongRequest = new AtomicBoolean();
         AtomicReference<ShortVideoPlayerActivity> page = new AtomicReference<>();
         AtomicInteger credentials = new AtomicInteger();
+        AtomicInteger hops = new AtomicInteger();
+        java.util.concurrent.CountDownLatch injected = new java.util.concurrent.CountDownLatch(1);
         AtomicReference<OkHttpClient> process = PlayerBatteryAudioDeviceTest.networkClient();
         try (MockWebServer cdn = new MockWebServer()) {
             cdn.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
@@ -130,14 +141,27 @@ public class ShortVideoLoadDeviceTest {
                             || (qn.get() != null && !qn.get().equals(quality))) wrongRequest.set(true);
                     qn.set(quality);
                     boolean expired = queries.incrementAndGet() <= (sameOnRefresh ? 2 : 1);
+                    if (enhanced) {
+                        try {
+                            if (!injected.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                                throw new java.io.IOException("missing instance fixture");
+                        } catch (InterruptedException stop) {
+                            Thread.currentThread().interrupt();
+                            throw new java.io.IOException(stop);
+                        }
+                    }
                     json = "{\"code\":0,\"data\":{\"timelength\":45000,\"quality\":32,\"durl\":[{\"url\":\""
-                            + cdn.url(transport ? "/switch.mp4" : expired ? "/expired.mp4" : "/fresh.mp4") + "\"}]}}";
+                            + (enhanced ? "https://fixture.bilivideo.com" + (expired ? "/expired.mp4" : "/fresh.mp4")
+                            : cdn.url(transport ? "/switch.mp4" : expired ? "/expired.mp4" : "/fresh.mp4")) + "\"}]}}";
                 }
                 return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
                         .body(ResponseBody.create(MediaType.parse("application/json"),json)).build();
             }).build();
             OkHttpClient saved = process.getAndSet(fixture);
             try {
+                // No saved key exercises the production default. Old tests remain explicit OFF.
+                assertTrue((enhanced ? prefs.edit().remove(keys[6]) : prefs.edit().putBoolean(keys[6], false)).commit());
+                assertEquals(enhanced, com.RobinNotBad.BiliClient.util.IjkBackend.shortVideoForkPolicy());
                 assertTrue(prefs.edit().putBoolean(keys[0], false).putBoolean(keys[1], false)
                         .putBoolean(keys[2], legacySoft).remove(keys[3])
                         .putString(keys[4], "01234567890123456789012345678901")
@@ -146,6 +170,39 @@ public class ShortVideoLoadDeviceTest {
                 ShortVideoPlayerActivity activity = (ShortVideoPlayerActivity) runner.startActivitySync(intent);
                 page.set(activity);
                 try {
+                    if (enhanced) {
+                        OkHttpClient loopback = new OkHttpClient.Builder().followRedirects(false)
+                                .proxy(java.net.Proxy.NO_PROXY).build();
+                        Interceptor origin = call -> {
+                            Request req = call.request();
+                            if (req.header("Cookie") != null || req.header("Authorization") != null)
+                                credentials.incrementAndGet();
+                            String host = req.url().host();
+                            if ("fixture.bilivideo.com".equals(host)) {
+                                hops.incrementAndGet();
+                                return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                        .code(302).message("fixture").header("Set-Cookie","ignored=fixture; Domain=bilivideo.com")
+                                        .header("Location", "https://mirror.bilivideo.com" + req.url().encodedPath())
+                                        .body(ResponseBody.create(null, new byte[0])).build();
+                            }
+                            if (!"mirror.bilivideo.com".equals(host) || !req.url().isHttps()
+                                    || !req.url().encodedPath().matches("/(expired|fresh)[.]mp4"))
+                                throw new java.io.IOException("unexpected fixture request");
+                            return loopback.newCall(req.newBuilder().url(cdn.url(req.url().encodedPath())).build())
+                                    .execute().newBuilder().request(req).build();
+                        };
+                        runner.runOnMainSync(() -> {
+                            try {
+                                java.lang.reflect.Field feed = activity.getClass().getDeclaredField("feedFragment");
+                                feed.setAccessible(true);
+                                Object fragment = feed.get(activity);
+                                java.lang.reflect.Field field = fragment.getClass().getDeclaredField("shortFixture");
+                                field.setAccessible(true);
+                                field.set(fragment, origin);
+                            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+                        });
+                        injected.countDown();
+                    }
                     if (sameOnRefresh) {
                         assertTrue("identical rejected sources must stop at the real retry UI", await(runner, activity, a -> {
                             TextView hint = a.findViewById(R.id.textPlayHint);
@@ -181,7 +238,8 @@ public class ShortVideoLoadDeviceTest {
                         start.compareAndSet(-1,progress.getProgress());
                         return progress.getProgress() > start.get();
                     }));
-                    if (Build.VERSION.SDK_INT >= 23) {
+                    if (enhanced) assertTrue("real expired and fresh redirect chain", hops.get() >= 2);
+                    if (enhanced || Build.VERSION.SDK_INT >= 23) {
                         AtomicBoolean relay = new AtomicBoolean();
                         runner.runOnMainSync(() -> { try {
                             java.lang.reflect.Field ff = ShortVideoPlayerActivity.class.getDeclaredField("feedFragment");
@@ -189,7 +247,7 @@ public class ShortVideoLoadDeviceTest {
                             java.lang.reflect.Field pf = fragment.getClass().getDeclaredField("activeProxy");
                             pf.setAccessible(true); relay.set(pf.get(fragment) != null);
                         } catch (ReflectiveOperationException e) { throw new AssertionError(e); } });
-                        assertTrue("modern devices must render using the checked relay",relay.get());
+                        assertTrue("expected actual relay for rendered media",relay.get());
                     }
                     assertEquals(0, credentials.get());
                     assertTrue(rejects.get()>0 && reads.get()>0);
