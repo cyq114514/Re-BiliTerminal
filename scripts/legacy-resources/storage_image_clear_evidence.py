@@ -46,9 +46,10 @@ def receipts(raw, api):
               "storage witness absent from a successful status envelope")
         pattern = (rf"{MARKER} api={api} shape={shape} scale={scale} dpi={dpi} px={width}x{height} "
                    r"pid=([1-9][0-9]{0,9}) cancel=true confirm=true rebuilt=true sentinel=true "
-                   r"before=([0-9a-f]{64}) after=([0-9a-f]{64})")
+                   r"before=([0-9a-f]{64}) after=([0-9a-f]{64}) retired=true warning=(true|false)")
         match = re.fullmatch(pattern, lines[index])
         check(match is not None, "wrong/ambiguous storage case identity")
+        check(match[4] == "false" or (api == "28" and shape == "square"), "unexpected warning action")
         pid = int(match[1])
         check(pid < 2**31 and (process is None or process == pid), "storage cases must share one real instrumentation")
         process = pid
@@ -121,5 +122,7 @@ if __name__ == "__main__":
             print(value)
         sys.exit(0)
     check(len(sys.argv) == 4, "expected raw transcript, API and evidence folder")
-    verify(Path(sys.argv[3]), Path(sys.argv[1]).read_bytes(), sys.argv[2])
+    raw = Path(sys.argv[1]).read_bytes()
+    verify(Path(sys.argv[3]), raw, sys.argv[2])
+    print("STORAGE_WINDOW retired=true warning=" + ("true" if b" warning=true" in raw else "false"))
     print(f"STORAGE_IMAGE_CLEAR_VERIFIED api={sys.argv[2]} cases=2 frames=4 hashes=ok native_png=ok")

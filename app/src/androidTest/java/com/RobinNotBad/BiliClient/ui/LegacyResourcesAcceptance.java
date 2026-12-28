@@ -203,14 +203,14 @@ final class LegacyResourcesAcceptance {
                                 "actual storage page density");
                     });
                     String stem = "storage-image-clear-" + (round ? "round-180" : "square-100");
-                    openCleanupDialog(page);
+                    openCleanupDialog(page, !round);
                     touchConfirmation(page, "取消", context, null, geometry);
                     require(cached.isFile(), "cancel deleted the synthetic entry");
                     checkSentinel(sentinel, keep);
                     runner.runOnMainSync(() -> require(page.findViewById(R.id.storage_image_cleanup_status)
                             .getVisibility() == View.GONE, "cancel submitted cleanup"));
 
-                    openCleanupDialog(page);
+                    openCleanupDialog(page, false);
                     require(cached.isFile(), "entry disappeared before confirmation");
                     requireOnlyFixture(owner, cached);
                     String confirmSha = touchConfirmation(page, "清理", context, stem + "-confirm.png", geometry);
@@ -224,7 +224,7 @@ final class LegacyResourcesAcceptance {
                     checkSentinel(sentinel, keep);
                     // A statistics refresh can move the status. Reach its real text by
                     // physical scrolling, without changing programmatic scroll position.
-                    reachStorageView(page, R.id.storage_image_cleanup_status);
+                    reachStorageView(page, R.id.storage_image_cleanup_status, false);
                     String resultSha = saveCleanupResultFrame(context, page, stem + "-result.png", geometry);
                     cached = writeImageFixture(context, image);
                     require(cached.isFile() && cached.getParentFile().getCanonicalFile().equals(owner),
@@ -237,13 +237,12 @@ final class LegacyResourcesAcceptance {
                             + " scale=" + (round ? 180 : 100) + " dpi=" + geometry[2]
                             + " px=" + geometry[0] + "x" + geometry[1] + " pid=" + android.os.Process.myPid()
                             + " cancel=true confirm=true rebuilt=true sentinel=true before=" + confirmSha
-                            + " after=" + resultSha + "\n");
+                            + " after=" + resultSha + " retired=true warning=" + (!round && warningMatched) + "\n");
                     runner.sendStatus(0, evidence);
                 } finally {
                     runner.runOnMainSync(page::finish);
                     runner.waitForIdleSync();
-                    PlayerMoreSortTouch.await(() -> page.isFinishing() || page.isDestroyed(),
-                            5000, "storage fixture page not retired");
+                    awaitRetired(page);
                 }
             }
         } catch (Exception failure) {
@@ -309,7 +308,22 @@ final class LegacyResourcesAcceptance {
         }
     }
 
-    private android.graphics.Rect reachStorageView(Activity page, int controlId) throws Exception {
+    // finish() can return before the previous instance of the same activity loses
+    // its window. Do not switch the profile underneath that still-attached decor.
+    private void awaitRetired(Activity previous) throws Exception {
+        boolean[] retired = {false};
+        PlayerMoreSortTouch.await(() -> {
+            runner.runOnMainSync(() -> retired[0] = previous.isDestroyed()
+                    && !previous.getWindow().getDecorView().isAttachedToWindow());
+            return retired[0];
+        }, 5000, "storage fixture page not retired");
+    }
+
+    private boolean warningChecked, warningMatched;
+
+    private android.graphics.Rect reachStorageView(Activity page, int controlId, boolean first) throws Exception {
+        long deadline = android.os.SystemClock.uptimeMillis() + 10000;
+        boolean[] warningCandidate = {false};
         boolean[] state = {false, false, false};
         int[] rows = {0};
         try {
@@ -319,8 +333,20 @@ final class LegacyResourcesAcceptance {
                     state[1] = page.isFinishing();
                     state[2] = page.isDestroyed();
                     rows[0] = ((ViewGroup) page.findViewById(R.id.storage_rows)).getChildCount();
+                    warningCandidate[0] = first && android.os.Build.VERSION.SDK_INT == 28
+                            && !state[0] && !state[1] && !state[2] && rows[0] >= 9
+                            && page.getWindow().getDecorView().isAttachedToWindow()
+                            && ((androidx.lifecycle.LifecycleOwner) page).getLifecycle().getCurrentState()
+                            == androidx.lifecycle.Lifecycle.State.RESUMED && cleanupDialog(page) == null;
                 });
-                return state[0] && !state[1] && !state[2] && rows[0] >= 9;
+                // Only the exact AOSP debuggable-app warning, once before any user
+                // action. A match is never proof that our page has regained focus.
+                if (warningCandidate[0] && !warningChecked && android.os.SystemClock.uptimeMillis() < deadline) {
+                    warningChecked = true;
+                    warningMatched = Api28DebugWarning.acknowledge(runner);
+                }
+                return state[0] && !state[1] && !state[2] && rows[0] >= 9
+                        && android.os.SystemClock.uptimeMillis() < deadline;
             }, 10000, "storage page and actual statistics not ready");
         } catch (AssertionError timeout) {
             // These are the scalars from the final actual poll. Diagnostics cannot
@@ -406,8 +432,8 @@ final class LegacyResourcesAcceptance {
         }
     }
 
-    private void openCleanupDialog(Activity page) throws Exception {
-        reachStorageView(page, R.id.storage_clear_image_cache);
+    private void openCleanupDialog(Activity page, boolean first) throws Exception {
+        reachStorageView(page, R.id.storage_clear_image_cache, first);
         // The old raw rectangle touch did not establish the settled glyph nor
         // stable active window before injection. Use the existing exact focused
         // compositor/glyph route (no second touch) for this physical activation.
@@ -877,6 +903,11 @@ final class LegacyResourcesAcceptance {
             if (oldPicture == null) editor.remove("save_path_pictures"); else editor.putString("save_path_pictures", oldPicture);
             require(editor.commit(), "restore storage preferences");
             require(cleaned, "storage fixture cleanup");
+        }
+        try {
+            awaitRetired(page);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
         }
     }
 

@@ -29,7 +29,7 @@ def transcript(api, hashes=None):
         status.extend(("INSTRUMENTATION_STATUS: stream=",
                        f"STORAGE_IMAGE_CLEAR api={api} shape={shape} scale={scale} dpi={dpi} "
                        f"px={width}x{height} pid=123 cancel=true confirm=true rebuilt=true sentinel=true "
-                       f"before={hashes[i*2]} after={hashes[i*2+1]}",
+                       f"before={hashes[i*2]} after={hashes[i*2+1]} retired=true warning=false",
                        "INSTRUMENTATION_STATUS_CODE: 0"))
     status.extend((f"INSTRUMENTATION_RESULT: stream=PASS legacy resources SDK {api}", "INSTRUMENTATION_CODE: -1"))
     return ("\n".join(status) + "\n").encode()
@@ -43,6 +43,16 @@ class StorageImageClearEvidenceTest(unittest.TestCase):
             self.assertEqual(dims, observed)
             self.assertEqual(4, len(names))
             self.assertEqual((names, observed), receipts(raw.replace(b"\n", b"\r\n"), api))
+
+    def test_only_first_api28_page_may_acknowledge_warning(self):
+        raw = transcript("28")
+        receipts(raw.replace(b"warning=false", b"warning=true", 1), "28")
+        for api in PROFILES:
+            raw = transcript(api)
+            for bad in (raw.replace(b"retired=true", b"retired=false", 1),
+                        raw.replace(b"warning=false", b"warning=true", 1 if api != "28" else 2)):
+                with self.assertRaises(ValueError):
+                    receipts(bad, api)
 
     def test_corrupt_missing_duplicate_or_out_of_order_receipts_fail(self):
         raw = transcript("19")
