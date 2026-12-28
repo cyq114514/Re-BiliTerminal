@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.CacheBudget;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -49,8 +50,6 @@ import okhttp3.ResponseBody;
 public final class AudioCacheProxy {
 
     private static final String TAG = "audio-proxy";
-    /** 缓存上限 80MB，约 12-18 首（192Kbps AAC，4 分钟约 5.8MB） */
-    public static final long MAX_CACHE_BYTES = 80L * 1024 * 1024;
     /** 下一首预取 1.5MB ≈ 62 秒音频，足够起播并撑到顺序下载追上 */
     private static final long PREFETCH_BYTES = 1536 * 1024L;
     private static final int MAX_CONNECTIONS = 4;
@@ -135,6 +134,7 @@ public final class AudioCacheProxy {
     }
 
     private final File cacheDir;
+    private final Context appContext;
     private final ConcurrentHashMap<Long, Track> tracks = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CONNECTIONS);
     private ServerSocket serverSocket;
@@ -150,6 +150,7 @@ public final class AudioCacheProxy {
     private int consecutiveFailures;
 
     private AudioCacheProxy(Context context) {
+        appContext = context.getApplicationContext();
         cacheDir = new File(context.getCacheDir(), CACHE_DIRECTORY);
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             Log.w(TAG, "缓存目录创建失败: " + cacheDir);
@@ -223,6 +224,45 @@ public final class AudioCacheProxy {
             track.file.delete();
         }
         tracks.clear();
+    }
+
+    /**
+     * 手动清理音频落盘缓存（存储空间页「清理应用缓存」）：跳过正在播放的那一首，其余文件删除；
+     * 即使代理实例尚未创建（没听过歌/重启后）也会清理磁盘上的历史文件。
+     *
+     * @return 释放的字节数
+     */
+    public static long discardCache(Context context) {
+        if (context == null) return 0;
+        Context app = context.getApplicationContext();
+        File dir = new File(app.getCacheDir(), CACHE_DIRECTORY);
+        AudioCacheProxy proxy = instance;
+        long freed = 0;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File file : files) {
+                if (file == null || !file.isFile()) continue;
+                if (proxy != null && isPlayingFile(proxy.playingCid, file.getName())) continue;
+                long length = file.length();
+                try {
+                    if (file.delete()) freed += length;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (proxy != null) proxy.dropMissingTracks();
+        return freed;
+    }
+
+    /** 缓存文件名是否属于当前正在播放的曲目（LRU 与手动清理都要保护它）。 */
+    static boolean isPlayingFile(long playingCid, String name) {
+        return playingCid > 0 && name != null && name.equals(playingCid + ".m4s");
+    }
+
+    private void dropMissingTracks() {
+        for (Track track : tracks.values()) {
+            if (!track.file.exists()) tracks.remove(track.cid, track);
+        }
     }
 
     public void release() {
@@ -525,12 +565,13 @@ public final class AudioCacheProxy {
 
     /** 超过上限时按"最久未访问"删除，正在播的那首不动 */
     private void enforceLimit() {
+        long maxBytes = CacheBudget.audioLimitBytes(appContext);
         long totalSize = cachedBytes();
-        if (totalSize <= MAX_CACHE_BYTES) return;
+        if (totalSize <= maxBytes) return;
         List<Track> all = new ArrayList<>(tracks.values());
         Collections.sort(all, (left, right) -> Long.compare(left.lastAccess, right.lastAccess));
         for (Track track : all) {
-            if (totalSize <= MAX_CACHE_BYTES) break;
+            if (totalSize <= maxBytes) break;
             if (track.cid == playingCid) continue;
             long length = track.file.length();
             //noinspection ResultOfMethodCallIgnored

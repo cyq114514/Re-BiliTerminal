@@ -140,7 +140,8 @@ public class SettingTerminalPlayerActivity extends GroupedSettingsActivity {
         //切歌与拖动进度条直接命中本地；关掉后回到"每次回源"的直连方式
         sectionList.add(new SettingSection("switch", "听歌快速加载", SharedPreferencesUtil.AUDIO_FAST_LOAD,
                 "预取下一首，并把听过的音频缓存到本地：切歌、拖动进度条都更快。"
-                        + "最多占用 80MB 本地空间，超出后自动清理最久没听的；关掉后不占用空间，但加载变慢",
+                        + "占用上限由「下载与存储 → 音频缓存上限」决定（默认自动档 16/32MB），超出后自动清理最久没听的；"
+                        + "关掉后不占用空间，但加载变慢",
                 "true"));
 
         sectionList.add(new SettingSection("open", "听歌音效", AudioEffectActivity.class.getName(),

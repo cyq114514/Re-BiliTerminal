@@ -5,6 +5,7 @@ import android.content.Context;
 
 import androidx.annotation.NonNull;
 
+import com.RobinNotBad.BiliClient.util.CacheBudget;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.GlideBuilder;
@@ -28,9 +29,11 @@ import okhttp3.Request;
 public class CustomGlideModule extends AppGlideModule {
     @Override
     public void applyOptions(@NonNull Context context, @NonNull GlideBuilder builder) {
-        //磁盘缓存 64MB 上限（LRU 自动淘汰）：此前全线 NONE 不落盘，内存缓存回收后每图重走网络；
-        //上限防低存储手表被缓存占满
-        builder.setDiskCache(new InternalCacheDiskCacheFactory(context, 64 * 1024 * 1024));
+        //磁盘缓存上限来自 CacheBudget（设置 → 下载与存储 → 图片缓存上限，默认自动档 16/32MB）；
+        //上限不再写死 64MB：3 天达到 100MB 的主要来源就是图片缓存打满 64MB，低存储设备受不了。
+        //Glide 的磁盘缓存带 LRU，降低上限后超出部分会自动淘汰，无需额外清理
+        builder.setDiskCache(new InternalCacheDiskCacheFactory(context,
+                CacheBudget.imageLimitBytes(context)));
 
         //内存缓存与位图池显式封顶（memoryClass 的 1/8，4~32MB）：
         //Glide 默认按 memoryClass 的比例放大（memoryCache≈0.8×、bitmapPool≈1.6×），

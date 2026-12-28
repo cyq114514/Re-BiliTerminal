@@ -26,6 +26,17 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                         context.getString(R.string.setting_lab_path_pictures), com.RobinNotBad.BiliClient.util.FileUtil.getPicturePath().toString()));
                 add(new SettingSection("open", "存储空间占用", StorageUsageActivity.class.getName(),
                         "只统计视频缓存、图片、应用缓存与安装包的占用，不删除任何文件", ""));
+                add(new SettingSection("switch", "自动清理过期缓存", SharedPreferencesUtil.CACHE_AUTO_CLEAN,
+                        "每次启动后台清理过期的歌词、第三方弹幕、播放页弹幕、导入视频临时文件和旧更新包；"
+                                + "不删除图片/音频缓存，也不动账号、设置与下载内容", "true"));
+                add(new SettingSection("choose", "图片缓存上限", SharedPreferencesUtil.CACHE_IMAGE_LIMIT,
+                        "封面/头像等图片的本地缓存上限，超出后自动淘汰最久未看的；"
+                                + "自动档按设备内存与可用空间取 16MB 或 32MB，修改后下次启动生效",
+                        "0", com.RobinNotBad.BiliClient.util.CacheBudget.OPTION_LABELS));
+                add(new SettingSection("choose", "音频缓存上限", SharedPreferencesUtil.CACHE_AUDIO_LIMIT,
+                        "「听歌快速加载」落盘的音频缓存上限，超出后自动清理最久未听的；"
+                                + "自动档按设备内存与可用空间取 16MB 或 32MB，修改后立即生效",
+                        "0", com.RobinNotBad.BiliClient.util.CacheBudget.OPTION_LABELS));
                 add(new SettingSection("choose", "快速缓存清晰度", QuickCacheQuality.PREF_KEY,
                         "仅用于普通视频列表的长按菜单。清晰度列表未提供该档时仍手动选择",
                         "0", QuickCacheQuality.labels()));

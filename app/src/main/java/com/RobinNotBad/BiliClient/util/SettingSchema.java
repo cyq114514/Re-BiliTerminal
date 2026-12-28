@@ -23,6 +23,7 @@ public final class SettingSchema {
 
     static {
         flags(true, SharedPreferencesUtil.ASYNC_INFLATE_ENABLE, SharedPreferencesUtil.AUDIO_FAST_LOAD,
+                SharedPreferencesUtil.CACHE_AUTO_CLEAN,
                 SharedPreferencesUtil.AUDIO_LYRIC_NETEASE, SharedPreferencesUtil.AUTO_REFRESH_ON_ENTER,
                 "battery_low_alert_enable", "cast_capsule", "copy_enable", "cover_play_enable",
                 "creative_enable", SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
@@ -89,6 +90,9 @@ public final class SettingSchema {
                 SharedPreferencesUtil.QUICK_SWIPE_ENABLE);
         flags(Build.VERSION.SDK_INT < 26, "player_display");
         clampedInt(SharedPreferencesUtil.UI_CARD_RADIUS, 10, 0, 24, 0, 24);
+        //缓存上限档位：0=自动 1=16MB 2=32MB 3=64MB（CacheBudget），越界/非法值不接受
+        clampedInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, 0, 0, 3, 0, 3);
+        clampedInt(SharedPreferencesUtil.CACHE_AUDIO_LIMIT, 0, 0, 3, 0, 3);
         clampedInt(SharedPreferencesUtil.UI_CARD_STROKE, 100, 0, 100, 0, 100);
         // DesignTokens accepted 20–300 on disk, although the editor offers only 50–150.
         clampedInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100, 50, 150, 20, 300);

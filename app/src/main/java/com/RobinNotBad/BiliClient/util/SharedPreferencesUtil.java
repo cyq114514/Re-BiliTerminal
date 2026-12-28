@@ -232,6 +232,12 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** 冷启动后台清理过期临时缓存（歌词/弹幕/导入视频临时文件/更新包），默认开启；开关在「下载与存储」 */
+    public static final String CACHE_AUTO_CLEAN = "cache_auto_clean_enable";
+    /** 图片（Glide）磁盘缓存上限档位下标：0=自动 1=16MB 2=32MB 3=64MB，见 CacheBudget */
+    public static final String CACHE_IMAGE_LIMIT = "cache_image_limit_index";
+    /** 音频落盘缓存上限档位下标：0=自动 1=16MB 2=32MB 3=64MB，见 CacheBudget */
+    public static final String CACHE_AUDIO_LIMIT = "cache_audio_limit_index";
     /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
