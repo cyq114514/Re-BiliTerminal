@@ -63,8 +63,34 @@ public final class HiwearAnnouncementParser {
         List<String> bodyLines = new ArrayList<>();
         boolean titleSeen = false;
         boolean titleMarkerSeen = false;
+        boolean scopeSeen = false;
         for (int i = start; i < lines.length; i++) {
-            String line = stripBbCode(lines[i]).trim();
+            String stripped = stripBbCode(lines[i]);
+            // Use a separate candidate only to identify the field. Invisible
+            // formatting must neither erase a restriction nor rewrite prose.
+            if (stripped.indexOf('适') >= 0) {
+                StringBuilder field = new StringBuilder(stripped.length());
+                boolean malformed = false;
+                for (int j = 0; j < stripped.length();) {
+                    int c = stripped.codePointAt(j);
+                    j += Character.charCount(c);
+                    if (Character.getType(c) == Character.FORMAT ||
+                            (Character.isISOControl(c) && c != '\t') || c == 0x2028 || c == 0x2029) {
+                        malformed = true;
+                        continue;
+                    }
+                    field.appendCodePoint(Character.isSpaceChar(c) ? ' ' : c);
+                }
+                String candidate = field.toString().trim();
+                boolean bracketed = candidate.startsWith("【")
+                        && candidate.substring(1).trim().startsWith("适用版本")
+                        && BRACKET_FIELD.matcher(candidate).matches();
+                if (bracketed || (candidate.startsWith("适用版本") && COLON_FIELD.matcher(candidate).matches())) {
+                    if (malformed) return announcement;
+                    stripped = candidate;
+                }
+            }
+            String line = stripped.trim();
             if (line.isEmpty()) {
                 bodyLines.add("");
                 continue;
@@ -85,11 +111,19 @@ public final class HiwearAnnouncementParser {
             }
             Matcher bracket = BRACKET_FIELD.matcher(line);
             if (bracket.matches()) {
+                if ("适用版本".equals(bracket.group(1))) {
+                    if (scopeSeen || bracket.group(2).trim().isEmpty()) return announcement;
+                    scopeSeen = true;
+                }
                 applyField(announcement, bracket.group(1), bracket.group(2));
                 continue;
             }
             Matcher colon = COLON_FIELD.matcher(line);
             if (colon.matches()) {
+                if ("适用版本".equals(colon.group(1))) {
+                    if (scopeSeen || colon.group(2).trim().isEmpty()) return announcement;
+                    scopeSeen = true;
+                }
                 applyField(announcement, colon.group(1), colon.group(2));
                 continue;
             }
