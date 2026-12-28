@@ -102,6 +102,7 @@ public final class HiwearSessions {
         private boolean initialSent,inFlight;
         private List<String> allowedProviders=Collections.emptyList();
         private String displayName = "";
+        private String displayUserId = "";
         // Main-thread receipts only, scoped to this exact login. Never serialized.
         static final class Reaction {
             final boolean liked;
@@ -130,11 +131,13 @@ public final class HiwearSessions {
         }
 
         /** HTTP response alone must never commit persistent credentials. */
-        boolean stageConfirmation(String name) {
+        boolean stageConfirmation(String name) { return stageConfirmation(name,""); }
+        boolean stageConfirmation(String name,String id) {
             synchronized(owner) {
                 if(owner.current!=this || authenticated || staged || !hasAuthenticationCookie())return false;
                 displayName=cleanName(name);
                 if(displayName.isEmpty())return false;
+                displayUserId=userId(id);
                 staged=true;inFlight=false;allowedProviders=Collections.emptyList();return true;
             }
         }
@@ -181,6 +184,7 @@ public final class HiwearSessions {
             synchronized (owner) { return owner.current == this && authenticated && hasAuthenticationCookie(); }
         }
         public String displayName() { synchronized (owner) { return signedIn() ? displayName : ""; } }
+        String displayUserId() { synchronized (owner) { return signedIn() ? displayUserId : ""; } }
 
         /** Cancel this exact attempt only, not a different/newer account. */
         public void abandon() {
@@ -232,6 +236,14 @@ public final class HiwearSessions {
         }
     }
 
+    /** Exact positive decimal forum ID only; no coercion of JSON floats/booleans. */
+    static String userId(Object value) {
+        if(!(value instanceof String || value instanceof Integer || value instanceof Long))return "";
+        String text=value.toString();
+        if(!text.matches("[1-9][0-9]{0,18}"))return "";
+        try{Long.parseLong(text);return text;}catch(NumberFormatException overflow){return "";}
+    }
+
     private static String cleanName(String s) {
         if (s == null || s.length() > 256 || s.matches("(?s).*?[\\p{Cc}\\p{Cf}].*")) return "";
         return s.trim();
@@ -277,6 +289,7 @@ public final class HiwearSessions {
             if (items.length() == 0) { store.write(""); return; }
             store.write(new JSONObject().put("login", current.login)
                     .put("name", loginPersisted ? current.displayName : "")
+                    .put("userId", loginPersisted ? current.displayUserId : "")
                     .put("remember", loginPersisted).put("trust", trustPersisted)
                     .put("cookies", items).toString());
         } catch (JSONException invalid) { store.write(""); }
@@ -295,6 +308,7 @@ public final class HiwearSessions {
             }
             Handle h = new Handle(this, login, data.getBoolean("remember"), data.getBoolean("trust"));
             h.displayName = cleanName(data.optString("name", ""));
+            h.displayUserId = userId(data.opt("userId"));
             for (int i = 0; i < values.length(); i++) {
                 Object item = values.opt(i);
                 if (!(item instanceof String) || ((String) item).length() > MAX_COOKIE_CHARS) continue;
