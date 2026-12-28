@@ -12,6 +12,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
@@ -28,6 +30,8 @@ import com.RobinNotBad.BiliClient.BiliTerminal;
 import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.widget.VinlandSeaView;
+import com.RobinNotBad.BiliClient.ui.widget.ClannadFamilyView;
+import com.RobinNotBad.BiliClient.util.VersionCodenames;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
@@ -127,6 +131,83 @@ public class VersionCodenameActivityTest {
                     ((TextView) page.findViewById(R.id.codename_title)).getTextSize(), 0.5f);
             assertEquals("方屏不需要圆屏内缩", dp(page, 4),
                     page.findViewById(R.id.scrollView).getPaddingLeft());
+        }
+    }
+
+    @Test
+    public void unreleasedClannadCannotBeOpenedByNumberAlone() {
+        try (ActivityController<VersionCodenameActivity> controller = launch(2)) {
+            assertEquals(!VersionCodenames.canOpen(2, BuildConfig.VERSION_NAME, false, BuildConfig.DEBUG),
+                    controller.get().isFinishing());
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w192dp-h192dp-notnight-xhdpi")
+    public void clannadLightPreviewPaintsSixAccessibleDango() {
+        assertClannad(false);
+    }
+
+    @Test
+    @Config(qualifiers = "w107dp-h107dp-round-night-576dpi")
+    public void clannadNightPreviewKeepsAccessibleDangoAndTextAtLargeScale() {
+        prefs.edit().putBoolean(ScreenProfile.KEY_ROUND_ENABLED, true)
+                .putString(ScreenProfile.KEY_MODE, ScreenProfile.MODE_NAME_ROUND).commit();
+        assertClannad(true);
+    }
+
+    private void assertClannad(boolean night) {
+        prefs.edit().putBoolean("developer", true)
+                .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, true).commit();
+        try (ActivityController<VersionCodenameActivity> controller = launch(2)) {
+            Activity page = idle(controller.get());
+            assertFalse("explicit preview must open", page.isFinishing());
+            assertEquals("Clannad", text(page, R.id.codename_title));
+            assertEquals("だんご大家族", text(page, R.id.codename_subtitle));
+            boolean preview = VersionCodenames.isClannadPreview(BuildConfig.VERSION_NAME, true, BuildConfig.DEBUG);
+            assertEquals("RE-BILITERMINAL · " + BuildConfig.VERSION_NAME + (preview ? "\n开发预览" : ""),
+                    text(page, R.id.codename_caption));
+            assertEquals("Codename 002 · Clannad", text(page, R.id.codename_footer));
+            assertEquals(color(page, night ? R.color.codename_002_night_title : R.color.codename_002_title),
+                    ((TextView) page.findViewById(R.id.codename_title)).getCurrentTextColor());
+            assertTrue(page.findViewById(android.R.id.content).getBackground() instanceof GradientDrawable);
+            assertPageHasHeight(page);
+            assertEveryTextIsComplete(page);
+            ClannadFamilyView family = page.findViewById(R.id.codename_dango_family);
+            assertEquals(6, family.getChildCount());
+            assertTrue(family.getWidth() > 0 && family.getHeight() > 0);
+            int[] palette = {R.color.codename_002_sakura, R.color.codename_002_leaf,
+                    R.color.codename_002_yellow, R.color.codename_002_sky,
+                    R.color.codename_002_cream, R.color.codename_002_lavender};
+            Bitmap canvas = Bitmap.createBitmap(family.getWidth(), family.getHeight(), Bitmap.Config.ARGB_8888);
+            try {
+                family.draw(new Canvas(canvas));
+                int i = 0;
+                for (int row = 0; row < 3; row++) {
+                    int lastRight = -1;
+                    for (int col = 0; col <= row; col++) {
+                        View child = family.getChildAt(i);
+                        assertTrue(child.isClickable() && child.isLongClickable() && child.isFocusable());
+                        assertEquals(page.getString(R.string.codename_002_dango_accessibility, i + 1),
+                                child.getContentDescription());
+                        assertTrue(child.getWidth() > 0 && child.getHeight() > 0);
+                        assertTrue(child.getLeft() >= lastRight && child.getRight() <= family.getWidth());
+                        assertEquals(family.getChildAt(i - col).getTop(), child.getTop());
+                        lastRight = child.getRight();
+                        assertEquals(color(page, palette[i]), canvas.getPixel(
+                                child.getLeft() + child.getWidth() / 2,
+                                child.getTop() + Math.round(child.getHeight() * .28f)));
+                        assertTrue(child.performClick());
+                        assertTrue(child.performLongClick());
+                        assertFalse("关闭动画时不启动持续帧", family.hasTransientState());
+                        i++;
+                    }
+                }
+                assertTrue(family.getChildAt(0).getTop() < family.getChildAt(1).getTop());
+                assertTrue(family.getChildAt(1).getTop() < family.getChildAt(3).getTop());
+            } finally {
+                canvas.recycle();
+            }
         }
     }
 

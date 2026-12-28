@@ -17,6 +17,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.UserInfoApi;
+import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
@@ -270,8 +271,8 @@ public class AboutActivity extends BaseActivity {
     /**
      * 绑定「版本代号」入口卡片：查 VersionCodenames 登记表，当前版本有代号才显示。
      *
-     * <p>标题里的版本名取实际安装的版本。开发者模式下如果当前版本还没有代号，
-     * 可以预览最新一条代号（版本号还没走到那个周期时用来提前看效果），不改变正式规则。
+     * <p>标题里的版本名取实际安装的版本；仅 Debug + 1.6.x + 既有开发者模式
+     * 在同一卡片明确标记预览 002。Release 和普通模式保持正式周期。
      * 任何一步出错都只是把卡片藏起来，不影响关于页其余内容。
      */
     private void bindCodenameCard() {
@@ -281,13 +282,16 @@ public class AboutActivity extends BaseActivity {
         try {
             String versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             boolean developer = SharedPreferencesUtil.getBoolean("developer", false);
-            VersionCodename codename = VersionCodenames.forVersion(versionName, developer);
+            VersionCodename codename = VersionCodenames.forEntry(versionName, developer, BuildConfig.DEBUG);
             if (codename == null) {
                 card.setVisibility(View.GONE);
                 return;
             }
+            boolean preview = VersionCodenames.isClannadPreview(versionName, developer, BuildConfig.DEBUG);
             title.setText(getString(R.string.about_codename_entry_title,
                     getString(R.string.app_name), versionName, codename.name));
+            TextView hint = findViewById(R.id.codename_card_hint);
+            if (hint != null) hint.setText(preview ? R.string.about_codename_preview_hint : R.string.about_codename_entry_hint);
             card.setVisibility(View.VISIBLE);
             card.setOnClickListener(v -> startActivity(new Intent(this, VersionCodenameActivity.class)
                     .putExtra(VersionCodenameActivity.EXTRA_CODENAME_NUMBER, codename.number)));
