@@ -130,7 +130,7 @@ public final class HiwearAccountActivity extends BaseActivity {
         if(notice!=null){noticeLabel.setText("公告编号："+notice.number);noticeLabel.setVisibility(View.VISIBLE);}
         query.setVisibility(notice==null?View.GONE:View.VISIBLE);
         login.setOnClickListener(v->{if(profileMode)showProfileForm(null);else startLogin();});
-        findViewById(R.id.hiwear_profile).setOnClickListener(v -> interact(HiwearAccountClient.Action.PROFILE));
+        findViewById(R.id.hiwear_profile).setOnClickListener(v -> refreshProfileIfIdle(true));
         logout.setOnClickListener(v->{if(profileMode)confirmProfileLogout();else startLogout();});
         verify.setOnClickListener(v->submitCode());
         cancel.setOnClickListener(v->cancelOperation());
@@ -192,7 +192,7 @@ public final class HiwearAccountActivity extends BaseActivity {
     @Override protected void onStart(){
         super.onStart();visible=true;
         if(foreground==null)openLocal();
-        else {updateControls();refreshHistory();maybeExport();}
+        else {updateControls();refreshHistory();maybeExport();refreshProfileIfIdle(false);}
     }
     @Override protected void onStop(){
         visible=false;uiGeneration++;busy=false;
@@ -224,8 +224,7 @@ public final class HiwearAccountActivity extends BaseActivity {
                 page.foreground=ready;
                 if(ready==null)page.message="本机 HiWear 状态无法读取，请退出页面后重试。";
                 page.updateControls();page.refreshHistory();page.maybeExport();
-                if (ready != null && ready.signedIn() && page.profileMode)
-                    page.interact(HiwearAccountClient.Action.PROFILE);
+                page.refreshProfileIfIdle(true);
             });
         });
     }
@@ -372,7 +371,7 @@ public final class HiwearAccountActivity extends BaseActivity {
         }
         updateControls();
         if(profileMode&&credentialAttempt){
-            if(ok&&foreground.signedIn())interact(HiwearAccountClient.Action.PROFILE);
+            if(ok&&foreground.signedIn())refreshProfileIfIdle(true);
             else if(!ok)showProfileLoginError(msg);
         }
     }
@@ -408,8 +407,16 @@ public final class HiwearAccountActivity extends BaseActivity {
         image.setVisibility(View.GONE);
     }
 
-    private void interact(HiwearAccountClient.Action action) {
+    private void refreshProfileIfIdle(boolean showTop){
+        // Q100 refreshes on return to "我的". Do not interrupt a pending SAF
+        // choice, export, login dialog or any existing foreground operation.
+        if(profileMode&&available()&&foreground.signedIn()&&profileDialog==null
+                &&selectedExport==null&&selectedDestination==null&&export==null)
+            interact(HiwearAccountClient.Action.PROFILE,showTop);
+    }
+    private void interact(HiwearAccountClient.Action action,boolean showTop) {
         if (!available() || !foreground.signedIn()) return;
+        HiwearSessions.Handle profileOwner=action==HiwearAccountClient.Action.PROFILE?foreground.currentOwner():null;
         long token = begin("正在核对账号与请求…");
         foreground.interact(notice, action, (ok, msg, providers, file) -> {
             if (!live(token)) return;
@@ -440,7 +447,11 @@ public final class HiwearAccountActivity extends BaseActivity {
                                 .skipMemoryCache(true).override(128, 128)).into(image);
             }
             updateControls();
-            findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
+            // begin()/interact() retires any earlier history callback. Re-list
+            // from this still-live exact owner instead of leaving history stale.
+            if(profileOwner!=null&&foreground.currentOwner()==profileOwner&&profileOwner.signedIn())
+                refreshHistory();
+            if(showTop)findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
         });
     }
 

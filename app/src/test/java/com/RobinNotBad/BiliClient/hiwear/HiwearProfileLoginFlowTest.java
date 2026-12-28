@@ -205,4 +205,48 @@ public class HiwearProfileLoginFlowTest {
             assertTrue(page.findViewById(R.id.hiwear_login).isEnabled());
         }
     }
+
+    @Test public void returningToMyProfileLoadsAgainWithoutReloginOrInterruptingPendingSaf() throws Exception {
+        Context app=ApplicationProvider.getApplicationContext();Fixture fixture=new Fixture();
+        try(var controller=Robolectric.buildActivity(HiwearAccountActivity.class,
+                HiwearAccountActivity.open(app).putExtra("show_profile",true)).create()){
+            HiwearAccountActivity page=controller.get();ReflectionHelpers.setField(page,"foreground",fixture.screen);
+            controller.start().resume().visible();fixture.drain();
+            assertTrue(page.findViewById(R.id.hiwear_login).performClick());
+            Dialog form=dialog(page);fill(form);assertTrue(form.findViewById(R.id.hiwear_dialog_submit).performClick());fixture.drain();
+            Dialog challenge=dialog(page);((EditText)challenge.findViewById(R.id.hiwear_otp)).setText("123456");
+            assertTrue(challenge.findViewById(R.id.hiwear_dialog_submit).performClick());fixture.drain();
+            assertEquals(java.util.Arrays.asList("initial","verify","profile"),fixture.seen);
+            HiwearSessions.Handle owner=fixture.sessions.active();
+            assertTrue(owner.signedIn());
+            // While this Activity is hidden, a completed local attachment becomes
+            // available. The resume refresh must not cancel the new history.
+            controller.pause().stop();
+            assertEquals("",ReflectionHelpers.getField(page,"message"));
+            java.io.File saved=directory.newFile("resume-fixture.bin");
+            java.nio.file.Files.write(saved.toPath(),new byte[]{1,2,3});
+            // Robolectric API33 restart() calls Activity.performRestart(true),
+            // which itself performs onStart; don't dispatch a duplicate onStart.
+            controller.restart().resume().visible();fixture.drain();
+            assertEquals(java.util.Arrays.asList("initial","verify","profile","profile"),fixture.seen);
+            assertSame(owner,fixture.sessions.active());assertTrue(owner.signedIn());
+            assertTrue(((TextView)page.findViewById(R.id.hiwear_account_status)).getText().toString().contains("fixture profile"));
+            ViewGroup history=page.findViewById(R.id.hiwear_history_list);
+            assertEquals(3,history.getChildCount());
+            assertTrue(((TextView)history.getChildAt(0)).getText().toString().contains("resume-fixture.bin"));
+
+            // Inject only the existing pending SAF result seam. The caller has
+            // chosen this completed file, but no document destination exists yet.
+            ReflectionHelpers.setField(page,"selectedExport",saved);
+            controller.pause().stop().restart().resume().visible();fixture.drain();
+            assertSame(saved,ReflectionHelpers.getField(page,"selectedExport"));
+            assertNull(ReflectionHelpers.getField(page,"selectedDestination"));
+            assertEquals(4,fixture.seen.size());assertSame(owner,fixture.sessions.active());
+            int request=ReflectionHelpers.getStaticField(HiwearAccountActivity.class,"CREATE_FILE");
+            page.onActivityResult(request,android.app.Activity.RESULT_CANCELED,null);fixture.drain();
+            assertNull(ReflectionHelpers.getField(page,"selectedExport"));
+            assertEquals(4,fixture.seen.size());
+            assertTrue(((TextView)page.findViewById(R.id.hiwear_account_status)).getText().toString().contains("未另存文件"));
+        }
+    }
 }

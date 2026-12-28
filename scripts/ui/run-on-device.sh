@@ -192,6 +192,11 @@ TEST_PREFIX=com.RobinNotBad.BiliClient.ui
 TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2LifecycleDeviceTest RotarySensitivityDeviceTest)
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
 TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest HiwearAccountDeviceTest)
+# Actual modal semantic clicks/lifecycle on one existing normal round-watch
+# lane only. The existing physical HiWear account/attachment contracts remain.
+if [[ -n "$METHOD_CONTRACT" && "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 ]]; then
+    TEST_CLASSES+=(HiwearProfileLoginDeviceTest)
+fi
 TEST_ARGS=(-e p2_fixture 1)
 # Separate API30 test-only IME, never selected on real devices or the API28 rotary lane.
 HIWEAR_WEAR_IME=none
