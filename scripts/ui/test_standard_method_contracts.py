@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -80,6 +81,34 @@ class StandardContracts(unittest.TestCase):
                                  lane in ("round-watch", "small-phone"))
                 self.assertEqual(PKG + "PrivateNicknameDeviceTest#longNicknameMovesWithoutEllipsisAndRebindResets" in required,
                                  lane == "round-watch")
+
+    def test_dynamic_compose_picker_is_required_in_standard_round_wear_only(self):
+        picker = {PKG + "BuiltinImagePickerDeviceTest#returnsLocalSingleAndMultipleImagesWithoutASystemPicker",
+                  PKG + "BuiltinImagePickerDeviceTest#dynamicComposeKeepsRealPickedImagesAfterRecreation"}
+        for lane in LANES:
+            required = set(json.loads(select(device(lane), ENV).read_text())["required_methods"])
+            self.assertEqual(required & picker, picker if lane == "round-watch" else set())
+        # Execute just the existing selector block, not adb or a new emulator.
+        source = (UI / "run-on-device.sh").read_text(encoding="utf-8")
+        start = source.index('if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then\n    TEST_CLASSES+=(WatchVisualAuditDeviceTest)')
+        end = source.index("\n# 在同一轮模拟器", start)
+        body = "set -eu; TEST_CLASSES=(); TEST_ARGS=();\n" + source[start:end] + '\nprintf "%s\\n" "${TEST_CLASSES[@]}"'
+        cases = [
+            ("false", "contract.json", "round-watch", "30", 1),
+            ("false", "", "round-watch", "30", 0),
+            ("false", "contract.json", "small-phone", "26", 0),
+            ("false", "contract.json", "square-watch", "30", 0),
+            ("true", "contract.json", "round-watch", "30", 1),
+            ("true", "contract.json", "square-watch", "30", 1),
+            ("true", "", "round-watch", "28", 0),
+        ]
+        for audit, contract, lane, api, expected in cases:
+            with self.subTest(audit=audit, contract=contract, lane=lane, api=api):
+                env = dict(os.environ, WATCH_VISUAL_AUDIT=audit, METHOD_CONTRACT=contract,
+                           UI_DEVICE_ID=lane, UI_API=api, UI_SHAPE="round")
+                selected = subprocess.check_output(["bash", "-c", body], env=env, text=True).splitlines()
+                self.assertEqual(selected.count("BuiltinImagePickerDeviceTest"), expected)
+                self.assertEqual(selected.count("WatchVisualAuditDeviceTest"), int(audit == "true"))
 
     def test_square_visual_clock_skip_only_on_opt_in_and_never_counts_as_required(self):
         clock = PKG + "PlayerResumeDeviceTest#roundLiveClockStaysAboveBottomControlsAfterTheyHide"
