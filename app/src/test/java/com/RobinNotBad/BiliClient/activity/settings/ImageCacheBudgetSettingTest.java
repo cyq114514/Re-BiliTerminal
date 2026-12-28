@@ -72,14 +72,12 @@ public class ImageCacheBudgetSettingTest {
             assertTrue(((RadioButton) choice(opened, 3).findViewById(R.id.choice_radio)).isChecked());
             choice(opened, 1).performClick();
             assertEquals(1, prefs.getInt(key, -1));
-            assertEquals(16L * 1024 * 1024, ImageCacheBudget.limitBytes(activity));
 
             row.performClick();
             opened = ShadowDialog.getLatestDialog();
             assertTrue(((RadioButton) choice(opened, 1).findViewById(R.id.choice_radio)).isChecked());
             choice(opened, 3).performClick();
             assertEquals(3, prefs.getInt(key, -1));
-            assertEquals(64L * 1024 * 1024, ImageCacheBudget.limitBytes(activity));
             assertEquals(2, prefs.getInt("cache_audio_limit_index", -1));
         } finally {
             SharedPreferencesUtil.sharedPreferences = previousPrefs;

@@ -2,6 +2,12 @@ package com.RobinNotBad.BiliClient.util;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.os.Looper;
+import android.os.StatFs;
+
+import com.bumptech.glide.load.engine.cache.DiskCache;
+import com.bumptech.glide.load.engine.cache.DiskLruCacheFactory;
+import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory;
 
 import java.io.File;
 
@@ -16,6 +22,7 @@ public final class ImageCacheBudget {
     public static final int DEFAULT_INDEX = 3;
     static final long DEFAULT_BYTES = 64 * MIB;
     private static final long LOW_SPACE = 512 * MIB;
+    static final long UNKNOWN_SPACE = -1L;
 
     private ImageCacheBudget() {}
 
@@ -23,11 +30,25 @@ public final class ImageCacheBudget {
         return new String[]{"自动（推荐）", "16MB", "32MB", "64MB（默认）"};
     }
 
-    public static long limitBytes(Context context) {
+    public static DiskCache.Factory factory(Context context) {
         int choice = SharedPreferencesUtil.getInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, DEFAULT_INDEX);
-        // Do not probe resources on the default/fixed path. The automatic choice is opt-in.
-        return choice == AUTO ? automaticBytes(lowMemory(context), usableBytes(context))
-                : fixedBytes(choice);
+        if (choice != AUTO) return new InternalCacheDiskCacheFactory(context, fixedBytes(choice));
+
+        // Glide 4.13.2's Engine.LazyDiskCacheProvider calls build on its disk/source executor;
+        // Glide.clearDiskCache also requires a background thread. applyOptions itself may be on UI.
+        // Freeze the explicit choice now, then probe storage only at the existing lazy build.
+        return () -> {
+            if (Looper.myLooper() == Looper.getMainLooper()) return null;
+            File cache;
+            try { cache = context.getCacheDir(); }
+            catch (RuntimeException unavailable) { return null; }
+            if (cache == null) return null;
+            long limit = automaticBytes(lowMemory(context), usableBytes(cache));
+            // Same directory and underlying official DiskLruCacheFactory as the fixed choice.
+            // Reuse the already obtained directory; no scan or manual eviction.
+            return new DiskLruCacheFactory(cache.getAbsolutePath(),
+                    DiskCache.Factory.DEFAULT_DISK_CACHE_DIR, limit).build();
+        };
     }
 
     static long fixedBytes(int choice) {
@@ -37,12 +58,11 @@ public final class ImageCacheBudget {
     }
 
     static long automaticBytes(boolean lowMemory, long usableBytes) {
-        return lowMemory || (usableBytes > 0 && usableBytes < LOW_SPACE) ? 16 * MIB : 32 * MIB;
+        return lowMemory || (usableBytes >= 0 && usableBytes < LOW_SPACE) ? 16 * MIB : 32 * MIB;
     }
 
     private static boolean lowMemory(Context context) {
         try {
-            if (context == null) return false;
             ActivityManager service = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
             if (service == null) return false;
             int memoryClass = service.getMemoryClass();
@@ -52,13 +72,16 @@ public final class ImageCacheBudget {
         }
     }
 
-    private static long usableBytes(Context context) {
+    private static long usableBytes(File cache) {
         try {
-            if (context == null) return 0;
-            File cache = context.getCacheDir();
-            return cache == null ? 0 : cache.getUsableSpace();
+            // Both long-byte accessors were introduced in API 19 (the app's minSdk).
+            StatFs stats = new StatFs(cache.getAbsolutePath());
+            long total = stats.getTotalBytes();
+            long available = stats.getAvailableBytes();
+            // A known full disk (zero available, positive total) differs from an unavailable stat.
+            return total > 0 && available >= 0 && available <= total ? available : UNKNOWN_SPACE;
         } catch (RuntimeException unavailable) {
-            return 0;
+            return UNKNOWN_SPACE;
         }
     }
 }

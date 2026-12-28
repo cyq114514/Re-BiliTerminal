@@ -12,7 +12,6 @@ import com.bumptech.glide.Registry;
 import com.bumptech.glide.annotation.GlideModule;
 import com.bumptech.glide.integration.okhttp3.OkHttpUrlLoader;
 import com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool;
-import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory;
 import com.bumptech.glide.load.engine.cache.LruResourceCache;
 import com.bumptech.glide.load.model.GlideUrl;
 import com.bumptech.glide.module.AppGlideModule;
@@ -30,8 +29,7 @@ public class CustomGlideModule extends AppGlideModule {
     public void applyOptions(@NonNull Context context, @NonNull GlideBuilder builder) {
         // 缺省仍为原来的 64MB。只在 Glide 初始化时配置已有磁盘 LRU，
         // 不重建实例、不手动清理；选新档位后须完整重启，已有缓存由 Glide 按需淘汰。
-        builder.setDiskCache(new InternalCacheDiskCacheFactory(context,
-                com.RobinNotBad.BiliClient.util.ImageCacheBudget.limitBytes(context)));
+        builder.setDiskCache(com.RobinNotBad.BiliClient.util.ImageCacheBudget.factory(context));
 
         //内存缓存与位图池显式封顶（memoryClass 的 1/8，4~32MB）：
         //Glide 默认按 memoryClass 的比例放大（memoryCache≈0.8×、bitmapPool≈1.6×），
