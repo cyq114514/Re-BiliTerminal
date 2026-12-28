@@ -322,6 +322,27 @@ final class SettingsAcceptance {
         runner.waitForIdleSync();
     }
 
+    void setChoiceTouchDensity(float density) {
+        clickTargetPx = Math.max(12, Math.round(12f * density));
+    }
+
+    void tapVisibleChoice(String label, Activity owner) {
+        Rect targetRect = choiceWithinScreen(label, owner);
+        gesture(targetRect.centerX(), targetRect.centerY(), targetRect.centerY());
+        runner.waitForIdleSync();
+    }
+
+    void awaitVisibleChoice(String label, Activity owner) {
+        choiceWithinScreen(label, owner);
+    }
+
+    private Rect choiceWithinScreen(String label, Activity owner) {
+        Rect targetRect = dialogOption(label);
+        check(OfflineFeedDeviceEvidence.inside(owner, targetRect.centerX(), targetRect.centerY()),
+                "choice touch is outside the actual logical screen: " + label);
+        return targetRect;
+    }
+
     private Rect dialogOption(String label) {
         long deadline = SystemClock.uptimeMillis() + 8500;
         Rect last = null, largest = new Rect();
