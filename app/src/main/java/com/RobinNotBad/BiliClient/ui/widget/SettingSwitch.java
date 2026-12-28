@@ -31,7 +31,8 @@ public final class SettingSwitch extends SwitchMaterial implements ThemeManager.
         setTrackDrawable(pill(36, 20));
         // 用 CircleDrawable 保证滑块无论被宿主如何摆放都是正圆，不再因 bounds 被压成椭圆；
         // 外框仍保留 20dp（14dp 圆点 + 3dp 留白），并直接承接 Switch 的 tint（API 19 也可用）
-        setThumbDrawable(new CircleDrawable(dp(20), dp(20), dp(14), android.graphics.Color.WHITE));
+        int outer = dp(14) + 2 * dp(3);
+        setThumbDrawable(new CircleDrawable(outer, outer, dp(14), android.graphics.Color.WHITE));
         onThemeChanged();
     }
 

@@ -85,6 +85,14 @@ public final class CircleDrawable extends Drawable implements TintAwareDrawable 
         invalidateSelf();
     }
 
+    @Override public boolean getPadding(@NonNull android.graphics.Rect padding) {
+        if (maxDiameter <= 0) return super.getPadding(padding);
+        int x = Math.max(0, (intrinsicWidth - maxDiameter) / 2);
+        int y = Math.max(0, (intrinsicHeight - maxDiameter) / 2);
+        padding.set(x, y, x, y);
+        return x != 0 || y != 0;
+    }
+
     @Override
     public int getIntrinsicWidth() {
         return intrinsicWidth;

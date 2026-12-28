@@ -81,4 +81,52 @@ public class CircleThumbTest {
         assertEquals(0xff112233, bar.getProgressTintList().getColorForState(
                 new int[]{android.R.attr.state_enabled, android.R.attr.state_pressed}, 0));
     }
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void switchPreservesOldMeasuredWidthAndBothPhysicalEndpoints() {
+        Context context = themed();
+        float density = context.getResources().getDisplayMetrics().density;
+        int inset = Math.round(3 * density), dot = Math.round(14 * density);
+        SettingSwitch before = new SettingSwitch(context, null);
+        SettingSwitch after = new SettingSwitch(context, null);
+        android.graphics.drawable.GradientDrawable old = new android.graphics.drawable.GradientDrawable();
+        old.setSize(dot, dot);
+        old.setColor(android.graphics.Color.WHITE);
+        before.setThumbDrawable(new android.graphics.drawable.InsetDrawable(old, inset, inset, inset, inset));
+        for (SettingSwitch sw : new SettingSwitch[]{before, after}) {
+            sw.setShowText(false);
+            sw.setText("");
+            sw.setPadding(0, 0, 0, 0);
+            sw.setMinWidth(0);
+            sw.setMinimumWidth(0);
+            sw.measure(0, 0);
+            sw.layout(0, 0, sw.getMeasuredWidth(), sw.getMeasuredHeight());
+        }
+        assertEquals(before.getMeasuredWidth(), after.getMeasuredWidth());
+        assertEquals(before.getMeasuredHeight(), after.getMeasuredHeight());
+        android.graphics.Rect padding = new android.graphics.Rect();
+        assertTrue(after.getThumbDrawable().getPadding(padding));
+        assertEquals(new android.graphics.Rect(inset,inset,inset,inset), padding);
+        assertEquals(dot, after.getThumbDrawable().getIntrinsicWidth()-padding.left-padding.right);
+        int previousX = -1;
+        for (int i = 0; i < 2; i++) {
+            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(after.getWidth(), after.getHeight(),
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            after.jumpDrawablesToCurrentState();
+            after.draw(new android.graphics.Canvas(image));
+            android.graphics.Rect bounds = after.getThumbDrawable().getBounds();
+            int x = bounds.centerX(), y = bounds.centerY();
+            assertTrue(x > previousX);
+            previousX = x;
+            int expected = after.getThumbTintList().getColorForState(after.getDrawableState(), 0);
+            assertEquals(expected, image.getPixel(x, y));
+            long now = android.os.SystemClock.uptimeMillis();
+            for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                android.view.MotionEvent event = android.view.MotionEvent.obtain(now, now + action * 30L, action, x, y, 0);
+                try { assertTrue(after.dispatchTouchEvent(event)); } finally { event.recycle(); }
+            }
+            assertEquals(i == 0, after.isChecked());
+            image.recycle();
+        }
+    }
 }

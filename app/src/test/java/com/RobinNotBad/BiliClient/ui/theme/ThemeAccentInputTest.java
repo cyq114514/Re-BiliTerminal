@@ -125,4 +125,52 @@ public class ThemeAccentInputTest {
         org.junit.Assert.assertSame(colors, ViewCompat.getBackgroundTintList(input));
         org.junit.Assert.assertSame(colors, input.getTextColors());
     }
+
+    @Test public void sameViewsChangeTwiceAndRestoreOwnedAccentsOnly() {
+        Context context = new ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_BiliClient);
+        EditText input = android.view.LayoutInflater.from(context)
+                .inflate(R.layout.cell_setting_input, null).findViewById(R.id.setting_input_edittext);
+        int highlight = input.getHighlightColor();
+        android.graphics.drawable.Drawable cursor = input.getTextCursorDrawable();
+        ColorStateList original = ViewCompat.getBackgroundTintList(input);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0x33fe679a);
+        View chip = new View(context);
+        chip.setBackground(shape);
+        for (int seed : new int[]{0xff3388aa, 0xff9b6820}) {
+            ThemeManager.setSeed(seed);
+            int primary = ThemeManager.getPrimary();
+            ThemeApplier.apply(chip);
+            ThemeApplier.apply(input);
+            assertEquals(0x33000000 | (primary & 0xffffff), shape.getColor().getDefaultColor());
+            assertEquals(0x4d000000 | (primary & 0xffffff), input.getHighlightColor());
+            assertEquals(primary, ViewCompat.getBackgroundTintList(input).getColorForState(
+                    new int[]{android.R.attr.state_enabled, android.R.attr.state_focused}, 0));
+        }
+        ThemeManager.resetToDefault();
+        ThemeApplier.apply(chip);
+        ThemeApplier.apply(input);
+        assertEquals(0x33fe679a, shape.getColor().getDefaultColor());
+        assertEquals(highlight, input.getHighlightColor());
+        org.junit.Assert.assertSame(cursor, input.getTextCursorDrawable());
+        org.junit.Assert.assertSame(original, ViewCompat.getBackgroundTintList(input));
+
+        ThemeManager.setSeed(0xff3388aa);
+        ThemeApplier.apply(input);
+        ThemeApplier.apply(chip);
+        ColorStateList foreign = new ColorStateList(new int[][]{{android.R.attr.state_pressed}, {}},
+                new int[]{Color.GREEN, Color.BLUE});
+        ViewCompat.setBackgroundTintList(input, foreign);
+        input.setHighlightColor(Color.GREEN);
+        shape.setColor(foreign);
+        ThemeManager.setSeed(0xff9b6820);
+        ThemeApplier.apply(input);
+        ThemeApplier.apply(chip);
+        ThemeManager.resetToDefault();
+        ThemeApplier.apply(input);
+        ThemeApplier.apply(chip);
+        org.junit.Assert.assertSame(foreign, ViewCompat.getBackgroundTintList(input));
+        org.junit.Assert.assertSame(foreign, shape.getColor());
+        assertEquals(Color.GREEN, input.getHighlightColor());
+    }
 }

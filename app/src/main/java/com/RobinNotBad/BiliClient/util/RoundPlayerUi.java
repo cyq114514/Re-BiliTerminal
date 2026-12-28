@@ -415,7 +415,7 @@ public final class RoundPlayerUi {
         if (seekBar == null) return;
         float density = seekBar.getResources().getDisplayMetrics().density;
         seekBar.setThumb(new com.RobinNotBad.BiliClient.ui.widget.CircleDrawable(
-                Math.round(12f * density), ThemeManager.getPrimary()));
+                Math.round(12f * density), android.graphics.Color.WHITE));
         if (Build.VERSION.SDK_INT < 21) return;
         ColorStateList accent = ColorStateList.valueOf(ThemeManager.getPrimary());
         if (seekBar.getProgressTintList() == null || !seekBar.getProgressTintList().isStateful())
