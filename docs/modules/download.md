@@ -16,14 +16,14 @@
 | 第三方源缓存（v6） | 入队 `DownloadService.startDownloadThird`；分派 `downloadThirdMedia`；直链 `downloadThird`/`buildDownloadHeaders`；HLS `source/play/HlsDownloader`；入口 `activity/source/SourceDetailActivity` 长按选集 + `ThirdPartyPlayback.resolve` | 两类：`third_mp4`（单文件直链）与 `third_hls`（m3u8 分片，3 并发 + AES-128 解密 + 顺序拼接，分片落 `集目录/segments/` 支持续传）；地址与请求头随任务落库，链接几小时即过期；`SAMPLE-AES`/`EXT-X-BYTERANGE` 明确不支持 |
 | `util/MediaMerger.java` | 结果码 `:34-42`；能力边界 `:20-28` | 只 remux 不转码；**杜比 ec-3/FLAC 写不进去** |
 | `util/FileUtil.java` | `getVideoDownloadPath:85-105`、`stringToFile:119` | 下载根目录、名称清理及 `.nomedia`；`DownloadDestination` 为新缓存补内容标识 |
-| `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，80MB）——听歌不卡的关键件 |
+| `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，上限由 `CacheBudget.audioLimitBytes` 读取设置，默认自动档 16/32MB）——听歌不卡的关键件 |
 
 ## 允许改动
 
 - 下载页/列表 UI、进度文案、批量删除交互（状态字符串 `none/downloading/error` 不改语义）。
 - 缓存目录清理策略、`.nomedia` 开关（`save_ban_gallery`）、落盘路径设置项。
 - 通知文案/进度刷新频率（ID 与 channel 不动）。
-- 音频缓存的清理阈值与日志（`AudioCacheProxy.MAX_CACHE_BYTES`）——改协议不行。
+- 音频缓存的清理阈值与日志（`CacheBudget` 图片/音频上限档位、`AudioCacheProxy.discardCache`）——改协议不行。
 
 ## 禁止 / 慎改（红线）
 

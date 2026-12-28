@@ -145,6 +145,13 @@ public class UpdateManager {
     private static volatile OkHttpClient metadataClient;
     private static volatile OkHttpClient shortProbeClient;
     private static volatile boolean downloadCanceled = false;
+    /** 更新包下载/校验进行中：缓存清理（CacheJanitor/CacheCleaner）据此跳过 update 目录，避免删掉正在续传的文件。 */
+    private static volatile boolean downloadActive = false;
+
+    /** 更新包正在下载或校验中（同包内的缓存清理入口使用）。 */
+    static boolean isDownloadActive() {
+        return downloadActive;
+    }
     /**上次成功拿到可用更新元数据（无论是否有新版）的时间；持久化，进程重启后仍生效*/
     private static final String KEY_LAST_AUTO_CHECK_MS = "update_last_auto_check_ms";
     /**前台两次自动检查的最小间隔：6 小时。只在前台页 resumed 时触发，不额外起定时器*/
@@ -696,14 +703,35 @@ public class UpdateManager {
     /**本次更新对应的安装包文件（文件名携带版本号，残留包不会被误认为新版本的下载结果）。*/
     public static File getApkFile(Context context, UpdateInfo info) {
         String version = info == null || info.versionName == null ? "" : info.versionName.trim();
+        return new File(updateDir(context), apkFileName(version));
+    }
+
+    /** 版本号 → 安装包文件名（过滤非法字符；版本为空时用 unknown）。 */
+    private static String apkFileName(String version) {
+        String raw = version == null ? "" : version.trim();
         StringBuilder name = new StringBuilder(APK_FILE_PREFIX);
-        for (int i = 0; i < version.length(); i++) {
-            char c = version.charAt(i);
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
             if (Character.isLetterOrDigit(c) || c == '.' || c == '-') name.append(c);
         }
         if (name.length() == APK_FILE_PREFIX.length()) name.append("-unknown");
         name.append(".apk");
-        return new File(updateDir(context), name.toString());
+        return name.toString();
+    }
+
+    /**
+     * 当前已安装版本对应的安装包文件（不创建目录）。
+     * 更新安装完成后，新版本首次启动时由 CacheJanitor 回收该文件；版本名取不到时返回 null。
+     */
+    static File installedVersionApkFile(Context context) {
+        if (context == null) return null;
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            if (info == null || info.versionName == null || info.versionName.trim().isEmpty()) return null;
+            return new File(new File(context.getCacheDir(), "update"), apkFileName(info.versionName));
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /**
@@ -774,6 +802,15 @@ public class UpdateManager {
      * 校验失败/取消时抛 IOException 并清理半成品，调用方在后台线程调用。
      */
     public static File downloadApk(Context context, UpdateInfo info, ProgressListener listener) throws IOException {
+        downloadActive = true;
+        try {
+            return downloadApkInternal(context, info, listener);
+        } finally {
+            downloadActive = false;
+        }
+    }
+
+    private static File downloadApkInternal(Context context, UpdateInfo info, ProgressListener listener) throws IOException {
         downloadCanceled = false;
         File file = getApkFile(context, info);
         File dir = updateDir(context);

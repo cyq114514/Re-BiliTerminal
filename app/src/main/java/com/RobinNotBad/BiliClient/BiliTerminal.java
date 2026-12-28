@@ -24,6 +24,7 @@ import com.RobinNotBad.BiliClient.activity.user.info.UserInfoActivity;
 import com.RobinNotBad.BiliClient.api.DynamicApi;
 import com.RobinNotBad.BiliClient.api.MessageApi;
 import com.RobinNotBad.BiliClient.source.SourceDefaults;
+import com.RobinNotBad.BiliClient.util.CacheJanitor;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.CookieRefresher;
 import com.RobinNotBad.BiliClient.util.CrashReportUtil;
@@ -275,6 +276,10 @@ public class BiliTerminal extends Application {
             //第三方源开箱即用：首次启动把 assets 内置订阅快照灌进 SourceStore。
             //延后 300ms + 后台线程：解析 170KB JSON / 63 条规则不占首屏，也避开日志开关与 SP 的初始化窗口
             startupHandler.postDelayed(() -> CenterThreadPool.run(SourceDefaults::seedIfNeeded), 300);
+
+            //冷启动缓存管家：后台清理过期的歌词/弹幕/导入视频临时文件/更新包（开关在「下载与存储」）。
+            //延后到首屏之后再跑，避免启动瞬间的磁盘遍历与首屏请求抢资源
+            startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CacheJanitor.runIfEnabled(this)), 900);
 
             //登录续期：进程存活期间按小时检查一次 Cookie 是否需要刷新。
             //修复前刷新只在启动页触发一次，App 常驻不重启就会错过续期窗口，Cookie 到期即掉登录。

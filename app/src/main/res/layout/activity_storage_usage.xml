@@ -55,12 +55,23 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/clear_cache_button"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="清理应用缓存"
+                android:textSize="13sp"
+                app:cornerRadius="@dimen/card_round_new" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:alpha="0.7"
-                android:text="这里只做统计，不会删除任何文件；清理请到「缓存」页逐条删除。"
+                android:text="清理会删除图片缓存、音频缓存、过期/临时缓存文件与更新安装包；不会删除登录信息、消息、设置和已下载的视频/图片。"
                 android:textColor="@color/textwhite"
                 android:textSize="11sp" />
 

@@ -22,7 +22,12 @@ public final class AppStorageStats {
 
     public long videoBytes;
     public long pictureBytes;
+    /** 应用缓存合计（cacheDir + externalCacheDir，已扣除安装包 apkBytes）。 */
     public long cacheBytes;
+    /** 其中：图片缓存（Glide image_manager_disk_cache）。 */
+    public long imageBytes;
+    /** 其中：音频落盘缓存（audio_cache_v2）。 */
+    public long audioBytes;
     public long apkBytes;
     public long availableBytes;
     public long totalBytes;
@@ -38,8 +43,10 @@ public final class AppStorageStats {
         stats.pictureBytes = sizeOf(FileUtil.getPicturePath());
 
         List<File> cacheRoots = new ArrayList<>();
+        File internalCache = null;
         try {
-            if (context.getCacheDir() != null) cacheRoots.add(context.getCacheDir());
+            internalCache = context.getCacheDir();
+            if (internalCache != null) cacheRoots.add(internalCache);
         } catch (Throwable ignored) {
         }
         try {
@@ -54,6 +61,11 @@ public final class AppStorageStats {
         }
         stats.cacheBytes = Math.max(0, cache - apk);
         stats.apkBytes = apk;
+        //应用缓存的主要两块在存储页单独列出（Glide 默认目录名 / AudioCacheProxy 目录名）
+        if (internalCache != null) {
+            stats.imageBytes = sizeOf(new File(internalCache, "image_manager_disk_cache"));
+            stats.audioBytes = sizeOf(new File(internalCache, "audio_cache_v2"));
+        }
 
         try {
             File data = Environment.getDataDirectory();
@@ -95,17 +107,29 @@ public final class AppStorageStats {
         return total;
     }
 
-    /** 缓存目录里的安装包（更新下载的 .apk）单独统计，方便用户判断能不能回收 */
+    /**
+     * 缓存目录里的安装包（更新下载的 .apk）单独统计，方便用户判断能不能回收。
+     * 递归统计：新版本的更新包在 cacheDir/update/ 子目录里，只扫顶层会漏掉（此前被算进「应用缓存」）。
+     */
     private static long apkSizeOf(File dir) {
-        if (dir == null || !dir.isDirectory()) return 0;
+        return apkSizeOf(dir, 0);
+    }
+
+    private static long apkSizeOf(File dir, int depth) {
+        if (dir == null || depth > MAX_DEPTH || !dir.isDirectory()) return 0;
         File[] children = dir.listFiles();
         if (children == null) return 0;
         long total = 0;
         for (File child : children) {
             if (child == null) continue;
             try {
-                if (child.isFile() && child.getName().toLowerCase(Locale.US).endsWith(".apk"))
-                    total += Math.max(0, child.length());
+                if (child.isFile()) {
+                    if (child.getName().toLowerCase(Locale.US).endsWith(".apk")) {
+                        total += Math.max(0, child.length());
+                    }
+                } else if (child.isDirectory()) {
+                    total += apkSizeOf(child, depth + 1);
+                }
             } catch (Throwable ignored) {
             }
         }

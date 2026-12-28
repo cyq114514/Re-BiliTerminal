@@ -73,6 +73,14 @@
 - 主题切换后 `StateListDrawable` 不会被换色：选中态必须 Java 侧重建并注册 `OnThemeChangedListener`（`ThemeApplier:32-45`）。
 - 页面跳转用 `Class.forName` 的地方有两处（`SettingsAdapter:450`、`SettingSearchActivity:184`），改类名要一起搜。
 
+## 缓存上限与清理
+
+「设置 → 下载与存储」新增三项：`cache_auto_clean_enable`（默认开）、`cache_image_limit_index`、`cache_audio_limit_index`（≥3 项的单选存 int 下标，0=自动 1=16MB 2=32MB 3=64MB，越界回落自动）。上限由 `util/CacheBudget` 统一计算：自动档在低内存（memoryClass ≤ 64MB / low-RAM）或可用空间不足 512MB 时取 16MB，其余取 32MB。图片上限供 `CustomGlideModule` 创建 Glide 磁盘缓存时读取（修改后下次启动生效）；音频上限由 `AudioCacheProxy.enforceLimit` 每次清理时读取（立即生效），只对 `audio_cache_v2` 生效，正在播放的 cid 不淘汰。
+
+「存储空间占用」页（`StorageUsageActivity`）把应用缓存拆成「图片缓存 / 音频缓存 / 其他缓存」并单列安装包，底部「清理应用缓存」经确认后调用 `CacheCleaner.clearAll`：清 Glide 磁盘缓存（后台线程）、`AudioCacheProxy.discardCache`（跳过正在播放的那一首）、`CacheJanitor.purgeTemporary`（歌词、第三方弹幕、播放页弹幕、导入视频临时文件、旧版 `audio_cache`、日志导出文本、更新包）。手动清理保留最近一小时的暂存文件，更新包下载中跳过。
+
+`cache_auto_clean_enable` 打开时，`BiliTerminal` 冷启动延后 900ms 在后台调用 `CacheJanitor.runIfEnabled`，按 TTL 清理过期项：播放页弹幕 30 分钟、歌词 7 天、第三方弹幕 7 天、导入视频 24 小时、旧音频缓冲 7 天、日志导出 24 小时、更新包 24 小时；已安装当前版本对应的更新包在启动时立即回收。每次清理只动上述白名单目录，不碰账号、设置、数据库、下载到公共目录的文件，也不碰 Glide / `audio_cache_v2`。更新包下载/校验期间（`UpdateManager.downloadActive`）跳过 `update` 目录。
+
 ## 相关文档
 
 - `../../DESIGN.md`（颜色/字号/圆角/间距规范）、`../decisions-theme-color.md`（主题派生决策）
