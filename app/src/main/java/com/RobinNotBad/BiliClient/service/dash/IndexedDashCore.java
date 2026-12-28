@@ -313,6 +313,16 @@ public final class IndexedDashCore implements Closeable {
                 synchronized(peers) { if(closing.get()){socket.close();break;} peers.add(socket); }
                 try {workers.execute(() -> serve(socket));}
                 catch(RejectedExecutionException busy){peers.remove(socket);socket.close();media.event("worker_busy",false,0,0,0,0);}
+                catch(OutOfMemoryError failure) {
+                    // ART reports native worker startup EAGAIN as an Error, not a pool rejection.
+                    // End this session once. Do not retry thread creation or hide heap exhaustion.
+                    String reason = failure.getMessage();
+                    if (reason == null || !reason.startsWith("pthread_create (")
+                            || !reason.endsWith("KB stack) failed: Try again")) throw failure;
+                    peers.remove(socket);
+                    socket.close();
+                    break;
+                }
             }
         } catch(IOException ignored) {} finally {
             close();
