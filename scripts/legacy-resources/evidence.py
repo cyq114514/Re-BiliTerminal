@@ -1201,12 +1201,72 @@ def verify_hiwear_auto_images(text,api,suite,scale,folder):
             decoded_account_ink(data,w,h,ink)
 
 
+IMAGE_BUDGET_SUITE = re.compile(r"image-budget-(set|cold)-(square|round)")
+
+
+def image_budget_receipt(lines, result, api, suite, scale):
+    case = IMAGE_BUDGET_SUITE.fullmatch(suite)
+    check(case is not None, "unexpected image-budget suite")
+    phase, shape = case.groups()
+    check(scale == ("100" if shape == "square" else "180"), "wrong image-budget scale")
+    clean = [line for line in lines if line.strip()]
+    terminal = clean.index(result)
+    witnesses = [i for i, line in enumerate(clean) if "IMAGE_BUDGET" in line]
+    check(len(witnesses) == 1, "missing/repeated image-budget witness")
+    i = witnesses[0]
+    check(0 < i < terminal - 1 and clean[i - 1] == "INSTRUMENTATION_STATUS: stream="
+          and clean[i + 1] == "INSTRUMENTATION_STATUS_CODE: 0",
+          "unpaired image-budget witness")
+    prefix = (rf"IMAGE_BUDGET {phase} api={api} shape={shape} scale={scale} "
+              rf"dpi={160 if scale == '100' else 288} pid=([1-9][0-9]{{0,9}}) px=([1-9][0-9]{{0,3}})x([1-9][0-9]{{0,3}})")
+    digest = r"([0-9a-f]{64})"
+    if phase == "set":
+        tail = (r" entry=true default=64 stored=1 canceled=true oldFactory=64 back=true before="
+                + digest + r" selected=" + digest)
+    else:
+        tail = r" entry=true stored=1 factory=16 back=true migration=2 restored=true reopened=" + digest
+    match = re.fullmatch(prefix + tail, clean[i])
+    check(match is not None, "invalid image-budget witness")
+    pid, width, height = map(int, match.groups()[:3])
+    check(pid < 2**31 and 0 < width <= 4096 and 0 < height <= 4096
+          and (api != "19" or (width, height) == (240, 240)), "wrong image-budget process/display")
+    return pid, (width, height), match.groups()[3:]
+
+
+def verify_image_budget_pair(directory, api, shape, scale):
+    check(shape in ("square", "round") and scale == ("100" if shape == "square" else "180"),
+          "unknown image-budget test configuration")
+    receipts = {}
+    for phase in ("set", "cold"):
+        suite = f"image-budget-{phase}-{shape}"
+        raw = (directory / f"{suite}-{scale}.txt").read_bytes()
+        verify_result(raw, api, suite, scale)
+        text = hiwear_auto_text(raw)
+        terminal = f"INSTRUMENTATION_RESULT: stream=PASS image budget {phase} {shape} SDK {api}"
+        pid, dims, hashes = image_budget_receipt(text.split("\n"), terminal, api, suite, scale)
+        receipts[phase] = pid, dims
+        stages = ("before", "selected") if phase == "set" else ("reopened",)
+        check(len(hashes) == len(stages), "missing image-budget frame identity")
+        for stage, expected in zip(stages, hashes):
+            path = directory / f"image-budget-{shape}-{scale}-{stage}.png"
+            check(not path.is_symlink(), "unexpected image-budget screenshot link")
+            raw_png = path.read_bytes()
+            check(screenshot(base64.b64encode(raw_png)) == raw_png
+                  and struct.unpack(">II", raw_png[16:24]) == dims
+                  and hashlib.sha256(raw_png).hexdigest() == expected, "image-budget frame differs from actual witness")
+    check(receipts["set"][0] != receipts["cold"][0]
+          and receipts["set"][1] == receipts["cold"][1],
+          "image-budget phases did not prove different processes on the same display")
+
+
 def verify_result(text, api, suite, scale):
     check(api in ("19", "21", "28"), "unexpected device")
     check((suite, scale) in (("legacy-resources", "100"), ("codename", "100"), ("codename", "180"), ("menu-glyphs", "180"), ("notifications", "100"), ("player-more-sort", "100"), ("player-more-sort", "180"), ("comment-paging", "100"), ("hiwear-manual", "100"), ("hiwear-manual", "180"), ("hiwear-account", "100"), ("hiwear-account", "180"), ("rotary-sensitivity", "180")) or
           (re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite) is not None
            and scale in ("100","150","180")) or
-          (suite in HIWEAR_AUTO_SUITES and scale=="180"),
+          (suite in HIWEAR_AUTO_SUITES and scale=="180") or
+          (IMAGE_BUDGET_SUITE.fullmatch(suite) is not None
+           and scale == ("100" if suite.endswith("-square") else "180")),
           "unexpected suite or scale")
     if suite in HIWEAR_AUTO_SUITES:
         try:
@@ -1216,6 +1276,9 @@ def verify_result(text, api, suite, scale):
             # diagnostic explains a red result, never repairs it into a pass.
             raise ValueError("invalid automatic announcement transcript framing; "
                              + hiwear_auto_failure_diagnostic(text,suite,api)) from None
+        lines = text.split("\n")
+    elif IMAGE_BUDGET_SUITE.fullmatch(suite):
+        text = hiwear_auto_text(text)
         lines = text.split("\n")
     else:
         lines = text.splitlines()
@@ -1282,6 +1345,10 @@ def verify_result(text, api, suite, scale):
         hiwear_auto_receipts(text,api,suite,scale)
     elif any("HIWEAR_" in line for line in lines):
         raise ValueError("unexpected HiWear receipt in another suite")
+    if IMAGE_BUDGET_SUITE.fullmatch(suite):
+        image_budget_receipt(lines, results[0], api, suite, scale)
+    elif any("IMAGE_BUDGET " in line for line in lines):
+        raise ValueError("unexpected image-budget witness in another suite")
     if suite == "rotary-sensitivity":
         verify_rotary_receipts(lines, lines.index(results[0]), api)
     if suite == "codename":
@@ -1395,8 +1462,12 @@ def main(argv):
     if len(argv) == 4 and argv[0] == "rotary-screenshots":
         verify_rotary_screenshots(Path(argv[1]).read_text(), argv[2], Path(argv[3]))
         return
+    if len(argv) == 5 and argv[0] == "image-budget-pair":
+        verify_image_budget_pair(Path(argv[4]), argv[1], argv[2], argv[3])
+        return
     if len(argv) == 5 and argv[0] == "result":
-        verify_result(Path(argv[1]).read_bytes() if argv[3] in HIWEAR_AUTO_SUITES else Path(argv[1]).read_text(), *argv[2:])
+        strict = argv[3] in HIWEAR_AUTO_SUITES or IMAGE_BUDGET_SUITE.fullmatch(argv[3]) is not None
+        verify_result(Path(argv[1]).read_bytes() if strict else Path(argv[1]).read_text(), *argv[2:])
         return
     if argv == ["producer"]:
         binding = producer_binding(os.environ)

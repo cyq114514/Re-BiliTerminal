@@ -209,6 +209,10 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
         queue_failed=1
     fi
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-queue-$shape-logcat.txt"
+    if [[ "$shape" == square ]] && ! grep -F "PASS AUDIO-CACHE-OWNERSHIP api=$api nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true noDiskPurge=true diskReleasePurge=true privateRoot=true nonregularFallback=true danglingLink=true" "$out/au-queue-$shape-logcat.txt"; then
+        echo 'audio cache ownership device receipt missing'
+        queue_failed=1
+    fi
     marker="PASS AU-QUEUE api=$api shape=$shape deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
     if [[ $(grep -Fxc "$marker" "$out/au-queue-$shape.txt") != 1 ]] \
         || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-queue-$shape.txt" \
