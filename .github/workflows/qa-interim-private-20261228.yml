@@ -70,7 +70,7 @@ jobs:
           "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$tmp/official.apk" > "$tmp/official-certs" || { cat "$tmp/official-certs"; exit 1; }
           "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/test-certs" || { cat "$tmp/test-certs"; exit 1; }
           digest() {
-            sed -nE 's/^(Signer #[0-9]+ certificate SHA-256 digest:|V[0-9]+ Signer: certificate SHA-256 digest:)[[:space:]]+([0-9a-fA-F]{64})[[:space:]]*$/\2/p' "$1" | tr 'A-F' 'a-f' | sort -u
+            sed -nE 's/^(Signer #[0-9]+ certificate SHA-256 digest:|V[0-9]+(\.[0-9]+)? Signer: certificate SHA-256 digest:)[[:space:]]+([0-9a-fA-F]{64})[[:space:]]*$/\3/p' "$1" | tr 'A-F' 'a-f' | sort -u
           }
           digest "$tmp/official-certs" > "$tmp/official-signer"
           digest "$tmp/test-certs" > "$tmp/test-signer"
