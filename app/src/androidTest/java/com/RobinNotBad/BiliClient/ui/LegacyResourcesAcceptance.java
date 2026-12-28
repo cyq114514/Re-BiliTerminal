@@ -323,9 +323,17 @@ final class LegacyResourcesAcceptance {
                 return state[0] && !state[1] && !state[2] && rows[0] >= 9;
             }, 10000, "storage page and actual statistics not ready");
         } catch (AssertionError timeout) {
-            throw new AssertionError("STORAGE_CLEAR_READY " + cleanupFixtureProfile(page) + " focus=" + state[0]
-                    + " finishing=" + state[1] + " destroyed=" + state[2] + " rows=" + rows[0]
-                    + " owner=" + cleanupRootCategory(page), timeout);
+            // These are the scalars from the final actual poll. Diagnostics cannot
+            // replace the original readiness failure, even under low memory.
+            AssertionError reported = timeout;
+            try {
+                reported = new AssertionError("STORAGE_CLEAR_READY " + cleanupFixtureProfile(page) + " focus=" + state[0]
+                        + " finishing=" + state[1] + " destroyed=" + state[2] + " rows=" + rows[0]
+                        + " owner=" + cleanupRootCategory(page), timeout);
+            } catch (Throwable diagnosticUnavailable) {
+                // Preserve the original primary assertion on any evidence failure.
+            }
+            throw reported;
         }
         View[] views = new View[2];
         runner.runOnMainSync(() -> {
@@ -411,7 +419,13 @@ final class LegacyResourcesAcceptance {
                 return confirmationWindowOwned(page, dialog[0]);
             }, 5000, "actual cleanup confirmation not focused and owned");
         } catch (AssertionError failure) {
-            throw new AssertionError("storage confirmation after touch " + cleanupFocusDiagnostic(page), failure);
+            AssertionError reported = failure;
+            try {
+                reported = new AssertionError("storage confirmation after touch " + cleanupFocusDiagnostic(page), failure);
+            } catch (Throwable diagnosticUnavailable) {
+                // A failed post-touch diagnostic must not obscure the primary red.
+            }
+            throw reported;
         }
     }
 
@@ -657,7 +671,11 @@ final class LegacyResourcesAcceptance {
         } catch (RuntimeException | Error failed) {
             if (pending) try {
                 PlayerMoreSortTouch.event(runner, now, android.view.MotionEvent.ACTION_CANCEL, x, end);
-            } catch (RuntimeException | Error canceled) { failed.addSuppressed(canceled); }
+            } catch (Throwable cancelUnavailable) {
+                // Best-effort termination of an already failed pointer stream;
+                // never append arbitrary cleanup exception contents or lose the
+                // actual primary gesture failure.
+            }
             throw failed;
         }
         runner.waitForIdleSync();
@@ -758,7 +776,11 @@ final class LegacyResourcesAcceptance {
             } catch (RuntimeException | Error failed) {
                 if (pending) try {
                     PlayerMoreSortTouch.event(runner, now, android.view.MotionEvent.ACTION_CANCEL, x, y);
-                } catch (RuntimeException | Error canceled) { failed.addSuppressed(canceled); }
+                } catch (Throwable cancelUnavailable) {
+                    // Best-effort termination of an already failed pointer stream;
+                    // never append arbitrary cleanup exception contents or lose the
+                    // actual primary gesture failure.
+                }
                 throw failed;
             }
             runner.waitForIdleSync();
@@ -769,9 +791,15 @@ final class LegacyResourcesAcceptance {
             }, 5000, "cleanup dialog did not dismiss after single real touch");
             return sha;
         } catch (AssertionError failed) {
-            throw new AssertionError("STORAGE_CLEAR_ACTION " + cleanupFixtureProfile(page)
-                    + " action=" + ("取消".equals(action) ? "cancel" : "confirm")
-                    + " " + confirmationTargetDiagnostic(page, dialog, action), failed);
+            AssertionError reported = failed;
+            try {
+                reported = new AssertionError("STORAGE_CLEAR_ACTION " + cleanupFixtureProfile(page)
+                        + " action=" + ("取消".equals(action) ? "cancel" : "confirm")
+                        + " " + confirmationTargetDiagnostic(page, dialog, action), failed);
+            } catch (Throwable diagnosticUnavailable) {
+                // Evidence is optional on a red; the actual action assertion is not.
+            }
+            throw reported;
         }
     }
 
