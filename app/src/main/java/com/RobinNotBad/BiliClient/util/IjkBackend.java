@@ -43,6 +43,18 @@ public final class IjkBackend {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     }
 
+    public static boolean shortVideoForkPolicy() {
+        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY, true);
+    }
+
+    public static boolean proxyForShorts() {
+        return proxyForShorts(shortVideoForkPolicy(), Build.VERSION.SDK_INT);
+    }
+
+    static boolean proxyForShorts(boolean enabled, int sdk) {
+        return enabled || sdk >= Build.VERSION_CODES.M;
+    }
+
     /** Coordinate the first decoded audio/video samples after a video seek, not live/audio playback. */
     public static void configureVideoSeek(IjkMediaPlayer player) {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "enable-accurate-seek", 1);

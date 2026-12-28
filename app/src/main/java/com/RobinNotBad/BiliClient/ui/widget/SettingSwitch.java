@@ -30,8 +30,10 @@ public final class SettingSwitch extends SwitchMaterial implements ThemeManager.
         setSwitchMinWidth(dp(36));
         setSwitchPadding(dp(6));
         setTrackDrawable(pill(36, 20));
+        // SwitchCompat uses both padding and optical insets for the track and thumb travel.
         int inset = dp(3);
-        setThumbDrawable(new InsetDrawable(pill(14, 14), inset, inset, inset, inset));
+        setThumbDrawable(new InsetDrawable(new CircleDrawable(dp(14), android.graphics.Color.WHITE),
+                inset, inset, inset, inset));
         onThemeChanged();
     }
 

@@ -199,4 +199,45 @@ public class DashPlaybackProxyTest {
             connection.disconnect();
         }
     }
+
+    @Test public void enhancedOriginsRejectForeignCredentialsDowngradeAndInvalidPorts() {
+        okhttp3.HttpUrl origin = okhttp3.HttpUrl.parse("https://a.bilivideo.com/video");
+        for (String bad : new String[]{"http://a.bilivideo.com/new", "//a.bilivideo.com/video",
+                "https://a.bilivideo.com:444/video", "https://u:p@a.bilivideo.com/video",
+                "https://@a.bilivideo.com/video", "https://a.bilivideo.com.evil.example/video",
+                "https://other.akamaized.net/file", "https://synthetic-non-media.bilibili.com/fixture",
+                "https://example.org/", "https://127.0.0.1/media", "/x%0a", "/x#f"})
+            org.junit.Assert.assertNull(bad, ShortMediaOrigin.redirect(origin, bad));
+        assertEquals(origin.resolve("/path"), ShortMediaOrigin.redirect(origin, "/path"));
+        assertEquals(2, ShortMediaOrigin.candidates("http://a.bilivideo.com/video",
+                java.util.Arrays.asList("https://other.example/a", origin.toString(),
+                        "https://a.mcdn.bilivideo.cn:8082/media")).size());
+        org.junit.Assert.assertTrue(ShortMediaOrigin.candidates("https://arbitrary.example/media", null).isEmpty());
+    }
+
+    @Test public void enhancedProxyRefusesLoopAndForeignHopThenUsesAnonymousBackup() throws Exception {
+        java.util.List<String> paths = new java.util.concurrent.CopyOnWriteArrayList<>();
+        okhttp3.Interceptor fixture = chain -> {
+            okhttp3.Request request = chain.request();
+            assertEquals("bytes=2-2", request.header("Range"));
+            assertEquals(null, request.header("Cookie"));
+            assertEquals(null, request.header("Authorization"));
+            String path = request.url().encodedPath();
+            paths.add(path);
+            okhttp3.Response.Builder response = new okhttp3.Response.Builder().request(request)
+                    .protocol(okhttp3.Protocol.HTTP_1_1).message("fixture");
+            if (path.equals("/final")) return response.code(206).header("Content-Range","bytes 2-2/3")
+                    .header("Content-Length","1").body(okhttp3.ResponseBody.create(null, new byte[]{17})).build();
+            String target = path.equals("/loop") ? "/loop" : path.equals("/bad") ? "https://unlisted.example/no"
+                    : "https://upos-sz-mirrorakam.akamaized.net/final";
+            return response.code(302).header("Location",target).header("Set-Cookie","ignored=fixture; Path=/")
+                    .body(okhttp3.ResponseBody.create(null, new byte[0])).build();
+        };
+        String base = "https://a.bilivideo.com";
+        try (DashPlaybackProxy proxy = DashPlaybackProxy.checkedShortMedia(base + "/loop",
+                java.util.Arrays.asList(base + "/bad",base + "/backup"), fixture)) {
+            assertTrack(proxy.url(),17);
+        }
+        assertEquals(java.util.Arrays.asList("/loop","/bad","/backup","/final"),paths);
+    }
 }

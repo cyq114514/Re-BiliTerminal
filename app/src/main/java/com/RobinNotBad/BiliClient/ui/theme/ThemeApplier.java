@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.EditText;
+import com.RobinNotBad.BiliClient.ui.widget.AccentEditText;
 
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.SwitchCompat;
@@ -61,17 +63,17 @@ public final class ThemeApplier {
      */
     public static void apply(View root) {
         if (root == null) return;
-        //默认主题（或关掉新版美学）：布局里的颜色本来就是正确值，直接跳过，避免无意义的树遍历
-        if (ThemeManager.isDefault()) return;
-        applyTree(root);
+        applyTree(root, ThemeManager.isDefault());
     }
 
-    private static void applyTree(View view) {
-        applyTo(view);
+    private static void applyTree(View view, boolean reset) {
+        Accent owned = (Accent) view.getTag(R.id.theme_owned_accent);
+        if (owned != null) owned.update(view, reset);
+        if (!reset) applyTo(view);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                applyTree(group.getChildAt(i));
+                applyTree(group.getChildAt(i), reset);
             }
         }
     }
@@ -90,11 +92,16 @@ public final class ThemeApplier {
             applySwitch((CompoundButton) view, primary);
         }
 
+        if (view instanceof EditText && view.getTag(R.id.theme_owned_accent) == null) {
+            Accent input = new Accent();
+            view.setTag(R.id.theme_owned_accent, input);
+            input.install((EditText) view, primary);
+        }
         applyBackground(view, context, primary);
 
         if (view instanceof TextView) {
             TextView textView = (TextView) view;
-            if (textView.getCurrentTextColor() == DEFAULT_PRIMARY) {
+            if (!textView.getTextColors().isStateful() && textView.getCurrentTextColor() == DEFAULT_PRIMARY) {
                 textView.setTextColor(primary);
             }
             applyCompoundDrawable(textView, context, primary);
@@ -106,7 +113,7 @@ public final class ThemeApplier {
 
         //MaterialButton 的底是 backgroundTint（不是 background），单独处理
         ColorStateList bgTint = ViewCompat.getBackgroundTintList(view);
-        if (bgTint != null && bgTint.getColorForState(view.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+        if (!(view instanceof EditText) && bgTint != null && !bgTint.isStateful() && bgTint.getColorForState(view.getDrawableState(), 0) == DEFAULT_PRIMARY) {
             ViewCompat.setBackgroundTintList(view, ColorStateList.valueOf(primary));
         }
     }
@@ -114,11 +121,13 @@ public final class ThemeApplier {
     /** 背景色：纯色底（tab 指示条/开屏短线）与粉色徽章底 */
     private static void applyBackground(View view, Context context, int primary) {
         Drawable background = view.getBackground();
-        if (background == null) return;
+        if (background == null || view.getTag(R.id.theme_owned_accent) != null) return;
 
         if (background instanceof ColorDrawable) {
             if (((ColorDrawable) background).getColor() == DEFAULT_PRIMARY) {
-                view.setBackgroundColor(primary);
+                ColorDrawable solid = (ColorDrawable) background.mutate();
+                if (solid != background) view.setBackground(solid);
+                Accent.shape(view, solid, DEFAULT_PRIMARY, primary);
             }
             return;
         }
@@ -130,6 +139,98 @@ public final class ThemeApplier {
             badge.setColor(primary);
             badge.setCornerRadius(context.getResources().getDimension(R.dimen.badge_round));
             view.setBackground(badge);
+            Accent.shape(view, badge, DEFAULT_PRIMARY, primary);
+        } else if (Build.VERSION.SDK_INT >= 24 && background instanceof GradientDrawable
+                && !background.isStateful() && !(view instanceof EditText)) {
+            ColorStateList solid = ((GradientDrawable) background).getColor();
+            if (solid != null && !solid.isStateful()
+                    && (solid.getDefaultColor() & 0xffffff) == (DEFAULT_PRIMARY & 0xffffff)) {
+                GradientDrawable shape = (GradientDrawable) background.mutate();
+                if (shape != background) view.setBackground(shape);
+                Accent.shape(view, shape, solid.getDefaultColor(), primary);
+            }
+        }
+    }
+
+    /** Per-view identity guard. A replacement tint, cursor or drawable belongs to its caller. */
+    private static final class Accent {
+        Drawable shape, originalCursor, cursor;
+        ColorStateList underline;
+        int original, last;
+        boolean ownsHighlight;
+
+        static void shape(View view, Drawable shape, int original, int primary) {
+            Accent state = new Accent();
+            state.shape = shape;
+            state.original = original;
+            view.setTag(R.id.theme_owned_accent, state);
+            state.fill(primary);
+        }
+
+        void fill(int primary) {
+            last = (original & 0xff000000) | (primary & 0xffffff);
+            if (shape instanceof ColorDrawable) ((ColorDrawable) shape).setColor(last);
+            else ((GradientDrawable) shape).setColor(last);
+        }
+
+        void install(EditText edit, int primary) {
+            original = edit.getHighlightColor();
+            ownsHighlight = true;
+            edit.setHighlightColor(last = 0x4d000000 | (primary & 0xffffff));
+            if (!(edit instanceof AccentEditText)) return;
+            if (Build.VERSION.SDK_INT >= 29) {
+                originalCursor = edit.getTextCursorDrawable();
+                Drawable fresh = AppCompatResources.getDrawable(edit.getContext(), R.drawable.cursor_drawable);
+                if (fresh != null) {
+                    cursor = fresh.mutate();
+                    cursor.setTint(primary);
+                    edit.setTextCursorDrawable(cursor);
+                }
+            }
+            if (((AccentEditText) edit).usesDefaultUnderline() && ViewCompat.getBackgroundTintList(edit) == null)
+                tint(edit, primary);
+        }
+
+        void tint(EditText edit, int primary) {
+            int normal = themeColor(edit.getContext(), androidx.appcompat.R.attr.colorControlNormal, 0xff707070);
+            underline = new ColorStateList(new int[][]{
+                    {-android.R.attr.state_enabled}, {android.R.attr.state_focused},
+                    {android.R.attr.state_pressed}, {}
+            }, new int[]{0x61000000 | (normal & 0xffffff), primary, primary, normal});
+            ViewCompat.setBackgroundTintList(edit, underline);
+        }
+
+        void update(View view, boolean reset) {
+            int primary = reset ? original : ThemeManager.getPrimary();
+            if (shape != null) {
+                if (view.getBackground() != shape) {
+                    view.setTag(R.id.theme_owned_accent, null);
+                    return;
+                }
+                if (shape instanceof ColorDrawable) {
+                    if (((ColorDrawable) shape).getColor() != last) return;
+                } else if (Build.VERSION.SDK_INT >= 24) {
+                    ColorStateList current = ((GradientDrawable) shape).getColor();
+                    if (current == null || current.isStateful() || current.getDefaultColor() != last) return;
+                }
+                fill(primary);
+            } else {
+                EditText edit = (EditText) view;
+                if (ownsHighlight && edit.getHighlightColor() == last) {
+                    last = reset ? original : 0x4d000000 | (primary & 0xffffff);
+                    edit.setHighlightColor(last);
+                } else ownsHighlight = false;
+                if (Build.VERSION.SDK_INT >= 29 && cursor != null && edit.getTextCursorDrawable() == cursor) {
+                    if (reset) edit.setTextCursorDrawable(originalCursor);
+                    else cursor.setTint(primary);
+                }
+                if (underline != null && ViewCompat.getBackgroundTintList(edit) == underline) {
+                    if (reset || !((AccentEditText) edit).usesDefaultUnderline())
+                        ViewCompat.setBackgroundTintList(edit, null);
+                    else tint(edit, primary);
+                }
+            }
+            if (reset) view.setTag(R.id.theme_owned_accent, null);
         }
     }
 
@@ -171,7 +272,7 @@ public final class ThemeApplier {
         if (Build.VERSION.SDK_INT >= 23) {
             try {
                 ColorStateList tint = TextViewCompat.getCompoundDrawableTintList(textView);
-                if (tint != null && tint.getColorForState(textView.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+                if (tint != null && !tint.isStateful() && tint.getColorForState(textView.getDrawableState(), 0) == DEFAULT_PRIMARY) {
                     TextViewCompat.setCompoundDrawableTintList(textView, ColorStateList.valueOf(primary));
                 }
             } catch (Throwable ignored) {
@@ -206,7 +307,7 @@ public final class ThemeApplier {
         if (Build.VERSION.SDK_INT < 21) return;
         try {
             ColorStateList tint = progressBar.getProgressTintList();
-            if (tint != null && tint.getColorForState(progressBar.getDrawableState(), 0) == DEFAULT_PRIMARY) {
+            if (tint != null && !tint.isStateful() && tint.getColorForState(progressBar.getDrawableState(), 0) == DEFAULT_PRIMARY) {
                 progressBar.setProgressTintList(ColorStateList.valueOf(primary));
             }
         } catch (Throwable ignored) {
