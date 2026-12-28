@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [19, 21]
+        api: [19, 21, 28]
     env:
       TEST_API: ${{ matrix.api }}
       CI_EXPECTED_API: ${{ matrix.api }}
@@ -62,7 +62,7 @@ jobs:
           prefix="$RUNNER_TEMP/short-result"
           shapes=(square round)
           case "$TEST_API:$selection" in
-            19:both) ;;
+            19:both|28:both) ;;
             21:square|21:round)
               shapes=("$selection")
               prefix="$prefix-$selection"
@@ -121,13 +121,17 @@ jobs:
               ! grep -Eq 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL[: ]|^java\..*(Exception|Error)' "$out"
           }
           failed=0
-          if [[ "$TEST_API" == 19 ]]; then
-            for c in expiry manual; do
+          cases=(expiry enhanced)
+          if [[ "$TEST_API" == 19 ]]; then cases+=(manual); fi
+          if [[ "$selection" != round ]]; then
+            for c in "${cases[@]}"; do
+              adb shell am force-stop "$app"
               out="$RUNNER_TEMP/short-result-$c"
               if ! timeout 90 adb shell am instrument -w -r -e suite short-media -e case "$c" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out"; then failed=1; fi
-              if ! verify_terminal "$out" "PASS short-media $c SDK 19"; then failed=1; fi
+              if ! verify_terminal "$out" "PASS short-media $c SDK $TEST_API"; then failed=1; fi
             done
           fi
+          if [[ "$TEST_API" == 28 ]]; then exit "$failed"; fi
           source scripts/ui/offline-feed-log-capture.sh
           trap offline_log_cleanup EXIT
           for shape in "${shapes[@]}"; do
@@ -196,8 +200,8 @@ jobs:
           test "$failed" = 0
           CHECK
       # Keep the already-verified KitKat path, including both old short-media modes.
-      - name: KitKat original native guest (both shapes)
-        if: matrix.api == 19
+      - name: KitKat both shapes and API 28 transport guest
+        if: matrix.api == 19 || matrix.api == 28
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -206,7 +210,7 @@ jobs:
           avd-name: cached_short_${{ matrix.api }}
           emulator-port: 5554
           force-avd-creation: true
-          ram-size: 768M
+          ram-size: ${{ matrix.api == 28 && '1536M' || '768M' }}
           emulator-boot-timeout: 720
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
           script: export ANDROID_SERIAL=emulator-5554 && bash scripts/ci-isolate-emulator.sh > "$RUNNER_TEMP/short-result-fence.txt" && cat "$RUNNER_TEMP/short-result-fence.txt" && bash "$RUNNER_TEMP/media-check.sh"

@@ -300,6 +300,7 @@ public class ThemeColorActivity extends BaseActivity {
      */
     private void refreshPreview() {
         int seed = ThemeManager.getSeed();
+        com.RobinNotBad.BiliClient.ui.theme.ThemeApplier.apply(hexInput);
         renderPreview(ThemeManager.getPrimary(), false);
         refreshSwatchSelection();
 
