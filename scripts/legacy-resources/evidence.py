@@ -936,7 +936,50 @@ def hiwear_auto_warning_evidence(api, ack, probes):
             and (api=="28" or (ack,probes)==(0,0)))
 
 
-def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
+def hiwear_auto_rejected_sample_diagnostic(sample, primary, api, suite, marker, w, h, counts,
+                                           window, area, coverage, contrast, late):
+    """Only the same scored title candidate, never a post-failure frame or a pass."""
+    if (api!="21" or suite!="hiwear-auto-square" or not marker.startswith("HIWEAR_AUTO_TITLE square recommend ")
+            or late or not (0<=window<2147483647) or (coverage,contrast)==(0,0)
+            or (coverage>=450 and contrast>=20)):
+        return ""
+    expected=(("HiwearLegacyAutomaticContract","touch"),("HiwearLegacyAutomaticContract","exercise"),
+              ("HiwearLegacyAutomaticContract","run"),("HiwearLegacyAutomaticContract","run"),
+              ("KitkatWatchUiDeviceTest","onStart"))
+    if len(primary)<len(expected):
+        return ""
+    for (line,frame),(name,method) in zip(primary,expected):
+        if (frame[1]!="com.RobinNotBad.BiliClient.ui."+name or frame[2]!=method
+                or not re.fullmatch(r".*\("+name+r"\.java:[1-9][0-9]{0,4}\)",line)):
+            return ""
+    integer=r"(?:0|[1-9][0-9]{0,9}|-[1-9][0-9]{0,5})"
+    m=re.fullmatch(r"frame=([1-9][0-9]{0,3}) values=("+integer+r"(?:,"+integer+r"){27})"
+                   r" score=(0|[1-9][0-9]{0,3}),(0|[1-9][0-9]{0,2})",sample)
+    if not m:
+        return ""
+    frame=int(m[1]); values=tuple(map(int,m[2].split(",")))
+    poll,owner,ox,oy,tw,th,rows,left_offset,top_offset,top,bottom,baseline=values[:12]
+    shown,scroll,ink,crop=(values[i:i+4] for i in (12,16,20,24))
+    if (tuple(map(int,m.groups()[2:]))!=(coverage,contrast)
+            or not 1<=frame<=counts[13] or not frame<=poll<=counts[0] or owner!=window
+            or not all(-200000<=n<=200000 for n in (ox,oy,left_offset,top_offset))
+            or not (8<=tw and 8<=th and tw*th<=min(area,200000))
+            or not (0<top<=baseline<bottom<th and bottom-top>=4)
+            or rows!=min(th,max(8,bottom+3))):
+        return ""
+    def contains(outer,inner):
+        return (outer[0]<=inner[0]<inner[2]<=outer[2] and outer[1]<=inner[1]<inner[3]<=outer[3])
+    display=(0,0,w,h)
+    visible=(max(shown[0],scroll[0]),max(shown[1],scroll[1]),min(shown[2],scroll[2]),min(shown[3],scroll[3]))
+    line=(ox,oy+top,ox+tw,oy+bottom)
+    if (not contains(display,shown) or not contains(display,scroll)
+            or not contains(visible,crop) or not contains(crop,ink) or not contains(line,crop)
+            or any(n>2 for n in (ink[0]-crop[0],ink[1]-crop[1],crop[2]-ink[2],crop[3]-ink[3]))):
+        return ""
+    return " HIWEAR_AUTO_REJECT_SAMPLE "+sample
+
+
+def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None, sample_unique=False):
     """Only fixed shape/phase/numeric fields bound to the primary test frame."""
     if suite not in HIWEAR_AUTO_SUITES:
         return ""
@@ -945,6 +988,11 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
     if not header.startswith(prefix):
         return ""
     marker=header[len(prefix):]
+    sampled=""
+    if marker.startswith("HIWEAR_AUTO_TITLE "):
+        marker,_,sampled=marker.partition(" HIWEAR_AUTO_REJECT_SAMPLE ")
+        if not sample_unique:
+            sampled=""
     methods=set(frame[2] for line,frame in primary
                 if frame[1]=="com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract"
                 and re.fullmatch(r".*\(HiwearLegacyAutomaticContract\.java:[1-9][0-9]{0,4}\)",line))
@@ -1000,7 +1048,8 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
                 and state[0] in (0,1,2) and state[3] in (0,1,2)
                 and all(state[i] in (0,1) for i in (1,2,4,5,6,7,8,9))
                 and hiwear_auto_warning_evidence(api,ack,probes) and probes<=counts[0]):
-            return " " + marker
+            return " " + marker + hiwear_auto_rejected_sample_diagnostic(
+                sampled,primary,api,suite,marker,w,h,counts,window,area,coverage,contrast,late)
     return ""
 
 
@@ -1127,7 +1176,8 @@ def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
             break
     return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
             + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable")
-            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api))
+            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api,
+                                              text.count("HIWEAR_AUTO_REJECT_SAMPLE")==1))
 
 
 def hiwear_auto_receipts(text, api, suite, scale):

@@ -343,6 +343,62 @@ run_suite "$1" "$2"
                                       "counts=25,25,25,25,25,25,25,25,1,0,0,0,0,0").replace("area=201000","area=63")):
             self.assertNotIn("HIWEAR_AUTO_",hiwear_auto_failure_diagnostic(failing(invalid,"touch"),"hiwear-auto-square"))
 
+    def test_rejected_sample_is_exact_scalar_failure_only(self):
+        # Synthetic candidate coordinates, deliberately not an emulator frame.
+        # Example shape mirrors the red API21 recommend-title envelope.
+        marker=("HIWEAR_AUTO_TITLE square recommend physical=480,800 "
+                "counts=159,158,158,158,158,158,158,158,158,158,158,158,158,158 "
+                "window=111 area=80864 shown=62,251,417,469 scroll=62,251,417,555 "
+                "score=181,25 late=0 state=1,1,0,2,0,1,1,1,1,0,4,0 warning=0,0")
+        numbers=(158,111,59,248,361,224,38,3,3,3,35,28,
+                 62,251,417,469,62,251,417,555,64,256,142,273,62,254,144,275)
+        sample="HIWEAR_AUTO_REJECT_SAMPLE frame=157 values="+",".join(map(str,numbers))+" score=181,25"
+        frames="".join("\n\tat com.RobinNotBad.BiliClient.ui."+name+"."+method+"("+name+".java:"+str(line)+")"
+                       for name,method,line in (("HiwearLegacyAutomaticContract","touch",678),
+                                                ("HiwearLegacyAutomaticContract","exercise",217),
+                                                ("HiwearLegacyAutomaticContract","run",135),
+                                                ("HiwearLegacyAutomaticContract","run",95),
+                                                ("KitkatWatchUiDeviceTest","onStart",105)))
+        def failing(s=sample,m=marker,f=frames,terminal="0"):
+            return ("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "+m+" "+s+
+                    f+"\nINSTRUMENTATION_CODE: "+terminal+"\n")
+        good=failing()
+        self.assertIn(sample,hiwear_auto_failure_diagnostic(good,"hiwear-auto-square","21"))
+        with self.assertRaises(ValueError) as failure:
+            verify_result(good,"21","hiwear-auto-square","180")
+        self.assertIn(sample,str(failure.exception))
+        for api,suite in (("19","hiwear-auto-square"),("28","hiwear-auto-square"),("21","hiwear-auto-round")):
+            self.assertNotIn("REJECT_SAMPLE",hiwear_auto_failure_diagnostic(good,suite,api))
+        def changed(index,value):
+            values=list(numbers);values[index]=value
+            return sample.replace(",".join(map(str,numbers)),",".join(map(str,values)),1)
+        negatives=(failing(sample+" SECRET"),failing(sample+" "+sample),
+                   "INSTRUMENTATION_STATUS: stream=\n"+sample+"\nINSTRUMENTATION_STATUS_CODE: 0\n"+good,
+                   failing(m=marker.replace("score=181,25","score=0,0"),s=sample.replace("score=181,25","score=0,0")),
+                   failing(sample.replace("frame=157","frame=159")),failing(sample.replace("score=181,25","score=180,25")),
+                   failing(changed(0,160)),failing(changed(0,100)),failing(changed(1,112)),
+                   failing(changed(4,362)),failing(changed(6,39)),failing(changed(8,999999)),failing(changed(11,36)),
+                   failing(changed(12,-1)),failing(changed(17,270)),failing(changed(23,285)),failing(changed(24,61)),
+                   failing(m=marker.replace(" square recommend "," square menu ")),
+                   failing(m=marker.replace("score=181,25 late=0","score=450,20 late=1"),
+                           s=sample.replace("score=181,25","score=450,20")),
+                   failing(f=frames.replace(".touch(",".badge(",1)),failing(f=frames.replace(".exercise(",".unrelated(",1)),
+                   failing(f=frames.replace("HiwearLegacyAutomaticContract.java:678","Other.java:678",1)),
+                   failing(terminal="-1"))
+        for bad in negatives:
+            diagnostic=hiwear_auto_failure_diagnostic(bad,"hiwear-auto-square","21")
+            self.assertNotIn("REJECT_SAMPLE",diagnostic)
+            self.assertNotIn("SECRET",diagnostic)
+            with self.assertRaises(ValueError):verify_result(bad,"21","hiwear-auto-square","180")
+        # A successful terminal cannot be supplemented with a red-only sample.
+        digests={"menu":("1"*64,"2"*64,"3"*64,"4"*64),"recommend":("5"*64,"6"*64,"7"*64,"8"*64)}
+        passed=envelope("square",digests,api="21")
+        verify_result(passed,"21","hiwear-auto-square","180")
+        supplement="INSTRUMENTATION_STATUS: stream=\n"+sample+"\nINSTRUMENTATION_STATUS_CODE: 0\n"
+        with self.assertRaises(ValueError):
+            verify_result(passed.replace("INSTRUMENTATION_RESULT: ",supplement+"INSTRUMENTATION_RESULT: "),"21","hiwear-auto-square","180")
+
+
     def test_original_png_crc_hash_geometry_and_contrast(self):
         with tempfile.TemporaryDirectory() as td:
             folder=Path(td)

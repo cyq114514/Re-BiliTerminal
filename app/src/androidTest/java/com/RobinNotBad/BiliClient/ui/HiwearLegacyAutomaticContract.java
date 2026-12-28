@@ -414,6 +414,33 @@ final class HiwearLegacyAutomaticContract {
         // active, dialog(0none/1allocated/2showing), focus, alive, attached,
         // enabled, success, failure, accepted/invalid request counts.
         final int[] state=new int[12];
+        // Fixed scalar observations only, and only for the known API21 square
+        // recommendation title failure. No bitmap, pixel/mask array or extra
+        // owner/window query is retained. A successful run emits nothing.
+        private final int[] sample,bestSample;
+        private int bestSampleFrame;
+        TitleProbe(boolean sampleEnabled){
+            sample=sampleEnabled?new int[28]:null;
+            bestSample=sampleEnabled?new int[28]:null;
+        }
+        private void putRect(int[] values,int at,Rect r){
+            values[at]=r.left;values[at+1]=r.top;
+            values[at+2]=r.right;values[at+3]=r.bottom;
+        }
+        void candidate(int window,int[] origin,int w,int h,int rows,int leftOffset,
+                       int topOffset,int top,int bottom,int baseline,Rect ink,Rect crop,int maskSize){
+            if(sample==null)return;
+            sample[0]=count[0];sample[1]=window;
+            sample[2]=origin[0];sample[3]=origin[1];
+            sample[4]=w;sample[5]=h;sample[6]=rows;
+            sample[7]=leftOffset;sample[8]=topOffset;
+            sample[9]=top;sample[10]=bottom;sample[11]=baseline;
+            putRect(sample,12,shown);putRect(sample,16,scroll);
+            putRect(sample,20,ink);putRect(sample,24,crop);
+            // The array length is already fixed by the actual generated crop.
+            // Keep no raw mask; a contradictory size disables just this sample.
+            if(maskSize!=(long)crop.width()*crop.height())sample[0]=0;
+        }
         void hit(int stage){count[stage]++;}
         void score(double[] s){
             // Floor the pair from the same sampled frame: a near miss
@@ -423,6 +450,15 @@ final class HiwearLegacyAutomaticContract {
             lastCoverage=cov;lastContrast=contrast;
             if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
                 bestCoverage=cov;bestContrast=contrast;
+                if(bestSample!=null){
+                    bestSampleFrame=0;
+                    // realFrame calls score only after the existing exact
+                    // modal-owner checks before AND after that screenshot.
+                    if((s[0]<.45||s[1]<20)&&sample[0]==count[0]&&sample[1]==lastWindow){
+                        System.arraycopy(sample,0,bestSample,0,sample.length);
+                        bestSampleFrame=count[13];
+                    }
+                }
             }
         }
         void lateFrame(){
@@ -438,6 +474,13 @@ final class HiwearLegacyAutomaticContract {
         String values(){
             return "counts="+numbers(count)+" window="+lastWindow+" area="+area+" shown="+rect(shown)+" scroll="+rect(scroll)
                     +" score="+bestCoverage+","+bestContrast+" late="+(late?1:0)+" state="+numbers(state);
+        }
+        String rejectedSample(){
+            // This is the earlier scored frame's candidate, not the separate
+            // post-timeout failure PNG. Never make it an acceptance witness.
+            if(bestSample==null||bestSampleFrame<=0||late||bestSample[1]!=lastWindow)return "";
+            return " HIWEAR_AUTO_REJECT_SAMPLE frame="+bestSampleFrame+" values="+numbers(bestSample)
+                    +" score="+bestCoverage+","+bestContrast;
         }
     }
     /** Passive snapshot taken on the same main-thread poll. No request, no
@@ -521,7 +564,8 @@ final class HiwearLegacyAutomaticContract {
         Bitmap template=Bitmap.createBitmap(w,rows,Bitmap.Config.ARGB_8888);
         try{
             Canvas canvas=new Canvas(template);
-            canvas.translate(margin+message.getCompoundPaddingLeft()-message.getScrollX(),topOffset);
+            int leftOffset=margin+message.getCompoundPaddingLeft()-message.getScrollX();
+            canvas.translate(leftOffset,topOffset);
             layout.draw(canvas);
             int[] alpha=new int[w*rows];template.getPixels(alpha,0,w,0,0,w,rows);
             for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
@@ -537,6 +581,9 @@ final class HiwearLegacyAutomaticContract {
             for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
                 mask[y*crop.width()+x]=alpha[(crop.top-origin[1]+y)*w+crop.left-origin[0]+x];
             proof.hit(10);
+            if(proof.sample!=null)
+                proof.candidate(o.window,origin,w,h,rows,leftOffset,topOffset,top,bottom,
+                        topOffset+layout.getLineBaseline(0),ink,crop,mask.length);
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,mask);
         }finally{template.recycle();}
     }
@@ -583,7 +630,7 @@ final class HiwearLegacyAutomaticContract {
         long end=titleDeadline;
         Owned[] owner={null};OfflineFeedDeviceEvidence.EntryTarget[] glyph={null};
         String titleSha=null,firstSha=null,hitSha=null,titleInk=null,touchInk=null;int x=0,y=0,window=-1,strokes=0;
-        TitleProbe titleProof=new TitleProbe();
+        TitleProbe titleProof=new TitleProbe(Build.VERSION.SDK_INT==21&&!round&&"recommend".equals(phase));
         int beforeProbes=warningRecovery.probes();
         boolean beforeAck=warningRecovery.acknowledged();
         while(SystemClock.uptimeMillis()<titleDeadline){
@@ -629,7 +676,7 @@ final class HiwearLegacyAutomaticContract {
         int warningProbes=warningRecovery.probes()-beforeProbes;
         if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
-                +" warning="+warningAck+","+warningProbes);
+                +" warning="+warningAck+","+warningProbes+titleProof.rejectedSample());
         step(phase+"-button");
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
