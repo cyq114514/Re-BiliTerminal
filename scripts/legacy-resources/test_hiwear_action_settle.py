@@ -11,6 +11,9 @@ class ActionSettleTest(unittest.TestCase):
         src = (root / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java").read_text()
         policy = src.split("// BEGIN KITKAT ACTION SETTLE")[1].split("// END KITKAT ACTION SETTLE")[0]
         program = """class SettleTest {
+            static class R { static class id {
+                static int hiwear_account_scroll=10,hiwear_login=1,hiwear_cancel=2,hiwear_logout=3;
+            }}
             static final class Snapshot {
                 final int label;
                 Snapshot(int label){this.label=label;}
@@ -19,6 +22,14 @@ class ActionSettleTest(unittest.TestCase):
             static void check(boolean b){if(!b)throw new AssertionError();}
         """ + policy + """
             public static void main(String[] args){
+                for(int action=1;action<=3;action++){
+                    check(needsActionSettle(19,true,10,action));
+                    check(!needsActionSettle(19,false,10,action));
+                    check(!needsActionSettle(19,true,11,action));
+                    check(!needsActionSettle(21,true,10,action));
+                    check(!needsActionSettle(30,true,10,action));
+                }
+                check(!needsActionSettle(19,true,10,4));
                 Object token=new Object();
                 Snapshot label=new Snapshot(1);
                 for(int fault=0;fault<8;fault++){

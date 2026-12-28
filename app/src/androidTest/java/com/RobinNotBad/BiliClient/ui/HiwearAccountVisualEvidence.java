@@ -882,6 +882,11 @@ public final class HiwearAccountVisualEvidence {
     }
 
     // BEGIN KITKAT ACTION SETTLE
+    private static boolean needsActionSettle(int sdk,boolean clickable,int scrollId,int action){
+        return sdk==19&&clickable&&scrollId==R.id.hiwear_account_scroll
+                &&(action==R.id.hiwear_login||action==R.id.hiwear_cancel||action==R.id.hiwear_logout);
+    }
+
     private static final class ActionSettle {
         private Object token;
         private int window,scroll;
@@ -919,8 +924,8 @@ public final class HiwearAccountVisualEvidence {
 
     private Proof painted(Activity a,TextView view,int scrollId,boolean clickable,int expectedConsents){
         long end=SystemClock.uptimeMillis()+6500;
-        ActionSettle settle=Build.VERSION.SDK_INT==19&&clickable&&scrollId==R.id.hiwear_account_scroll
-                &&(view.getId()==R.id.hiwear_login||view.getId()==R.id.hiwear_cancel)?new ActionSettle():null;
+        ActionSettle settle=needsActionSettle(Build.VERSION.SDK_INT,clickable,scrollId,view.getId())
+                ?new ActionSettle():null;
         Snapshot prior=null;Bitmap oldFrame=null;double[] oldScore=null;int oldWindow=-1;
         try {
             while(SystemClock.uptimeMillis()<end){
