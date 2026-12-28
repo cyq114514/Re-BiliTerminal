@@ -131,16 +131,22 @@ def failure_ids(xml_bytes, selected):
         fixed = []
         if not re.search(rb"&#(?:0*10|[xX]0*[aA]);", xml_bytes):
             fixed = primary_frames(trace, classname, selected[key])
-            # The settings test delegates all touch and persistence checks to
-            # this exact helper. Report only checked-in primary stack locations.
-            if fixed and key == (BASE + "ui.UiSmokeTest", "commentPreferenceSwitchesAreRealAndIndependent"):
-                helper = BASE + "ui.ReplyPreferencesDeviceContract"
+            # These settings tests delegate touch and persistence checks to
+            # exact checked-in helpers. Report only their primary stack locations.
+            helper = {
+                (BASE + "ui.UiSmokeTest", "commentPreferenceSwitchesAreRealAndIndependent"):
+                    BASE + "ui.ReplyPreferencesDeviceContract",
+                (BASE + "ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag"):
+                    BASE + "ui.PlayerMoreSortTouch",
+            }.get(key)
+            if fixed and helper is not None:
                 raw = bounded(SOURCE / Path(*helper.split(".")).with_suffix(".java"), SOURCE_LIMIT)
                 if raw:
                     entry = re.search(r"(?m)^[ \t]+at " + re.escape(classname + "." + method)
                                       + r"\(" + re.escape(fixed[0]) + r"\)$", trace)
                     locations = primary_frames(trace[:entry.start()], helper, len(raw.splitlines())) if entry else []
-                    fixed = locations[:3] + fixed[:1]
+                    if locations:
+                        fixed = locations[:3] + fixed[:1]
         if fixed:
             line += " frames=" + ",".join(fixed)
         failures.append(line)
