@@ -3,6 +3,8 @@ import base64
 import contextlib
 import hashlib
 import struct
+import tempfile
+from pathlib import Path
 import subprocess
 import unittest
 from unittest import mock
@@ -96,13 +98,14 @@ class Fake:
     def shell(self, args, **kw):
         self.calls.append(args[-1])
         if "mkdir " in args[-1]:
-            raw = b"drwx------ shell shell fixture\r\nREBILI_CREATED\r\n"
+            basename = args[-1].split("ls -ldn ")[1].split()[0].split("/")[-1].encode()
+            raw = b"drwx------ 2000     2000              2026-12-28 05:20 "+basename+b"\r\nREBILI_CREATED\r\n"
             if self.broken == "create":
                 raw = b"unexpected stdout\r\n"
             if self.broken == "foreign-owner":
-                raw = b"drwx------ root root fixture\r\nREBILI_CREATED\r\n"
+                raw = raw.replace(b"2000", b"0")
         elif "run-as " in args[-1]:
-            raw = b"-rw------- shell shell payload\r\nREBILI_COPIED\r\n"
+            raw = (b"-rw------- 2000     2000     %8d 2026-12-28 05:20 payload\r\nREBILI_COPIED\r\n" % len(self.payload))
             if self.broken == "copy":
                 raw = b"permission denied\r\n"
         elif "rmdir " in args[-1]:
@@ -123,6 +126,39 @@ class Fake:
 class OneTransferTest(unittest.TestCase):
     def perform(self, fake, correct=b"A\r\n\x00\xff"):
         return q.transfer_once(q.SHOTS[0], receipt(correct), run=fake.shell, pull=fake.pull)
+
+    def test_kitkat_numeric_metadata_and_no_cleanup_of_unknown_directory(self):
+        row = b"-rw------- 2000 2000 40885 2026-12-28 05:20 payload"
+        def parse(line):
+            return q.permission_witness([line, b"REBILI_COPIED"], "payload", directory=False)
+        self.assertEqual(40885, parse(row))
+        for invalid in (row.replace(b"2000 2000", b"2000 1000"), row.replace(b"2000", b"shell"),
+                        row.replace(b"-rw-------", b"lrwxrwxrwx"), row.replace(b"40885", b"0"),
+                        row.replace(b"40885", b"4194305"), row+b" -> other", row+b"2", row+b"\x0b"):
+            with self.assertRaises(q.TransportFailure):
+                parse(invalid)
+        fake = Fake(b"A", broken="foreign-owner")
+        with self.assertRaises(q.TransportFailure):
+            self.perform(fake)
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_real_six_source_receipts_match_before_one_receive(self):
+        data = {r["name"]: bytes((i*131+17)&255 for i in range(r["length"])) for r in q.expected_preflight()}
+        raw = "".join(f"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE {k} length={len(v)} sha={receipt(v)[1]}\n"
+                      "INSTRUMENTATION_STATUS_CODE: 0\n" for k,v in data.items()).encode()
+        raw += b"INSTRUMENTATION_RESULT: stream=PASS qookie transfer preflight SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        transfer = q.transfer_once
+        def send(name, expected):
+            fake = Fake(data[name])
+            result = transfer(name, expected, run=fake.shell, pull=fake.pull)
+            self.assertEqual(len(fake.calls), 4)
+            return result
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "transfer_once", side_effect=send) as once:
+            q.run_preflight(raw, Path(folder))
+            self.assertEqual(once.call_count, 6)
+            with self.assertRaises(q.TransportFailure):
+                q.run_preflight(raw.replace(b"length=32767", b"length=32766"), Path(folder))
+            self.assertEqual(once.call_count, 6)
 
     def test_exact_once_and_no_permission_expansion(self):
         fake = Fake(b"A\r\n\x00\xff")
@@ -145,8 +181,8 @@ class OneTransferTest(unittest.TestCase):
         self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
 
     def test_copy_and_pull_fail_closed(self):
-        for break_stage, expected, pulls in (("create", "stage-mode", 0), ("foreign-owner", "stage-mode", 0),
-                                               ("copy", "stage-mode", 0), ("pull", "pull-once", 1)):
+        for break_stage, expected, pulls in (("create", "stage-dir-framing", 0), ("foreign-owner", "stage-dir-owner", 0),
+                                               ("copy", "stage-file-framing", 0), ("pull", "pull-once", 1)):
             fake = Fake(b"A", broken=break_stage)
             with self.assertRaises(q.TransportFailure) as caught:
                 self.perform(fake)

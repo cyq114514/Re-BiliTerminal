@@ -66,9 +66,12 @@ def terminal(lines, expected):
     return lines.index(result)
 
 
-def source_receipts(raw):
+def source_receipts(raw, *, fixture=False):
     lines = exact_lines(raw)
-    result = terminal(lines, "PASS legacy resources SDK 19")
+    result = terminal(lines, "PASS qookie transfer preflight SDK 19" if fixture else "PASS legacy resources SDK 19")
+    inventory = PREFLIGHT if fixture else SHOTS
+    if fixture:
+        require(result == 2 * len(inventory) and len(lines) == result + 2, "preflight-framing")
     result_map = {}
     for i, line in enumerate(lines):
         if MARKER not in line:
@@ -78,9 +81,9 @@ def source_receipts(raw):
         require(m is not None and i+1 < result and lines[i+1] == "INSTRUMENTATION_STATUS_CODE: 0",
                 "source-receipt")
         name, length, sha = m.group(1), int(m.group(2)), m.group(3)
-        require(name in SHOTS and name not in result_map and length <= MAX_BYTES, "source-inventory")
+        require(name in inventory and name not in result_map and length <= MAX_BYTES, "source-inventory")
         result_map[name] = (length, sha)
-    require(tuple(result_map) == SHOTS, "source-inventory")
+    require(tuple(result_map) == inventory, "source-inventory")
     return result_map
 
 
@@ -115,14 +118,27 @@ def shell_lines(run, script, stage):
     require(proc.returncode == 0 and not proc.stderr and len(proc.stdout) <= 1024, stage)
     out = proc.stdout.replace(b"\r\n", b"\n")
     require(b"\r" not in out and out.endswith(b"\n"), stage)
-    return out.splitlines()
+    return out[:-1].split(b"\n")
 
 
-def permission_witness(lines, mode, marker, stage):
-    # A fixed isolated shell path only; never emit raw listing or arbitrary guest text.
-    fields = lines[0].split() if len(lines) == 2 else []
-    require(len(fields) >= 3 and fields[0] == mode and fields[1] in (b"shell", b"2000")
-            and lines[1] == marker, stage)
+def permission_witness(lines, basename, *, directory):
+    # Android 4.4.4 toolbox ls -ln prints the numeric uid/gid, no nlink,
+    # a decimal byte count only for regular files, then date, time and basename.
+    stage = "stage-dir" if directory else "stage-file"
+    marker = b"REBILI_CREATED" if directory else b"REBILI_COPIED"
+    mode = b"drwx------" if directory else b"-rw-------"
+    require(len(lines) == 2 and lines[1] == marker, stage + "-framing")
+    fields = re.fullmatch(rb"([^ ]+) +([0-9]+) +([0-9]+) +" +
+                          (b"" if directory else rb"([0-9]+) +") +
+                          rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} " +
+                          re.escape(basename.encode("ascii")), lines[0])
+    require(fields is not None, stage + "-listing")
+    require(fields[1] == mode, stage + "-mode")
+    require(fields[2] == fields[3] == b"2000", stage + "-owner")
+    if not directory:
+        require(re.fullmatch(rb"[1-9][0-9]{0,6}", fields[4]) and int(fields[4]) <= MAX_BYTES,
+                stage + "-size")
+        return int(fields[4])
 
 
 def pull_once(run, stage_path):
@@ -156,15 +172,16 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
     failure = None
     result = None
     try:
-        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ld {stage} && printf 'REBILI_CREATED\\n'",
+        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ldn {stage} && printf 'REBILI_CREATED\\n'",
                              "stage-create")
-        # Do not remove a directory unless the exact creation marker was seen.
-        created = bool(create and create[-1] == b"REBILI_CREATED")
-        permission_witness(create, b"drwx------", b"REBILI_CREATED", "stage-mode")
-        copied = shell_lines(run, f"umask 077; run-as {APP} cat {source} >{dest} && ls -l {dest} && "
+        permission_witness(create, stage.rsplit("/", 1)[1], directory=True)
+        created = True
+        copied = shell_lines(run, f"umask 077; run-as {APP} cat {source} >{dest} && ls -ln {dest} && "
                              "printf 'REBILI_COPIED\\n'", "copy-once")
-        permission_witness(copied, b"-rw-------", b"REBILI_COPIED", "stage-mode")
+        staged = permission_witness(copied, "payload", directory=False)
         result = pull(run, dest)  # exactly one binary sync-service receive
+        if len(result) != staged:
+            raise TransportFailure("pull-length", result)
         verify_source(result, expected)
     except TransportFailure as exc:
         failure = exc
@@ -209,13 +226,12 @@ def expected_preflight():
 
 
 def run_preflight(raw, out):
-    lines = exact_lines(raw)
-    terminal(lines, "PASS qookie transfer preflight SDK 19")
-    require(not any(line.startswith("INSTRUMENTATION_STATUS") for line in lines), "preflight-runner")
+    records = source_receipts(raw, fixture=True)
     proof = []
     for name, size in zip(PREFLIGHT, SIZES):
         known = bytes((i * 131 + 17) & 255 for i in range(size))
         expected = len(known), hashlib.sha256(known).hexdigest()
+        require(records[name] == expected, "preflight-producer")
         try:
             received = transfer_once(name, expected)
             if received != known:

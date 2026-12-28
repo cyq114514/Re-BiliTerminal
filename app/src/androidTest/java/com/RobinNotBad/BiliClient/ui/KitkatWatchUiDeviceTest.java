@@ -187,6 +187,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 return;
             }
             if (legacyResources) {
+                if (Build.VERSION.SDK_INT == 19) LegacyQookieTransferFixture.beginRender(this);
                 new LegacyResourcesAcceptance(this).run();
                 if (Build.VERSION.SDK_INT == 19) LegacyQookieTransferFixture.emitSources(this);
                 result.putString("stream", "PASS legacy resources SDK " + Build.VERSION.SDK_INT);

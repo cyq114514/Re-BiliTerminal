@@ -36,13 +36,22 @@ final class LegacyQookieTransferFixture {
         return context;
     }
 
+    private static File directory(Instrumentation runner, String name, boolean fresh) throws Exception {
+        Context context = isolated(runner);
+        return LegacyQookieSources.directory(new File(context.getApplicationInfo().dataDir),
+                context.getFilesDir(), name, fresh);
+    }
+
+    static void beginRender(Instrumentation runner) throws Exception {
+        directory(runner, "qookie-geometry", true);
+    }
+
     static void preflight(Instrumentation runner) throws Exception {
-        File directory = new File(isolated(runner).getFilesDir(), "qookie-transfer-fixture");
-        if (!directory.mkdir()) throw new AssertionError("preflight fixture directory not fresh");
+        File directory = directory(runner, "qookie-transfer-fixture", true);
         byte[] buffer = new byte[4096];
         for (int size : SIZES) {
-            File output = new File(directory, "bytes-" + size + ".bin");
-            if (output.exists()) throw new AssertionError("stale preflight fixture");
+            String name = "bytes-" + size + ".bin";
+            File output = LegacyQookieSources.regular(directory, name, true);
             try (FileOutputStream stream = new FileOutputStream(output)) {
                 for (int offset = 0; offset < size;) {
                     int count = Math.min(buffer.length, size - offset);
@@ -52,6 +61,7 @@ final class LegacyQookieTransferFixture {
                 }
             }
             if (output.length() != size) throw new AssertionError("preflight source length");
+            emit(runner, directory, name, name);
         }
     }
 
@@ -75,32 +85,36 @@ final class LegacyQookieTransferFixture {
 
     /** Independent binding to final private encoded bytes, after the existing renderer succeeds. */
     static void emitSources(Instrumentation runner) throws Exception {
-        File directory = new File(isolated(runner).getFilesDir(), "qookie-geometry");
+        File directory = directory(runner, "qookie-geometry", false);
+        for (String name : shotNames()) emit(runner, directory, name, name + ".b64");
+    }
+
+    private static void emit(Instrumentation runner, File directory, String name, String filename) throws Exception {
         byte[] buffer = new byte[8192];
         final char[] hex = "0123456789abcdef".toCharArray();
-        for (String name : shotNames()) {
-            File file = new File(directory, name + ".b64");
-            long expected = file.length(), count = 0;
-            if (!file.isFile() || expected <= 0 || expected > MAX_BYTES)
-                throw new AssertionError("invalid final Qookie source file");
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream stream = new FileInputStream(file)) {
-                int n;
-                while ((n = stream.read(buffer)) != -1) {
-                    count += n;
-                    if (count > expected) throw new AssertionError("Qookie source grew");
-                    digest.update(buffer, 0, n);
-                }
+        File file = LegacyQookieSources.regular(directory, filename, false);
+        long expected = file.length(), count = 0;
+        if (!file.isFile() || expected <= 0 || expected > MAX_BYTES)
+            throw new AssertionError("invalid final Qookie source file");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream stream = new FileInputStream(file)) {
+            LegacyQookieSources.regular(directory, filename, false);
+            int n;
+            while ((n = stream.read(buffer)) != -1) {
+                count += n;
+                if (count > expected) throw new AssertionError("Qookie source grew");
+                digest.update(buffer, 0, n);
             }
-            if (count != expected || file.length() != expected)
-                throw new AssertionError("Qookie source changed");
-            StringBuilder hash = new StringBuilder(64);
-            for (byte b : digest.digest()) {
-                hash.append(hex[(b & 255) >>> 4]).append(hex[b & 15]);
-            }
-            Bundle receipt = new Bundle();
-            receipt.putString("stream", "LEGACY_QOOKIE_SOURCE " + name + " length=" + count + " sha=" + hash);
-            runner.sendStatus(0, receipt);
         }
+        LegacyQookieSources.regular(directory, filename, false);
+        if (count != expected || file.length() != expected)
+            throw new AssertionError("Qookie source changed");
+        StringBuilder hash = new StringBuilder(64);
+        for (byte b : digest.digest()) {
+            hash.append(hex[(b & 255) >>> 4]).append(hex[b & 15]);
+        }
+        Bundle receipt = new Bundle();
+        receipt.putString("stream", "LEGACY_QOOKIE_SOURCE " + name + " length=" + count + " sha=" + hash);
+        runner.sendStatus(0, receipt);
     }
 }
