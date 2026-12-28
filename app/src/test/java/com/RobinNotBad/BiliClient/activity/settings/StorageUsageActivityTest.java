@@ -64,6 +64,12 @@ public class StorageUsageActivityTest {
                      Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
             StorageUsageActivity page = controller.get();
             AppStorageStats stats = AppStorageStats.collect(null);
+            stats.imageCoverage = AppStorageStats.Coverage.PARTIAL;
+            stats.audioCoverage = AppStorageStats.Coverage.COMPLETE;
+            stats.otherCoverage = AppStorageStats.Coverage.PARTIAL;
+            stats.cacheCoverage = AppStorageStats.Coverage.PARTIAL;
+            stats.apkCoverage = AppStorageStats.Coverage.COMPLETE;
+            stats.videoCoverage = AppStorageStats.Coverage.COMPLETE; // verified empty is 0B
             stats.imageBytes = 16L * 1024 * 1024;
             stats.audioBytes = 24L * 1024 * 1024;
             stats.otherBytes = 11L * 1024 * 1024;
@@ -72,11 +78,13 @@ public class StorageUsageActivityTest {
             page.renderStats(stats);
             String rows = allText(page.findViewById(R.id.storage_rows));
             assertTrue(rows.contains("统计状态\n部分结果"));
-            assertTrue(rows.contains("其中：图片缓存\n≈16.0MB"));
-            assertTrue(rows.contains("其中：音频缓存\n≈24.0MB"));
-            assertTrue(rows.contains("其中：其他缓存\n≈11.0MB"));
-            assertTrue(rows.contains("安装包\n≈7.0MB"));
-            assertTrue(rows.contains("应用缓存\n≈51.0MB"));
+            assertTrue(rows.contains("其中：图片缓存\n已计 16.0MB"));
+            assertTrue(rows.contains("其中：音频缓存\n24.0MB"));
+            assertTrue(rows.contains("其中：其他缓存\n已计 11.0MB"));
+            assertTrue(rows.contains("安装包\n7.0MB"));
+            assertTrue(rows.contains("应用缓存\n已计 51.0MB"));
+            assertTrue(rows.contains("视频缓存\n0B"));
+            assertTrue(rows.contains("图片下载\n未取得"));
             assertTrue(rows.contains("可用空间\n未取得"));
             assertTrue(rows.contains("设备总空间\n未取得"));
             assertFalse(rows.contains("清理应用缓存"));
@@ -98,6 +106,17 @@ public class StorageUsageActivityTest {
             assertNotNull(next);
             assertNotSame(first, next);
             assertFalse(next.get());
+            AppStorageStats stale = AppStorageStats.collect(null);
+            stale.videoBytes = 999;
+            stale.videoCoverage = AppStorageStats.Coverage.COMPLETE;
+            page.acceptScan(first, stale);
+            assertTrue(allText(page.findViewById(R.id.storage_rows)).contains("正在统计"));
+            assertFalse(allText(page.findViewById(R.id.storage_rows)).contains("999B"));
+            AppStorageStats fresh = AppStorageStats.collect(null);
+            fresh.videoBytes = 321;
+            fresh.videoCoverage = AppStorageStats.Coverage.COMPLETE;
+            page.acceptScan(next, fresh);
+            assertTrue(allText(page.findViewById(R.id.storage_rows)).contains("321B"));
         }
     }
 

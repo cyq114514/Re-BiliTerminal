@@ -61,7 +61,8 @@ public class AppStorageStatsTest {
         write(cache, "x/a", 10);
         write(videos, "nested/a", 20);
         AppStorageStats duplicate = scan(cache, cache, videos, null);
-        assertFalse(duplicate.partial);
+        assertEquals(AppStorageStats.Coverage.COMPLETE, duplicate.cacheCoverage);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, duplicate.pictureCoverage);
         assertEquals(10, duplicate.cacheBytes);
         assertEquals(20, duplicate.videoBytes);
         AppStorageStats overlapping = scan(cache, new File(cache, "x"), videos, new File(videos, "nested"));
@@ -69,6 +70,8 @@ public class AppStorageStatsTest {
         assertEquals(10, overlapping.cacheBytes);
         assertEquals(0, overlapping.videoBytes);
         assertEquals(0, overlapping.pictureBytes);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, overlapping.videoCoverage);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, overlapping.pictureCoverage);
         assertTrue(new File(videos, "nested/a").exists());
     }
 
@@ -100,6 +103,9 @@ public class AppStorageStatsTest {
         assertTrue(s.partial);
         assertEquals(5, s.cacheBytes);
         assertEquals(0, s.videoBytes);
+        assertEquals(AppStorageStats.Coverage.PARTIAL, s.otherCoverage);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, s.imageCoverage);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, s.videoCoverage);
         assertEquals(500, sentinel.length());
     }
 
@@ -107,11 +113,13 @@ public class AppStorageStatsTest {
         File parent = dir("parent"), missing = new File(parent, "missing");
         File notDir = write(parent, "file", 20);
         AppStorageStats absent = scan(missing, null, null, null);
-        assertFalse(absent.partial);
+        assertEquals(AppStorageStats.Coverage.COMPLETE, absent.imageCoverage);
+        assertEquals(0, absent.imageBytes);
         assertFalse(missing.exists());
         AppStorageStats failure = scan(null, null, notDir, null);
         assertTrue(failure.partial);
         assertEquals(0, failure.videoBytes);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, failure.videoCoverage);
         assertEquals(20, notDir.length());
     }
 
@@ -126,6 +134,25 @@ public class AppStorageStatsTest {
         assertEquals(10, bounded.cacheBytes);
         assertEquals(0, bounded.videoBytes);
         assertEquals(0, bounded.pictureBytes);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, bounded.videoCoverage);
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, bounded.pictureCoverage);
+    }
+
+    @Test public void missingRootBelowUnsearchableParentIsNotVerifiedEmpty() throws Exception {
+        File parent = dir("restricted-parent");
+        File missing = new File(parent, "unknown");
+        // Exercise the production traversal's inaccessible-parent branch without
+        // depending on the CI runner's root UID or OS-specific permission changes.
+        AppStorageStats denied = AppStorageStats.scan(null, null, missing, null,
+                () -> false, () -> 0L, 8, 100, 100, path -> !parent.equals(path));
+        assertEquals(AppStorageStats.Coverage.UNAVAILABLE, denied.videoCoverage);
+        assertFalse(missing.exists());
+        File notSearchable = new File(parent, "fake") {
+            @Override public boolean isDirectory() { return true; }
+            @Override public boolean canRead() { return true; }
+            @Override public boolean canExecute() { return false; }
+        };
+        assertFalse(AppStorageStats.readableDirectory(notSearchable));
     }
 
     @Test public void depthLimitAndMonotonicDeadlineReportIncomplete() throws Exception {

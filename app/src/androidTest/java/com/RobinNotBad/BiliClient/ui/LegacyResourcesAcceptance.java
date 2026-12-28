@@ -126,6 +126,80 @@ final class LegacyResourcesAcceptance {
         } finally {
             runner.runOnMainSync(activity::finish);
         }
+        verifyStorageStats(context);
+    }
+
+    /** Actual API 19/21/28 page and file-metadata path, with synthetic local cache only. */
+    private void verifyStorageStats(Context context) {
+        runner.waitForIdleSync();
+        android.content.SharedPreferences prefs = context.getSharedPreferences("default", 0);
+        String oldVideo = prefs.getString("save_path_video", null);
+        String oldPicture = prefs.getString("save_path_pictures", null);
+        java.io.File fixture = null;
+        Activity page = null;
+        try {
+            // Disallowed path: the page must display unavailable, not a fabricated zero.
+            String privatePath = new java.io.File(context.getFilesDir(), "storage-fixture-no-downloads").getPath();
+            require(prefs.edit().putString("save_path_video", privatePath)
+                    .putString("save_path_pictures", privatePath).commit(), "storage preferences");
+            java.io.File nested = new java.io.File(context.getCacheDir(), "update");
+            require(nested.isDirectory() || nested.mkdirs(), "storage fixture directory");
+            fixture = java.io.File.createTempFile("storage-stat-", ".apk", nested);
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(fixture)) {
+                output.write(new byte[4096]);
+            }
+            com.RobinNotBad.BiliClient.util.AppStorageStats measured =
+                    com.RobinNotBad.BiliClient.util.AppStorageStats.collect(context);
+            require(measured.apkBytes >= 4096, "nested APK missing from actual storage measurement");
+            require(measured.videoCoverage == com.RobinNotBad.BiliClient.util.AppStorageStats.Coverage.UNAVAILABLE,
+                    "private custom path must not be assigned a size");
+            page = runner.startActivitySync(new Intent(context,
+                    com.RobinNotBad.BiliClient.activity.settings.StorageUsageActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            final Activity opened = page;
+            final String[] rows = {""};
+            long deadline = android.os.SystemClock.elapsedRealtime() + 7000;
+            do {
+                runner.runOnMainSync(() -> {
+                    StringBuilder buffer = new StringBuilder();
+                    collectText(opened.findViewById(R.id.storage_rows), buffer);
+                    rows[0] = buffer.toString();
+                });
+                if (rows[0].contains("视频缓存\n未取得") && rows[0].contains("安装包\n")
+                        && rows[0].contains("其中：其他缓存")) break;
+                android.os.SystemClock.sleep(40);
+            } while (android.os.SystemClock.elapsedRealtime() < deadline);
+            require(rows[0].contains("统计状态\n部分结果"), "storage partial status missing");
+            require(rows[0].contains("视频缓存\n未取得") && rows[0].contains("图片下载\n未取得"),
+                    "storage unknown path displayed as zero");
+            require(rows[0].contains("其中：图片缓存") && rows[0].contains("其中：音频缓存")
+                    && rows[0].contains("其中：其他缓存"), "storage category rows missing");
+            require(rows[0].contains("安装包\n") && !rows[0].contains("安装包\n未取得"),
+                    "storage nested APK row unavailable");
+            require(fixture.length() == 4096, "read-only stats changed fixture");
+            android.util.Log.i("StorageStatsEvidence", "PASS storage categories and unknown roots SDK "
+                    + android.os.Build.VERSION.SDK_INT);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        } finally {
+            if (page != null) runner.runOnMainSync(page::finish);
+            // This is only the unique synthetic file created by this test, never a user cache.
+            boolean cleaned = fixture == null || fixture.delete();
+            android.content.SharedPreferences.Editor editor = prefs.edit();
+            if (oldVideo == null) editor.remove("save_path_video"); else editor.putString("save_path_video", oldVideo);
+            if (oldPicture == null) editor.remove("save_path_pictures"); else editor.putString("save_path_pictures", oldPicture);
+            require(editor.commit(), "restore storage preferences");
+            require(cleaned, "storage fixture cleanup");
+        }
+    }
+
+    private static void collectText(View view, StringBuilder out) {
+        if (view instanceof android.widget.TextView)
+            out.append(((android.widget.TextView) view).getText()).append('\n');
+        else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collectText(group.getChildAt(i), out);
+        }
     }
 
     private static void checkIcon(ImageView image, String name) {

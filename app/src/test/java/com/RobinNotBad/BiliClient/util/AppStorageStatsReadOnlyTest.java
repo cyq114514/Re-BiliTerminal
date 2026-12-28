@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.os.Environment;
 
 import androidx.test.core.app.ApplicationProvider;
+import com.RobinNotBad.BiliClient.BiliTerminal;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -25,6 +26,8 @@ public class AppStorageStatsReadOnlyTest {
         Context context = ApplicationProvider.getApplicationContext();
         ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
         SharedPreferences previous = SharedPreferencesUtil.sharedPreferences;
+        Context previousContext = BiliTerminal.context;
+        BiliTerminal.context = context;
         SharedPreferences prefs = context.getSharedPreferences("storage-read-only-test", Context.MODE_PRIVATE);
         SharedPreferencesUtil.sharedPreferences = prefs;
         try {
@@ -42,13 +45,17 @@ public class AppStorageStatsReadOnlyTest {
             assertEquals(12, AppStorageStats.collect(context).videoBytes);
             assertFalse("打开只读统计不能创建 .nomedia", nomedia.exists());
             assertFalse("不存在的下载目录不能被创建", picture.exists());
-            assertTrue(nomedia.createNewFile());
+            assertEquals(video, FileUtil.getVideoDownloadPath());
+            assertTrue("常规下载路径调用仍按原开关创建 marker", nomedia.exists());
             prefs.edit().putBoolean("save_ban_gallery", false).commit();
             assertEquals(12, AppStorageStats.collect(context).videoBytes);
             assertTrue("关闭图库屏蔽也不能借统计页删除 .nomedia", nomedia.exists());
             assertEquals(12, media.length());
+            assertEquals(video, FileUtil.getVideoDownloadPath());
+            assertFalse("常规下载路径调用仍按原开关移除 marker", nomedia.exists());
         } finally {
             SharedPreferencesUtil.sharedPreferences = previous;
+            BiliTerminal.context = previousContext;
         }
     }
 }

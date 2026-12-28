@@ -20,6 +20,7 @@ import com.google.android.material.card.MaterialCardView;
  */
 public class StorageUsageActivity extends BaseActivity {
 
+    private static final StorageScanQueue SCANS = new StorageScanQueue(CenterThreadPool::run);
     private LinearLayout rows;
     private java.util.concurrent.atomic.AtomicBoolean activeScan;
 
@@ -56,36 +57,46 @@ public class StorageUsageActivity extends BaseActivity {
     private static void scheduleScan(android.content.Context app,
                                      java.lang.ref.WeakReference<StorageUsageActivity> owner,
                                      java.util.concurrent.atomic.AtomicBoolean cancel) {
-        CenterThreadPool.run(() -> {
+        SCANS.submit(() -> {
             if (cancel.get()) return;
-            AppStorageStats stats = AppStorageStats.collect(app, cancel::get);
+            AppStorageStats stats;
+            try {
+                stats = AppStorageStats.collect(app, cancel::get);
+            } catch (RuntimeException failure) {
+                stats = AppStorageStats.collect(null);
+            }
             if (cancel.get() || stats.cancelled) return;
+            final AppStorageStats result = stats;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                 StorageUsageActivity page = owner.get();
-                if (page == null || page.activeScan != cancel || cancel.get()
-                        || page.isFinishing() || page.isDestroyed()) return;
-                page.renderStats(stats);
+                if (page != null) page.acceptScan(cancel, result);
             });
         });
+    }
+
+    void acceptScan(java.util.concurrent.atomic.AtomicBoolean owner, AppStorageStats stats) {
+        if (activeScan != owner || owner.get() || isFinishing() || isDestroyed()) return;
+        renderStats(stats);
     }
 
     void renderStats(AppStorageStats stats) {
         if (rows == null || stats == null || stats.cancelled) return;
         rows.removeAllViews();
         if (stats.partial) addRow(rows, "统计状态", "部分结果");
-        addRow(rows, "视频缓存", display(stats.videoBytes, stats.partial));
-        addRow(rows, "图片下载", display(stats.pictureBytes, stats.partial));
-        addRow(rows, "应用缓存", display(stats.cacheBytes, stats.partial));
-        addRow(rows, "其中：图片缓存", display(stats.imageBytes, stats.partial));
-        addRow(rows, "其中：音频缓存", display(stats.audioBytes, stats.partial));
-        addRow(rows, "其中：其他缓存", display(stats.otherBytes, stats.partial));
-        addRow(rows, "安装包", display(stats.apkBytes, stats.partial));
+        addRow(rows, "视频缓存", display(stats.videoBytes, stats.videoCoverage));
+        addRow(rows, "图片下载", display(stats.pictureBytes, stats.pictureCoverage));
+        addRow(rows, "应用缓存", display(stats.cacheBytes, stats.cacheCoverage));
+        addRow(rows, "其中：图片缓存", display(stats.imageBytes, stats.imageCoverage));
+        addRow(rows, "其中：音频缓存", display(stats.audioBytes, stats.audioCoverage));
+        addRow(rows, "其中：其他缓存", display(stats.otherBytes, stats.otherCoverage));
+        addRow(rows, "安装包", display(stats.apkBytes, stats.apkCoverage));
         addRow(rows, "可用空间", stats.spaceAvailable ? AppStorageStats.formatBytes(stats.availableBytes) : "未取得");
         addRow(rows, "设备总空间", stats.spaceAvailable ? AppStorageStats.formatBytes(stats.totalBytes) : "未取得");
     }
 
-    private static String display(long bytes, boolean partial) {
-        return (partial ? "≈" : "") + AppStorageStats.formatBytes(bytes);
+    private static String display(long bytes, AppStorageStats.Coverage coverage) {
+        if (coverage == AppStorageStats.Coverage.UNAVAILABLE) return "未取得";
+        return (coverage == AppStorageStats.Coverage.PARTIAL ? "已计 " : "") + AppStorageStats.formatBytes(bytes);
     }
 
     /** 一行一张卡：左侧名称，右侧数值（数值用等宽感更强的默认字体，右对齐） */
