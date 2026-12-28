@@ -65,7 +65,17 @@ public final class HiwearAnnouncementParser {
         boolean titleMarkerSeen = false;
         boolean scopeSeen = false;
         for (int i = start; i < lines.length; i++) {
-            String line = stripBbCode(lines[i]).trim();
+            String stripped = stripBbCode(lines[i]);
+            // Do not let an unsupported line separator turn a restriction into
+            // ordinary body text. Check after entity and BBCode normalization.
+            if (stripped.contains("适用版本")) {
+                for (int j = 0; j < stripped.length(); j++) {
+                    char c = stripped.charAt(j);
+                    if ((Character.isISOControl(c) && c != '\t') || c == 0x2028 || c == 0x2029)
+                        return announcement;
+                }
+            }
+            String line = stripped.trim();
             if (line.isEmpty()) {
                 bodyLines.add("");
                 continue;
@@ -87,7 +97,7 @@ public final class HiwearAnnouncementParser {
             Matcher bracket = BRACKET_FIELD.matcher(line);
             if (bracket.matches()) {
                 if ("适用版本".equals(bracket.group(1))) {
-                    if (scopeSeen) return announcement;
+                    if (scopeSeen || bracket.group(2).trim().isEmpty()) return announcement;
                     scopeSeen = true;
                 }
                 applyField(announcement, bracket.group(1), bracket.group(2));
@@ -96,7 +106,7 @@ public final class HiwearAnnouncementParser {
             Matcher colon = COLON_FIELD.matcher(line);
             if (colon.matches()) {
                 if ("适用版本".equals(colon.group(1))) {
-                    if (scopeSeen) return announcement;
+                    if (scopeSeen || colon.group(2).trim().isEmpty()) return announcement;
                     scopeSeen = true;
                 }
                 applyField(announcement, colon.group(1), colon.group(2));

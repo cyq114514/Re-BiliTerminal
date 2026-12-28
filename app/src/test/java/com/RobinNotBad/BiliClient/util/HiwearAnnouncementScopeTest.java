@@ -122,4 +122,18 @@ public class HiwearAnnouncementScopeTest {
         a.formatValid = true;
         return a;
     }
+
+    @Test public void malformedRestrictionCannotBecomeAnUnrestrictedLegacyPost() {
+        String body = "【公告】测试\n公告类型：重要公告\n正文\n公告编号：X\n";
+        assertTrue(HiwearAnnouncementParser.parse(6087, "", body, 1).formatValid);
+        for (String prefix : new String[]{"【适用版本】", "适用版本："}) {
+            assertFalse(HiwearAnnouncementParser.parse(6087, "", body + prefix, 1).formatValid);
+            for (String sep : new String[]{"\u2028", "\u2029", "\u0085", "&#x2028;", "&#133;", "&#13;"}) {
+                HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087, "",
+                        body + "[b]" + prefix + "[/b]1.6.2" + sep + "及以上", 1);
+                assertFalse(item.formatValid);
+                assertFalse(item.eligible("重要公告"));
+            }
+        }
+    }
 }
