@@ -1,383 +1,252 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.app.Activity;
-import android.view.View;
-import android.view.Window;
+import android.app.Dialog;
+import android.content.SharedPreferences;
+import android.view.WindowManager;
 
-import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
-/**
- * 公告的自动检查、已读记录与弹窗。
- *
- * <p>与 {@link UpdateManager#autoCheck(Activity)} 同一套节奏：只在推荐页 / 主菜单回到前台时触发，
- * 6 小时节流、失败 30 分钟冷却，都在后台线程静默进行，失败只留日志不打扰用户。
- * 开关默认开启，且只会由用户在设置里主动关闭：获取失败（无论多少次）都不会自动关闭开关，
- * 保证公告能在恢复后第一时间推送。同一份公告（按 {@link HiwearAnnouncement#readKey()} 去重）
- * 只弹一次；只有弹窗前真正拿到前台 Activity 才写已读，宿主已结束时下次前台还会补弹。
- * 分级提醒：重要公告强制弹窗，次要公告只在公告按钮留红点，滚木公告（含其它类型）不提醒。
- * 历史公告列表与未读状态共用同一份已读集合。
- */
+/** Main-thread owner. Request identity covers both host changes and off/on transitions. */
 public final class HiwearAnnouncementManager {
-    public static final String KEY_LAST_CHECK_MS = "hiwear_announcement_last_check_ms";
-    public static final String KEY_LAST_ATTEMPT_MS = "hiwear_announcement_last_attempt_ms";
-    /** 旧版单个已读键，保留用于升级兼容。 */
-    public static final String KEY_READ_KEY = "hiwear_announcement_read_key";
-    /** 已读公告键集合（换行分隔，见 {@link #encodeKeys(Set)}）。 */
-    public static final String KEY_READ_KEYS = "hiwear_announcement_read_keys";
-    /** 连续获取失败次数（成功后清零，仅用于日志诊断，不影响开关）。 */
-    public static final String KEY_FAIL_COUNT = "hiwear_announcement_fail_count";
-    /** 当前公告列表里需要提醒的「重要/次要公告」键集合；沿用旧键名兼容已有安装。 */
-    public static final String KEY_MINOR_KEYS = "hiwear_announcement_minor_keys";
-    /** 提醒键对应的「适用版本」范围（换行分隔 key\tscope），读取时按当前版本二次过滤。 */
-    public static final String KEY_NOTICE_SCOPES = "hiwear_announcement_notice_scopes";
+    private static final String AUTO = SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK;
+    private static final String READ = "hiwear_notice_read", MINOR = "hiwear_notice_minor";
+    private static final String IMPORTANT = "hiwear_notice_important";
+    private static final String SUCCESS = "hiwear_notice_success", FAILURE = "hiwear_notice_failure";
+    private static Activity host;
+    private static HiwearAnnouncementApi.Cancellation active;
+    private static HiwearAnnouncement pending;
+    private static Dialog dialog;
+    private static long receivedAt;
+    private static HiwearAnnouncementApi.Result snapshot;
 
-    private static final String KEY_SEPARATOR = "\n";
-    /** 上次成功检查 6 小时内不重复联网（与 UpdateManager 节奏一致）。 */
-    static final long AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L;
-    /** 失败后的重试冷却：30 分钟后再试，避免每次回前台都立刻联网。 */
-    static final long AUTO_CHECK_RETRY_MS = 30 * 60 * 1000L;
-
-    /** 同一时间只允许一个自动检查在跑。 */
-    private static volatile boolean autoCheckInFlight = false;
-    /** 查到但宿主页当时不在前台（被盖住/进入其它页）：留住等下次前台补弹，且不算已读。 */
-    private static volatile HiwearAnnouncement pendingPrompt;
-
-    private HiwearAnnouncementManager() {
-    }
-
-    /**
-     * 自动弹窗只挑「重要公告」：列表按时间倒序从上往下找第一条未读、未结束的重要公告，
-     * 即使它前面夹着更新的次要/滚木公告也照样弹；没有重要公告时返回 null。
-     * 次要公告只留红点，滚木公告什么都不提醒。
-     */
-    static HiwearAnnouncement pickLatestForPrompt(List<HiwearAnnouncement> list, Set<String> readKeys) {
-        if (list == null || list.isEmpty()) return null;
-        for (HiwearAnnouncement item : list) {
-            if (item == null || !item.formatValid) continue;
-            if (shouldPrompt(item, readKeys)) return item;
-        }
+    public static HiwearAnnouncementApi.Result snapshot(long post) {
+        if (post <= 0 || !enabled() || snapshot == null || !cooling(System.currentTimeMillis(), receivedAt, 21600000L))
+            return null;
+        for (HiwearAnnouncement item : snapshot.announcements) if (item.postId == post) return snapshot;
         return null;
     }
-
-    /**
-     * 是否需要弹窗：必须是有内容、未结束、未读的「重要公告」。
-     * 次要公告即使未读也只走红点，滚木公告和其他类型一律不弹。
-     */
-    static boolean shouldPrompt(HiwearAnnouncement announcement, String readKey) {
-        if (announcement == null || !announcement.hasContent()) return false;
-        if (!HiwearAnnouncementScope.matchesInstalledVersion(announcement)) return false;
-        if (announcement.isEnded()) return false;
-        if (!announcement.isImportant()) return false;
-        return !announcement.readKey().equals(readKey == null ? "" : readKey);
-    }
-
-    /** 按已读集合判断是否需要弹窗（历史列表共用同一口径）。 */
-    static boolean shouldPrompt(HiwearAnnouncement announcement, Set<String> readKeys) {
-        if (announcement == null || !announcement.hasContent()) return false;
-        if (!HiwearAnnouncementScope.matchesInstalledVersion(announcement)) return false;
-        if (announcement.isEnded()) return false;
-        if (!announcement.isImportant()) return false;
-        return readKeys == null || !readKeys.contains(announcement.readKey());
-    }
-
-    /**
-     * 每次拿到公告列表后同步提醒键集合。重要/次要且适用于当前版本的公告计入红点；
-     * 滚木、已结束、空内容和不适用当前版本的公告均不提醒。
-     */
-    public static synchronized void syncMinorNotices(List<HiwearAnnouncement> list) {
-        Set<String> keys = new LinkedHashSet<>();
-        Map<String, String> scopes = new LinkedHashMap<>();
-        if (list != null) {
-            for (HiwearAnnouncement item : list) {
-                if (isBadgeEligible(item)) {
-                    String key = item.readKey();
-                    keys.add(key);
-                    scopes.put(key, item.scope == null ? "" : item.scope);
-                }
-            }
+    private static SharedPreferences observed;
+    private static java.util.concurrent.Executor io = CenterThreadPool::run;
+    private static java.util.concurrent.Executor main = CenterThreadPool::runOnUiThread;
+    // Keep observing OFF while Settings covers the paused host, without retaining an Activity.
+    private static final SharedPreferences.OnSharedPreferenceChangeListener listener = (p, k) -> {
+        if (AUTO.equals(k) || k == null) {
+            if (!enabled()) disable();
+            else if (host != null) autoCheck(host);
         }
-        SharedPreferencesUtil.putString(KEY_MINOR_KEYS, encodeKeys(keys));
-        SharedPreferencesUtil.putString(KEY_NOTICE_SCOPES, encodeScopes(scopes));
-    }
+    };
 
-    /** 红点只统计需要已读状态的重要/次要公告。 */
-    public static boolean isBadgeEligible(HiwearAnnouncement item) {
-        return item != null && item.formatValid && item.hasContent() && !item.isEnded()
-                && !item.isRoll() && HiwearAnnouncementScope.matchesInstalledVersion(item);
-    }
+    private HiwearAnnouncementManager() {}
 
-    /** 公告入口的红点/数字提醒数：未读的重要公告与次要公告之和。 */
-    public static int unreadNoticeCount() {
-        Set<String> noticeKeys = decodeKeys(SharedPreferencesUtil.getString(KEY_MINOR_KEYS, ""));
-        if (noticeKeys.isEmpty()) return 0;
-        Map<String, String> scopes = decodeScopes(
-                SharedPreferencesUtil.getString(KEY_NOTICE_SCOPES, ""));
-        Set<String> read = readKeys();
-        int count = 0;
-        for (String key : noticeKeys) {
-            String scope = scopes.get(key);
-            // 升级到新版本后，旧版本同步下来的键若不再适用当前版本则不再计入红点。
-            if (scope != null && !HiwearAnnouncementScope.matches(scope, BuildConfig.VERSION_NAME)) {
-                continue;
-            }
-            if (!read.contains(key)) count++;
-        }
-        return count;
-    }
-
-    /** 保留原调用入口；现在同时涵盖重要与次要公告。 */
-    public static boolean hasUnreadMinorNotice() {
-        return unreadNoticeCount() > 0;
-    }
-
-    /** 菜单红点需要在已读集合或次要公告集合变化时刷新。 */
+    static boolean enabled() { return SharedPreferencesUtil.getBoolean(AUTO, true); }
     public static boolean affectsBadge(String key) {
-        return KEY_READ_KEYS.equals(key) || KEY_READ_KEY.equals(key)
-                || KEY_MINOR_KEYS.equals(key) || KEY_NOTICE_SCOPES.equals(key);
+        return READ.equals(key) || MINOR.equals(key) || IMPORTANT.equals(key) || AUTO.equals(key);
     }
-
-    static String encodeKeys(Set<String> keys) {
-        if (keys == null || keys.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (String key : keys) {
-            if (key == null || key.isEmpty()) continue;
-            if (sb.length() > 0) sb.append(KEY_SEPARATOR);
-            sb.append(key);
+    public static boolean hasUnreadMinorNotice() {
+        return !SharedPreferencesUtil.getString(MINOR, "").isEmpty();
+    }
+    public static boolean hasUnreadNotice() {
+        return hasUnreadMinorNotice() || !SharedPreferencesUtil.getString(IMPORTANT, "").isEmpty();
+    }
+    // A repost from the same verified account keeps its number. Different publishers
+    // may use overlapping numbering schemes. Base64 cannot inject our delimiter.
+    private static String key(HiwearAnnouncement item) {
+        return key(item, HiwearAnnouncementApi.numberingAuthor(item.authorName));
+    }
+    private static String key(HiwearAnnouncement item, String author) {
+        if (item.number.isEmpty()) return "," + item.postId + ",";
+        byte[] bytes = (author + ":" + item.number).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return "," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) + ",";
+    }
+    public static boolean unread(HiwearAnnouncement item) {
+        String read = SharedPreferencesUtil.getString(READ, "");
+        return !read.contains(key(item)) && (!q100(item) || !read.contains(key(item, "qcumber100")));
+    }
+    private static boolean q100(HiwearAnnouncement item) {
+        return "Qcumber100".equals(HiwearAnnouncementApi.numberingAuthor(item.authorName));
+    }
+    public static void read(HiwearAnnouncement item) {
+        String id = key(item);
+        if (pending != null && key(pending).equals(id)) pending = null;
+        String old = SharedPreferencesUtil.getString(READ, "");
+        String minors = SharedPreferencesUtil.getString(MINOR, "");
+        String important = SharedPreferencesUtil.getString(IMPORTANT, "");
+        SharedPreferences.Editor editor = SharedPreferencesUtil.getSharedPreferences().edit();
+        if (q100(item) && !item.number.isEmpty()) {
+            String alias = key(item, "qcumber100");
+            old = old.replace(alias, "");
+            minors = minors.replace(alias, "");
+            important = important.replace(alias, "");
+            editor.putString(READ, old);
         }
-        return sb.toString();
-    }
-
-    static String encodeScopes(Map<String, String> scopes) {
-        if (scopes == null || scopes.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> entry : scopes.entrySet()) {
-            String key = entry.getKey();
-            if (key == null || key.isEmpty()) continue;
-            if (sb.length() > 0) sb.append(KEY_SEPARATOR);
-            sb.append(key).append('\t').append(escapeScope(entry.getValue()));
+        if (!old.contains(id)) {
+            String next = id + old;
+            // Never retain a partial post ID.
+            if (next.length() > 131072) next = next.substring(0, next.lastIndexOf(",,", 131071) + 1);
+            editor.putString(READ, next);
         }
-        return sb.toString();
+        editor.putString(MINOR, minors.replace(id, ""))
+                .putString(IMPORTANT, important.replace(id, "")).apply();
     }
 
-    static Map<String, String> decodeScopes(String stored) {
-        Map<String, String> scopes = new LinkedHashMap<>();
-        if (stored == null || stored.isEmpty()) return scopes;
-        for (String line : stored.split(KEY_SEPARATOR)) {
-            int tab = line.indexOf('\t');
-            if (tab <= 0) continue;
-            String key = line.substring(0, tab).trim();
-            if (!key.isEmpty()) scopes.put(key, unescapeScope(line.substring(tab + 1)));
-        }
-        return scopes;
+    static boolean cooling(long now, long then, long interval) {
+        return then > 0 && now >= then && now - then < interval;
     }
 
-    private static String escapeScope(String scope) {
-        if (scope == null) return "";
-        return scope.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
-                .replace("\t", "\\t");
-    }
-
-    private static String unescapeScope(String escaped) {
-        if (escaped == null || escaped.isEmpty()) return "";
-        StringBuilder out = new StringBuilder(escaped.length());
-        for (int i = 0; i < escaped.length(); i++) {
-            char c = escaped.charAt(i);
-            if (c == '\\' && i + 1 < escaped.length()) {
-                char next = escaped.charAt(++i);
-                if (next == 'n') out.append('\n');
-                else if (next == 'r') out.append('\r');
-                else if (next == 't') out.append('\t');
-                else out.append(next);
-            } else {
-                out.append(c);
+    public static void autoCheck(Activity page) {
+        if (host != page) {
+            if (host != null) pause(host);
+            host = page;
+            SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+            if (prefs != observed) {
+                if (observed != null) observed.unregisterOnSharedPreferenceChangeListener(listener);
+                observed = prefs;
+                if (prefs != null) prefs.registerOnSharedPreferenceChangeListener(listener);
             }
         }
-        return out.toString();
-    }
-
-    static Set<String> decodeKeys(String stored) {
-        Set<String> keys = new LinkedHashSet<>();
-        if (stored == null || stored.isEmpty()) return keys;
-        for (String key : stored.split(KEY_SEPARATOR)) {
-            String trimmed = key.trim();
-            if (!trimmed.isEmpty()) keys.add(trimmed);
-        }
-        return keys;
-    }
-
-    /** 已读公告键集合（含旧版单键迁移）。 */
-    public static synchronized Set<String> readKeys() {
-        Set<String> keys = decodeKeys(SharedPreferencesUtil.getString(KEY_READ_KEYS, ""));
-        String legacy = SharedPreferencesUtil.getString(KEY_READ_KEY, "");
-        if (legacy != null && !legacy.isEmpty()) keys.add(legacy);
-        return keys;
-    }
-
-    /** 该公告是否已读。 */
-    public static boolean isRead(HiwearAnnouncement announcement) {
-        return announcement != null && readKeys().contains(announcement.readKey());
-    }
-
-    /** 标记一条公告已读；滚木公告不显示已读状态，也不写入已读集合。 */
-    public static void markReadIfEligible(HiwearAnnouncement announcement) {
-        if (isBadgeEligible(announcement)) markRead(announcement);
-    }
-
-    /** 标记一条公告已读。 */
-    public static void markRead(HiwearAnnouncement announcement) {
-        if (announcement == null) return;
-        markReadKey(announcement.readKey());
-    }
-
-    /** 标记一个公告键已读（列表和弹窗共用）。 */
-    public static synchronized void markReadKey(String key) {
-        if (key == null || key.isEmpty()) return;
-        Set<String> keys = readKeys();
-        if (!keys.add(key)) return;
-        SharedPreferencesUtil.putString(KEY_READ_KEYS, encodeKeys(keys));
-        //同步维护旧键，避免降级装回旧版本时重复弹窗
-        SharedPreferencesUtil.putString(KEY_READ_KEY, key);
-    }
-
-    /** 列表里还未读的公告数量。 */
-    public static int unreadCount(List<HiwearAnnouncement> list) {
-        if (list == null || list.isEmpty()) return 0;
-        Set<String> keys = readKeys();
-        int count = 0;
-        for (HiwearAnnouncement a : list) {
-            if (isBadgeEligible(a) && !keys.contains(a.readKey())) count++;
-        }
-        return count;
-    }
-
-    /** 自动检查开关（默认开；只会由用户在设置里主动关闭，任何失败都不会自动关闭）。 */
-    public static boolean autoCheckEnabled() {
-        return SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, true);
-    }
-
-    /** 当前连续获取失败次数。 */
-    public static int consecutiveFailures() {
-        return SharedPreferencesUtil.getInt(KEY_FAIL_COUNT, 0);
-    }
-
-    /** 一次公告获取成功：清零连续失败计数并记录成功时间。 */
-    public static synchronized void recordFetchSuccess() {
-        SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, 0);
-        SharedPreferencesUtil.putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis());
-    }
-
-    /**
-     * 一次自动检查失败：累加连续失败次数仅用于日志诊断。
-     * 不会关闭自动检查开关（公告必须能第一时间通知，开关只由用户主动关闭）。
-     * 用户主动在公告页刷新失败不计入这里。
-     */
-    public static synchronized void recordFetchFailure() {
-        SharedPreferencesUtil.putInt(KEY_FAIL_COUNT, consecutiveFailures() + 1);
-    }
-
-    public static void autoCheck(final Activity activity) {
-        if (activity == null) return;
-        if (!autoCheckEnabled()) return;
-        // 上次已查到但宿主不在前台：先补弹（不重新联网），弹完本次不检查
-        if (tryShowPending(activity)) return;
-
+        if (!enabled()) { disable(); return; }
+        if (active != null || dialog != null || page.isFinishing() || page.isDestroyed()) return;
+        expire();
+        if (pending != null) { present(page); return; }
         long now = System.currentTimeMillis();
-        long lastSuccess = SharedPreferencesUtil.getLong(KEY_LAST_CHECK_MS, 0L);
-        long lastAttempt = SharedPreferencesUtil.getLong(KEY_LAST_ATTEMPT_MS, 0L);
-        if (!shouldCheck(true, autoCheckInFlight, now, lastSuccess, lastAttempt)) return;
-        synchronized (HiwearAnnouncementManager.class) {
-            if (autoCheckInFlight) return;
-            autoCheckInFlight = true;
+        if (cooling(now, SharedPreferencesUtil.getLong(SUCCESS, 0), 21600000L)
+                || cooling(now, SharedPreferencesUtil.getLong(FAILURE, 0), 1800000L)) return;
+        HiwearAnnouncementApi.Cancellation request = new HiwearAnnouncementApi.Cancellation();
+        active = request;
+        io.execute(() -> load(request));
+    }
+
+    private static void load(HiwearAnnouncementApi.Cancellation request) {
+        try {
+            HiwearAnnouncementApi.Result result = HiwearAnnouncementApi.fetch(request);
+            main.execute(() -> complete(request, result, false));
+        } catch (Exception e) {
+            boolean busy = e instanceof HiwearAnnouncementApi.Busy;
+            main.execute(() -> complete(request, null, busy));
         }
-        SharedPreferencesUtil.putLong(KEY_LAST_ATTEMPT_MS, now);
-        CenterThreadPool.run(() -> {
-            try {
-                List<HiwearAnnouncement> list = HiwearAnnouncementScope.filterInstalled(
-                        HiwearAnnouncementApi.fetchAnnouncements());
-                recordFetchSuccess();
-                syncMinorNotices(list);
-                HiwearAnnouncement target = pickLatestForPrompt(list, readKeys());
-                if (target == null) return;
-                final HiwearAnnouncement toShow = target;
-                activity.runOnUiThread(() -> {
-                    // 宿主已经结束或已不在前台：不弹、不写已读，留住下次前台补弹
-                    if (!isHostForeground(activity)) {
-                        pendingPrompt = toShow;
-                        return;
-                    }
-                    if (!launchDialog(toShow)) pendingPrompt = toShow;
-                });
-            } catch (Exception e) {
-                if (HiwearAnnouncementApi.isBusyError(e)) {
-                    // 另一个公告请求（用户下拉刷新/手动页）正在飞行：不算失败，不触发冷却
-                    Logu.d("announcement", "公告检查跳过：已有请求正在进行");
-                    return;
-                }
-                recordFetchFailure();
-                // 公告检查不打扰用户，但要留日志便于排查网络/接口变化
-                Logu.e("announcement", "公告检查失败：" + e + "，连续失败 "
-                        + consecutiveFailures() + " 次");
-            } finally {
-                autoCheckInFlight = false;
+    }
+
+    private static void complete(HiwearAnnouncementApi.Cancellation request,
+                                 HiwearAnnouncementApi.Result result, boolean busy) {
+        if (request != active) return;
+        active = null;
+        if (busy || host == null || host.isFinishing() || host.isDestroyed() || !enabled()) return;
+        if (result == null) {
+            SharedPreferencesUtil.putLong(FAILURE, System.currentTimeMillis());
+            return;
+        }
+        snapshot = result;
+        accept(result.announcements);
+        SharedPreferencesUtil.getSharedPreferences().edit().remove(FAILURE)
+                .putLong(SUCCESS, System.currentTimeMillis()).apply();
+        present(host);
+    }
+
+    // API orders the entire bounded tail before choosing a tier.
+    static void accept(List<HiwearAnnouncement> items) {
+        pending = null;
+        receivedAt = System.currentTimeMillis();
+        updateBadges(items, true);
+    }
+
+    /** Called on the main thread after a successful, current manual tail request only.
+     * Does not activate, cancel, or throttle the automatic reader. */
+    public static void manualResult(List<HiwearAnnouncement> items) {
+        updateBadges(items, false);
+    }
+
+    private static void updateBadges(List<HiwearAnnouncement> items, boolean automatic) {
+        StringBuilder important = new StringBuilder();
+        StringBuilder minors = new StringBuilder();
+        for (HiwearAnnouncement item : items) {
+            if (!unread(item)) continue;
+            if (item.eligible("次要公告")) minors.append(key(item));
+            if (item.eligible("重要公告")) {
+                important.append(key(item));
+                if (automatic && pending == null) pending = item;
+            }
+        }
+        SharedPreferencesUtil.getSharedPreferences().edit().putString(MINOR, minors.toString())
+                .putString(IMPORTANT, important.toString()).apply();
+    }
+
+    private static void expire() {
+        if (pending != null && (!cooling(System.currentTimeMillis(), receivedAt, 21600000L) || !unread(pending)))
+            pending = null;
+    }
+
+    public static void present(Activity page) {
+        expire();
+        if (page != host || dialog != null || pending == null || !enabled()
+                || page.isFinishing() || page.isDestroyed() || !page.hasWindowFocus()) return;
+        HiwearAnnouncement item = pending;
+        com.google.android.material.button.MaterialButton detail =
+                new com.google.android.material.button.MaterialButton(page);
+        detail.setText("详情与附件");
+        detail.setTextSize(12);
+        detail.setSingleLine(false);
+        detail.setEllipsize(null);
+        detail.setOnClickListener(v -> {
+            if (dialog == null || !dialog.isShowing() || host != page || pending != item
+                    || snapshot(item.postId) == null || !v.hasWindowFocus()) return;
+            pending = null;
+            dialog.dismiss();
+            page.startActivity(new android.content.Intent(page,
+                    com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementListActivity.class)
+                    .putExtra("notice_post", item.postId));
+        });
+        Dialog popup = new AdaptiveDialog.Builder(page).setView(detail).fitWatchConfirmation().setTitle("重要公告")
+                .setMessage(item.title + "\n论坛作者：" + item.authorName + "\n" + item.toDetailText())
+                .setPositiveButton("已读", (d, which) -> {
+                    if (dialog == d && host == page && enabled() && pending == item
+                            && !page.isFinishing() && !page.isDestroyed()
+                            && dialog.getWindow().getDecorView().hasWindowFocus()) read(item);
+                }).setNegativeButton("稍后", null).setCancelable(true).create();
+        dialog = popup;
+        popup.setOnDismissListener(d -> {
+            if (dialog == d) {
+                dialog = null;
+                // A user dismissal snoozes until the next scheduled check, without marking read.
+                if (pending == item) pending = null;
             }
         });
-    }
-
-    /**
-     * 自动检查节流判定（与 UpdateManager 同一口径，抽成纯函数便于单测）。
-     * 成功 6 小时内不重复；失败（或无成功记录）后 30 分钟内不重试。
-     */
-    static boolean shouldCheck(boolean enabled, boolean inFlight, long now,
-                               long lastSuccessMs, long lastAttemptMs) {
-        if (!enabled || inFlight) return false;
-        if (lastSuccessMs > now) return true;   //系统时间回拨：当作需要检查
-        if (lastAttemptMs > 0 && lastAttemptMs <= now && now - lastAttemptMs < AUTO_CHECK_RETRY_MS) {
-            return false;
-        }
-        return lastSuccessMs <= 0 || now - lastSuccessMs >= AUTO_CHECK_INTERVAL_MS;
-    }
-
-    /** 有待补弹公告时：宿主在前台才真正弹，否则保留到下一次前台，不误写已读。 */
-    private static boolean tryShowPending(final Activity activity) {
-        HiwearAnnouncement pending = pendingPrompt;
-        if (pending == null) return false;
-        if (!pending.formatValid || !shouldPrompt(pending, readKeys())) {
-            pendingPrompt = null;
-            return false;
-        }
-        if (activity.isFinishing() || activity.isDestroyed()) return true;
-        if (launchDialog(pending)) {
-            pendingPrompt = null;
-            return true;
-        }
-        return false;
-    }
-
-    /** 宿主页是否仍在前台可见：已结束/已销毁或窗口进入不可见（已切走/被盖住）都不算。 */
-    private static boolean isHostForeground(Activity activity) {
-        if (activity.isFinishing() || activity.isDestroyed()) return false;
-        Window window = activity.getWindow();
-        if (window == null) return false;
-        View decor = window.getDecorView();
-        return decor != null && decor.getWindowVisibility() == View.VISIBLE;
-    }
-
-    /** 启动公告弹窗；只在弹窗真正可见后（DialogActivity.onStart）才写已读。 */
-    private static boolean launchDialog(HiwearAnnouncement announcement) {
         try {
-            MsgUtil.showDialog(announcement);
-            return true;
-        } catch (Exception e) {
-            Logu.e("announcement", "公告弹窗启动失败：" + e);
-            return false;
+            popup.show();
+            // The custom details button is not an editor. Opt this popup into the
+            // existing rotary body focus without changing AdaptiveDialog's input rules.
+            android.view.View scroll = popup.findViewById(com.RobinNotBad.BiliClient.R.id.dialog_scroll);
+            if (scroll != null && RotaryScrollHelper.isRotaryEnabled(page)) {
+                scroll.setFocusableInTouchMode(true);
+                scroll.requestFocus();
+            }
+        } catch (WindowManager.BadTokenException gone) { dialog = null; }
+    }
+
+    private static void cancel() {
+        HiwearAnnouncementApi.Cancellation old = active;
+        active = null;
+        if (old != null) {
+            old.markCancelled();
+            CenterThreadPool.run(old::cancelTransport);
         }
+        Dialog shown = dialog;
+        dialog = null;
+        if (shown != null) shown.dismiss();
+    }
+
+    private static void disable() {
+        snapshot = null;
+        pending = null;
+        cancel();
+    }
+
+    public static void pause(Activity page) {
+        if (host != page) return;
+        host = null;
+        cancel();
     }
 }

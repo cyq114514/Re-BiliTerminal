@@ -22,7 +22,6 @@ TARGET = "com.RobinNotBad.BiliClient.re.test"
 TEST = TARGET + ".test"
 FIXTURE = TEST + "/com.RobinNotBad.BiliClient.hiwear.HiwearFixtureImeService"
 ROTARY = TEST + "/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
-HOSTED_REPOS={"cyq114514/Re-BiliTerminal","qqcumber100/Re-BiliTerminal"}
 STOCK = {"com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
          "com.google.android.apps.handwriting.ime"}
 
@@ -38,14 +37,13 @@ def guest(call=adb):
     attempt=os.environ.get("GITHUB_RUN_ATTEMPT","")
     workflow=os.environ.get("GITHUB_WORKFLOW_REF","")
     avd=os.environ.get("UI_AVD")
-    repo=os.environ.get("GITHUB_REPOSITORY") or ""
     expected={"round-watch":("wearos_small_round","1"),"square-watch":("wearos_square","0")}
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-            and repo in HOSTED_REPOS
+            and os.environ.get("GITHUB_REPOSITORY")=="cyq114514/Re-BiliTerminal"
             and os.environ.get("UI_API") == "30" and profile in expected
             and os.environ.get("UI_TARGET")=="android-wear" and os.environ.get("UI_ARCH")=="x86"
             and (os.environ.get("UI_PROFILE"),os.environ.get("UI_ROUND"))==expected[profile]
-            and avd==profile and workflow.startswith(repo+"/.github/workflows/ci.yml@")
+            and avd==profile and workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
             and bool(workflow.partition("@")[2])
             and os.environ.get("UI_PKG", TARGET) == TARGET
             and serial in {"emulator-5554", "emulator-5556"} and pinned==serial
@@ -178,7 +176,8 @@ def unchanged_registration(initial,now,shown):
             and all(initial[k]==now[k] for k in ("default","enabled","enabled_setting","subtype","system_packages","test_packages"))
             and not FIXTURES.intersection(now["enabled"]))
 
-def registered_baseline(path,binding,initial,initial_hidden,call):
+def registered_baseline(path,binding,initial,initial_hidden,call, phase=lambda _:None):
+    phase("prepare-inventory")
     baseline_inventory(initial,False)
     if FIXTURES<=set(initial["installed"]):
         return initial,initial_hidden
@@ -187,31 +186,44 @@ def registered_baseline(path,binding,initial,initial_hidden,call):
     reg=path.with_name("hiwear-ime-registration.json")
     state={"schema":1,"binding":binding,"initial":initial,"initialHidden":initial_hidden,
            "packageServices":None,"attempts":[],"finalPackageServices":None,"state":"missing-registration"}
+    phase("registration-record")
     write_state(reg,state,initial=True)
     try:
+        phase("registration-initial-state")
         require(initial_hidden is True and not FIXTURES.intersection(initial["enabled"]),
                 "initial stock keyboard must remain actually hidden and fixtures disabled")
         started=time.monotonic();previous=None
         observed_installed=set(initial["installed"])
+        phase("registration-identity")
         require(binding==guest(call),"guest changed before exact PM query")
+        phase("registration-service-query")
         state["packageServices"]=package_services(call);write_state(reg,state)
+        phase("registration-identity")
         require(binding==guest(call),"guest changed after exact PM query")
         for attempt in range(1,REGISTRATION_LIMIT+1):
+            phase("registration-deadline")
             require(time.monotonic()-started<=12,"bounded fixture registration observation exhausted")
             time.sleep(.6)
+            phase("registration-identity")
             require(binding==guest(call),"guest changed before registration snapshot")
+            phase("registration-snapshot")
             now=snapshot(call);shown=hidden(call)
+            phase("registration-identity")
             require(binding==guest(call),"guest changed after registration snapshot")
+            phase("registration-inventory")
             state["attempts"].append({"attempt":attempt,"inventory":now,"hidden":shown})
             write_state(reg,state)
             require(unchanged_registration(initial,now,shown) and observed_installed<=set(now["installed"]),
                     "registration changed original stock/guest inventory or removed a newly registered service")
             observed_installed=set(now["installed"])
+            phase("registration-deadline")
             require(time.monotonic()-started<=12,"bounded fixture registration observation exhausted")
             if FIXTURES<=set(now["installed"]):
                 baseline_valid(now)
                 if previous==now:
+                    phase("registration-final-service-query")
                     state["finalPackageServices"]=package_services(call)
+                    phase("registration-final-state")
                     require(binding==guest(call) and state["finalPackageServices"]==state["packageServices"]
                             and snapshot(call)==now and hidden(call) is True,
                             "final exact registration/stock/hidden state changed")
@@ -222,6 +234,7 @@ def registered_baseline(path,binding,initial,initial_hidden,call):
                 previous=now
             else:
                 previous=None
+        phase("registration-not-stable")
         raise ValueError("both fixture IMEs not stably registered")
     except Exception as failure:
         # Never log raw PM payload or allow registration failure to become a
@@ -241,21 +254,32 @@ def allowed(prior,now):
             and now["default"] in (prior["default"],FIXTURE)
             and all(current.get(c)==entry for c,entry in old.items() if c!=FIXTURE))
 
-def prepare(path,call=adb):
+def prepare(path,call=adb,phase=lambda _:None):
+    phase("prepare-guest")
     binding=guest(call)
-    initial=snapshot(call);initial_hidden=hidden(call)
+    phase("prepare-snapshot")
+    initial=snapshot(call)
+    phase("prepare-hidden")
+    initial_hidden=hidden(call)
+    phase("prepare-identity")
     require(binding==guest(call),"guest changed during original read-only inventory")
-    prior,prior_hidden=registered_baseline(path,binding,initial,initial_hidden,call)
+    prior,prior_hidden=registered_baseline(path,binding,initial,initial_hidden,call,phase)
     state={"schema":2,"route":"hosted-wear-30","binding":binding,"original":prior,"originalHidden":prior_hidden,
            "state":"baseline","observed":None,"observedHidden":None,"restored":None,"restoredHidden":None}
+    phase("prepare-identity")
     require(binding==guest(call),"actual original AVD/run identity changed during baseline")
+    phase("prepare-record")
     write_state(path,state,initial=True)
+    phase("prepare-inventory")
     baseline_valid(prior)
+    phase("prepare-hidden")
     require(state["originalHidden"] is True,"actual original disposable IME show state is not proven hidden")
     print("HiWear fixture IME host baseline verified (no selection/mutation)")
 
-def finish(path,instrumentation_exit,call=adb):
+def finish(path,instrumentation_exit,call=adb,phase=lambda _:None):
+    phase("finish-guest")
     binding=guest(call)
+    phase("finish-binding")
     state=read_baseline(path)
     require(type(state) is dict and set(state)==BASELINE_KEYS and type(state["schema"]) is int and state["schema"]==2
             and state["route"]=="hosted-wear-30" and state["binding"]==binding and state["state"]=="baseline"
@@ -267,16 +291,21 @@ def finish(path,instrumentation_exit,call=adb):
         require(binding==guest(call),"pinned AVD/run identity changed; no unrelated mutation or acceptance")
     def mutate(*args):
         same_guest();call(*args)
+    phase("finish-observation")
     now=snapshot(call);shown=hidden(call);same_guest()
+    phase("finish-record")
     state.update(observed=now,observedHidden=shown,instrumentationExit=instrumentation_exit,state="observed")
     write_state(path,state)
     if now==prior:
+        phase("finish-hidden")
         require(shown is True,"IME settings restored but actual original hidden state unknown/changed")
         same_guest()
         state.update(state="verified",restored=now,restoredHidden=shown);write_state(path,state)
         print("HiWear fixture IME actual host baseline unchanged/restored")
         return 0
+    phase("finish-recovery-authorization")
     require(allowed(prior,now),"unexpected foreign IME state; refusing unrelated writes")
+    phase("finish-recovery")
     state["state"]="recovering";write_state(path,state)
     if now["default"]!=prior["default"]:
         mutate("shell","ime","set",shlex.quote(prior["default"]))
@@ -289,6 +318,7 @@ def finish(path,instrumentation_exit,call=adb):
         args=("delete","secure","selected_input_method_subtype") if prior["subtype"]=="null" else (
             "put","secure","selected_input_method_subtype",prior["subtype"])
         mutate("shell","settings",*args)
+    phase("finish-recovery-verification")
     same_guest();after=snapshot(call);after_hidden=hidden(call);same_guest()
     state.update(state="fallback-red",restored=after,restoredHidden=after_hidden)
     write_state(path,state)
@@ -296,16 +326,36 @@ def finish(path,instrumentation_exit,call=adb):
     print("HiWear fixture IME host fallback restored state; original lane remains RED")
     return 2
 
-def main(argv):
+def main(argv,phase=lambda _:None):
     require(len(argv) in (2,3),"expected prepare FILE or finish FILE INSTRUMENT_EXIT")
     action,path=argv[0],Path(argv[1])
     if action=="prepare" and len(argv)==2:
-        prepare(path);return 0
+        prepare(path,phase=phase);return 0
     require(action=="finish" and len(argv)==3 and re.fullmatch(r"[0-9]{1,3}",argv[2]),"invalid host cleanup arguments")
-    return finish(path,int(argv[2]))
+    return finish(path,int(argv[2]),phase=phase)
+
+# Fixed code-controlled locations, never exception/IME identifiers or dump text.
+PHASES=frozenset({
+    "arguments","prepare-guest","prepare-snapshot","prepare-hidden","prepare-identity",
+    "prepare-inventory","prepare-record","registration-record","registration-initial-state",
+    "registration-identity","registration-service-query","registration-deadline",
+    "registration-snapshot","registration-inventory","registration-final-service-query",
+    "registration-final-state","registration-not-stable","finish-guest","finish-binding",
+    "finish-observation","finish-record","finish-hidden","finish-recovery-authorization",
+    "finish-recovery","finish-recovery-verification",
+})
+
+def guarded_main(argv):
+    observed="arguments"
+    def phase(value):
+        nonlocal observed
+        observed=value if value in PHASES else "unknown"
+    try:
+        return main(argv,phase)
+    except Exception:
+        print("HiWear fixture IME host guard failed closed; "
+              f"phase={observed}; see bounded baseline artifact",file=sys.stderr)
+        return 2
 
 if __name__=="__main__":
-    try:sys.exit(main(sys.argv[1:]))
-    except Exception:
-        print("HiWear fixture IME host guard failed closed; see bounded baseline artifact",file=sys.stderr)
-        sys.exit(2)
+    sys.exit(guarded_main(sys.argv[1:]))

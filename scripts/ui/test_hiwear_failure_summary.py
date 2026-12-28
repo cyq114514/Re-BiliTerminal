@@ -1,0 +1,162 @@
+"""Fixed-source, red-only diagnostics; unknown content must never reach CI logs."""
+from pathlib import Path
+import sys
+import unittest
+from xml.etree import ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hiwear_failure_summary import account_summary, failed_locations, UI, ACCOUNT_LIMIT
+
+
+HEADER = b"HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=square-100\n"
+FRAME = " at " + UI + "HiwearAutomaticContract.tapPopup(HiwearAutomaticContract.java:221)"
+ACCOUNT_FRAME = " at com.RobinNotBad.BiliClient.hiwear.HiwearAccountUiContract.run(HiwearAccountUiContract.java:103)"
+
+
+def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncementDeviceTest",
+           failure=True, duplicate=False, skip=False):
+    root = ET.Element("testsuites")
+    suite = ET.SubElement(root, "testsuite", name="ui-smoke")
+    for _ in range(2 if duplicate else 1):
+        case = ET.SubElement(suite, "testcase", classname=UI + test, name=method)
+        if skip:
+            ET.SubElement(case, "skipped")
+        if failure:
+            ET.SubElement(case, "failure", message="SECRET failure text").text = trace
+    return ET.tostring(root, encoding="UTF-8")
+
+
+class HiwearFailureSummaryTest(unittest.TestCase):
+    def test_manual_primary_frame_and_loaded_counts(self):
+        frame=" at "+UI+"HiwearManualAnnouncementContract.painted(HiwearManualAnnouncementContract.java:803)\n"
+        for method in ("manualReadOnlyRoundAtHighScale","manualReadOnlySquareAtNormalScale"):
+            def data(counts="13,13,13,12,12,0",body=frame,duplicate=False):
+                message="no two real stable complete glyph frames loaded "+counts
+                return report("java.lang.AssertionError: "+message+"\n"+body,method,duplicate=duplicate).replace(
+                    b"SECRET failure text",message.encode())
+            expected=[f"HiWear failed {method} HiwearManualAnnouncementContract.java:803"]
+            self.assertEqual(failed_locations(data()),expected+[
+                f"HiWear loaded {method} polls/owners/targets/frames/stable/qualified=13,13,13,12,12,0"])
+            for bad in ("13,14,13,12,12,0","135,0,0,0,0,0","12,0,0,0,0,0 SECRET","1,0,0,0,0,00"):
+                self.assertEqual(failed_locations(data(bad)),expected)
+            for bad in (data(duplicate=True),data(body="Caused by: invalid\n"+frame),
+                        data(body=frame.replace(UI,"wrong.")),data(body=frame.replace(":803",":0")),
+                        data(body=frame.replace("Contract.java","Other.java"))):
+                self.assertEqual(failed_locations(bad),[])
+
+    def test_account_envelope_and_category(self):
+        body = (b"123 shot-remember first-failure AssertionError\n"
+                b"123 shot-remember contract-line 12345\nSECRET\n")
+        expected = ["HiWear diagnostic square-100 phase=shot-remember exception=AssertionError"]
+        self.assertEqual(account_summary(HEADER + body, "square-100"), (True, expected))
+        self.assertEqual(account_summary((HEADER + body).replace(b"\n", b"\r\n"), "square-100"),
+                         (True, expected))
+        for raw in (body + HEADER, HEADER + HEADER + body, HEADER + body + b"truncated",
+                    HEADER + body.replace(b"AssertionError", b"Assertion\rError"),
+                    HEADER + b"x" * ACCOUNT_LIMIT,
+                    b"HIWEAR_DIAGNOSTIC_ONLY schema=1 tag=round-180\n" + body):
+            self.assertEqual(account_summary(raw, "square-100"), (False, []))
+
+    def test_account_unknown_phase_exception_or_duplicate_failure_has_no_output(self):
+        for line in (b"123 secret-token first-failure AssertionError\n",
+                     b"123 shot-remember first-failure Secret123\n",
+                     b"123 shot-remember first-failure AssertionError trailing-secret\n",
+                     b"123 tap-resource-9999999999 first-failure AssertionError\n",
+                     b"123 " + b"z" * 80 + b" first-failure AssertionError\n",
+                     b"123 shot-remember first-failure AssertionError\n"
+                     b"124 shot-remember first-failure AssertionError\n"):
+            self.assertEqual(account_summary(HEADER + line, "square-100"), (True, []))
+        for resource in (b"-1", b"2131297256"):
+            line = b"123 tap-resource-" + resource + b" first-failure AssertionError\n"
+            self.assertEqual(account_summary(HEADER + line, "square-100"),
+                             (True, ["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
+
+    def test_owner_timeout_only_counts_same_fixed_failed_touch(self):
+        observed=(b"123 tap-notice-attachment owner-timeout samples=20 decor=2 foreign=1 mismatch=3"
+                  b" hidden=4 changed=1 root=0 legacy=0 registry=8 exact=1\n")
+        failure=b"124 tap-notice-attachment first-failure AssertionError\n"
+        expected_category="HiWear diagnostic square-100 phase=tap-notice-attachment exception=AssertionError"
+        expected_count=("HiWear owner timeout square-100 phase=tap-notice-attachment samples=20"
+                        " decor=2 foreign=1 mismatch=3 hidden=4 changed=1 root=0 legacy=0 registry=8 exact=1")
+        for raw in (HEADER+observed+failure,(HEADER+observed+failure).replace(b"\n",b"\r\n")):
+            self.assertEqual(account_summary(raw,"square-100"),(True,[expected_category,expected_count]))
+        for bad in (observed.replace(b"tap-notice-attachment",b"tap-login"),
+                    observed.replace(b"samples=20",b"samples=99"),
+                    observed.replace(b"registry=8",b"registry=9"),
+                    observed.replace(b"exact=1",b"exact=1 arbitrary-token"),
+                    observed.replace(b"decor=2",b"decor=02"),
+                    observed+observed, observed+b"another-event\n",
+                    observed.replace(b"exact=1",b"exact=256"),
+                    observed.replace(b"foreign=1",b"foreign=secret")):
+            self.assertEqual(account_summary(HEADER+bad+failure,"square-100"),(True,[expected_category]))
+        self.assertEqual(account_summary(HEADER+observed+failure[:-1],"square-100"),(False,[]))
+        self.assertEqual(account_summary(HEADER+observed.replace(b"foreign=1",b"foreign=1\r")+failure,"square-100"),(False,[]))
+        generic=b"124 tap-resource-2131297256 first-failure AssertionError\n"
+        self.assertEqual(account_summary(HEADER+observed+generic,"square-100"),
+                         (True,["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
+
+    def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
+        failure=b"124 tap-notice-attachment first-failure AssertionError\n"
+        receipt=b"125 tap-notice-attachment manual-registry attempts=6 accepted=2 failed=4\n"
+        expected=["HiWear diagnostic square-100 phase=tap-notice-attachment exception=AssertionError",
+                  "HiWear manual registry square-100 attempts=6 accepted=2 failed=4"]
+        self.assertEqual(account_summary(HEADER+failure+receipt,"square-100"),(True,expected))
+        self.assertEqual(account_summary((HEADER+failure+receipt).replace(b"\n",b"\r\n"),"square-100"),(True,expected))
+        reason=b"126 tap-notice-attachment manual-last-rejection return root-or-focus\n"
+        prefix=HEADER+failure+receipt
+        self.assertEqual(account_summary(prefix+reason,"square-100"),
+                         (True,expected+["HiWear last registry rejection square-100 return root-or-focus"]))
+        for extra in (reason+reason,reason.replace(b"root-or-focus",b"input"),reason.replace(b"tap-notice-attachment",b"tap-login"),
+                      b"126 unrelated\n"+reason):
+            self.assertEqual(account_summary(prefix+extra,"square-100"),(True,expected))
+        for bad in (receipt.replace(b"failed=4",b"failed=3"),
+                    receipt.replace(b"attempts=6",b"attempts=0"),
+                    receipt.replace(b"accepted=2",b"accepted=02"),
+                    receipt.replace(b"accepted=2",b"accepted=secret"),
+                    receipt.replace(b"tap-notice-attachment",b"tap-login"),
+                    receipt.replace(b"failed=4",b"failed=4 secret-id"),
+                    receipt+receipt,b"125 tap-notice-attachment other\n"+receipt):
+            self.assertEqual(account_summary(HEADER+failure+bad,"square-100"),(True,expected[:1]))
+        self.assertEqual(account_summary(HEADER+failure+receipt[:-1],"square-100"),(False,[]))
+        self.assertEqual(account_summary(HEADER+receipt+failure,"square-100"),(True,expected[:1]))
+
+    def test_junit_exact_failure_case_source_and_bound(self):
+        trace = ("SECRET stack message\n" + FRAME + "\n"
+                 + FRAME.replace(":221", ":222") + "\n" + FRAME + "\n"
+                 + FRAME.replace(":221", ":223") + "\n" + FRAME.replace(":221", ":224") + "\n"
+                 + FRAME.replace(":221", ":225") + "\n")
+        expected = [f"HiWear failed automaticMenuAndRecommendation HiwearAutomaticContract.java:{n}"
+                    for n in (221, 222, 223, 224)]
+        self.assertEqual(failed_locations(report(trace)), expected)
+        self.assertEqual(failed_locations(report(trace).replace(b"\n", b"\r\n")), expected)
+        self.assertEqual(failed_locations(report(ACCOUNT_FRAME + "\n", method="explicitAccountAttachmentSquareNormal",
+                                                  test="HiwearAccountDeviceTest")),
+                         ["HiWear failed explicitAccountAttachmentSquareNormal HiwearAccountUiContract.java:103"])
+        for frame in (FRAME.replace(UI, "com.unknown."), FRAME.replace("tapPopup(", "bad-method("),
+                      FRAME.replace("Contract.java", "Foreign.java"),
+                      FRAME.replace(":221", ":0"), FRAME.replace(":221", ":100000"),
+                      FRAME + " SECRET", ACCOUNT_FRAME):
+            self.assertEqual(failed_locations(report(frame + "\n")), [])
+        # Ordinary CRLF is valid, but bare CR and decoded numeric CR references
+        # cannot manufacture a line boundary that looks like a real stack frame.
+        framed = report("prefix\n" + FRAME + "\n")
+        self.assertEqual(failed_locations(framed.replace(b"prefix\n", b"prefix\r")), [])
+        for encoded in (b"&#13;", b"&#xD;", b"&#x0d;", b"&#13;&#10;"):
+            self.assertEqual(failed_locations(framed.replace(b"prefix\n", b"prefix" + encoded)), [])
+        self.assertEqual(failed_locations(
+            b'<?xml version="1.0" encoding="ISO-8859-1"?>' + framed), [])
+        self.assertEqual(failed_locations(
+            b'<?xml version="1.0" encoding="UTF-8"?>' + framed),
+            ["HiWear failed automaticMenuAndRecommendation HiwearAutomaticContract.java:221"])
+        self.assertEqual(failed_locations(framed.replace(b"prefix", b"prefix\xff")), [])
+        for value in (report(FRAME), report(FRAME + "\n", failure=False),
+                      report(FRAME + "\n", duplicate=True), report(FRAME + "\n", skip=True),
+                      report(FRAME + "\n", method="other"), report(FRAME + "\n", test="Unknown"),
+                      b"<!DOCTYPE testsuites [<!ENTITY secret 'value'>]>" + report(FRAME + "\n"),
+                      report(FRAME + "\n").decode().encode("utf-16"),
+                      report(FRAME + "\n")[:-1]):
+            self.assertEqual(failed_locations(value), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

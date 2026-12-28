@@ -551,6 +551,7 @@ public class BaseActivity extends AppCompatActivity {
         if (ambientBackground != null) ambientBackground.setBreathing(breathing);
     }
 
+    /** 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。 */
     /**
      * 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。
      *
@@ -1055,10 +1056,9 @@ public class BaseActivity extends AppCompatActivity {
                 if ("message".equals(key)) {
                     badge = QookieQuickPanelView.unreadBadgeText(
                             com.RobinNotBad.BiliClient.api.MessageApi.getMenuUnreadCount());
-                } else if ("announcement".equals(key)) {
-                    //重要/次要公告未读：红点数字与公告入口未读数一致
-                    badge = com.RobinNotBad.BiliClient.ui.widget.QookieQuickPanelView.unreadBadgeText(
-                            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount());
+                } else if ("announcement".equals(key)
+                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadNotice()) {
+                    badge = QookieQuickPanelView.unreadBadgeText(1);
                 }
                 out.add(new QookieQuickPanelView.Action(id, label,
                         com.RobinNotBad.BiliClient.activity.MenuActivity.menuIconRes(key), badge));

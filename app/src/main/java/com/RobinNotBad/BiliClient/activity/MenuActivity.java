@@ -118,6 +118,7 @@ public class MenuActivity extends BaseActivity {
 
     private String from;
     private MaterialButton dynamicButton;
+    private MaterialButton announcementButton;
     private MaterialButton messageButton;
     private MenuGridAdapter menuGridAdapter;
     private final Handler unreadHandler = new Handler(Looper.getMainLooper());
@@ -151,7 +152,7 @@ public class MenuActivity extends BaseActivity {
                 public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
                     if (SharedPreferencesUtil.DYNAMIC_UPDATE_NUM.equals(key)
                             || MessageApi.affectsMenuUnreadCount(key)
-                            || com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.affectsBadge(key)) {
+                            || HiwearAnnouncementManager.affectsBadge(key)) {
                         runOnUiThread(MenuActivity.this::refreshBadges);
                     }
                 }
@@ -258,6 +259,16 @@ public class MenuActivity extends BaseActivity {
             //格子宽度 match_parent 由 spanCount 均分，2/3 列均自适应，无需改动 cell_menu_grid.xml。
             int menuColumns = SharedPreferencesUtil.getInt(SharedPreferencesUtil.MENU_GRID_COLUMNS, 2);
             if (menuColumns != 2 && menuColumns != 3) menuColumns = 2;
+            if (!useWheel && getScreenProfile().roundUi
+                    && getScreenProfile().heightPx > getScreenProfile().widthPx) {
+                // RecyclerView may retain an already laid-out first row at its old
+                // screen coordinate when padding changes. Supply the circular band
+                // before its first layout. allowRoundEdgeScroll still owns the final
+                // insets once the actual viewport and title position are known.
+                menuGrid.setPadding(menuGrid.getPaddingLeft(),
+                        Math.max(menuGrid.getPaddingTop(), getScreenProfile().contentInsetV),
+                        menuGrid.getPaddingRight(), menuGrid.getPaddingBottom());
+            }
             menuGrid.setLayoutManager(new CustomGridManager(this, menuColumns));
             // 160dp 圆表三列时，每格扣除左右留白后不足 40dp。
             int menuIconSizeDp = 0;
@@ -290,8 +301,8 @@ public class MenuActivity extends BaseActivity {
                 int badge = 0;
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
-                else if (btn.equals("announcement"))
-                    badge = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
+                else if (btn.equals("announcement")
+                        && HiwearAnnouncementManager.hasUnreadNotice()) badge = 1;
                 String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
@@ -314,6 +325,10 @@ public class MenuActivity extends BaseActivity {
                             btnText = btnText + " (" + dynamicUpdateNum + ")";
                         }
                         materialButton.setText(btnText);
+                        break;
+                    case "announcement":
+                        announcementButton = materialButton;
+                        updateLegacyNoticeBadge();
                         break;
                     case "message":
                         messageButton = materialButton;
@@ -382,6 +397,12 @@ public class MenuActivity extends BaseActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) HiwearAnnouncementManager.present(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         //自动检查更新：回到主菜单才触发（UpdateManager 内部读开关、6h 节流、失败重试），
@@ -397,16 +418,21 @@ public class MenuActivity extends BaseActivity {
     @Override
     protected void onPause() {
         unreadHandler.removeCallbacks(pollUnread);
+        HiwearAnnouncementManager.pause(this);
         super.onPause();
     }
 
     /** 把最新的动态/消息未读数刷到菜单（新版徽章与旧版按钮共用）。 */
+    private void updateLegacyNoticeBadge() {
+        announcementButton.setText(HiwearAnnouncementManager.hasUnreadNotice() ? "公告 · 未读" : "公告");
+    }
+
     private void refreshBadges() {
         if (isFinishing() || isDestroyed()) return;
 
         int dynamicNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageNum = MessageApi.getMenuUnreadCount();
-        int announcementNum = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
+        int announcementNum = HiwearAnnouncementManager.hasUnreadNotice() ? 1 : 0;
 
         if (menuGridAdapter != null) {
             //新版菜单：更新数以徽章形式刷新
@@ -419,6 +445,7 @@ public class MenuActivity extends BaseActivity {
             if (dynamicNum > 0) btnText = btnText + " (" + dynamicNum + ")";
             dynamicButton.setText(btnText);
         }
+        if (announcementButton != null) updateLegacyNoticeBadge();
         if (messageButton != null) updateLegacyMessageBadge(messageNum);
         if (wheelMenu != null) {
             wheelMenu.setBadge("dynamic", dynamicNum);
@@ -659,8 +686,8 @@ public class MenuActivity extends BaseActivity {
         int badge = 0;
         if ("dynamic".equals(key)) badge = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         else if ("message".equals(key)) badge = MessageApi.getMenuUnreadCount();
-        else if ("announcement".equals(key))
-            badge = com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.unreadNoticeCount();
+        else if ("announcement".equals(key)
+                && HiwearAnnouncementManager.hasUnreadNotice()) badge = 1;
         return new WheelMenuView.WheelItem(key, wheelLabel(key), menuIconRes(key), badge);
     }
 

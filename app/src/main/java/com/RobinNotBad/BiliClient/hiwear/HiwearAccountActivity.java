@@ -125,6 +125,7 @@ public final class HiwearAccountActivity extends BaseActivity {
         if(notice!=null){noticeLabel.setText("公告编号："+notice.number);noticeLabel.setVisibility(View.VISIBLE);}
         query.setVisibility(notice==null?View.GONE:View.VISIBLE);
         login.setOnClickListener(v->startLogin());
+        findViewById(R.id.hiwear_profile).setOnClickListener(v -> interact(HiwearAccountClient.Action.PROFILE));
         logout.setOnClickListener(v->startLogout());
         verify.setOnClickListener(v->submitCode());
         cancel.setOnClickListener(v->cancelOperation());
@@ -190,6 +191,8 @@ public final class HiwearAccountActivity extends BaseActivity {
     }
     @Override protected void onStop(){
         visible=false;uiGeneration++;busy=false;
+        clearAvatar();
+        message=""; // Do not redisplay a previous account's profile or reaction receipt.
         if(foreground!=null)foreground.detach();
         if(export!=null){export.cancelled=true;export=null;}
         clearSensitive();name.setText("");attachments.removeAllViews(); // catalog snapshots never survive a hidden screen
@@ -213,12 +216,14 @@ public final class HiwearAccountActivity extends BaseActivity {
                 page.foreground=ready;
                 if(ready==null)page.message="本机 HiWear 状态无法读取，请退出页面后重试。";
                 page.updateControls();page.refreshHistory();page.maybeExport();
+                if (ready != null && ready.signedIn() && page.getIntent().getBooleanExtra("show_profile", false))
+                    page.interact(HiwearAccountClient.Action.PROFILE);
             });
         });
     }
     private boolean live(long token){return visible && uiGeneration==token && !isFinishing() && !isDestroyed();}
     private boolean available(){return visible && foreground!=null && !busy && pendingPassword==null;}
-    private long begin(String msg){busy=true;message=msg;long token=++uiGeneration;updateControls();return token;}
+    private long begin(String msg){clearAvatar();busy=true;message=msg;long token=++uiGeneration;updateControls();return token;}
     private void clearSensitive(){
         pendingPassword=null;password.setText("");otp.setText("");
         providerIds.clear();providers.removeAllViews();challenge.setVisibility(View.GONE);
@@ -278,6 +283,49 @@ public final class HiwearAccountActivity extends BaseActivity {
         message="已停止等待。已完成的登录或文件保存仍保留，请查看当前状态。";
         updateControls();refreshHistory();
     }
+    private void clearAvatar() {
+        android.widget.ImageView image = findViewById(R.id.hiwear_avatar);
+        if (image.getVisibility() == View.GONE) return;
+        com.bumptech.glide.Glide.with(this).clear(image);
+        image.setImageDrawable(null);
+        image.setVisibility(View.GONE);
+    }
+
+    private void interact(HiwearAccountClient.Action action) {
+        if (!available() || !foreground.signedIn()) return;
+        long token = begin("正在核对账号与请求…");
+        foreground.interact(notice, action, (ok, msg, providers, file) -> {
+            if (!live(token)) return;
+            busy = false;
+            message = msg;
+            byte[] data = foreground.avatar();
+            if (ok && action == HiwearAccountClient.Action.PROFILE && data != null) {
+                android.widget.ImageView image = findViewById(R.id.hiwear_avatar);
+                image.setVisibility(View.VISIBLE);
+                HiwearSessions.Handle owner = foreground.currentOwner();
+                com.bumptech.glide.Glide.with(this).asBitmap().load(data)
+                        .listener(new com.bumptech.glide.request.RequestListener<android.graphics.Bitmap>() {
+                            @Override public boolean onLoadFailed(com.bumptech.glide.load.engine.GlideException e,
+                                    Object model, com.bumptech.glide.request.target.Target<android.graphics.Bitmap> target,
+                                    boolean first) {
+                                if (live(token)) image.setVisibility(View.GONE);
+                                return true;
+                            }
+                            @Override public boolean onResourceReady(android.graphics.Bitmap bitmap, Object model,
+                                    com.bumptech.glide.request.target.Target<android.graphics.Bitmap> target,
+                                    com.bumptech.glide.load.DataSource source, boolean first) {
+                                return !live(token) || !owner.signedIn();
+                            }
+                        })
+                        .apply(com.bumptech.glide.request.RequestOptions.circleCropTransform()
+                                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE)
+                                .skipMemoryCache(true).override(128, 128)).into(image);
+            }
+            updateControls();
+            findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
+        });
+    }
+
     private void queryAttachments(){
         if(!available() || notice==null)return;
         attachments.removeAllViews();long token=begin("正在查询该公告的附件…");
@@ -299,8 +347,16 @@ public final class HiwearAccountActivity extends BaseActivity {
     private void download(HiwearAttachmentCatalog.Attachment attachment){
         if(!available())return;
         long token=begin("正在保存 "+attachment.name+"…");
+        com.RobinNotBad.BiliClient.util.DownloadSpeedMeter meter = new com.RobinNotBad.BiliClient.util.DownloadSpeedMeter();
         foreground.save(attachment,(bytes,total)->{
-            if(live(token)){message="正在保存："+formatBytes(bytes)+(total>0?" / "+formatBytes(total):"");updateStatus();}
+            if(live(token)){
+                android.widget.ProgressBar bar = findViewById(R.id.hiwear_progress);
+                bar.setVisibility(View.VISIBLE);
+                bar.setIndeterminate(total <= 0);
+                if (total > 0) bar.setProgress((int)(100L * bytes / total));
+                message="正在保存："+formatBytes(bytes)+(total>0?" / "+formatBytes(total)+" · "+(100L*bytes/total)+"%":"")
+                    +" · "+com.RobinNotBad.BiliClient.util.DownloadSpeedMeter.formatSpeed(
+                            meter.update(android.os.SystemClock.elapsedRealtime(), bytes));updateStatus();}
         },(ok,msg,tfa,file)->{
             if(!live(token))return;
             busy=false;message=msg;updateControls();refreshHistory();
@@ -443,11 +499,14 @@ public final class HiwearAccountActivity extends BaseActivity {
             if(child instanceof ViewGroup)setChildrenEnabled((ViewGroup)child,enabled);}
     }
     private void updateControls(){
+        if (!busy) findViewById(R.id.hiwear_progress).setVisibility(View.GONE);
         boolean ready=foreground!=null && !busy, mfa=challenge.getVisibility()==View.VISIBLE;
         boolean ordinary=ready && !mfa;
         name.setEnabled(ordinary);password.setEnabled(ordinary);remember.setEnabled(ordinary);trust.setEnabled(ordinary);
         login.setEnabled(ordinary);logout.setVisibility(foreground!=null?View.VISIBLE:View.GONE);
         logout.setEnabled(ordinary);
+        boolean signed = ordinary && foreground.signedIn() && getIntent().getBooleanExtra("show_profile", false);
+        findViewById(R.id.hiwear_profile).setVisibility(signed ? View.VISIBLE : View.GONE);
         otp.setEnabled(ready && mfa);verify.setEnabled(ready && mfa);
         setChildrenEnabled(providers,ready && mfa);
         cancel.setVisibility(busy || mfa?View.VISIBLE:View.GONE);

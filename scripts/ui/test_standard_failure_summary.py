@@ -1,0 +1,127 @@
+"""Real original-suite method attribution, separate from merge/test verdicts."""
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from xml.sax.saxutils import escape, quoteattr
+
+import standard_failure_summary as s
+
+UI = s.BASE + "ui."
+SMOKE = UI + "UiSmokeTest"
+PLAYER = UI + "PlayerResumeDeviceTest"
+KNOWN = "playerMoreSortViaActualSettingsAndDrag"
+NON_REQUIRED = "textureDrawsNewFramesAfterBackgroundAndManualPauseStaysPaused"
+
+def row(cls, method, kind="", raw=""):
+    outcome = f"<{kind} message='SYNTHETIC_PRIVATE'>{escape(raw)}</{kind}>" if kind else ""
+    return f'<testcase classname={quoteattr(cls)} name={quoteattr(method)}>{outcome}</testcase>'
+
+def suite(rows, failures=0, errors=0, skipped=0):
+    return (f'<testsuites><testsuite name="ui-smoke" tests="{len(rows)}" failures="{failures}" '
+            f'errors="{errors}" skipped="{skipped}">' + "".join(rows) +
+            "</testsuite></testsuites>").encode("utf-8")
+
+class StandardFailureSummaryTest(unittest.TestCase):
+    def setUp(self):
+        self.selected = s.selected_methods(SMOKE + "," + PLAYER)
+
+    def test_actual_selected_source_names_cover_required_and_optional_methods(self):
+        all_methods = s.selected_methods(",".join(sorted(s.CLASSES)))
+        runner = (s.ROOT/"scripts/ui/run-on-device.sh").read_text()
+        # Enumerate actual static class selections used by the Standard runner.
+        names=set()
+        for group in re.findall(r"TEST_CLASSES\+?=\(([^)]+)\)",runner):
+            names.update(UI+n for n in group.split())
+        names.update(re.findall(r"(?m)^\s*(?:CACHE_TEST|DM_TEST)=(com\.RobinNotBad\.BiliClient\.[A-Za-z.]+)$",runner))
+        self.assertEqual(names,s.CLASSES)
+        for cfg in Path(s.__file__).with_name("contracts").glob("*.json"):
+            for required in json.loads(cfg.read_text())["required_methods"]:
+                self.assertIn(tuple(required.split("#")),all_methods)
+        for cls in s.CLASSES:
+            source=(s.SOURCE/Path(*cls.split(".")).with_suffix(".java")).read_text()
+            self.assertEqual(sum(1 for c,m in all_methods if c==cls),
+                             len(re.findall(r"(?m)^\s*@Test\b",source)))
+        self.assertIn((PLAYER,NON_REQUIRED),self.selected)
+
+    def test_legitimate_skip_is_never_a_failure_and_real_optional_method_is_reported(self):
+        trace = "\n".join([
+            "java.lang.AssertionError: SYNTHETIC_PRIVATE",
+            f"\tat {PLAYER}.helper(PlayerResumeDeviceTest.java:10)",
+            f"\tat {PLAYER}.x(PlayerResumeDeviceTest.java:99999)",
+            f"\tat {SMOKE}.unexpected(UiSmokeTest.java:11)",
+            f"\tat {PLAYER}.helper(PlayerResumeDeviceTest.java:10)",
+            "Caused by: SYNTHETIC_PRIVATE",
+            f"\tat {PLAYER}.other(PlayerResumeDeviceTest.java:12)",
+            "",
+        ])
+        evidence = suite([row(SMOKE,"rotationSmoke","skipped",
+                            f"\tat {SMOKE}.rotationSmoke(UiSmokeTest.java:1213)\n"),
+                          row(PLAYER,NON_REQUIRED,"failure",trace),
+                          row(SMOKE,KNOWN)],failures=1,skipped=1)
+        expected=[f"Standard failed {PLAYER}#{NON_REQUIRED} kind=FAIL frames=PlayerResumeDeviceTest.java:10"]
+        self.assertEqual(s.failure_ids(evidence,self.selected),expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"TEST-ui-smoke.xml";path.write_bytes(evidence)
+            result=subprocess.run([sys.executable,str(Path(s.__file__)),str(path),SMOKE+","+PLAYER],
+                                  capture_output=True,text=True,check=True)
+            self.assertEqual(result.stdout.strip(),expected[0])
+            self.assertNotIn("SYNTHETIC_PRIVATE",result.stdout+result.stderr)
+
+    def test_error_and_nonfailure_controls(self):
+        self.assertEqual(s.failure_ids(suite([row(SMOKE,KNOWN,"error")],errors=1),self.selected),
+                         [f"Standard failed {SMOKE}#{KNOWN} kind=ERROR"])
+        self.assertEqual(s.failure_ids(suite([row(SMOKE,KNOWN)]),self.selected),[])
+        self.assertEqual(s.failure_ids(suite([row(SMOKE,"rotationSmoke","skipped")],skipped=1),self.selected),[])
+
+    def test_unrecognized_parameterized_duplicate_and_malformed_are_never_attributed(self):
+        good=suite([row(SMOKE,KNOWN,"failure")],failures=1)
+        wrong_outcome=good.replace(b"</testcase>",b"<skipped/></testcase>")
+        duplicates=suite([row(SMOKE,KNOWN,"failure"),row(SMOKE,KNOWN)],failures=1)
+        duplicate_reports=good.replace(b"</testsuites>",good.split(b"<testsuites>",1)[1])
+        for evidence in (wrong_outcome,duplicates,duplicate_reports,good[:-5],good+good,
+                         good.replace(b'tests="1"',b'tests="2"'),
+                         good.replace(b'failures="1"',b'failures="0"'),
+                         good.replace(KNOWN.encode(),b"SYNTHETIC_PRIVATE"),
+                         good.replace(KNOWN.encode(),(KNOWN+"[SYNTHETIC_PRIVATE]").encode()),
+                         good.replace(SMOKE.encode(),b"org.private.Untrusted"),
+                         good.replace(KNOWN.encode(),(KNOWN+" ").encode()),
+                         good.replace(b"<testsuites>",b"<!DOCTYPE testsuites><testsuites>"),
+                         good.replace(b"<testcase ",b"<testcase status='pass' ")):
+            self.assertEqual(s.failure_ids(evidence,self.selected),[],evidence)
+        self.assertEqual(s.selected_methods(SMOKE+","+SMOKE),{})
+        self.assertEqual(s.selected_methods("org.private.Untrusted"),{})
+        self.assertEqual(s.failure_ids(good,s.selected_methods(PLAYER)),[])
+
+    def test_source_frame_limit_and_raw_control_rejection(self):
+        trace="java.lang.AssertionError: fixed\n"+"".join(f"\tat {SMOKE}.x(UiSmokeTest.java:{n})\n" for n in range(1,8))
+        data=suite([row(SMOKE,KNOWN,"failure",trace)],failures=1)
+        self.assertTrue(s.failure_ids(data,self.selected)[0].endswith(
+            "UiSmokeTest.java:1,UiSmokeTest.java:2,UiSmokeTest.java:3,UiSmokeTest.java:4"))
+        self.assertEqual(s.failure_ids(data.replace(b"\n",b"\r\n"),self.selected),s.failure_ids(data,self.selected))
+        self.assertEqual(s.failure_ids(data.replace(b"\n",b"\r"),self.selected),[])
+        self.assertEqual(s.failure_ids(data.replace(b"\n",b"&#13;"),self.selected),
+                         [f"Standard failed {SMOKE}#{KNOWN} kind=FAIL"])
+        self.assertEqual(s.failure_ids(data.replace(b"\n",b"\xff"),self.selected),[])
+
+    def test_fabricated_primary_stack_boundaries_never_create_source_attribution(self):
+        frame=f"\tat {SMOKE}.x(UiSmokeTest.java:10)\n"
+        expected=[f"Standard failed {SMOKE}#{KNOWN} kind=FAIL"]
+        for trace in ("SYNTHETIC_PRIVATE fake message\n"+frame,
+                      "java.lang.AssertionError: fixed\n"+frame+"unknown content\n"+frame):
+            self.assertEqual(s.failure_ids(suite([row(SMOKE,KNOWN,"failure",trace)],failures=1),
+                                           self.selected),expected)
+        data=suite([row(SMOKE,KNOWN,"failure","java.lang.AssertionError: fixed\n"+frame)],failures=1)
+        for numeric in (b"&#10;",b"&#00010;",b"&#xA;",b"&#x000a;"):
+            self.assertEqual(s.failure_ids(data.replace(b"\n",numeric),self.selected),expected)
+        cause="java.lang.AssertionError: fixed\n"+frame+"\n"+frame.replace(":10",":12")
+        self.assertEqual(s.failure_ids(suite([row(SMOKE,KNOWN,"failure",cause)],failures=1),
+                                       self.selected),[expected[0]+" frames=UiSmokeTest.java:10"])
+
+    def test_output_is_bounded_for_many_real_failures(self):
+        keys=list(self.selected)[:s.MAX_FAILURES+2]
+        result=s.failure_ids(suite([row(c,m,"failure") for c,m in keys],failures=len(keys)),self.selected)
+        self.assertEqual(len(result),s.MAX_FAILURES)

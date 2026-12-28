@@ -52,8 +52,23 @@ public class VideoCardHolder extends RecyclerView.ViewHolder {
         progressLine = itemView.findViewById(R.id.progress_line);
         cover = itemView.findViewById(R.id.img_cover);
         coverStyle = itemView.findViewById(R.id.cover_shade) != null;
+        if (coverStyle) fitAuthorIcon(upName);
         fixedCoverRatio = coverStyle || itemView.findViewById(R.id.grid_cover_frame) != null;
         PressFeedback.install(itemView);
+    }
+
+    // A 240px cover at 1.8x can leave only 19px for a 20px author glyph.
+    // Reclaim the decorative icon first. Keep both strings and the user's marquee settings.
+    static void fitAuthorIcon(TextView author) {
+        android.graphics.drawable.Drawable icon = author.getCompoundDrawablesRelative()[0];
+        if (icon == null) return;
+        author.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            int withIcon = r - l - author.getPaddingLeft() - author.getPaddingRight()
+                    - icon.getBounds().width() - author.getCompoundDrawablePadding();
+            android.graphics.drawable.Drawable wanted = withIcon < 2 * author.getTextSize() ? null : icon;
+            if (author.getCompoundDrawablesRelative()[0] != wanted)
+                author.setCompoundDrawablesRelative(wanted, null, null, null);
+        });
     }
 
     public void showVideoCard(VideoCard videoCard, Context context) {

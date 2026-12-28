@@ -122,7 +122,7 @@ final class SettingsAcceptance {
             }
             check(seed.putBoolean("setup", true).putBoolean("crash_report_notice_121", true)
                     .putBoolean("disclaimer_shown", true)
-                    .putBoolean("update_check_on_start", false)
+                    .putBoolean("hiwear_announcement_auto_check", false).putBoolean("update_check_on_start", false)
                     .putBoolean("night_reminder_enable", false).putBoolean("ui_rotatory_enable", true)
                     .putInt("update_log_seen_code", Integer.MAX_VALUE).putString("menu_sort", "settings")
                     .putBoolean("player_ui_round", round).putBoolean("player_dash", true)

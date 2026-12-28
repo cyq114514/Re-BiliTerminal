@@ -1,216 +1,244 @@
 package com.RobinNotBad.BiliClient.util;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-
-import android.content.Context;
+import android.app.Activity;
 import android.content.SharedPreferences;
 
-import androidx.test.core.app.ApplicationProvider;
-
+import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 
-import org.junit.Before;
-import org.junit.Test;
+import java.lang.reflect.Field;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import okhttp3.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.*;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.Set;
+import static org.junit.Assert.*;
+import static com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.*;
 
-/** 公告分级提醒、自动检查节流、已读去重与次要公告红点口径。 */
 @RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33)
 public class HiwearAnnouncementManagerTest {
-
-    private static final long NOW = 1_800_000_000_000L;
-    private SharedPreferences prefs;
-
-    @Before
-    public void setUp() {
-        Context context = ApplicationProvider.getApplicationContext();
-        prefs = context.getSharedPreferences("hiwear_manager_test", Context.MODE_PRIVATE);
+    private final Queue<Runnable> io = new ConcurrentLinkedQueue<>(), main = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger calls = new AtomicInteger();
+    private Activity menu, home;
+    private SharedPreferences prefs, previous;
+    private Object oldClient, oldIo, oldMain;
+    private static final String AUTO = SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK;
+    private static final String OK = "hiwear_notice_success", FAIL = "hiwear_notice_failure";
+    private static Field field(Class<?> type, String key) throws Exception {
+        Field field = type.getDeclaredField(key);
+        field.setAccessible(true);
+        return field;
+    }
+    private static Object replace(Class<?> type, String key, Object value) throws Exception {
+        Field f = field(type, key);
+        Object old = f.get(null);
+        f.set(null, value);
+        return old;
+    }
+    private static Object swap(String key, Object value) throws Exception {
+        return replace(HiwearAnnouncementManager.class, key, value);
+    }
+    @Before public void setup() throws Exception {
+        menu = Robolectric.buildActivity(Activity.class).create().get();
+        home = Robolectric.buildActivity(Activity.class).create().get();
+        previous = SharedPreferencesUtil.sharedPreferences;
+        prefs = menu.getSharedPreferences("notice-fixture", 0);
         prefs.edit().clear().commit();
         SharedPreferencesUtil.sharedPreferences = prefs;
+        oldIo = swap("io", (Executor) io::add);
+        oldMain = swap("main", (Executor) main::add);
+        oldClient = replace(HiwearAnnouncementApi.class, "client", fixture(null, null, 200));
+    }
+    @After public void restore() throws Exception {
+        prefs.edit().putBoolean(AUTO, false).commit();
+        pause(menu);
+        pause(home);
+        swap("io", oldIo);
+        swap("main", oldMain);
+        replace(HiwearAnnouncementApi.class, "client", oldClient);
+        SharedPreferencesUtil.sharedPreferences = previous;
     }
 
-    private static HiwearAnnouncement announcement(String number, String status, String body) {
-        return announcement(number, status, body, HiwearAnnouncement.TYPE_IMPORTANT);
+    private JSONObject post(int id, String tier) throws Exception {
+        return new JSONObject().put("id", id).put("position", id).put("timestamp", id)
+                .put("authorName", "Qcumber100")
+                .put("content", "【公告】合成测试\n【公告类型】" + tier + "\n正文\n公告编号：" + id);
     }
 
-    private static HiwearAnnouncement announcement(String number, String status, String body, String type) {
-        HiwearAnnouncement a = new HiwearAnnouncement();
-        a.topicId = 6087L;
-        a.title = "测试公告";
-        a.number = number;
-        a.status = status;
-        a.body = body;
-        a.type = type;
-        a.formatValid = true;
-        return a;
+    private OkHttpClient fixture(CountDownLatch arrived, CountDownLatch release, int code) throws Exception {
+        JSONArray posts = new JSONArray().put(post(1, "重要公告")).put(post(9, "次要公告"))
+                .put(post(2, "重要公告")).put(post(8, "滚动公告")).put(post(7, "  "))
+                .put(post(6, "重要公告！")).put(post(5, "重要公告\n公告类型：重要公告"))
+                .put(post(4, "重要公告\n公告状态：失效")).put(post(3, "重要公告").put("authorName", "fake"));
+        String payload = new JSONObject().put("result", true).put("totalPostNum", 9)
+                .put("posts", posts).toString();
+        return new OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).addInterceptor(chain -> {
+            calls.incrementAndGet();
+            assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
+            assertNull(chain.request().header("Cookie"));
+            assertNull(chain.request().header("Authorization"));
+            okio.Buffer out = new okio.Buffer();
+            chain.request().body().writeTo(out);
+            assertTrue(out.readUtf8().contains("getThread"));
+            if (arrived != null) {
+                arrived.countDown();
+                try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new java.io.IOException(e); }
+            }
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(code).message("fixture").body(ResponseBody.create(MediaType.parse("application/json"), payload)).build();
+        }).build();
     }
-
-    @Test
-    public void classifiesTypesAndTreatsUnknownAsRoll() {
-        assertEquals(HiwearAnnouncement.Level.IMPORTANT,
-                announcement("1", "有效", "正文", "重要公告").level());
-        assertEquals(HiwearAnnouncement.Level.MINOR,
-                announcement("2", "有效", "正文", " 次要公告 ").level());
-        assertEquals(HiwearAnnouncement.Level.ROLL,
-                announcement("3", "有效", "正文", "滚木公告").level());
-        // 旧公告的版本更新/维护通知等其它类型全部按滚木公告处理
-        for (String other : new String[]{"版本更新", "维护通知", "", null}) {
-            assertEquals(HiwearAnnouncement.Level.ROLL,
-                    announcement("4", "有效", "正文", other).level());
+    private HiwearAnnouncement pending() throws Exception {
+        return (HiwearAnnouncement) field(HiwearAnnouncementManager.class, "pending").get(null);
+    }
+    @Test public void blankAndInvisibleContentCannotNotify() {
+        for (String blank : new String[]{"", " ", "\u3000", "\u200b", "\u00a0"}) {
+            HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087, "",
+                    "【公告】测试\n【公告类型】重要公告\n" + blank + "\n公告编号：N", 1);
+            item.postId = item.floor = 1;
+            assertFalse(item.eligible("重要公告"));
         }
     }
 
-    @Test
-    public void promptsOnlyForUnreadActiveImportantAnnouncement() {
-        HiwearAnnouncement a = announcement("20261224-01", "有效", "正文");
-        assertTrue(HiwearAnnouncementManager.shouldPrompt(a, ""));
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(a, "n:20261224-01"));
-        // 换了公告编号（发了新公告）就再次提示
-        HiwearAnnouncement next = announcement("20261224-02", "有效", "新正文");
-        assertTrue(HiwearAnnouncementManager.shouldPrompt(next, "n:20261224-01"));
-
-        // 次要公告只留红点不弹窗；滚木公告（含其它类型）什么都不提醒
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(
-                announcement("20261224-03", "有效", "次要", "次要公告"), ""));
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(
-                announcement("20261224-04", "有效", "滚木", "滚木公告"), ""));
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(
-                announcement("20261224-05", "有效", "旧类型", "版本更新"), ""));
+    @Test public void defaultOnMixedOrderHostReplacementAndExplicitRead() throws Exception {
+        assertFalse(prefs.contains(AUTO));
+        assertTrue(enabled());
+        autoCheck(menu);
+        autoCheck(menu);
+        assertEquals(1, io.size());
+        io.remove().run();
+        main.remove().run();
+        assertEquals(2, calls.get());
+        assertTrue(hasUnreadMinorNotice());
+        assertTrue(prefs.contains(OK));
+        assertEquals(2, pending().postId);
+        autoCheck(home);
+        pause(menu);
+        assertTrue(io.isEmpty());
+        assertTrue(unread(pending()));
+        read(pending());
+        assertNull(pending());
+        autoCheck(home);
+        assertTrue(io.isEmpty());
+        HiwearAnnouncement minor = new HiwearAnnouncement();
+        minor.postId = 9;
+        minor.authorName = "Qcumber100";
+        minor.number = "9";
+        read(minor);
+        assertFalse(hasUnreadMinorNotice());
+        minor.postId = 20;
+        assertFalse("same publisher and number", unread(minor));
+        minor.authorName = "你滴勋宗";
+        assertTrue(unread(minor));
+    }
+    @Test public void aliasReadMigratesBothSpellingsAndClearsOnlyMatchingBadge() {
+        HiwearAnnouncement item = new HiwearAnnouncement();
+        item.number = "T1";
+        item.authorName = "qcumber100";
+        String canonical = ",UWN1bWJlcjEwMDpUMQ==,";
+        String lower = ",cWN1bWJlcjEwMDpUMQ==,";
+        String other = ",UWN1bWJlcjEwMDpUMg==,";
+        prefs.edit().putString("hiwear_notice_read", canonical).commit();
+        assertFalse(unread(item));
+        item.authorName = "Qcumber100";
+        prefs.edit().putString("hiwear_notice_read", lower)
+                .putString("hiwear_notice_minor", lower + canonical + other).commit();
+        assertFalse(unread(item));
+        read(item);
+        item.authorName = "qcumber100";
+        read(item);
+        assertEquals(canonical, prefs.getString("hiwear_notice_read", ""));
+        assertEquals(other, prefs.getString("hiwear_notice_minor", ""));
+        item.number = "T2";
+        assertTrue(unread(item));
+        read(item);
+        assertFalse(hasUnreadMinorNotice());
+        assertEquals(other + canonical, prefs.getString("hiwear_notice_read", ""));
+        assertEquals("qcumber100", item.authorName);
+    }
+    @Test public void busyHasNoCooldownButRealFailureDoes() throws Exception {
+        AtomicBoolean busy = (AtomicBoolean) field(HiwearAnnouncementApi.class, "IN_FLIGHT").get(null);
+        try {
+            busy.set(true);
+            autoCheck(menu);
+            io.remove().run();
+            main.remove().run();
+            assertFalse(prefs.contains(OK) || prefs.contains(FAIL));
+        } finally { busy.set(false); }
+        replace(HiwearAnnouncementApi.class, "client", fixture(null, null, 403));
+        autoCheck(menu);
+        io.remove().run();
+        main.remove().run();
+        assertTrue(prefs.contains(FAIL));
+        autoCheck(menu);
+        assertTrue(io.isEmpty());
+        assertTrue(enabled());
+        for (long delay : new long[]{1800000, 21600000}) {
+            assertTrue(cooling(10 + delay - 1, 10, delay));
+            assertFalse(cooling(10 + delay, 10, delay));
+            assertFalse(cooling(9, 10, delay));
+        }
+    }
+    @Test public void offDuringTransportInvalidatesOldGenerationEvenAfterReenable() throws Exception {
+        CountDownLatch arrived = new CountDownLatch(1), release = new CountDownLatch(1);
+        replace(HiwearAnnouncementApi.class, "client", fixture(arrived, release, 200));
+        autoCheck(menu);
+        Thread worker = new Thread(io.remove());
+        worker.start();
+        try {
+            assertTrue(arrived.await(5, TimeUnit.SECONDS));
+            prefs.edit().putBoolean(AUTO, false).commit();
+            assertNull(field(HiwearAnnouncementManager.class, "active").get(null));
+            prefs.edit().putBoolean(AUTO, true).commit();
+        } finally { release.countDown(); worker.join(6000); }
+        assertFalse(worker.isAlive());
+        main.remove().run();
+        assertEquals(1, calls.get());
+        assertFalse(prefs.contains(OK) || prefs.contains(FAIL) || hasUnreadMinorNotice());
+        assertNull(pending());
+        io.remove().run();
+        autoCheck(home);
+        main.remove().run();
+        assertNull(pending());
+        io.remove().run();
+        main.remove().run();
+        assertEquals(2, pending().postId);
+        pause(home);
+        prefs.edit().putBoolean(AUTO, false).commit();
+        assertNull(pending());
     }
 
-    @Test
-    public void skipsEndedAndEmptyAnnouncements() {
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(announcement("1", "已结束", "正文"), ""));
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(new HiwearAnnouncement(), ""));
-        assertFalse(HiwearAnnouncementManager.shouldPrompt(null, ""));
-        // 次要公告已结束也不会产生红点
-        HiwearAnnouncement endedMinor = announcement("2", "已过期", "正文", "次要公告");
-        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(endedMinor));
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-    }
-
-    @Test
-    public void promptsNewestUnreadImportantEvenWhenNewerMinorOrRollExist() {
-        HiwearAnnouncement rollLatest = announcement("20261224-04", "有效", "滚木", "滚木公告");
-        HiwearAnnouncement minorLatest = announcement("20261224-03", "有效", "次要", "次要公告");
-        HiwearAnnouncement important = announcement("20261224-02", "有效", "重要");
-        HiwearAnnouncement olderImportant = announcement("20261224-01", "有效", "旧重要");
-        Set<String> none = Collections.emptySet();
-        Set<String> importantRead = Collections.singleton("n:20261224-02");
-
-        // 最新的次要/滚木不弹，但不会挡住更早的未读重要公告
-        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
-                Arrays.asList(rollLatest, minorLatest, important, olderImportant), none) == important);
-        // 重要公告已读后，继续找下一条未读重要公告
-        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
-                Arrays.asList(rollLatest, minorLatest, important, olderImportant), importantRead) == olderImportant);
-        // 没有未读重要公告就完全不弹
-        Set<String> allRead = new java.util.HashSet<>(Arrays.asList("n:20261224-02", "n:20261224-01"));
-        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
-                Arrays.asList(rollLatest, minorLatest, olderImportant), allRead) == null);
-        // 非公告格式 / 空列表：不弹
-        HiwearAnnouncement invalid = announcement("20261224-05", "有效", "正文");
-        invalid.formatValid = false;
-        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(
-                Arrays.asList(invalid, olderImportant), allRead) == null);
-        assertTrue(HiwearAnnouncementManager.pickLatestForPrompt(null, none) == null);
-    }
-
-    @Test
-    public void unreadMinorAndImportantControlAnswerDotWhileRollNeverCounts() {
-        HiwearAnnouncement minorA = announcement("20261224-11", "有效", "次要1", "次要公告");
-        HiwearAnnouncement minorB = announcement("20261224-10", "有效", "次要2", "次要公告");
-        HiwearAnnouncement important = announcement("20261224-12", "有效", "重要");
-        HiwearAnnouncement roll = announcement("20261224-13", "有效", "滚木", "滚木公告");
-        HiwearAnnouncementManager.syncMinorNotices(Arrays.asList(important, minorA, minorB, roll));
-
-        // 重要与次要公告都计入红点提醒数目；滚木公告不计入
-        assertEquals(3, HiwearAnnouncementManager.unreadNoticeCount());
-        assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
-        assertTrue(HiwearAnnouncementManager.affectsBadge(HiwearAnnouncementManager.KEY_MINOR_KEYS));
-        assertTrue(HiwearAnnouncementManager.affectsBadge(HiwearAnnouncementManager.KEY_READ_KEYS));
-
-        HiwearAnnouncementManager.markRead(minorA);
-        assertEquals(2, HiwearAnnouncementManager.unreadNoticeCount());
-        HiwearAnnouncementManager.markRead(minorB);
-        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
-        HiwearAnnouncementManager.markRead(important);
-        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-    }
-
-    @Test
-    public void rollOnlyListNeverLightsBadgeAndRollIsNeverMarkedRead() {
-        HiwearAnnouncement roll = announcement("20261224-13", "有效", "滚木", "滚木公告");
-        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(roll));
-        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-
-        HiwearAnnouncementManager.markReadIfEligible(roll);
-        assertFalse("滚木公告不记录已读状态",
-                HiwearAnnouncementManager.readKeys().contains(roll.readKey()));
-
-        // 单独一条重要公告未读也会亮红点并计入数目
-        HiwearAnnouncement important = announcement("20261224-12", "有效", "重要");
-        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(important));
-        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
-        assertTrue(HiwearAnnouncementManager.hasUnreadMinorNotice());
-    }
-
-    @Test
-    public void announcementsForOtherVersionsAreHiddenFromPromptAndBadge() {
-        HiwearAnnouncement outOfScope = announcement("20261224-90", "有效", "重要", "重要公告");
-        outOfScope.scope = "999.0.0以上";
-        assertFalse("不适用于当前版本的公告不弹窗",
-                HiwearAnnouncementManager.shouldPrompt(outOfScope, ""));
-        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(outOfScope));
-        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-        assertFalse(HiwearAnnouncementManager.isBadgeEligible(outOfScope));
-
-        HiwearAnnouncement inScope = announcement("20261224-91", "有效", "重要", "重要公告");
-        inScope.scope = com.RobinNotBad.BiliClient.BuildConfig.VERSION_NAME + "及以上";
-        assertTrue("当前版本范围内的公告照常提醒",
-                HiwearAnnouncementManager.shouldPrompt(inScope, ""));
-        HiwearAnnouncementManager.syncMinorNotices(Collections.singletonList(inScope));
-        assertEquals(1, HiwearAnnouncementManager.unreadNoticeCount());
-        assertTrue(HiwearAnnouncementManager.isBadgeEligible(inScope));
-
-        // 升级安装新版本后，上次同步遗留的提醒键若不再适用当前版本，不应继续计入红点。
-        String scopes = prefs.getString(HiwearAnnouncementManager.KEY_NOTICE_SCOPES, "");
-        assertTrue(scopes.contains(inScope.readKey()));
-        prefs.edit().putString(HiwearAnnouncementManager.KEY_NOTICE_SCOPES,
-                inScope.readKey() + "\t999.0.0以上").commit();
-        assertEquals(0, HiwearAnnouncementManager.unreadNoticeCount());
-        assertFalse(HiwearAnnouncementManager.hasUnreadMinorNotice());
-    }
-
-    @Test
-    public void popupReminderDefaultsOn() {
-        assertFalse("测试前应清空偏好", prefs.contains(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK));
-        assertTrue("公告弹窗提醒默认打开", HiwearAnnouncementManager.autoCheckEnabled());
-    }
-
-    @Test
-    public void throttlesAutoCheckAndCooldownAfterFailure() {
-        long sixHours = 6 * 60 * 60 * 1000L;
-        long thirtyMin = 30 * 60 * 1000L;
-        // 首次运行：从未成功/尝试，允许检查
-        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW, 0L, 0L));
-        // 成功检查后 6 小时内不重复
-        assertFalse(HiwearAnnouncementManager.shouldCheck(true, false, NOW + sixHours - 1, NOW, NOW));
-        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW + sixHours, NOW, NOW));
-        // 失败后（无成功记录）30 分钟冷却内不重试，冷却结束再试
-        assertFalse(HiwearAnnouncementManager.shouldCheck(true, false, NOW + thirtyMin - 1, 0L, NOW));
-        assertTrue(HiwearAnnouncementManager.shouldCheck(true, false, NOW + thirtyMin, 0L, NOW));
-        // 已有检查在途 / 开关关闭：直接跳过
-        assertFalse(HiwearAnnouncementManager.shouldCheck(true, true, NOW + sixHours + 1, NOW, NOW));
-        assertFalse(HiwearAnnouncementManager.shouldCheck(false, false, NOW + sixHours + 1, NOW, NOW));
+    @Test public void manualCheckWhileOffKeepsImportantBadgeWithoutArmingPopup() throws Exception {
+        prefs.edit().putBoolean(AUTO, false).commit();
+        HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087,"",
+                "【公告】离线\n【公告类型】重要公告\n正文\n公告编号：A", 1);
+        item.authorName = "qcumber100";
+        item.postId = item.floor = 1;
+        manualResult(java.util.Collections.singletonList(item));
+        assertTrue(hasUnreadNotice());
+        assertFalse(hasUnreadMinorNotice());
+        autoCheck(menu);
+        assertNull(pending());
+        assertTrue(io.isEmpty());
+        assertFalse(prefs.contains(OK) || prefs.contains(FAIL));
+        assertTrue(unread(item));
+        item.authorName = "Qcumber100";
+        read(item);
+        assertFalse(hasUnreadNotice());
+        assertFalse(unread(item));
     }
 }

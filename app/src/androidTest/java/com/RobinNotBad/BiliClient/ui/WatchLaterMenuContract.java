@@ -73,7 +73,7 @@ public final class WatchLaterMenuContract {
             "ui_rotatory_sensitivity", ScreenProfile.KEY_ROUND_ENABLED, ScreenProfile.KEY_MODE,
             SharedPreferencesUtil.QOOKIE_COVER_CARD_STYLE, SharedPreferencesUtil.LIST_EDGE_MOTION,
             SharedPreferencesUtil.SCREEN_CENTER_SCROLL_ENABLE, SharedPreferencesUtil.PAGE_ECHO_TIPS,
-            SharedPreferencesUtil.PRIVACY_MODE, SharedPreferencesUtil.SNACKBAR_ENABLE, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
+            SharedPreferencesUtil.PRIVACY_MODE, SharedPreferencesUtil.SNACKBAR_ENABLE, SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, SharedPreferencesUtil.UPDATE_CHECK_ON_START,
             SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE,
             "tutorial_pager_WatchLaterActivity"};
 
@@ -156,7 +156,7 @@ public final class WatchLaterMenuContract {
                         .putBoolean(SharedPreferencesUtil.PAGE_ECHO_TIPS, false)
                         .putBoolean(SharedPreferencesUtil.PRIVACY_MODE, false)
                         .putBoolean(SharedPreferencesUtil.SNACKBAR_ENABLE, true)
-                        .putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
+                        .putBoolean(SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK, false).putBoolean(SharedPreferencesUtil.UPDATE_CHECK_ON_START, false)
                         .putBoolean(SharedPreferencesUtil.MESSAGE_UPDATE_CHECK_ENABLE, false)
                         .putBoolean(SharedPreferencesUtil.DYNAMIC_UPDATE_CHECK_ENABLE, false)
                         .putBoolean("tutorial_pager_WatchLaterActivity", false);
@@ -924,12 +924,17 @@ public final class WatchLaterMenuContract {
 
     private Rect readable(View root, String label, boolean scrolling) throws Exception {
         boolean forward = true;
+        View previousBody=null;
+        android.os.IBinder previousToken=null;
+        int[] previousGeometry=null;
         for (int attempt = 0; attempt < 24; attempt++) {
             await(() -> active() == root, 1500, "label owner changed before actual touch: " + label);
             final Rect[] readable = new Rect[1];
             final View[] viewport = new View[1];
             final boolean[] canDown = new boolean[1], canUp = new boolean[1];
             final int[] delta = new int[1];
+            final int[][] sample={null};
+            final android.os.IBinder[] token={null};
             inst.runOnMainSync(() -> {
                 TextView v = findText(root, label);
                 if (v != null) readable[0] = fullText(v);
@@ -944,12 +949,32 @@ public final class WatchLaterMenuContract {
                         int[] xy = new int[2]; v.getLocationOnScreen(xy);
                         Rect clip = visible(viewport[0]);
                         delta[0] = xy[1] + v.getHeight()/2 - clip.centerY();
+                        View body=viewport[0];
+                        if(body instanceof ScrollView && body.getId()==R.id.dialog_scroll
+                                && body.getRootView()==root && body.hasWindowFocus()
+                                && !body.isLayoutRequested() && !v.isLayoutRequested()){
+                            Rect bounds=paddedViewport(body);
+                            token[0]=body.getWindowToken();
+                            sample[0]=new int[]{bounds.left,bounds.top,bounds.right,bounds.bottom,
+                                    body.getScrollY(),xy[0],xy[1],v.getWidth(),v.getHeight(),
+                                    canUp[0]?1:0,canDown[0]?1:0};
+                        }
                     }
                 }
             });
             if (readable[0] != null) return readable[0];
             if (!scrolling) { SystemClock.sleep(120); continue; }
             if (viewport[0] == null) break;
+            // An observed move does not mean the previous scroll has stopped.
+            // Spend the existing attempts on stationary samples before planning
+            // another stroke. Never retry a failed DOWN gate or replay input.
+            if(viewport[0] instanceof ScrollView){
+                boolean settled=previousBody==viewport[0] && token[0]!=null && previousToken==token[0]
+                        && sample[0]!=null && Arrays.equals(previousGeometry,sample[0]);
+                previousBody=viewport[0];previousToken=token[0];previousGeometry=sample[0];
+                if(!settled){SystemClock.sleep(90);continue;}
+            }
+            previousBody=null;previousToken=null;previousGeometry=null;
             if (delta[0] != 0) forward = delta[0] > 0;
             if (forward && !canDown[0]) forward = false;
             else if (!forward && !canUp[0]) forward = true;

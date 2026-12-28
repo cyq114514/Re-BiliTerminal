@@ -116,6 +116,17 @@ public class RecommendActivity extends RefreshMainActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) HiwearAnnouncementManager.present(this);
+    }
+
+    @Override protected void onPause() {
+        HiwearAnnouncementManager.pause(this);
+        super.onPause();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         applyRecommendationLayout();

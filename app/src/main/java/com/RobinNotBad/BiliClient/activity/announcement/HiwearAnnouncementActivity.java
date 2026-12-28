@@ -1,8 +1,6 @@
 package com.RobinNotBad.BiliClient.activity.announcement;
 
 import android.os.Bundle;
-import android.view.MotionEvent;
-import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.LinearLayout;
@@ -14,21 +12,15 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
-import com.RobinNotBad.BiliClient.util.HiwearAnnouncementScope;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 
 import java.lang.ref.WeakReference;
-import java.util.List;
 
 /** Dedicated manual announcement page. It never loads or opens another page just on lifecycle events. */
 public final class HiwearAnnouncementActivity extends BaseActivity {
     private TextView loadButton;
     private TextView body;
     private LinearLayout attachmentActions;
-    /** 整页公告正文的双指缩放与按钮缩放（手动公告页同样支持放大缩小）。 */
-    private AnnouncementTextZoom textZoom;
-    /** 本次触摸流是否已被缩放接管：用于给页面补一次 CANCEL，避免按钮卡在按下态。 */
-    private boolean zoomConsuming;
     // Main-thread ownership; old results cannot deliver to a newer load or hidden page.
     private HiwearAnnouncementApi.Cancellation current;
     private boolean visible;
@@ -55,17 +47,25 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             scroll.setPadding(profile.contentInsetH, scroll.getPaddingTop(),
                     profile.contentInsetH, scroll.getPaddingBottom());
         allowRoundEdgeScroll(scroll);
+        pad(scroll, profile);
+        loadButton = findViewById(R.id.hiwear_announcement_load);
+        body = findViewById(R.id.hiwear_announcement_body);
+        attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
+        findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
+                startActivity(HiwearAccountActivity.open(this)));
+        loadButton.setOnClickListener(v -> beginLoad());
+    }
+
+    static void pad(ViewGroup scroll, ScreenProfile.Profile profile) {
         // The padded ScrollView can be laid out before the header/content geometry is
         // final on a forced-round phone; recompute explicitly after layout and request
         // another pass so the first composition never loses the edge padding.
         scroll.post(() -> {
-            if (profile == null) return;
-            // 圆屏布局（roundUi）已交给 ScreenCenterScroll 统一管理上下内缩，避免两个监听
-            // 在内容/高度变化时互相覆盖导致内缩跳动。这里只兜底「物理圆屏 + 选择方屏样式」：
-            // 新加的账号/附件/互动按钮同样需要尾部行程才能滚到圆内。
-            if (profile.roundUi || !profile.deviceRound) return;
-            scroll.setClipToPadding(false);
-            int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+            if (profile == null || (!profile.roundUi && !profile.deviceRound)) return;
+            // The new account and per-notice attachment buttons also need trailing travel
+            // when the user chooses square styling on a physically round display.
+            if(profile.deviceRound && !profile.roundUi)scroll.setClipToPadding(false);
+            int side = scroll.getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
             int inset = com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(
                     profile.widthPx, profile.heightPx,
                     Math.max(0, scroll.getWidth() - scroll.getPaddingLeft()
@@ -84,13 +84,6 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
             }
             scroll.requestLayout();
         });
-        loadButton = findViewById(R.id.hiwear_announcement_load);
-        body = findViewById(R.id.hiwear_announcement_body);
-        textZoom = new AnnouncementTextZoom(body);
-        attachmentActions=findViewById(R.id.hiwear_announcement_attachment_actions);
-        findViewById(R.id.hiwear_announcement_account).setOnClickListener(v->
-                startActivity(HiwearAccountActivity.open(this)));
-        loadButton.setOnClickListener(v -> beginLoad());
     }
 
     @Override protected void onStart() {
@@ -144,95 +137,28 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                 page.body.setText("公告加载失败。请检查网络后手动重试。");
                 return;
             }
-            page.renderLoaded(response);
+            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.manualResult(response.announcements);
+            StringBuilder text = new StringBuilder();
+            java.util.List<HiwearAnnouncement> recent = response.announcements.subList(
+                    0, Math.min(6, response.announcements.size()));
+            if (response.limited || response.announcements.size() > recent.size()) text.append("仅显示有限范围内的近期公告。\n\n");
+            if (response.announcements.isEmpty()) text.append("查阅范围内没有符合格式的公告。");
+            for (HiwearAnnouncement item : recent) {
+                if (text.length() > 0) text.append("\n\n");
+                text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
+                        .append("\n").append(item.toDetailText());
+            }
+            page.body.setText(text);
+            page.attachmentActions.removeAllViews();
+            for(HiwearAnnouncement item:recent){
+                if(!HiwearAccountActivity.canOpenNotice(item))continue;
+                MaterialButton action=new MaterialButton(page);
+                action.setAllCaps(false);action.setTextSize(12);
+                action.setSingleLine(false);action.setEllipsize(null);
+                action.setText("查看公告附件 · "+item.number);
+                action.setOnClickListener(v->page.startActivity(HiwearAccountActivity.openNotice(page,item)));
+                page.attachmentActions.addView(action,new LinearLayout.LayoutParams(-1,-2));
+            }
         });
-    }
-
-    /**
-     * 展示公开公告并补齐互动能力：每条公告都有「点赞 / 查看原文」，旧公告与无附件公告也不例外；
-     * 正文仍集中在 {@code hiwear_announcement_body}（保持无链接、完整行与作者行），
-     * 附件入口继续保留在动作区上方，页面末尾提供整页正文字号缩放。
-     */
-    void renderLoaded(HiwearAnnouncementApi.Result response) {
-        renderAnnouncements(response.announcements, response.limited);
-    }
-
-    /** 按已获取的公告列表渲染正文、附件入口、逐条互动按钮与页面缩放按钮。 */
-    void renderAnnouncements(List<HiwearAnnouncement> source, boolean limited) {
-        StringBuilder text = new StringBuilder();
-        if (limited) text.append("仅显示有限范围内的近期公告。\n\n");
-        List<HiwearAnnouncement> sourceList = source == null
-                ? java.util.Collections.emptyList() : source;
-        // 只展示适用于当前安装版本的公告。
-        List<HiwearAnnouncement> installed = HiwearAnnouncementScope.filterInstalled(sourceList);
-        if (installed.isEmpty()) {
-            text.append(sourceList.isEmpty()
-                    ? "查阅范围内没有符合格式的公告。" : "暂无适用于当前版本的公告。");
-        }
-        for (HiwearAnnouncement item : installed) {
-            if (text.length() > 0) text.append("\n\n");
-            text.append(item.displayTitle()).append("\n论坛作者：").append(item.authorName)
-                    .append("\n").append(item.toDetailText());
-        }
-        body.setText(text);
-        attachmentActions.removeAllViews();
-        if (installed.isEmpty()) {
-            attachmentActions.setVisibility(View.GONE);
-            return;
-        }
-        attachmentActions.setVisibility(View.VISIBLE);
-        boolean multiple = installed.size() > 1;
-        for (HiwearAnnouncement item : installed) {
-            if (multiple) attachmentActions.addView(createItemLabel(item));
-            if (HiwearAccountActivity.canOpenNotice(item)) {
-                MaterialButton action = new MaterialButton(this);
-                action.setAllCaps(false);
-                action.setTextSize(12);
-                action.setSingleLine(false);
-                action.setEllipsize(null);
-                action.setText("查看公告附件 · " + item.number);
-                action.setOnClickListener(v -> startActivity(HiwearAccountActivity.openNotice(this, item)));
-                attachmentActions.addView(action, new LinearLayout.LayoutParams(-1, -2));
-            }
-            // 旧公告（仅 topicId、无附件）也在这里生成点赞与「查看原文」按钮。
-            HiwearAnnouncementViews.bindActions(this, attachmentActions, item);
-        }
-        HiwearAnnouncementViews.bindZoomButtons(this, attachmentActions, textZoom);
-    }
-
-    /** 多条公告时为每条互动按钮补一个标题，避免分不清点赞对应哪条公告。 */
-    private TextView createItemLabel(HiwearAnnouncement item) {
-        TextView label = new TextView(this);
-        label.setText(item.displayTitle());
-        label.setTextSize(11f);
-        label.setSingleLine(false);
-        label.setEllipsize(null);
-        int pad = Math.round(2 * getResources().getDisplayMetrics().density);
-        label.setPadding(0, pad, 0, 0);
-        label.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
-        return label;
-    }
-
-    /** 双指捏合缩放整页公告正文；单指点击、按钮与表冠滚动照常交给页面处理。 */
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (textZoom != null) {
-            int action = ev.getActionMasked();
-            if (textZoom.onTouchEvent(ev)) {
-                if (!zoomConsuming) {
-                    zoomConsuming = true;
-                    MotionEvent cancel = MotionEvent.obtain(ev);
-                    cancel.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(cancel);
-                    cancel.recycle();
-                }
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    zoomConsuming = false;
-                }
-                return true;
-            }
-            zoomConsuming = false;
-        }
-        return super.dispatchTouchEvent(ev);
     }
 }
