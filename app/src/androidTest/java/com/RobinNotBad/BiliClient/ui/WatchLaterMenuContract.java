@@ -327,7 +327,61 @@ public final class WatchLaterMenuContract {
 
     private static String title(long aid) { return aid == A ? FIRST : aid == B ? SECOND : THIRD; }
 
+    private void verifyListCrown() throws Exception {
+        View root = activity.getWindow().getDecorView();
+        RecyclerView list = activity.recyclerView;
+        ScrollWitness before = settledScroll(root, list);
+        if (!before.canDown && !before.canUp) {
+            ScrollWitness second = settledScroll(root, list);
+            require(!second.canDown && !second.canUp && before.receipt().equals(second.receipt()),
+                    "list overflow changed");
+            status("WATCH_LATER_LIST " + prefix + " fits=" + before.receipt() + ">" + second.receipt());
+            return;
+        }
+        boolean forward = before.canDown;
+        int[] edges = new int[3];
+        inst.runOnMainSync(() -> {
+            edges[0] = list.getPaddingTop();
+            edges[1] = list.getPaddingBottom();
+            edges[2] = list.getHeight();
+        });
+        String start = before.receipt();
+        for (int i = 0; i < 2; i++) {
+            boolean down = i == 0 ? forward : !forward;
+            require(down ? before.canDown : before.canUp, "list cannot reverse");
+            long now = SystemClock.uptimeMillis();
+            MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+            p.id = 0;
+            MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+            c.setAxisValue(MotionEvent.AXIS_SCROLL, down ? -1f : 1f);
+            MotionEvent event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                    new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+            boolean[] routed = new boolean[1];
+            try {
+                inst.runOnMainSync(() -> routed[0] = activity.dispatchGenericMotionEvent(event));
+            } finally { event.recycle(); }
+            inst.waitForIdleSync();
+            ScrollWitness after = settledScroll(root, list);
+            require(routed[0] && before.moved(after, down) && active() == root, "list crown did not move");
+            boolean[] stable = new boolean[1];
+            inst.runOnMainSync(() -> stable[0] = edges[0] == list.getPaddingTop()
+                    && edges[1] == list.getPaddingBottom() && list.getHeight() == edges[2] && edges[2] > edges[0] + edges[1]);
+            require(stable[0], "list insets changed during crown scroll");
+            start += ">" + after.receipt();
+            before = after;
+        }
+        status("WATCH_LATER_LIST " + prefix + (forward ? " forward=" : " backward=")
+                + start + " padding=" + edges[0] + "," + edges[1] + " height=" + edges[2]);
+    }
+
     private void options() throws Exception {
+        verifyListCrown();
+        View last = openRow(C);
+        back(last);
+        await(() -> active() == activity.getWindow().getDecorView(), 4500, "last card menu dismissed");
+        require(deletes.get() == 0 && listReady(3), "last card Back changed list");
+        stage("last-back");
         View menu = openRow(A);
         capture(menu, "opened"); // original entry frame, diagnostic only
         RecyclerView list = menu.findViewById(R.id.dialog_list);
@@ -621,6 +675,10 @@ public final class WatchLaterMenuContract {
         }
         require(target != null, "actual card unreachable by physical scroll: " + aid);
         int x = target.centerX(), y = target.centerY();
+        if (!stateMode) {
+            require(rowOwnsPoint(host, aid, targetPosition, targetRow, x, y), "lost card before screenshot");
+            capture(host, aid == C ? "last-card" : "first-card");
+        }
         require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
                 "long press exact adapter/holder/target changed before DOWN");
         long down = SystemClock.uptimeMillis();
