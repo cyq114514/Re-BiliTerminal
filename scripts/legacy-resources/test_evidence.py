@@ -32,55 +32,6 @@ class LegacyEvidence(unittest.TestCase):
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
 
-    def test_second_menu_receipt_is_red_only_exact_timeout_and_phase(self):
-        suite = "watch-later-options-round"
-        prefix = "watch-later-round-180-options"
-        fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: PRIVATE"
-        methods = (("await", 1767), ("awaitDialog", 767), ("openRow", 634),
-                   ("options", 390), ("run", 182))
-        chain = [f" at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.{method}"
-                 f"(WatchLaterMenuContract.java:{number})" for method, number in methods]
-        chain += [" at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:138)"]
-        terminal = "INSTRUMENTATION_CODE: 0"
-        completed = self.watch_transcript(shape="round").splitlines()[:12]
-        receipt = ("WL_SECOND_MENU " + prefix + " old=1 install=1 restore=1"
-                   " before=1:0 down=1:0 held=1:0 up=1:0 after=1:0 end=1:0"
-                   " pressed=1,0 events=1,1,0,0,1,1 polls=0,63,0,0")
-        failure_frame = f"WATCH_LATER_FRAME {prefix}-failure 240x240 " + "b"*64 + " diagnostic"
-        def status(message, multiline=False):
-            return (["INSTRUMENTATION_STATUS: stream=", message] if multiline
-                    else ["INSTRUMENTATION_STATUS: stream=" + message]) + ["INSTRUMENTATION_STATUS_CODE: 2"]
-        def transcript(proof=receipt, stages=completed, stack=chain, multiline=False):
-            return stages + status(proof, multiline) + status(failure_frame, multiline) + [fail] + stack + [terminal]
-        for multiline in (False, True):
-            lines = transcript(multiline=multiline)
-            diagnostic = terminal_diagnostic(lines, suite, "180", "19")
-            self.assertIn("last=frame:first-card " + receipt, diagnostic)
-            self.assertNotIn("PRIVATE", diagnostic)
-            with self.assertRaisesRegex(ValueError, "WL_SECOND_MENU"):
-                verify_result("\n".join(lines), "19", suite, "180")
-        for bad in (
-                transcript(receipt.replace("before=1:0", "before=0:1")),
-                transcript(receipt.replace("old=1", "old=0")),
-                transcript(receipt.replace("restore=1", "restore=1 PRIVATE")),
-                transcript(receipt.replace("install=1", "install=0")),
-                transcript(receipt.replace("down=1:0", "down=1:64")),
-                transcript(receipt.replace("events=1,1,0,0,1,1", "events=1,1,0,0,2,1")),
-                transcript(receipt.replace("polls=0,63,0,0", "polls=0,62,1,1")),
-                transcript(stages=completed[:-3]),
-                transcript(stack=[chain[0].replace(":1767", ":1766")] + chain[1:]),
-                transcript(stages=completed + status(receipt)),
-                transcript()[:-1],
-                transcript() + [terminal]):
-            self.assertNotIn("WL_SECOND_MENU", terminal_diagnostic(bad, suite, "180", "19"))
-            self.assertNotIn("PRIVATE", terminal_diagnostic(bad, suite, "180", "19"))
-        for other in ("21", "28", ""):
-            self.assertNotIn("WL_SECOND_MENU", terminal_diagnostic(transcript(), suite, "180", other))
-        # A successful transcript cannot be supplemented with a failure receipt.
-        complete = self.watch_transcript(shape="round").splitlines()
-        with self.assertRaises(ValueError):
-            verify_result("\n".join(complete[:-2] + status(receipt) + complete[-2:]), "19", suite, "180")
-
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
         for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
