@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 import android.content.Context;
+import android.graphics.Rect;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -133,6 +134,8 @@ public class CodenameScrollViewTest {
         assertEquals("zero view height alongside a real line", 0, old.title.getHeight());
         assertEquals(1, old.title.getLayout().getLineCount());
         assertTrue(old.title.getLayout().getHeight() > old.title.getHeight() + 1);
+        old.scroll.scrollBy(0, HEIGHT);
+        assertEquals("old crushed content cannot reach its title by scrolling", 0, old.scroll.getScrollY());
 
         Contents corrected = new Contents(compat(), illustration, EDGE, 0, 0);
         corrected.measureAndLayout();
@@ -142,7 +145,30 @@ public class CodenameScrollViewTest {
         assertTrue(corrected.column.getMeasuredHeight() < corrected.scroll.getMeasuredHeight());
         assertEquals(EDGE, corrected.scroll.getPaddingTop());
         assertEquals(EDGE, corrected.scroll.getPaddingBottom());
-        assertTrue("long actual content remains scrollable", corrected.scroll.canScrollVertically(1));
+        // ScrollView's public canScrollVertically uses child.bottom versus the
+        // whole view extent (including padding), unlike its actual scrollTo
+        // clamp. Drive the same synchronous scrollBy path as RotaryScrollView.
+        int max = corrected.column.getHeight() - corrected.innerHeight();
+        assertTrue("long content has positive actual scroll range", max > 1);
+        assertEquals(0, corrected.scroll.getScrollY());
+
+        int middle = max / 2;
+        corrected.scroll.scrollBy(0, middle);
+        assertEquals("actual content scrolls partway", middle, corrected.scroll.getScrollY());
+        corrected.scroll.scrollBy(0, HEIGHT);
+        assertEquals("corrected content scrolls to the padded bottom", max, corrected.scroll.getScrollY());
+
+        Rect titleRect = new Rect();
+        corrected.title.getDrawingRect(titleRect);
+        corrected.scroll.offsetDescendantRectToMyCoords(corrected.title, titleRect);
+        titleRect.offset(0, -corrected.scroll.getScrollY());
+        assertTrue("scrolling reveals the complete real title inside the padded viewport",
+                titleRect.height() > 0
+                        && titleRect.top >= corrected.scroll.getPaddingTop()
+                        && titleRect.bottom <= corrected.scroll.getHeight() - corrected.scroll.getPaddingBottom());
+
+        corrected.scroll.scrollBy(0, -HEIGHT);
+        assertEquals("actual content scrolls back to the beginning", 0, corrected.scroll.getScrollY());
     }
 
     @Test
@@ -157,6 +183,8 @@ public class CodenameScrollViewTest {
         int bottom = contents.column.getHeight() - contents.card.getBottom();
         assertTrue("short content still centers in its inner viewport", top > 0 && Math.abs(top - bottom) <= 1);
         assertFalse("short content has no artificial scroll range", contents.scroll.canScrollVertically(1));
+        contents.scroll.scrollBy(0, HEIGHT);
+        assertEquals("actual short content does not move", 0, contents.scroll.getScrollY());
     }
 
     @Test
