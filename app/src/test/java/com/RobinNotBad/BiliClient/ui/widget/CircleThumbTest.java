@@ -38,10 +38,13 @@ public class CircleThumbTest {
         SettingSwitch sw = row.findViewById(R.id.setting_switch);
         assertNotNull(sw);
         Drawable thumb = sw.getThumbDrawable();
-        assertTrue("设置开关滑块应是 CircleDrawable", thumb instanceof CircleDrawable);
+        assertTrue(thumb instanceof android.graphics.drawable.InsetDrawable);
+        assertTrue("设置开关滑块应是 CircleDrawable",
+                ((android.graphics.drawable.InsetDrawable) thumb).getDrawable() instanceof CircleDrawable);
         float density = context.getResources().getDisplayMetrics().density;
-        assertEquals(Math.round(20f * density), thumb.getIntrinsicWidth());
-        assertEquals(Math.round(20f * density), thumb.getIntrinsicHeight());
+        int outer = Math.round(14f * density) + 2 * Math.round(3f * density);
+        assertEquals(outer, thumb.getIntrinsicWidth());
+        assertEquals(outer, thumb.getIntrinsicHeight());
     }
 
     @Test
@@ -125,10 +128,20 @@ public class CircleThumbTest {
         for (int i = 0; i < 2; i++) {
             android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(after.getWidth(), after.getHeight(),
                     android.graphics.Bitmap.Config.ARGB_8888);
+            before.setChecked(i == 1);
+            before.jumpDrawablesToCurrentState();
+            android.graphics.Bitmap reference = android.graphics.Bitmap.createBitmap(
+                    before.getWidth(), before.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+            before.draw(new android.graphics.Canvas(reference));
             after.jumpDrawablesToCurrentState();
             after.draw(new android.graphics.Canvas(image));
             android.graphics.Rect bounds = after.getThumbDrawable().getBounds();
             int x = bounds.centerX(), y = bounds.centerY();
+            android.graphics.Rect oldBounds = before.getThumbDrawable().getBounds();
+            assertEquals(oldBounds.centerX(), x);
+            assertEquals(oldBounds.centerY(), y);
+            assertEquals(before.getTrackDrawable().getBounds(), after.getTrackDrawable().getBounds());
+            reference.recycle();
             assertTrue(x > previousX);
             previousX = x;
             int expected = after.getThumbTintList().getColorForState(after.getDrawableState(), 0);

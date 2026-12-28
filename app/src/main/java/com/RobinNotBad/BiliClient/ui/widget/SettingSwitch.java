@@ -3,6 +3,7 @@ package com.RobinNotBad.BiliClient.ui.widget;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.util.AttributeSet;
 
 import androidx.core.graphics.ColorUtils;
@@ -29,10 +30,10 @@ public final class SettingSwitch extends SwitchMaterial implements ThemeManager.
         setSwitchMinWidth(dp(36));
         setSwitchPadding(dp(6));
         setTrackDrawable(pill(36, 20));
-        // 用 CircleDrawable 保证滑块无论被宿主如何摆放都是正圆，不再因 bounds 被压成椭圆；
-        // 外框仍保留 20dp（14dp 圆点 + 3dp 留白），并直接承接 Switch 的 tint（API 19 也可用）
-        int outer = dp(14) + 2 * dp(3);
-        setThumbDrawable(new CircleDrawable(outer, outer, dp(14), android.graphics.Color.WHITE));
+        // SwitchCompat uses both padding and optical insets for the track and thumb travel.
+        int inset = dp(3);
+        setThumbDrawable(new InsetDrawable(new CircleDrawable(dp(14), android.graphics.Color.WHITE),
+                inset, inset, inset, inset));
         onThemeChanged();
     }
 
