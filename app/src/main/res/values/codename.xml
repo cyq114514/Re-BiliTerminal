@@ -8,6 +8,8 @@
     <!-- 关于页的入口卡片：当前版本登记了代号才显示 -->
     <string name="about_codename_entry_title">%1$s %2$s %3$s</string>
     <string name="about_codename_entry_hint">点击查看版本彩蛋</string>
+    <string name="about_codename_preview_hint">开发预览 · 点击查看</string>
+    <string name="codename_preview_caption">RE-BILITERMINAL · %1$s\n开发预览</string>
 
     <!-- 代号页通用文案（各代号共用同一版式） -->
     <string name="codename_page_label">版本彩蛋</string>
@@ -33,5 +35,40 @@
     <color name="codename_001_divider">#344B5C</color>
     <color name="codename_001_footer">#8296A8</color>
     <color name="codename_001_theme">#526F8C</color>
+
+    <!-- 002 Clannad: local commemorative illustration, never a global application theme. -->
+    <string name="codename_002_title">Clannad</string>
+    <string name="codename_002_subtitle">だんご大家族</string>
+    <string name="codename_002_message">把温柔聚在一起。</string>
+    <string name="codename_002_inspiration">Clannad</string>
+    <string name="codename_002_dango_accessibility">团子 %1$d，轻触弹跳，长按祈愿</string>
+    <item type="id" name="codename_dango_family" />
+
+    <color name="codename_002_sakura">#EAB5C5</color>
+    <color name="codename_002_leaf">#B9D1A6</color>
+    <color name="codename_002_yellow">#F2D59D</color>
+    <color name="codename_002_sky">#B9D3E5</color>
+    <color name="codename_002_cream">#F5E4CC</color>
+    <color name="codename_002_lavender">#D7C4E3</color>
+    <color name="codename_002_ink">#51434A</color>
+    <color name="codename_002_blush">#DB9BAF</color>
+    <color name="codename_002_page">#FFF9F3</color>
+    <color name="codename_002_page_end">#FBE7ED</color>
+    <color name="codename_002_card">#FFFAF6</color>
+    <color name="codename_002_title">#594553</color>
+    <color name="codename_002_secondary">#795766</color>
+    <color name="codename_002_message">#674E5C</color>
+    <color name="codename_002_divider">#E4C4CB</color>
+    <color name="codename_002_footer">#80616C</color>
+
+    <color name="codename_002_night_page">#191B29</color>
+    <color name="codename_002_night_end">#303047</color>
+    <color name="codename_002_night_card">#262638</color>
+    <color name="codename_002_night_title">#F6E7EE</color>
+    <color name="codename_002_night_secondary">#D5C5D8</color>
+    <color name="codename_002_night_message">#E9DADB</color>
+    <color name="codename_002_night_divider">#61556E</color>
+    <color name="codename_002_night_footer">#CFBDD1</color>
+    <color name="codename_002_night_orb">#F8E2BA</color>
 
 </resources>

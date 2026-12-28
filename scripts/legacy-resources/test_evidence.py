@@ -372,7 +372,8 @@ class LegacyEvidence(unittest.TestCase):
     @staticmethod
     def transcript(suite="codename", api="19", scale="100", second="single"):
         frames = "".join("INSTRUMENTATION_STATUS: stream=\nCODENAME codename-" + scale + " captured " + page +
-                         "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom"])
+                         "\n\nINSTRUMENTATION_STATUS_CODE: 0\n" for page in ["about", "page", "page-bottom",
+                                                                          "clannad-about", "clannad-family", "clannad-bottom"])
         if suite == "legacy-resources":
             frames = "".join(LegacyEvidence.qookie_receipts())
         elif suite == "rotary-sensitivity":
@@ -1162,7 +1163,8 @@ class LegacyEvidence(unittest.TestCase):
         for bad in ("", good.replace("SDK 19", "SDK 21"), good.replace("stream=PASS", "stream=FAIL"),
                     good.replace("INSTRUMENTATION_CODE: -1", ""), good.replace("CODE: -1", "CODE: 0"),
                     good + "INSTRUMENTATION_CODE: -1\n", good.replace("CODE: 0", "CODE: -2"),
-                    good.replace("captured about", "captured page"), good.replace("codename-100", "codename-180"),
+                    good.replace("captured about", "captured page"), good.replace("captured clannad-family", "captured clannad-about"),
+                    good.replace("codename-100", "codename-180"),
                     good + "Process crashed", "INSTRUMENTATION_RESULT: shortMsg=Process crashed\n" + good,
                     "INSTRUMENTATION_STATUS: stack=exception\n" + good, good + good):
             with self.subTest(output=bad):

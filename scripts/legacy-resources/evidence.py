@@ -1562,7 +1562,8 @@ def verify_result(text, api, suite, scale):
     if suite == "codename":
         observed = [line for line in lines if line.startswith("CODENAME ") and " captured " in line]
         check(observed == [f"CODENAME codename-{scale} captured {page}"
-                          for page in ("about", "page", "page-bottom")], "missing or stale rendered screens")
+                          for page in ("about", "page", "page-bottom", "clannad-about",
+                                       "clannad-family", "clannad-bottom")], "missing or stale rendered screens")
 
 
 class CorruptChunk(ValueError):
