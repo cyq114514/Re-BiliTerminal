@@ -267,6 +267,25 @@ final class OfflineFeedDeviceEvidence {
                 ui.setServiceInfo(info);
             }
         }
+        // BEGIN OFFLINE ENTRY OVERLAP DIAGNOSTIC (failure-only local scalars)
+        private static final String ENTRY_OVERLAP_ASSERTION="actual round entry path overlaps a higher/ambiguous window";
+
+        private static String entryOverlapFailure(Rect path,Rect bounds,int layer,int ownerLayer){
+            try{
+                // No window ID, absolute layer, coordinates, type lookup or
+                // additional device query. Type was not read for this window.
+                long pathWidth=(long)path.right-path.left,pathHeight=(long)path.bottom-path.top;
+                long overlapWidth=(long)Math.min(path.right,bounds.right)-Math.max(path.left,bounds.left);
+                long overlapHeight=(long)Math.min(path.bottom,bounds.bottom)-Math.max(path.top,bounds.top);
+                if(layer<ownerLayer||pathWidth!=1||pathHeight<1||pathHeight>Integer.MAX_VALUE
+                        ||overlapWidth!=1||overlapHeight<1||overlapHeight>pathHeight)return ENTRY_OVERLAP_ASSERTION;
+                return ENTRY_OVERLAP_ASSERTION+" [entry-overlap-v1 competitor=non-owner type=unobserved layer="
+                        +(layer==ownerLayer?"equal":"above")+" overlap="+overlapWidth+"x"+overlapHeight
+                        +" path="+pathWidth+"x"+pathHeight+"]";
+            }catch(Throwable unavailable){return ENTRY_OVERLAP_ASSERTION;}
+        }
+        // END OFFLINE ENTRY OVERLAP DIAGNOSTIC
+
         void requirePath(Activity a,int x,int from,int to) {
             android.view.accessibility.AccessibilityNodeInfo active=ui.getRootInActiveWindow();
             assertNotNull("no actual active window for round entry drag",active);
@@ -287,9 +306,13 @@ final class OfflineFeedDeviceEvidence {
                             &&w.isActive()&&bounds.contains(path));ownerLayer=w.getLayer();matches++;
                 }
                 assertEquals("actual round entry active app window absent or ambiguous",1,matches);
-                for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()!=activeId&&w.getLayer()>=ownerLayer){
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                    if(w.getId()==activeId)continue;
+                    int layer=w.getLayer();
+                    if(layer<ownerLayer)continue;
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
-                    assertFalse("actual round entry path overlaps a higher/ambiguous window",Rect.intersects(path,bounds));
+                    boolean overlap=Rect.intersects(path,bounds);
+                    assertFalse(overlap?entryOverlapFailure(path,bounds,layer,ownerLayer):ENTRY_OVERLAP_ASSERTION,overlap);
                 }
             } finally {for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
             main(()->assertTrue("actual cache owner lost focus before guarded round drag",
