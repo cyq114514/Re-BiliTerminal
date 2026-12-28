@@ -704,6 +704,7 @@ public final class StandaloneQueueDeviceAcceptance {
         Application app=(Application)ctx.getApplicationContext();
         RoutePages routes=new RoutePages();
         inst.runOnMainSync(()->app.registerActivityLifecycleCallbacks(routes));
+        String evidence;
         try {
             check(prefs.getBoolean("crash_report_notice_v2",false) && !CrashReportUtil.isEnabled()
                     && !prefs.getBoolean(SharedPreferencesUtil.USAGE_STATS_ENABLE,true),"privacy fence preferences missing");
@@ -829,7 +830,7 @@ public final class StandaloneQueueDeviceAcceptance {
             check(gainCalls.get()==3&&streams.get()==finalStreams+1&&AudioQueue.get().getPlayMode()==0,
                     "cold start repeated or lost gain/once mode");
             inst.runOnMainSync(()->check(!coldPage.isFinishing()&&!coldPage.isDestroyed(),"cold page did not survive actual playback"));
-            return "PASS AU-QUEUE api="+api+" shape="+shape+" deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true";
+            evidence = "PASS AU-QUEUE api="+api+" shape="+shape+" deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true";
         } finally {
             releaseOldPage.countDown();releaseOldParts.countDown();
             // Finish every test-created player, including a route that failed before
@@ -840,5 +841,9 @@ public final class StandaloneQueueDeviceAcceptance {
             AudioPlayerService.setAuFixtureProxy(null);slot.set(saved);origin.shutdown();
             SharedPreferences.Editor editor=prefs.edit();for(String key:keys){Object v=previous.get(key);if(v instanceof Boolean)editor.putBoolean(key,(Boolean)v);else if(v instanceof String)editor.putString(key,(String)v);else if(v instanceof Float)editor.putFloat(key,(Float)v);else if(v instanceof Integer)editor.putInt(key,(Integer)v);else editor.remove(key);}editor.commit();
         }
+        // The ordinary AU routes have passed and the test service is now stopped.
+        // The independent square guest exercises the cache's actual native source.
+        if (!round) AudioCacheOwnershipDeviceAcceptance.run(inst);
+        return evidence;
     }
 }
