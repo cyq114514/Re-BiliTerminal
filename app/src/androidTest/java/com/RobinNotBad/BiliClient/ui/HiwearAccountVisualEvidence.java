@@ -962,7 +962,14 @@ public final class HiwearAccountVisualEvidence {
     public void tap(Activity a,TextView view,int scrollId){tap(a,view,scrollId,null);}
     public void tap(Activity a,TextView view,int scrollId,Runnable immediatelyBeforeDown){
         try(Proof proof=reveal(a,view,scrollId,true)){
-            require(proof.window==awaitOwner(a)&&proof.snapshot.same(snapshot(a,view,scrollId,true)),"exact drawn label at real touch");
+            // Fail closed on the very same owner/snapshot check, before any DOWN.
+            // The failure-only category uses these already observed values; no new queries.
+            boolean sameOwner=proof.window==awaitOwner(a);
+            Snapshot beforeTouch=sameOwner?snapshot(a,view,scrollId,true):null;
+            boolean sameProof=sameOwner&&proof.snapshot.same(beforeTouch);
+            if(!sameProof&&"tap-verify".equals(stage))
+                note("verify-pre-touch "+(!sameOwner?"owner-changed":beforeTouch==null?"snapshot-unavailable":"snapshot-changed"));
+            require(sameProof,"exact drawn label at real touch");
             Rect path=pointPath(proof.x,proof.y);
             awaitClearPointer(a,proof.window,path);
             require(proof.snapshot.same(snapshot(a,view,scrollId,true))&&clearPointerNow(a,proof.window,path),

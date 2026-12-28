@@ -21,7 +21,7 @@
             android:textSize="14sp"
             android:id="@+id/setting_input_name" />
 
-        <EditText
+        <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="12sp"

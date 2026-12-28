@@ -34,20 +34,20 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
 
     public HighEnergyProgressBar(Context context) {
         super(context);
-        init();
+        init(null);
     }
 
     public HighEnergyProgressBar(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
-        init();
+        init(attrs);
     }
 
     public HighEnergyProgressBar(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        init();
+        init(attrs);
     }
 
-    private void init() {
+    private void init(AttributeSet attrs) {
         linePaint = new Paint();
         linePaint.setAntiAlias(true);
         linePaint.setStyle(Paint.Style.STROKE);
@@ -71,6 +71,13 @@ public class HighEnergyProgressBar extends androidx.appcompat.widget.AppCompatSe
         plainFillPaint.setStyle(Paint.Style.STROKE);
         plainFillPaint.setStrokeWidth(2f * density);
         plainFillPaint.setStrokeCap(Paint.Cap.ROUND);
+        // Preserve explicit legacy selectors and custom handles.
+        if (attrs == null || attrs.getAttributeResourceValue(
+                "http://schemas.android.com/apk/res/android", "thumb", 0) == R.drawable.player_progress_thumb) {
+            setThumb(new CircleDrawable(Math.round(14f * density),
+                    ContextCompat.getColor(getContext(), R.color.textwhite)));
+            setThumbOffset(Math.round(7f * density));
+        }
         onThemeChanged();
     }
 
