@@ -86,6 +86,58 @@ public class ParallelPrefetchTest {
         int count(String prefix){int n=0;synchronized(counts){for(String s:counts)if(s.startsWith(prefix))n++;}return n;}
         public void close(){gate.countDown();core.close();}
     }
+    @Test public void listenerWorkerFailureWithBoundFlightsDoesNotStartAnyCleanupThread() throws Exception {
+        try (Harness h = new Harness(true, true, false, 30)) {
+            assertTrue("both prefetch calls must be active", h.both.await(3, TimeUnit.SECONDS));
+            List<Call> bound;
+            synchronized (h.core.media) { bound = new ArrayList<>(h.core.media.active); }
+            assertEquals(2, bound.size());
+            for (Call call : bound) assertFalse(call.isCanceled());
+
+            AtomicReference<Thread> listener = new AtomicReference<>();
+            AtomicReference<Throwable> uncaught = new AtomicReference<>();
+            AtomicInteger extraStarts = new AtomicInteger();
+            CountDownLatch attempted = new CountDownLatch(1);
+            OutOfMemoryError unavailable = new OutOfMemoryError("pthread_create (1040KB stack) failed: Try again");
+            // Once the acceptor's worker start fails, reject any further child it attempts to
+            // construct (including the default ThreadFactory of a lazy cancellation executor).
+            // No process-wide thread/heap limit or default uncaught handler is modified.
+            InheritableThreadLocal<Boolean> noMoreChildren = new InheritableThreadLocal<Boolean>() {
+                @Override protected Boolean childValue(Boolean parentValue) {
+                    extraStarts.incrementAndGet();
+                    throw unavailable;
+                }
+            };
+            h.core.workers.setThreadFactory(task -> {
+                Thread caller = Thread.currentThread();
+                listener.set(caller);
+                caller.setUncaughtExceptionHandler((t, e) -> uncaught.set(e));
+                Thread worker = new Thread(task) {
+                    @Override public synchronized void start() {
+                        attempted.countDown();
+                        throw unavailable;
+                    }
+                };
+                noMoreChildren.set(true);  // affects this acceptor only; it exits in this test
+                return worker;
+            });
+            try (java.net.Socket peer = new java.net.Socket("127.0.0.1", h.core.server.getLocalPort())) {
+                peer.setSoTimeout(5000);
+                assertTrue(attempted.await(3, TimeUnit.SECONDS));
+                listener.get().join(5000);
+                assertFalse(listener.get().isAlive());
+                assertEquals("teardown attempted another child thread", 0, extraStarts.get());
+                assertNull(uncaught.get());
+                assertEquals(-1, peer.getInputStream().read());
+                assertTrue(h.core.server.isClosed());
+                assertTrue(h.core.workers.isShutdown());
+                assertTrue(h.core.prep.isShutdown());
+                for (Call call : bound) assertTrue("active origin call not canceled", call.isCanceled());
+                for (boolean video : new boolean[]{true, false})
+                    assertTrue(h.core.parallel.lane(video).worker.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
     @Test public void offKeepsMainStartupPrewarmWithoutExperimentalPlanning()throws Exception{
         try(Harness h=new Harness(false,false,false)){
             assertTrue(h.both.await(2,TimeUnit.SECONDS));

@@ -316,11 +316,9 @@ public final class IndexedDashCore implements Closeable {
                 catch(OutOfMemoryError failure) {
                     // ART reports native worker startup EAGAIN as an Error, not a pool rejection.
                     // End this session once. Do not retry thread creation or hide heap exhaustion.
-                    String reason = failure.getMessage();
-                    if (reason == null || !reason.startsWith("pthread_create (")
-                            || !reason.endsWith("KB stack) failed: Try again")) throw failure;
-                    peers.remove(socket);
+                    if (!nativeWorkerUnavailable(failure.getMessage())) throw failure;
                     socket.close();
+                    peers.remove(socket);
                     break;
                 }
             }
@@ -328,6 +326,18 @@ public final class IndexedDashCore implements Closeable {
             close();
             releaseOnListenerExit();
         }
+    }
+    // Match only ART's observed pthread_create/EAGAIN format, without allocating a regex or stack trace.
+    private static boolean nativeWorkerUnavailable(String reason) {
+        final String prefix = "pthread_create (", suffix = "KB stack) failed: Try again";
+        if (reason == null || !reason.startsWith(prefix) || !reason.endsWith(suffix)) return false;
+        int start = prefix.length(), end = reason.length() - suffix.length();
+        if (end <= start || end - start > 10 || reason.charAt(start) == '0') return false;
+        for (int i = start; i < end; i++) {
+            char c = reason.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
     private static String line(InputStream in) throws IOException {
         StringBuilder s=new StringBuilder();
@@ -595,7 +605,7 @@ public final class IndexedDashCore implements Closeable {
             videoStart.close();audioStart.close();
         } finally {
             workers.shutdownNow();prep.shutdownNow();
-            if(parallel!=null)parallel.close();
+            if(parallel!=null)parallel.closeOnListenerExit();
         }
     }
 }

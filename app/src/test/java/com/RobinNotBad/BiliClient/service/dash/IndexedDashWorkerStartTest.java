@@ -28,6 +28,12 @@ public class IndexedDashWorkerStartTest {
         startFailure(new OutOfMemoryError("Failed to allocate a 4096 byte allocation"), false);
     }
 
+    @Test public void otherNativeErrorsAndMalformedMessagesEscape() throws Exception {
+        for (String reason : new String[]{null, "pthread_create (1040KB stack) failed: Permission denied",
+                "pthread_create (xKB stack) failed: Try again", "pthread_create (KB stack) failed: Try again"})
+            startFailure(new OutOfMemoryError(reason), false);
+    }
+
     private static void startFailure(OutOfMemoryError failure, boolean handled) throws Exception {
         AtomicReference<Thread> listener = new AtomicReference<>();
         AtomicReference<Throwable> uncaught = new AtomicReference<>();
