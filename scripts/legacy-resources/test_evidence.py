@@ -13,7 +13,7 @@ class LegacyEvidence(unittest.TestCase):
         suite = "watch-later-options-round"
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
         frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
-        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:138)"
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:140)"
         chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
         terminal = "INSTRUMENTATION_CODE: 0"
         prefix = self.watch_transcript(shape="round").splitlines()[:6]
@@ -27,7 +27,8 @@ class LegacyEvidence(unittest.TestCase):
                     [fail, frame.replace(".ui.", ".foreign.")] + lines[-3:],
                     [fail, frame.replace(":381", ":100000")] + lines[-3:],
                     [fail, frame + " SECRET"] + lines[-3:],
-                    [fail, frame.replace("options", "unknown")] + lines[-3:]):
+                    [fail, frame.replace("options", "unknown")] + lines[-3:],
+                    lines[:-2] + [runner.replace(":140", ":138"), terminal]):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))

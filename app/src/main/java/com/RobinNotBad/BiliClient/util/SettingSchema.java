@@ -132,6 +132,8 @@ public final class SettingSchema {
         number(NetworkPlaybackQuality.WIFI, -1, -1, Integer.MAX_VALUE);
         number(FixedPlaybackQuality.KEY, 0, 0, 8);
         number(QuickCacheQuality.PREF_KEY, 0, 0, 6);
+        // 读取和导入均严格校验档位；非法值回退 64MB，不能误选较低的自动档。
+        number(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, ImageCacheBudget.DEFAULT_INDEX, 0, 3);
         number(RecommendationLayout.KEY, RecommendationLayout.FOLLOW, 0, RecommendationLayout.TWO_COLUMNS);
         number(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP, 0, AudioQueue.MODE_RANDOM);
         number(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f, 0.25f, 3);

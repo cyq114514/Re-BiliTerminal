@@ -26,6 +26,11 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                         context.getString(R.string.setting_lab_path_pictures), com.RobinNotBad.BiliClient.util.FileUtil.getPicturePath().toString()));
                 add(new SettingSection("open", "存储空间占用", StorageUsageActivity.class.getName(),
                         "只统计视频缓存、图片、应用缓存与安装包的占用，不删除任何文件", ""));
+                add(new SettingSection("choose_dialog", "图片缓存上限", SharedPreferencesUtil.CACHE_IMAGE_LIMIT,
+                        "默认 64MB；自动档按设备内存、可用空间取 16MB 或 32MB。完整重启后生效，"
+                                + "已有缓存由图片 LRU 按需淘汰，不保证立刻释放空间。不影响已下载图片、音频缓存。",
+                        String.valueOf(com.RobinNotBad.BiliClient.util.ImageCacheBudget.DEFAULT_INDEX),
+                        com.RobinNotBad.BiliClient.util.ImageCacheBudget.labels()));
                 add(new SettingSection("choose", "快速缓存清晰度", QuickCacheQuality.PREF_KEY,
                         "仅用于普通视频列表的长按菜单。清晰度列表未提供该档时仍手动选择",
                         "0", QuickCacheQuality.labels()));
