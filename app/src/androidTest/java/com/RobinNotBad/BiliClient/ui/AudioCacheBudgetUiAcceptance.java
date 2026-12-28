@@ -124,7 +124,7 @@ public final class AudioCacheBudgetUiAcceptance {
             dialog = open(child, pages, "16MB", "selected");
             SettingsAcceptance choice = new SettingsAcceptance(inst);
             int min = Math.max(12, Math.round(12f * child.getResources().getDisplayMetrics().density));
-            Rect reachable = ownedChoiceOrEvidence(child, pages, dialog, choice, "32MB", min);
+            Rect reachable = choice.awaitOwnedChoice("32MB", dialog, min);
             require(OfflineFeedDeviceEvidence.inside(child, reachable.centerX(), reachable.centerY()), "cancel fixture choice outside screen");
             verifyDialog(child, pages, dialog);
             save("cancel", inst.getUiAutomation().takeScreenshot(), true);
@@ -213,7 +213,7 @@ public final class AudioCacheBudgetUiAcceptance {
         verifyDialog(child, pages, dialog);
         int min = Math.max(12, Math.round(12f * child.getResources().getDisplayMetrics().density));
         SettingsAcceptance choice = new SettingsAcceptance(inst);
-        Rect targetRect = ownedChoiceOrEvidence(child, pages, dialog, choice, label, min);
+        Rect targetRect = choice.awaitOwnedChoice(label, dialog, min);
         require(OfflineFeedDeviceEvidence.inside(child, targetRect.centerX(), targetRect.centerY()),
                 "audio budget choice outside actual screen");
         verifyDialog(child, pages, dialog);
@@ -225,36 +225,6 @@ public final class AudioCacheBudgetUiAcceptance {
         OfflineFeedDeviceEvidence.pointer(inst, down, MotionEvent.ACTION_DOWN, targetRect.centerX(), targetRect.centerY());
         OfflineFeedDeviceEvidence.pointer(inst, down, MotionEvent.ACTION_UP, targetRect.centerX(), targetRect.centerY());
         inst.waitForIdleSync();
-    }
-
-    /** On failure keep a real screenshot only while the same synthetic dialog
-     * is still visibly owned both before and after capture. The original
-     * assertion is never converted into a successful receipt.
-     */
-    private Rect ownedChoiceOrEvidence(Activity child, PlayerMoreSortTouch.Pages pages, int dialog,
-                                       SettingsAcceptance choice, String label, int min) throws Exception {
-        try {
-            return choice.awaitOwnedChoice(label, dialog, min);
-        } catch (RuntimeException | AssertionError failed) {
-            Bitmap frame = null;
-            try {
-                verifyDialog(child, pages, dialog);
-                if (Build.VERSION.SDK_INT >= 21) Windows21.requireDialogFrame(inst, dialog);
-                frame = inst.getUiAutomation().takeScreenshot();
-                verifyDialog(child, pages, dialog);
-                if (Build.VERSION.SDK_INT >= 21) Windows21.requireDialogFrame(inst, dialog);
-                save("dialog-failure", frame, false);
-                android.util.Log.i("AU-QA", "AUDIO_BUDGET_DIALOG_FAILURE_FRAME owner=" + dialog
-                        + " label=" + label + " actualCompositor=true");
-            } catch (Exception | AssertionError noVerifiedFrame) {
-                // Do not export an ambiguous/system-window screenshot or hide the original fail.
-                android.util.Log.i("AU-QA", "AUDIO_BUDGET_DIALOG_FAILURE_FRAME unavailable sameOwnerUnverified");
-                failed.addSuppressed(noVerifiedFrame);
-            } finally {
-                if (frame != null) frame.recycle();
-            }
-            throw failed;
-        }
     }
 
     private void verifyDialog(Activity child, PlayerMoreSortTouch.Pages pages, int dialog) throws Exception {
@@ -273,33 +243,6 @@ public final class AudioCacheBudgetUiAcceptance {
     // reject an ambiguous/higher window intersecting the actual touch point.
     @android.annotation.TargetApi(21)
     private static final class Windows21 {
-        static void requireDialogFrame(Instrumentation inst, int dialog) {
-            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows = inst.getUiAutomation().getWindows();
-            require(windows != null, "audio setting dialog frame windows unavailable");
-            try {
-                int ownerLayer = Integer.MIN_VALUE, ownerCount = 0;
-                Rect ownerBounds = new Rect(), bounds = new Rect();
-                for (android.view.accessibility.AccessibilityWindowInfo w : windows) {
-                    if (w.getId() != dialog) continue;
-                    w.getBoundsInScreen(ownerBounds);
-                    require(w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
-                            && w.isActive() && w.isFocused() && !ownerBounds.isEmpty(),
-                            "actual audio setting frame dialog is not active/focused/visible");
-                    ownerCount++;
-                    ownerLayer = w.getLayer();
-                }
-                require(ownerCount == 1, "actual audio setting frame dialog absent or ambiguous");
-                for (android.view.accessibility.AccessibilityWindowInfo w : windows) {
-                    if (w.getId() == dialog || w.getLayer() < ownerLayer) continue;
-                    w.getBoundsInScreen(bounds);
-                    require(!bounds.isEmpty() && !Rect.intersects(bounds, ownerBounds),
-                            "audio setting frame overlaps higher/ambiguous window");
-                }
-            } finally {
-                for (android.view.accessibility.AccessibilityWindowInfo w : windows) w.recycle();
-            }
-        }
-
         static void requirePath(Instrumentation inst, int dialog, int x, int y) {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows = inst.getUiAutomation().getWindows();
             require(windows != null, "audio setting dialog window list unavailable");

@@ -453,8 +453,16 @@ final class SettingsAcceptance {
                 root.recycle();
             }
         } while (SystemClock.uptimeMillis() < deadline);
-        throw new AssertionError("dialog option not reachable: " + label + " minTouchPx=" + clickTargetPx
-                + " maxVisible=" + largest.toShortString() + geometry + (walk == null ? "" : walk.diagnostic()));
+        AssertionError failure = new AssertionError("dialog option not reachable: " + label + " minTouchPx=" + clickTargetPx
+                + " maxVisible=" + largest.toShortString() + geometry);
+        if (walk != null) {
+            // Emit only the fixed synthetic walk state, on a best-effort basis.
+            // A diagnostic failure, including OOM, must never replace this
+            // original acceptance assertion or attach arbitrary exception text.
+            try { walk.receipt("failed " + walk.diagnostic()); }
+            catch (Throwable diagnosticUnavailable) { /* preserve the original failure */ }
+        }
+        throw failure;
     }
 
     /** Follow actual, observable scrolling of exactly the budget Dialog RecyclerView.
@@ -479,8 +487,13 @@ final class SettingsAcceptance {
 
         private void receipt(String message) {
             // Only these fixed synthetic controls and geometry, no arbitrary node text.
-            android.util.Log.i("AU-QA", "AUDIO_BUDGET_CHOICE label=" + label + " dialog="
-                    + windowId + " " + message);
+            try {
+                android.util.Log.i("AU-QA", "AUDIO_BUDGET_CHOICE label=" + label + " dialog="
+                        + windowId + " " + message);
+            } catch (Throwable diagnosticUnavailable) {
+                // Never replace a device assertion or alter the real traversal
+                // result when a fixed diagnostic cannot be recorded.
+            }
         }
 
         private String visibleRows(AccessibilityNodeInfo list, Rect viewport) {
@@ -524,7 +537,8 @@ final class SettingsAcceptance {
                     lastViewport = clip.toShortString();
                     lastReason = "no-visible-exact-list";
                     if (++missingCount < 4) return true;
-                    receipt(lastReason + " clip=" + clip.toShortString());
+                    try { receipt(lastReason + " clip=" + clip.toShortString()); }
+                    catch (Throwable diagnosticUnavailable) { /* no diagnostic, same failure */ }
                     return false;
                 }
                 String rows = visibleRows(exact, viewport);
@@ -533,7 +547,8 @@ final class SettingsAcceptance {
                     // A stale/squeezed hierarchy is not evidence of an endpoint.
                     lastReason = "no-visible-known-rows";
                     if (++missingCount < 4) return true;
-                    receipt(lastReason + " viewport=" + lastViewport + " actions=" + actions);
+                    try { receipt(lastReason + " viewport=" + lastViewport + " actions=" + actions); }
+                    catch (Throwable diagnosticUnavailable) { /* no diagnostic, same failure */ }
                     return false;
                 }
                 missingCount = 0;
@@ -541,14 +556,16 @@ final class SettingsAcceptance {
                 if (beforeAction != null) {
                     if (!signature.equals(beforeAction)) {
                         changes++;
-                        receipt("progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows);
+                        try { receipt("progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows); }
+                        catch (Throwable diagnosticUnavailable) { /* preserve actual progress */ }
                         beforeAction = null;
                         lastSignature = signature;
                         stableCount = 1;
                         return true; // wait for actual layout to settle before the next action
                     }
                     if (SystemClock.uptimeMillis() - sentAt < 900) return true;
-                    receipt("no-progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows);
+                    try { receipt("no-progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows); }
+                    catch (Throwable diagnosticUnavailable) { /* preserve actual lack of progress */ }
                     beforeAction = null;
                     if (reversed) {
                         lastReason = "second-direction-no-progress";
@@ -569,7 +586,8 @@ final class SettingsAcceptance {
                 if (++stableCount < 2) return true;
                 if (actions >= 16) {
                     lastReason = "bounded-actions-exhausted";
-                    receipt(lastReason + " viewport=" + lastViewport + " rows=" + rows);
+                    try { receipt(lastReason + " viewport=" + lastViewport + " rows=" + rows); }
+                    catch (Throwable diagnosticUnavailable) { /* preserve bounded failure */ }
                     return false;
                 }
                 if (!root.refresh() || root.getWindowId() != windowId || !root.isVisibleToUser()
@@ -593,10 +611,12 @@ final class SettingsAcceptance {
                 boolean supported = exact.isScrollable() && (exact.getActions() & action) != 0;
                 boolean accepted = supported && exact.performAction(action);
                 actions++;
-                receipt("scroll step=" + actions + " direction="
-                        + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? "forward" : "backward")
-                        + " supported=" + supported + " accepted=" + accepted
-                        + " rootClip=" + clip.toShortString() + " viewport=" + lastViewport + " rows=" + rows);
+                try {
+                    receipt("scroll step=" + actions + " direction="
+                            + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? "forward" : "backward")
+                            + " supported=" + supported + " accepted=" + accepted
+                            + " rootClip=" + clip.toShortString() + " viewport=" + lastViewport + " rows=" + rows);
+                } catch (Throwable diagnosticUnavailable) { /* do not change the action result */ }
                 beforeAction = signature;
                 sentAt = SystemClock.uptimeMillis();
                 stableCount = 0;
@@ -608,9 +628,11 @@ final class SettingsAcceptance {
         }
 
         void reached(Rect targetRect) {
-            receipt("target-reachable actualBounds=" + targetRect.toShortString()
-                    + " minTouchPx=" + clickTargetPx + " actions=" + actions
-                    + " verifiedInterimChanges=" + changes);
+            try {
+                receipt("target-reachable actualBounds=" + targetRect.toShortString()
+                        + " minTouchPx=" + clickTargetPx + " actions=" + actions
+                        + " verifiedInterimChanges=" + changes);
+            } catch (Throwable diagnosticUnavailable) { /* preserve the actual verified target */ }
         }
 
         String diagnostic() {

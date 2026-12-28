@@ -238,19 +238,6 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
             fi
         fi
     done
-    # A failed choice may have captured its exact still-owned synthetic Dialog.
-    # Never require a frame from an ambiguous/foreign window, or use it as PASS.
-    shot="audio-budget-$shape-dialog-failure"
-    if [[ "$queue_failed" == 1 ]] && adb shell run-as "$dp" ls "files/$shot.b64" >/dev/null 2>&1; then
-        if ! adb shell run-as "$dp" cat "files/$shot.b64" | tr -d '\r\n' | python3 -c '
-import base64,pathlib,sys
-b=base64.b64decode(sys.stdin.buffer.read(),validate=True)
-assert b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB\x82")
-assert (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240)
-pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
-            echo 'audio budget exact-owner diagnostic frame transport unavailable'
-        fi
-    fi
     marker="PASS AU-QUEUE api=$api shape=$shape deepLink=true card=true stalePageRejected=true pauseResume=true background=true completion=true credentials=0 gainBeforeStart=0:1 nativeSame=true oldSuccessRejected=true oldFailureRejected=true stalePartsRejected=true explicitRepeat=true independentModes=true coldStart=true"
     if [[ $(grep -Fxc "$marker" "$out/au-queue-$shape.txt") != 1 ]] \
         || grep -E 'INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -|^INSTRUMENTATION_(STATUS|RESULT): (stack|Error|error|shortMsg)=|^FAIL |^java\..*(Exception|Error)' "$out/au-queue-$shape.txt" \
