@@ -279,9 +279,7 @@ public class RoundPagesTest {
         } finally {
             Offline.capture = false;
             Offline.loads.clear();
-            String probe = new org.json.JSONObject().put("result", true).put("totalPostNum", 2)
-                .put("posts", new org.json.JSONArray().put(posts.get(0))).toString();
-        client.set(null, old);
+            client.set(null, old);
         }
     }
 
