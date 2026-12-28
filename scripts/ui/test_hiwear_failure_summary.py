@@ -27,6 +27,17 @@ def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncem
 
 
 class HiwearFailureSummaryTest(unittest.TestCase):
+    def test_wear_hide_counts_require_one_matching_failure_and_monotonic_stages(self):
+        row = b"3 tap-login-name ime-timeout 80,77,76,75,74,73,72,71,70,0\n"
+        failure = b"4 tap-login-name first-failure AssertionError\n"
+        def summary(data):
+            return account_summary(HEADER + data, "square-100")[1]
+        self.assertTrue(summary(row + failure)[1].endswith("captured=70 painted=0"))
+        for invalid in (row + row, row.replace(b"80", b"85"), row.replace(b"70", b"72"),
+                        row.replace(b"70", b"SECRET"), row.replace(b"login-name", b"login-password"),
+                        row + b"other\n", row.replace(b",0", b""), row + failure):
+            self.assertFalse(any("IME timeout" in line for line in summary(invalid + failure)))
+
     def test_manual_primary_frame_and_loaded_counts(self):
         frame=" at "+UI+"HiwearManualAnnouncementContract.painted(HiwearManualAnnouncementContract.java:803)\n"
         for method in ("manualReadOnlyRoundAtHighScale","manualReadOnlySquareAtNormalScale"):
