@@ -390,7 +390,7 @@ public final class PlayerMoreSortTouch {
         throw new AssertionError("setting complete glyph not naturally touch-reachable: " + text);
     }
 
-    private static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
+    public static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
         try(Proof proof=labelWithScroll(inst,a,text,capture)) {
             if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
             recheck(inst,a,()->labels(a,text),proof,text);

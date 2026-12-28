@@ -16,14 +16,14 @@
 | 第三方源缓存（v6） | 入队 `DownloadService.startDownloadThird`；分派 `downloadThirdMedia`；直链 `downloadThird`/`buildDownloadHeaders`；HLS `source/play/HlsDownloader`；入口 `activity/source/SourceDetailActivity` 长按选集 + `ThirdPartyPlayback.resolve` | 两类：`third_mp4`（单文件直链）与 `third_hls`（m3u8 分片，3 并发 + AES-128 解密 + 顺序拼接，分片落 `集目录/segments/` 支持续传）；地址与请求头随任务落库，链接几小时即过期；`SAMPLE-AES`/`EXT-X-BYTERANGE` 明确不支持 |
 | `util/MediaMerger.java` | 结果码 `:34-42`；能力边界 `:20-28` | 只 remux 不转码；**杜比 ec-3/FLAC 写不进去** |
 | `util/FileUtil.java` | `getVideoDownloadPath:85-105`、`stringToFile:119` | 下载根目录、名称清理及 `.nomedia`；`DownloadDestination` 为新缓存补内容标识 |
-| `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，80MB）——听歌不卡的关键件 |
+| `service/AudioCacheProxy.java` | 上限 `:51`、`cacheDir:109`、`localUrl:131`（返回代理地址 `:134`）、`prefetch:138`、`startServer:185` | 音频本地代理（`audio_cache_v2`，默认80MB）——听歌不卡的关键件 |
 
 ## 允许改动
 
 - 下载页/列表 UI、进度文案、批量删除交互（状态字符串 `none/downloading/error` 不改语义）。
 - 缓存目录清理策略、`.nomedia` 开关（`save_ban_gallery`）、落盘路径设置项。
 - 通知文案/进度刷新频率（ID 与 channel 不动）。
-- 音频缓存的清理阈值与日志（`AudioCacheProxy.MAX_CACHE_BYTES`）——改协议不行。
+- 音频缓存的默认阈值与日志（`AudioCacheProxy.MAX_CACHE_BYTES`；显式档位由 `AudioCacheBudget` 解析）——改协议不行。
 
 ## 禁止 / 慎改（红线）
 
@@ -86,6 +86,14 @@
 
 ## 听歌快速加载的文件所有权
 
-`AudioCacheProxy` 的既有目标仍为 **80MB**（best effort，活跃文件可暂时超出），没有新增容量设置、默认变更或自动清理入口。听歌代理 URL 对每次 native 播放发放单独 source id；CID 仍是缓存键。服务持有 source 从 URL 发放到配对 IJK 实际 release 完成；setup 异常和换歌同样经过 AUDIO_OPS，旧释放不能释放新同 CID source。只有实际涉及文件的 Range 请求与预取持使用租约：先取得维护读锁，再领取文件租约，流与文件租约先关闭，最后释放维护读锁。共享每 CID 写锁继承既有网络读和下游写的持锁范围，同 CID 的不同代理连接可能互相等待；未新增主线程阻塞，真实弱网及多代代理性能待测。LRU 仅在无 source pin/使用租约时预留内部、规范正整数 CID.m4s 文件，维护失败尽力保留，不阻塞主线程。
+`AudioCacheProxy` 的既有默认目标仍为 **80MB**（best effort，活跃文件可暂时超出），新增可选档位不改变默认，也没有新增主动清理入口。听歌代理 URL 对每次 native 播放发放单独 source id；CID 仍是缓存键。服务持有 source 从 URL 发放到配对 IJK 实际 release 完成；setup 异常和换歌同样经过 AUDIO_OPS，旧释放不能释放新同 CID source。只有实际涉及文件的 Range 请求与预取持使用租约：先取得维护读锁，再领取文件租约，流与文件租约先关闭，最后释放维护读锁。共享每 CID 写锁继承既有网络读和下游写的持锁范围，同 CID 的不同代理连接可能互相等待；未新增主线程阻塞，真实弱网及多代代理性能待测。LRU 仅在无 source pin/使用租约时预留内部、规范正整数 CID.m4s 文件，维护失败尽力保留，不阻塞主线程。
 
-关闭快速加载仍走原有直接播放及关闭后清理路径，但已有 source 在 native 退出前保留，必要时仅透传源站而不持文件租约或访问/写缓存；合法已开始的纯透传可在源退休、缓存清理后完成，但退休 URL 不再允许新请求。最后 source 退休后才允许原有关闭清理；真实文件请求先关闭再允许维护。发行前最后检查已启用且未隔离是本次许可的线性化点，若拒绝发行，则退本次 pin、释放维护读锁并按当前关闭状态合并触发原后台清理，避免关闭动作因短暂 pin 丢失；之后才关闭的已发行合法 source 仍由自己的 pin 保护。文件操作仅在系统 ApplicationInfo.dataDir 的规范 `cache/audio_cache_v2` 内执行，允许系统 dataDir 本身的路径别名，但 cache 与 audio 子目录不允许链接；正整数 CID 文件必须是规范普通文件，新前缀需父目录清单证明同名条目不存在（拒绝悬空链接、非普通文件及不可确认路径）。实际读取、追加及删除前再校验，无法确认就透传或跳过，不读写删除其内容。API19 Java 路径校验不是针对同 UID 外部并发改名的原子 O_NOFOLLOW；应用私有目录与进程租约用于正常并发安全。未知/链接文件不由此删除。native release 无法确认时进程内禁用新的缓存使用和淘汰（既有 source 可透传），退出进程自然重置，不用长期悬挂 source 引用换取删除许可。URL source id 是代次标识而非授权凭据。该阶段不承诺小容量或马上回收，独立容量档位和其他清理需另验收。
+关闭快速加载仍走原有直接播放及关闭后清理路径，但已有 source 在 native 退出前保留，必要时仅透传源站而不持文件租约或访问/写缓存；合法已开始的纯透传可在源退休、缓存清理后完成，但退休 URL 不再允许新请求。最后 source 退休后才允许原有关闭清理；真实文件请求先关闭再允许维护。发行前最后检查已启用且未隔离是本次许可的线性化点，若拒绝发行，则退本次 pin、释放维护读锁并按当前关闭状态合并触发原后台清理，避免关闭动作因短暂 pin 丢失；之后才关闭的已发行合法 source 仍由自己的 pin 保护。文件操作仅在系统 ApplicationInfo.dataDir 的规范 `cache/audio_cache_v2` 内执行，允许系统 dataDir 本身的路径别名，但 cache 与 audio 子目录不允许链接；正整数 CID 文件必须是规范普通文件，新前缀需父目录清单证明同名条目不存在（拒绝悬空链接、非普通文件及不可确认路径）。实际读取、追加及删除前再校验，无法确认就透传或跳过，不读写删除其内容。API19 Java 路径校验不是针对同 UID 外部并发改名的原子 O_NOFOLLOW；应用私有目录与进程租约用于正常并发安全。未知/链接文件不由此删除。native release 无法确认时进程内禁用新的缓存使用和淘汰（既有 source 可透传），退出进程自然重置，不用长期悬挂 source 引用换取删除许可。URL source id 是代次标识而非授权凭据。不承诺马上回收；选择的目标不是文件删除授权，其他主动清理需另验收。
+
+### 音频缓存档位（显式选择）
+
+「设置 → 下载与存储 → 音频缓存上限」可选自动、16MB、32MB、64MB、80MB。沿用原 #294 的 `cache_audio_limit_index` 中 0=自动、1=16、2=32、3=64，仅追加 4=80；缺失或无效值为 80（与旧正式版完全一致），读取不写入默认、不重新解释既有合法值。该键按整数档位验收备份/导入。大小口径为 MiB，界面沿用 MB。
+
+点击选择只修改偏好，不触发清理或启动扫描。下一次原有后台前缀维护按当前档位决定安全 LRU 目标；改变档位会终止尚未进行的旧目标淘汰，之后再按新值维护。显式自动档在该后台维护时按设备内存及可信缓存分区 `StatFs` 判断：低 RAM 或有效 memoryClass≤64MB，或可信可用空间<512MiB，取16MB；否则32MB。已知正总容量下的0可用与未知统计不同，未知不会被当成低容量，固定档不探测设备空间。没有新的后台线程、额外权限或读取用户下载文件。
+
+预算仍是尽力目标而非硬实时限制。实际文件删除沿用 #297 的规范私有目录、source pin、Range/预取 lease、每 CID reservation 和身份复核；活跃/未验证文件不因降低目标而失去保护，允许暂时超限。已淘汰的旧前缀在下次合法听歌时可正常回源；快速加载原开关、停用后的安全清理、播放方式及音量设置不改。

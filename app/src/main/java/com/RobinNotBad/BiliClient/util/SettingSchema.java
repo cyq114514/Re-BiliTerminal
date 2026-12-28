@@ -134,6 +134,8 @@ public final class SettingSchema {
         number(QuickCacheQuality.PREF_KEY, 0, 0, 6);
         number(RecommendationLayout.KEY, RecommendationLayout.FOLLOW, 0, RecommendationLayout.TWO_COLUMNS);
         number(AudioQueue.KEY_AUDIO_PLAY_MODE, AudioQueue.MODE_LIST_LOOP, 0, AudioQueue.MODE_RANDOM);
+        // Strict old index preservation. Missing or invalid values use the legacy 80MB.
+        number(SharedPreferencesUtil.CACHE_AUDIO_LIMIT, AudioCacheBudget.DEFAULT_INDEX, 0, 4);
         number(SharedPreferencesUtil.AUDIO_PLAYBACK_SPEED, 1f, 0.25f, 3);
         number("player_volume_gain", 100f, 0, 100);
         number("player_doubletap_seek_seconds", 10, 1, Integer.MAX_VALUE / 1000);

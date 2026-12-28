@@ -238,6 +238,8 @@ public class SharedPreferencesUtil {
     public static final String PLAYER_LOAD_TRACE = "player_load_trace";
     //听歌快速加载：预取下一首 + 音频落盘缓存（切歌/拖动进度条直接命中本地），默认开启
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
+    /** 0 auto, 1 16MB, 2 32MB, 3 64MB; appended 4=legacy 80MB default. */
+    public static final String CACHE_AUDIO_LIMIT = "cache_audio_limit_index";
     /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;

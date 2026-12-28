@@ -322,7 +322,21 @@ final class SettingsAcceptance {
         runner.waitForIdleSync();
     }
 
+    /** Observe a choice in an exact previously identified dialog only. Existing
+     * baseline runner calls retain their original behavior. No touch is injected here. */
+    Rect awaitOwnedChoice(String label, int expectedWindow, int minTargetPx) {
+        check(expectedWindow >= 0, "choice dialog owner missing");
+        int previous = clickTargetPx;
+        clickTargetPx = Math.max(12, minTargetPx);
+        try { return dialogOption(label, expectedWindow); }
+        finally { clickTargetPx = previous; }
+    }
+
     private Rect dialogOption(String label) {
+        return dialogOption(label, -1);
+    }
+
+    private Rect dialogOption(String label, int expectedWindow) {
         long deadline = SystemClock.uptimeMillis() + 8500;
         Rect last = null, largest = new Rect();
         String geometry = "";
@@ -334,6 +348,9 @@ final class SettingsAcceptance {
             try {
                 if (!target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName()))
                     continue;
+                // Never scroll or return a candidate from a different dialog.
+                if (expectedWindow >= 0 && (!root.refresh() || root.getWindowId() != expectedWindow
+                        || !root.isVisibleToUser())) continue;
                 // Reject the background Activity while the Dialog is appearing.
                 if (!hasDialogCancel(root)) continue;
                 Rect clip = new Rect();
