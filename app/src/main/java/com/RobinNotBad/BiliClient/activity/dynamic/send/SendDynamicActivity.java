@@ -75,6 +75,8 @@ public class SendDynamicActivity extends BaseActivity {
     private static final String STATE_PRIVATE = "send_dynamic.private";
     private static final String STATE_CLOSE_COMMENT = "send_dynamic.close_comment";
     private static final String STATE_TIMER = "send_dynamic.timer";
+    private static final String STATE_NORMAL_COMPOSE = "send_dynamic.normal_compose";
+    private static final String STATE_IN_FLIGHT = "send_dynamic.in_flight";
 
     EditText editText;
     // The text might also be restored before the asynchronous layout is ready.
@@ -86,6 +88,9 @@ public class SendDynamicActivity extends BaseActivity {
     private LinearLayout picsLayout;
     private HorizontalScrollView picsPreview;
     private boolean sending = false;
+    // The picker is only available for a new, non-forwarded dynamic.
+    private boolean normalImageCompose;
+    private boolean restoringInFlight;
 
     //发布选项状态
     private boolean privatePub = false;
@@ -114,7 +119,7 @@ public class SendDynamicActivity extends BaseActivity {
      * truth; do not drop a valid selection or build an unattached preview.
      */
     private void acceptPickedImages(List<Uri> uris) {
-        if (uris == null || uris.isEmpty()) return;
+        if (!normalImageCompose || restoringInFlight || uris == null || uris.isEmpty()) return;
         boolean previewReady = picsLayout != null && picsPreview != null
                 && !isFinishing() && !isDestroyed();
         for (Uri uri : uris) {
@@ -133,9 +138,16 @@ public class SendDynamicActivity extends BaseActivity {
     @SuppressLint("InflateParams")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Restore the compose model before the lifecycle can deliver a pending
-        // ActivityResult. No media is copied, and no permission is expanded.
-        if (savedInstanceState != null) {
+        boolean normalNow = getIntent().getLongExtra("editId", 0) == 0
+                && TerminalContext.getInstance().getForwardContent() == null;
+        normalImageCompose = normalNow && (savedInstanceState == null
+                || savedInstanceState.getBoolean(STATE_NORMAL_COMPOSE, normalNow));
+        restoringInFlight = savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_IN_FLIGHT, false);
+        // Restore only a normal, unsent image draft, before the lifecycle can
+        // deliver a pending ActivityResult. Edit/forward keep their old path.
+        if (normalImageCompose && !restoringInFlight && savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_NORMAL_COMPOSE, false)) {
             ArrayList<Uri> saved = savedInstanceState.getParcelableArrayList(STATE_IMAGES);
             if (saved != null) for (Uri uri : saved) {
                 if (imageUris.size() >= MAX_IMAGE_COUNT) break;
@@ -150,6 +162,15 @@ public class SendDynamicActivity extends BaseActivity {
                 timerPubTime = savedInstanceState.getLong(STATE_TIMER);
         }
         super.onCreate(savedInstanceState);
+        if (restoringInFlight) {
+            // An older instance's worker may still complete, or the process
+            // may have stopped mid-request. The outcome is not known here;
+            // never present that submission as a new sendable draft.
+            setResult(RESULT_CANCELED);
+            finish();
+            MsgUtil.showMsg("上次提交状态未确认，请返回确认后再操作");
+            return;
+        }
 
         asyncInflate(R.layout.activity_send_dynamic, (layoutView, resId) -> {
 
@@ -203,7 +224,8 @@ public class SendDynamicActivity extends BaseActivity {
                 holder.showVideoCard(video.toCard(), this);
             }
             //转发与编辑场景不支持带图和发布选项，隐藏入口
-            boolean normalPublish = forward == null && video == null && editId == 0;
+            boolean normalPublish = normalImageCompose && forward == null && video == null && editId == 0;
+            normalImageCompose = normalPublish;
             addPic.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
             optVisibility.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
             optComment.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
@@ -350,6 +372,16 @@ public class SendDynamicActivity extends BaseActivity {
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean(STATE_NORMAL_COMPOSE, normalImageCompose);
+        if (sending || restoringInFlight) {
+            outState.putBoolean(STATE_IN_FLIGHT, true);
+            super.onSaveInstanceState(outState);
+            return;
+        }
+        if (!normalImageCompose) {
+            super.onSaveInstanceState(outState);
+            return;
+        }
         outState.putParcelableArrayList(STATE_IMAGES, new ArrayList<>(imageUris));
         // Saving may happen while the replacement layout is still pending.
         String text = editText == null ? pendingText : editText.getText().toString();
