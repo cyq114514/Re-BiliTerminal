@@ -56,7 +56,7 @@ public final class DashPlaybackProxy implements Closeable {
      * 结果每翻一条短视频都要重新 DNS + TCP + TLS 握手；改成进程级共享后，连续
      * 播放同一 CDN 时可直接复用长连接，显著降低起播延迟（尤其手表等弱 CPU 设备）。
      */
-    private static final OkHttpClient SHARED_CLIENT = NetWorkUtil.setOkHttpSsl(
+    static final OkHttpClient SHARED_CLIENT = NetWorkUtil.setOkHttpSsl(
             new OkHttpClient.Builder())
             .followRedirects(false).followSslRedirects(false)
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
@@ -122,7 +122,7 @@ public final class DashPlaybackProxy implements Closeable {
         }
     }
 
-    private static List<HttpUrl> candidates(String primary, List<String> backups) {
+    static List<HttpUrl> candidates(String primary, List<String> backups) {
         List<HttpUrl> result = new ArrayList<>();
         List<String> urls = new ArrayList<>();
         urls.add(primary);

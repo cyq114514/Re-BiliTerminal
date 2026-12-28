@@ -64,6 +64,13 @@ public class SettingLaboratoryActivity extends GroupedSettingsActivity {
                 "每一格表冠放大/缩小的倍数。默认 1.08；越接近 1 越细腻，越大越快。填 0 表示用默认值", "0"));
 
         sectionList.add(new SettingSection("title", "播放器", "", "", ""));
+        sectionList.add(new SettingSection("switch", "长视频分段加载（非 DASH）",
+                SharedPreferencesUtil.SINGLE_FILE_SEGMENT_LOAD,
+                "针对没有使用 DASH 的单文件长视频（旧的 mp4/flv 直链）：把文件按 256KB 分段，"
+                        + "经本地代理边下边播并提前并行预取后续分段，同时优先预取文件尾部，"
+                        + "起播更快、拖动后也能直接命中已下载分段。"
+                        + "关闭：回到原策略（播放器请求整段透传，不分段预取）。默认打开。",
+                "true"));
         sectionList.add(new SettingSection("switch", "强制横屏（软件旋屏）", "dev_player_rotate_software",
                 "系统旋屏在部分设备（如小米手表）上会显示不全、或某些分辨率下根本横不过来时打开："
                         + "播放器改为把画面自己旋转 90°，并自动切到 TextureView。"

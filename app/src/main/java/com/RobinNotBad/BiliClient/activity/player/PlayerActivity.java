@@ -68,6 +68,7 @@ import com.RobinNotBad.BiliClient.source.play.LiveHttpsRelay;
 import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
+import com.RobinNotBad.BiliClient.service.SingleFileSegmentProxy;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue;
 import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
@@ -280,6 +281,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         indexedDash = data.indexedDash;
     }
     private DashPlaybackProxy dashProxy;
+    private SingleFileSegmentProxy singleFileSegmentProxy;
     private DashPlaybackSelection indexedDash;
     private IndexedDashCore indexedDashCore;
     private IndexedDashSeekQueue indexedDashSeekQueue;
@@ -2945,6 +2947,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             dashProxy.close();
             dashProxy = null;
         }
+        if (singleFileSegmentProxy != null) {
+            singleFileSegmentProxy.close();
+            singleFileSegmentProxy = null;
+        }
         final IjkMediaPlayer old = ijkPlayer;
         if (old == null) return;
         ijkPlayer = null;
@@ -3547,9 +3553,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 //第三方 PCDN 地址不再携带 SESSDATA/bili_jct（下载链路一直这么做，播放器此前遗漏）
                 //第三方番剧源则用解析阶段得到的白名单头（Referer/UA/Origin/规则 Cookie），
                 //绝不把 B 站登录态发给外站
-                final boolean retryViaProxy = isNativeSingleFileCandidate()
+                //非 DASH 单文件（旧的 durl mp4/flv 直链）在开关打开时走分段代理：
+                //按 Range 分段预取、边下边播；初始化失败则回退原有链路，不影响原播放策略。
+                final boolean segmentStarted = startSingleFileSegmentProxy(ijkPlayer, playUrl);
+                final boolean retryViaProxy = !segmentStarted && isNativeSingleFileCandidate()
                         && nativeSingleFileFallback.consume(playUrl);
-                if (retryViaProxy) {
+                if (segmentStarted) {
+                    // 分段代理已在 startSingleFileSegmentProxy 内完成 setDataSource
+                } else if (retryViaProxy) {
                     try {
                         dashProxy = DashPlaybackProxy.singleFileStartupRetry(playUrl);
                     } catch (RuntimeException | OutOfMemoryError proxyUnavailable) {
@@ -5910,6 +5921,38 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private boolean isNativeSingleFileCandidate() {
         return canRefreshSource() && !isImportedVideo && !isAudioOnlyMode && !IjkBackend.proxySingleFile()
                 && dashAudio == null && indexedDash == null && thirdPartyHeaders.isEmpty();
+    }
+
+    /**
+     * 是否启用非 DASH 单文件分段加载（实验室开关，默认开）。
+     * 仅用于 B 站在线点播单文件；DASH、直播、第三方源、本地、纯音频保持原路径。
+     */
+    private boolean useSingleFileSegment() {
+        return isOnlineVideo && !isImportedVideo && !isLiveMode && !isThirdPartyPlayback
+                && !isAudioOnlyMode && dashAudio == null && indexedDash == null
+                && thirdPartyHeaders.isEmpty()
+                && (epid > 0 || (aid > 0 && cid > 0))
+                && IjkBackend.singleFileSegmentLoad();
+    }
+
+    /** 启动单文件分段代理并设置数据源；失败返回 false，由调用方回退原链路。 */
+    private boolean startSingleFileSegmentProxy(IjkMediaPlayer player, String playUrl) {
+        if (!useSingleFileSegment()) return false;
+        SingleFileSegmentProxy proxy = null;
+        try {
+            proxy = SingleFileSegmentProxy.open(playUrl, videoCandidates,
+                    new File(getCacheDir(), "single_file_stream"));
+            player.setDataSource(proxy.url());
+            singleFileSegmentProxy = proxy;
+            Logu.i("segment-proxy", "单文件分段加载已启用");
+            return true;
+        } catch (IOException | RuntimeException | OutOfMemoryError failure) {
+            if (proxy != null) proxy.close();
+            singleFileSegmentProxy = null;
+            Logu.w("segment-proxy", "分段加载不可用，回退原有取流: "
+                    + failure.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private void bindLegacyUgcMirror() {

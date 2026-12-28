@@ -215,6 +215,20 @@ adb -s <api19-serial> shell am instrument -w -r -e kitkatFixture http://10.0.2.2
 
 短视频长按触发倍速后锁住这一次滑动，松手或系统取消时恢复之前的倍速；没有进入倍速时，上下刷和其他手势不变。仍沿用本项目的 2 倍档与「长按倍速」开关。
 
+### 单文件长视频分段加载（实验室）
+
+「设置 → 实验室 → 长视频分段加载（非 DASH）」默认打开（键 `player_single_file_segment_load`，关闭即回到原策略）。仅用于内置播放器的非 DASH 在线点播单文件（旧的 durl mp4/flv 直链，`dashAudio == null` 且不在 DASH/直播/第三方/本地/纯音频路径）：`PlayerActivity` 在原有 `DashPlaybackProxy` 之前尝试 `SingleFileSegmentProxy.open(playUrl, videoCandidates, cacheDir/single_file_stream)`，失败则回退原链路，不改变未开启时的播放策略。
+
+`SingleFileSegmentProxy` 只监听回环地址，把远端文件按 256KB 分段：
+
+- 首段下载完即可起播，不必等待整段缓冲；元数据（总长度）来自首段响应的 `Content-Range`。
+- 两个后台下载线程按播放位置焦点提前并行预取后续分段；总长度确定后额外优先预取一次文件尾段，兼容 moov 在末尾的 MP4，避免播放器再等一次往返。
+- 分段临时文件放在应用 `cacheDir/single_file_stream/sfs-<会话>`，最多保留 32MB（LRU），拖动回看直接命中已下载分段；`retirePlayer()` 关闭代理时取消在途请求并在后台删除本次会话目录，构造时顺带清理超过 24 小时的残留会话目录。
+- 每个分段请求沿用 `PlayerApi.mediaHeadersFor`（Cookie 只发给 B 站域名）与候选重试，首选失败后记住可用候选；重定向仅允许 HTTPS，跳数上限 3。
+- 上游忽略 Range 返回 200 时自动回退为透明透传（仍只暴露本地回环）；Range 非法返回 416。多个并发 Range 请求各自登记焦点，不互相取消预取。
+
+回归：`SingleFileSegmentProxyTest` 覆盖整段分段下完、任意子区间/后缀区间/416、缓存淘汰后重下、忽略 Range 回退、主地址 403 走备用、并发 Range 与关闭删除临时目录；`SingleFileSegmentSettingTest` / `SingleFileSegmentPolicyTest` 覆盖实验室开关、默认值、Schema、备份白名单与播放器接入源码契约。设备侧真机播放仍需按播放器回归清单验证非 DASH 长视频起播、拖动与退出清理。
+
 ### 短视频加载策略
 
 「设置 → 实验室 → 增强短视频加载策略（Fork）」默认打开：所有 Android 版本优先经本地回环代理取流，复用候选重试与预缓冲，并允许跟随官方 CDN 的 HTTPS 镜像跳转（仅 HTTPS、限制跳数、逐跳重算请求头，短视频与单文件重试始终匿名不带登录态）。`DashPlaybackProxy` 使用进程级共享 OkHttp 连接池，跨会话复用 keep-alive 连接。关闭该开关后回到上游策略：Android 6.0 以下先 native 直连再走代理，重定向仅允许 B 站域名。

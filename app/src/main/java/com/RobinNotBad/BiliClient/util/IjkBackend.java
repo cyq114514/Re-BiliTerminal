@@ -49,6 +49,12 @@ public final class IjkBackend {
                 SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY, true);
     }
 
+    /** 非 DASH 单文件长视频是否启用分段加载（实验室开关，默认开；关闭即回到原透传策略）。 */
+    public static boolean singleFileSegmentLoad() {
+        return SharedPreferencesUtil.getBoolean(
+                SharedPreferencesUtil.SINGLE_FILE_SEGMENT_LOAD, true);
+    }
+
     /**
      * 短视频单文件是否走 OkHttp 本地代理。
      *

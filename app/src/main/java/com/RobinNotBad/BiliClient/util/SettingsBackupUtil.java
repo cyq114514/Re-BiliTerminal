@@ -384,6 +384,7 @@ public final class SettingsBackupUtil {
             "search_default_content_enable", "search_hot_enable", "search_suggestions_enable",
             "setup", "share_exp_aids", "share_exp_day", "short_video_prebuffer",
             SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY, "snackbar_enable",
+            SharedPreferencesUtil.SINGLE_FILE_SEGMENT_LOAD,
             "splash_new_ui", "splash_wait_requests", "tags_enable", "terminal_update_pkg",
             "time_center_title", "titlebar_fade", "topbar_refresh_enable", "ui_anim_scale",
             "ui_card_color", "ui_card_radius", "ui_card_stroke", "ui_disable_animation",

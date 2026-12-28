@@ -48,6 +48,7 @@ public final class SettingSchema {
                 SharedPreferencesUtil.RECENT_UP_DISPLAY_ENABLE, SharedPreferencesUtil.REFIX_MSG_BUBBLE,
                 SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK,
                 SharedPreferencesUtil.SHORT_VIDEO_FORK_POLICY,
+                SharedPreferencesUtil.SINGLE_FILE_SEGMENT_LOAD,
                 SharedPreferencesUtil.REFIX_NETWORK_RESTORE_TOAST,
                 SharedPreferencesUtil.REFIX_REPLY_TIMESTAMP_LINK, SharedPreferencesUtil.REFIX_VOLUME_KEY_ADJUST,
                 SharedPreferencesUtil.REFIX_VOLUME_PAUSE_VIDEO, "related_enable",

@@ -218,6 +218,11 @@ public class SharedPreferencesUtil {
      * false = 上游策略（Android 6.0 以下先 native 直连，跳转仅限 B 站域名）。
      */
     public static final String SHORT_VIDEO_FORK_POLICY = "short_video_fork_policy";
+    /**
+     * 长视频单文件分段加载开关（实验室，默认开）：
+     * 非 DASH 的 durl 直链经本地代理按 Range 分段预取、边下边播；关闭回到原有整段透传策略。
+     */
+    public static final String SINGLE_FILE_SEGMENT_LOAD = "player_single_file_segment_load";
     // 与活跃统计一样，仅首次采用新键时重置旧版选择。
     public static final String CRASH_REPORT_ENABLE = "crash_report_enabled_v2";
     public static final boolean CRASH_REPORT_DEFAULT = true;
