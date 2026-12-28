@@ -117,6 +117,8 @@ final class HiwearManualAnnouncementContract {
         require(prefs.getLong("mid",0L)==0L
                 && prefs.getString(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.cookies,"").isEmpty(),
                 "signed-out only");
+        final String beforeMinor = prefs.getString("hiwear_notice_minor",null);
+        final String beforeImportant = prefs.getString("hiwear_notice_important",null);
         final boolean hadScale = prefs.contains("dpi"), hadRound = prefs.contains("player_ui_round"),
                 hadShape = prefs.contains("round_ui_mode"), hadRotary = prefs.contains("ui_rotatory_enable");
         final float beforeScale = prefs.getFloat("dpi", 1f);
@@ -312,6 +314,8 @@ final class HiwearManualAnnouncementContract {
             } finally {
                 try {
                     SharedPreferences.Editor restore=prefs.edit();
+                    restore.putString("hiwear_notice_minor",beforeMinor);
+                    restore.putString("hiwear_notice_important",beforeImportant);
                     if(hadScale)restore.putFloat("dpi",beforeScale);else restore.remove("dpi");
                     if(hadRound)restore.putBoolean("player_ui_round",beforeEnabled);else restore.remove("player_ui_round");
                     if(hadShape)restore.putString("round_ui_mode",beforeShape);else restore.remove("round_ui_mode");

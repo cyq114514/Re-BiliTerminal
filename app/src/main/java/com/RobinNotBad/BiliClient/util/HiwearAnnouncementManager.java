@@ -14,6 +14,7 @@ import java.util.List;
 public final class HiwearAnnouncementManager {
     private static final String AUTO = SharedPreferencesUtil.HIWEAR_ANNOUNCEMENT_AUTO_CHECK;
     private static final String READ = "hiwear_notice_read", MINOR = "hiwear_notice_minor";
+    private static final String IMPORTANT = "hiwear_notice_important";
     private static final String SUCCESS = "hiwear_notice_success", FAILURE = "hiwear_notice_failure";
     private static Activity host;
     private static HiwearAnnouncementApi.Cancellation active;
@@ -43,10 +44,13 @@ public final class HiwearAnnouncementManager {
 
     static boolean enabled() { return SharedPreferencesUtil.getBoolean(AUTO, true); }
     public static boolean affectsBadge(String key) {
-        return READ.equals(key) || MINOR.equals(key) || AUTO.equals(key);
+        return READ.equals(key) || MINOR.equals(key) || IMPORTANT.equals(key) || AUTO.equals(key);
     }
     public static boolean hasUnreadMinorNotice() {
-        return enabled() && !SharedPreferencesUtil.getString(MINOR, "").isEmpty();
+        return !SharedPreferencesUtil.getString(MINOR, "").isEmpty();
+    }
+    public static boolean hasUnreadNotice() {
+        return hasUnreadMinorNotice() || !SharedPreferencesUtil.getString(IMPORTANT, "").isEmpty();
     }
     // A repost from the same verified account keeps its number. Different publishers
     // may use overlapping numbering schemes. Base64 cannot inject our delimiter.
@@ -70,11 +74,13 @@ public final class HiwearAnnouncementManager {
         if (pending != null && key(pending).equals(id)) pending = null;
         String old = SharedPreferencesUtil.getString(READ, "");
         String minors = SharedPreferencesUtil.getString(MINOR, "");
+        String important = SharedPreferencesUtil.getString(IMPORTANT, "");
         SharedPreferences.Editor editor = SharedPreferencesUtil.getSharedPreferences().edit();
         if (q100(item) && !item.number.isEmpty()) {
             String alias = key(item, "qcumber100");
             old = old.replace(alias, "");
             minors = minors.replace(alias, "");
+            important = important.replace(alias, "");
             editor.putString(READ, old);
         }
         if (!old.contains(id)) {
@@ -83,7 +89,8 @@ public final class HiwearAnnouncementManager {
             if (next.length() > 131072) next = next.substring(0, next.lastIndexOf(",,", 131071) + 1);
             editor.putString(READ, next);
         }
-        editor.putString(MINOR, minors.replace(id, "")).apply();
+        editor.putString(MINOR, minors.replace(id, ""))
+                .putString(IMPORTANT, important.replace(id, "")).apply();
     }
 
     static boolean cooling(long now, long then, long interval) {
@@ -143,13 +150,28 @@ public final class HiwearAnnouncementManager {
     static void accept(List<HiwearAnnouncement> items) {
         pending = null;
         receivedAt = System.currentTimeMillis();
+        updateBadges(items, true);
+    }
+
+    /** Called on the main thread after a successful, current manual tail request only.
+     * Does not activate, cancel, or throttle the automatic reader. */
+    public static void manualResult(List<HiwearAnnouncement> items) {
+        updateBadges(items, false);
+    }
+
+    private static void updateBadges(List<HiwearAnnouncement> items, boolean automatic) {
+        StringBuilder important = new StringBuilder();
         StringBuilder minors = new StringBuilder();
         for (HiwearAnnouncement item : items) {
             if (!unread(item)) continue;
             if (item.eligible("次要公告")) minors.append(key(item));
-            if (pending == null && item.eligible("重要公告")) pending = item;
+            if (item.eligible("重要公告")) {
+                important.append(key(item));
+                if (automatic && pending == null) pending = item;
+            }
         }
-        SharedPreferencesUtil.putString(MINOR, minors.toString());
+        SharedPreferencesUtil.getSharedPreferences().edit().putString(MINOR, minors.toString())
+                .putString(IMPORTANT, important.toString()).apply();
     }
 
     private static void expire() {
