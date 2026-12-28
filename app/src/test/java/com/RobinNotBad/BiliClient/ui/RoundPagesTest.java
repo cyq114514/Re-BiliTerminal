@@ -289,11 +289,20 @@ public class RoundPagesTest {
                 assertEquals("表冠滚动中底部内缩应保持", bottom, list.getPaddingBottom());
                 assertTrue(!list.getClipToPadding());
             }
-            // 模拟底部加载提示条显隐改变列表高度，内缩距离仍不能变化。
+            // 滚到底后末尾内缩空白应完整可见；模拟底部加载提示条出现使列表变矮，
+            // 内缩距离与底部留白都不能被裁掉一截。
+            list.scrollBy(0, 100000);
+            lay(decor, 384, 640);
+            View last = list.getChildAt(list.getChildCount() - 1);
+            assertEquals("滚到底应露出完整底部内缩", list.getHeight() - bottom, last.getBottom());
             page.findViewById(R.id.loadMoreTip).setVisibility(View.VISIBLE);
             lay(decor, 384, 640);
             assertEquals(top, list.getPaddingTop());
             assertEquals(bottom, list.getPaddingBottom());
+            View lastAfterTip = list.getChildAt(list.getChildCount() - 1);
+            assertEquals("加载提示条出现后底部内缩不能只露一截",
+                    list.getHeight() - bottom, lastAfterTip.getBottom());
+            assertTrue(!list.canScrollVertically(1));
             page.findViewById(R.id.loadMoreTip).setVisibility(View.GONE);
             lay(decor, 384, 640);
             assertEquals(top, list.getPaddingTop());
