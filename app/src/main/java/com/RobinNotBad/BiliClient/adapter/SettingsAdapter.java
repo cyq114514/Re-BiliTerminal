@@ -513,15 +513,19 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         SettingSection bound; //当前绑定的设置项；重绑 setText 期间置空，防止把本项值串写进其他项的 key
 
         private RoundPlayerUi.CrownSteps gainSteps;
+        private static final int ENTER_IDENTITY_FLAGS = KeyEvent.FLAG_EDITOR_ACTION
+                | KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
         private SettingSection enterOwner;
-        private long enterDownTime = -1L;
+        private boolean enterPending;
+        private long enterDownTime, enterEventTime;
+        private int enterDevice, enterSource, enterFlags;
 
         public InputHolder(@NonNull View itemView) {
             super(itemView);
             input = itemView.findViewById(R.id.setting_input_edittext);
             desc = itemView.findViewById(R.id.setting_input_desc);
             name = itemView.findViewById(R.id.setting_input_name);
-            input.setOnEditorActionListener((v, action, event) -> handleNumberEnter(action, event));
+            input.setOnKeyListener((v, keyCode, event) -> handleNumberEnter(event));
             //输入框聚焦时把本行滚进视口（适配审计 20261107 P2-20）：输入条目在列表中下部时，
             //即便列表页已补 adjustResize，光标行也可能停在 IME 后面；聚焦即定位一次
             input.setOnFocusChangeListener((v, hasFocus) -> {
@@ -607,21 +611,21 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
          * Numeric settings are single-line actionDone editors, and persist valid text
          * immediately. Android's bare ENTER nevertheless advances FOCUS_DOWN and
          * throws in TextView.onKeyUp if the returned View rejects requestFocus.
-         * Consume this exact key pair through the editor callback, retain ordinary
-         * successful focus navigation, and leave the editor alone on a rejected move.
-         * Other keys, real IME action codes and multi-line editing stay on Android's path.
+         * Intercept only this key at the setting's own editor, including a stale
+         * generated UP that TextView's editor-action listener would not receive.
+         * Other keys, real IME action codes and fresh multi-line editing stay native.
          */
-        private boolean handleNumberEnter(int action, KeyEvent event) {
-            if (action != EditorInfo.IME_NULL || event == null
-                    || event.getKeyCode() != KeyEvent.KEYCODE_ENTER) return false;
-            if (event.getAction() == KeyEvent.ACTION_UP && enterDownTime == event.getDownTime()) {
+        private boolean handleNumberEnter(KeyEvent event) {
+            if (event == null || event.getKeyCode() != KeyEvent.KEYCODE_ENTER) return false;
+            final boolean matches = matchesEnter(event);
+            if (event.getAction() == KeyEvent.ACTION_UP && matches) {
                 SettingSection owner = enterOwner;
                 enterOwner = null;
-                enterDownTime = -1L;
+                enterPending = false;
                 // RecyclerView can rebind a holder during a held key. In that case
                 // consume the matching release without moving the new item's focus.
                 if (owner == null || owner != bound || event.isCanceled()
-                        || !event.hasNoModifiers() || !input.isFocused() || !input.isEnabled()) return true;
+                        || !input.isFocused() || !isNumberEnter(event)) return true;
                 View next = input.focusSearch(View.FOCUS_DOWN);
                 if (next != null && next.requestFocus(View.FOCUS_DOWN)) return true;
                 // A generated IME Enter with no usable successor is a Done action,
@@ -634,14 +638,47 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 }
                 return true;
             }
-            if (event.getAction() != KeyEvent.ACTION_DOWN || !event.hasNoModifiers()
-                    || bound == null || !("input_int".equals(bound.type) || "input_float".equals(bound.type))
-                    || (input.getImeOptions() & EditorInfo.IME_MASK_ACTION) != EditorInfo.IME_ACTION_DONE
-                    || input.getKeyListener() == null || input.hasOnClickListeners()
-                    || !input.isFocused() || !input.isEnabled()) return false;
-            enterOwner = bound;
-            enterDownTime = event.getDownTime();
-            return true;
+            // Match an already-owned stream before checking the newly bound row.
+            // A repeated DOWN must never re-arm a stale row or insert into a new editor.
+            if (event.getAction() == KeyEvent.ACTION_DOWN && matches) return true;
+            if (!isNumberEnter(event)) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                // An orphan repeat is a muted stream, not a new press. Keep its
+                // identity only so the matching physical release cannot navigate.
+                enterOwner = event.getRepeatCount() == 0 && !event.isCanceled()
+                        && input.isFocused() ? bound : null;
+                enterPending = true;
+                enterDownTime = event.getDownTime();
+                enterEventTime = event.getEventTime();
+                enterDevice = event.getDeviceId();
+                enterSource = event.getSource();
+                enterFlags = event.getFlags() & ENTER_IDENTITY_FLAGS;
+                return true;
+            }
+            // A stray generated editor UP has no verified edit owner. Do not
+            // advance focus, dismiss the IME or redo the unsafe search. Leave
+            // standalone ordinary hardware releases to Android.
+            return event.getAction() == KeyEvent.ACTION_UP
+                    && (event.getFlags() & KeyEvent.FLAG_EDITOR_ACTION) != 0;
+        }
+
+        private boolean matchesEnter(KeyEvent event) {
+            if (!enterPending || event.getDeviceId() != enterDevice || event.getSource() != enterSource
+                    || (event.getFlags() & ENTER_IDENTITY_FLAGS) != enterFlags) return false;
+            // Physical keys share downTime. TextView.onEditorAction on Android 8.1
+            // instead generates DOWN(t,t), UP(now,t) with FLAG_EDITOR_ACTION;
+            // some IMEs also use the ordinary shared-downTime encoding.
+            return event.getDownTime() == enterDownTime
+                    || ((enterFlags & KeyEvent.FLAG_EDITOR_ACTION) != 0
+                    && event.getEventTime() == enterEventTime);
+        }
+
+        private boolean isNumberEnter(KeyEvent event) {
+            return event.hasNoModifiers() && bound != null
+                    && ("input_int".equals(bound.type) || "input_float".equals(bound.type))
+                    && (input.getImeOptions() & EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_DONE
+                    && input.getKeyListener() != null && !input.hasOnClickListeners()
+                    && input.isEnabled();
         }
 
         public void bind(SettingSection settingSection) {
