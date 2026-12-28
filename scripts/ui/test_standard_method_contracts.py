@@ -72,6 +72,8 @@ class StandardContracts(unittest.TestCase):
                                       PKG + "HiwearAnnouncementDeviceTest#manualReadOnlyRoundAtHighScale"}, required)
                 self.assertLessEqual({PKG + "HiwearAccountDeviceTest#explicitAccountAttachmentSquareNormal",
                                       PKG + "HiwearAccountDeviceTest#explicitAccountAttachmentRoundHigh"}, required)
+                self.assertEqual(PKG + "HiwearProfileLoginDeviceTest#profileModalLoginAndResumeThroughRealViews" in required,
+                                 lane == "round-watch")
                 self.assertLessEqual({PKG + "RotarySensitivityDeviceTest#" + method for method in (
                     "selectedDetailAndCommentTabsUseOwnSensitivityAndNeverScrollHiddenSibling",
                     "sensitivityFieldsAcceptRealTouchAndEditsAtNormalAndHighScale")}, required)

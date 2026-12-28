@@ -20,7 +20,7 @@ CLASSES = frozenset({
     *(BASE + "ui." + c for c in (
         "UiSmokeTest", "RoundLayoutDeviceTest", "DanmakuRetirementDeviceTest",
         "P2LifecycleDeviceTest", "RotarySensitivityDeviceTest", "VersionCodenameDeviceTest",
-        "HiwearAnnouncementDeviceTest", "HiwearAccountDeviceTest",
+        "HiwearAnnouncementDeviceTest", "HiwearAccountDeviceTest", "HiwearProfileLoginDeviceTest",
         "WatchVisualAuditDeviceTest", "BuiltinImagePickerDeviceTest",
         "PlayerResumeDeviceTest", "PlayerBatteryAudioDeviceTest", "PlayerResourceGrowthDeviceTest",
         "ShortVideoLoadDeviceTest", "OfflineFeedPlaybackDeviceTest", "WearEdgeMotionDeviceTest",
