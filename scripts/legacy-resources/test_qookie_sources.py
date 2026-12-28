@@ -29,7 +29,19 @@ class Sources {
         reject(() -> LegacyQookieSources.directory(data.toFile(), files.toFile(), name, true));
         reject(() -> LegacyQookieSources.directory(data.toFile(), root.toFile(), name, false));
         String item = "qookie-window-240x240-288-hud-135.png.b64";
-        File original = LegacyQookieSources.regular(dir, item, true);
+        reject(() -> LegacyQookieSources.renderTarget(null, files.toFile(), item, true));
+        File original = LegacyQookieSources.renderTarget(dir, files.toFile(), item, true);
+        if (!original.equals(LegacyQookieSources.renderTarget(dir, alias.resolve("files").toFile(), item, false)))
+            throw new AssertionError();
+        Path moved = Files.move(files, data.resolve("before"));
+        Path replacement = Files.createDirectory(root.resolve("replacement"));
+        Path other = Files.createDirectory(replacement.resolve(name));
+        Files.createSymbolicLink(files, replacement);
+        reject(() -> LegacyQookieSources.renderTarget(dir, files.toFile(), item, false));
+        reject(() -> LegacyQookieSources.renderTarget(dir, files.toFile(), item, true));
+        if (Files.exists(other.resolve(item))) throw new AssertionError();
+        Files.delete(files);
+        Files.move(moved, files);
         Files.writeString(original.toPath(), "first");
         if (!original.equals(LegacyQookieSources.regular(dir, item, false))) throw new AssertionError();
         reject(() -> LegacyQookieSources.regular(dir, item, true));

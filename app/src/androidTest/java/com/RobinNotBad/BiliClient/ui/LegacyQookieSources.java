@@ -22,6 +22,13 @@ final class LegacyQookieSources {
         return dir;
     }
 
+    static File renderTarget(File bound, File files, String name, boolean fresh) throws IOException {
+        if (bound == null || !bound.getParentFile().equals(files.getCanonicalFile())
+                || !"qookie-geometry".equals(bound.getName()))
+            throw new IOException("unexpected render directory");
+        return regular(bound, name, fresh);
+    }
+
     static File regular(File dir, String name, boolean fresh) throws IOException {
         if (!name.matches("[a-z0-9-]+[.]png[.]b64|bytes-[0-9]+[.]bin") ||
                 !dir.equals(dir.getCanonicalFile()) || !dir.isDirectory())

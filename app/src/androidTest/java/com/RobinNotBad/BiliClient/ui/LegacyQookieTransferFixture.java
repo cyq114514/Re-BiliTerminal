@@ -42,8 +42,15 @@ final class LegacyQookieTransferFixture {
                 context.getFilesDir(), name, fresh);
     }
 
+    // The API 19 runner and UI thread share one fixed directory per instrumentation.
+    private static volatile File renderRoot;
+
     static void beginRender(Instrumentation runner) throws Exception {
-        directory(runner, "qookie-geometry", true);
+        renderRoot = directory(runner, "qookie-geometry", true);
+    }
+
+    static File renderTarget(File files, String filename, boolean fresh) throws Exception {
+        return LegacyQookieSources.renderTarget(renderRoot, files, filename, fresh);
     }
 
     static void preflight(Instrumentation runner) throws Exception {
@@ -86,6 +93,7 @@ final class LegacyQookieTransferFixture {
     /** Independent binding to final private encoded bytes, after the existing renderer succeeds. */
     static void emitSources(Instrumentation runner) throws Exception {
         File directory = directory(runner, "qookie-geometry", false);
+        if (!directory.equals(renderRoot)) throw new AssertionError("render directory changed");
         for (String name : shotNames()) emit(runner, directory, name, name + ".b64");
     }
 

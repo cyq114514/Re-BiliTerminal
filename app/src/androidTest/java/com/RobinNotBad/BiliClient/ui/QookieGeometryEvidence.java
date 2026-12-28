@@ -879,22 +879,25 @@ final class QookieGeometryEvidence {
     }
 
     private static void saveBitmap(File dir, String name, Bitmap b) throws Exception {
-        File target = new File(dir,"qookie-geometry");
         saveBitmap(dir, name, b, true);
     }
 
     private static void saveBitmap(File dir, String name, Bitmap b, boolean first) throws Exception {
         File output;
         if (android.os.Build.VERSION.SDK_INT == 19) {
-            File prepared = new File(dir.getCanonicalFile(), "qookie-geometry");
-            output = LegacyQookieSources.regular(prepared, name + ".png.b64", first);
+            output = LegacyQookieTransferFixture.renderTarget(dir, name + ".png.b64", first);
         } else {
+            File target = new File(dir, "qookie-geometry");
             require(target.isDirectory() || target.mkdirs(), "private render directory");
             output = new File(target, name + ".png.b64");
         }
         try (FileOutputStream out = new FileOutputStream(output);
              android.util.Base64OutputStream encoded = new android.util.Base64OutputStream(out,android.util.Base64.NO_WRAP)) {
             require(b.compress(Bitmap.CompressFormat.PNG, 100, encoded), "screenshot encode");
+        }
+        if (android.os.Build.VERSION.SDK_INT == 19) {
+            require(output.equals(LegacyQookieTransferFixture.renderTarget(dir, name + ".png.b64", false)),
+                    "render target changed");
         }
     }
 
