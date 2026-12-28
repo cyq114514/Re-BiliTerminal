@@ -196,11 +196,21 @@ class Fake:
 
     def shell(self, args, **kw):
         self.calls.append(args[-1])
+        # The stock KitKat AOSP mksh/toolbox has no printf implementation.
+        # adb's old PTY may report host success while carrying a guest error.
+        if "printf " in args[-1]:
+            return subprocess.CompletedProcess(args, 0, b"/system/bin/sh: printf: not found\r\n", b"")
         if "mkdir " in args[-1]:
             basename = args[-1].split("ls -ldn ")[1].split()[0].split("/")[-1].encode()
             raw = b"drwx------ 2000     2000              2026-12-28 05:20 "+basename+b"\r\nREBILI_CREATED\r\n"
             if self.broken == "create":
                 raw = b"unexpected stdout\r\n"
+            if self.broken == "missing-create-marker":
+                raw = raw.replace(b"REBILI_CREATED\r\n", b"/system/bin/sh: printf: not found\r\n")
+            if self.broken == "extra-create-line":
+                raw = b"synthetic-sensitive-value\r\n" + raw
+            if self.broken == "create-warning":
+                raw = q.KITKAT_LIBDVM_LINKER_PREFIX.encode("ascii") + b"\r\n" + raw
             if self.broken == "foreign-owner":
                 raw = raw.replace(b"2000", b"0")
         elif "run-as " in args[-1]:
@@ -296,8 +306,39 @@ class OneTransferTest(unittest.TestCase):
         self.assertTrue(fake.calls[3].startswith("ls -ldn "))
         self.assertTrue(fake.calls[4].startswith("ls -ln "))
         self.assertTrue(fake.calls[5].startswith("rm "))
+        for i, marker in ((0, "REBILI_CREATED"), (1, "REBILI_COPIED"), (3, "REBILI_CREATED"),
+                          (4, "REBILI_COPIED"), (5, "REBILI_CLEANED")):
+            self.assertTrue(fake.calls[i].endswith(" && echo " + marker))
         for command in fake.calls:
-            self.assertFalse(any(bad in command for bad in ("chmod", "adb root", "rm -rf", "/sdcard")))
+            self.assertFalse(any(bad in command for bad in ("printf", "chmod", "adb root", "rm -rf", "/sdcard")))
+
+    def test_stage_listings_reject_missing_marker_and_extra_text_without_pull_or_cleanup(self):
+        for broken, expected in (
+                ("missing-create-marker", {"lineCount": 2, "markerCount": 0, "markerAtLast": False,
+                                           "expectedPathListingCount": 1, "unknownNonWhitespaceCount": 1}),
+                ("extra-create-line", {"lineCount": 3, "markerCount": 1, "markerAtLast": True,
+                                       "expectedPathListingCount": 1, "unknownNonWhitespaceCount": 1}),
+                ("create-warning", {"lineCount": 3, "markerCount": 1, "markerAtLast": True,
+                                    "expectedPathListingCount": 1, "exactLibdvmWarningCount": 1})):
+            fake = Fake(b"A", broken=broken)
+            out = io.StringIO()
+            with self.subTest(broken=broken), contextlib.redirect_stderr(out), self.assertRaises(q.TransportFailure) as caught:
+                self.perform(fake)
+            self.assertEqual(caught.exception.stage, "stage-dir-framing")
+            self.assertEqual(len(fake.calls), 1)
+            self.assertTrue(fake.calls[0].endswith(" && echo REBILI_CREATED"))
+            msg = out.getvalue()
+            prefix = "Legacy Qookie stage listing diagnostic "
+            self.assertTrue(msg.startswith(prefix))
+            self.assertNotIn("/system/bin/sh", msg)
+            self.assertNotIn("synthetic-sensitive-value", msg)
+            self.assertNotIn("text relocations", msg)
+            self.assertNotIn("/data/local/tmp", msg)
+            actual = json.loads(msg[len(prefix):])
+            self.assertEqual(actual.pop("stage"), "stage-dir-framing")
+            self.assertTrue(all(type(value) in (int, bool) for value in actual.values()))
+            for key, value in expected.items():
+                self.assertEqual(actual[key], value)
 
     def test_partial_and_cleanup_preserve_original_reason_no_retry(self):
         fake = Fake(b"A", cleanup_bad=True)

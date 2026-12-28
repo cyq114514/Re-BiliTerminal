@@ -177,18 +177,50 @@ def shell_lines(run, script, stage):
     return out[:-1].split(b"\n")
 
 
+def listing_diagnostic(lines, pattern, marker, mode, directory, stage):
+    # Red only, on the already bounded shell response. Preserve the original
+    # strict failure stage without leaking any guest text, path, ID or mode.
+    matched = [(i, pattern.fullmatch(line)) for i, line in enumerate(lines)]
+    matched = [(i, fields) for i, fields in matched if fields is not None]
+    recognized = {i for i, _ in matched}
+    report = {
+        "stage": stage,
+        "lineCount": len(lines),
+        "markerCount": sum(line == marker for line in lines),
+        "markerAtLast": bool(lines and lines[-1] == marker),
+        "emptyLines": sum(line == b"" for line in lines),
+        "whitespaceLines": sum(bool(line) and not line.strip() for line in lines),
+        "expectedPathListingCount": len(matched),
+        "expectedModeCount": sum(fields[1] == mode for _, fields in matched),
+        "expectedOwnerCount": sum(fields[2] == fields[3] == b"2000" for _, fields in matched),
+        "unknownNonWhitespaceCount": sum(bool(line.strip()) and i not in recognized and line != marker
+                                         for i, line in enumerate(lines)),
+        "exactLibdvmWarningCount": sum(line == KITKAT_LIBDVM_LINKER_PREFIX.encode("ascii") for line in lines),
+        "controlLines": sum(any(byte < 32 or 127 <= byte <= 159 for byte in line) for line in lines),
+    }
+    if not directory:
+        report["boundedSizeCount"] = sum(bool(re.fullmatch(rb"[1-9][0-9]{0,6}", fields[4]))
+                                         and int(fields[4]) <= MAX_BYTES for _, fields in matched)
+    print("Legacy Qookie stage listing diagnostic " + json.dumps(report, sort_keys=True), file=os.sys.stderr)
+
+
 def permission_witness(lines, basename, *, directory):
     # Android 4.4.4 toolbox ls -ln prints the numeric uid/gid, no nlink,
     # a decimal byte count only for regular files, then date, time and basename.
     stage = "stage-dir" if directory else "stage-file"
     marker = b"REBILI_CREATED" if directory else b"REBILI_COPIED"
     mode = b"drwx------" if directory else b"-rw-------"
-    require(len(lines) == 2 and lines[1] == marker, stage + "-framing")
-    fields = re.fullmatch(rb"([^ ]+) +([0-9]+) +([0-9]+) +" +
-                          (b"" if directory else rb"([0-9]+) +") +
-                          rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} " +
-                          re.escape(basename.encode("ascii")), lines[0])
-    require(fields is not None, stage + "-listing")
+    pattern = re.compile(rb"([^ ]+) +([0-9]+) +([0-9]+) +" +
+                         (b"" if directory else rb"([0-9]+) +") +
+                         rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} " +
+                         re.escape(basename.encode("ascii")))
+    if len(lines) != 2 or lines[1] != marker:
+        listing_diagnostic(lines, pattern, marker, mode, directory, stage + "-framing")
+        raise TransportFailure(stage + "-framing")
+    fields = pattern.fullmatch(lines[0])
+    if fields is None:
+        listing_diagnostic(lines, pattern, marker, mode, directory, stage + "-listing")
+        raise TransportFailure(stage + "-listing")
     require(fields[1] == mode, stage + "-mode")
     require(fields[2] == fields[3] == b"2000", stage + "-owner")
     if not directory:
@@ -222,6 +254,9 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
         raise TransportFailure("not-fixed-fixture")
     # Fresh shell-owned directory, no permission expansion, no external storage.
     # Remote redirection is opened by the shell, not by changing the app's permissions.
+    # Stock KitKat mksh lacks the optional printf builtin and toolbox has no
+    # printf executable. Its echo builtin writes these fixed, option-free
+    # ASCII markers with one LF, without any dynamic arguments.
     stage = "/data/local/tmp/rebili-qookie-" + secrets.token_hex(12)
     dest = stage + "/payload"
     created = False
@@ -229,12 +264,12 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
     failure = None
     result = None
     try:
-        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ldn {stage} && printf 'REBILI_CREATED\\n'",
+        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ldn {stage} && echo REBILI_CREATED",
                              "stage-create")
         permission_witness(create, stage.rsplit("/", 1)[1], directory=True)
         created = True
         copied = shell_lines(run, f"umask 077; run-as {APP} cat {source} >{dest} && ls -ln {dest} && "
-                             "printf 'REBILI_COPIED\\n'", "copy-once")
+                             "echo REBILI_COPIED", "copy-once")
         staged = permission_witness(copied, "payload", directory=False)
         result = pull(run, dest)  # exactly one binary sync-service receive
         if len(result) != staged:
@@ -250,11 +285,11 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
                 # These fixed path/mode/owner/size checks apply only to the
                 # random shell-private namespace of this offline test AVD;
                 # they are not an adversarial same-UID TOCTOU guarantee.
-                check_dir = shell_lines(run, f"ls -ldn {stage} && printf 'REBILI_CREATED\\n'",
+                check_dir = shell_lines(run, f"ls -ldn {stage} && echo REBILI_CREATED",
                                         "cleanup-dir-check")
                 permission_witness(check_dir, stage.rsplit("/", 1)[1], directory=True)
                 if staged is not None:
-                    check_file = shell_lines(run, f"ls -ln {dest} && printf 'REBILI_COPIED\\n'",
+                    check_file = shell_lines(run, f"ls -ln {dest} && echo REBILI_COPIED",
                                              "cleanup-file-check")
                     require(permission_witness(check_file, "payload", directory=False) == staged,
                             "cleanup-file-size-changed")
@@ -263,7 +298,7 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
                     # No validated regular payload exists. At most retire a
                     # proven-empty directory. rmdir itself rejects nonempty.
                     command = f"rmdir {stage}"
-                clean = shell_lines(run, command + " && printf 'REBILI_CLEANED\\n'", "cleanup")
+                clean = shell_lines(run, command + " && echo REBILI_CLEANED", "cleanup")
                 require(clean == [b"REBILI_CLEANED"], "cleanup")
             except TransportFailure as exc:
                 # Never hide the original failed data receipt behind cleanup.
