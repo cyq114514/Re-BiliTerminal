@@ -143,4 +143,20 @@ public class HiwearAnnouncementScopeTest {
             }
         }
     }
+    @Test public void hiddenFormattingCannotConcealRestrictionHeadersOrChangeOrdinaryProse() {
+        String body = "【公告】测试\n公告类型：重要公告\n正文\n公告编号：X\n";
+        for (String hidden : new String[]{"\uFEFF", "\u200B", "\u2060", "&#8203;", "\uD834\uDD73"}) {
+            for (String header : new String[]{hidden + "【适用版本】", "【适用版本" + hidden + "】",
+                    "适用" + hidden + "版本：", hidden + "适用版本："}) {
+                HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087, "",
+                        body + header + "1.6.2及以上", 1);
+                assertFalse(item.formatValid);
+                assertFalse(item.eligible("重要公告"));
+            }
+        }
+        String prose = "【适用版本说明】请参阅\u200B【适用版本】说明";
+        HiwearAnnouncement ordinary = HiwearAnnouncementParser.parse(6087, "", body + prose, 1);
+        assertTrue(ordinary.formatValid);
+        assertTrue(ordinary.body.contains(prose));
+    }
 }

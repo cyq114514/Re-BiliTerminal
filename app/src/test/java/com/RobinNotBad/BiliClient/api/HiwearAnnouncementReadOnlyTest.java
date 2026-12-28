@@ -387,7 +387,7 @@ public class HiwearAnnouncementReadOnlyTest {
 
     @Test public void versionFilterPrecedesNumberDedupAndImportantSelection() throws Exception {
         String body = "【公告】合成\n【公告类型】重要公告\n正文\n公告编号：X\n";
-        String response = page(11,
+        String response = page(14,
                 post(1,"Qcumber100",body + "【适用版本】全版本"),
                 post(2,"Qcumber100",body + "适用版本：99.0.0以上"),
                 post(3,"Qcumber100",body + "适用版本：99\n【适用版本】全版本"),
@@ -398,7 +398,10 @@ public class HiwearAnnouncementReadOnlyTest {
                 post(8,"Qcumber100",body + "【适用版本】1.6.2\u2029及以上"),
                 post(9,"Qcumber100",body + "适用版本：1.6.2&#x2028;及以上"),
                 post(10,"Qcumber100",body + "\u3000【适用版本】99及以上"),
-                post(11,"Qcumber100",body + "适用版本：&#160;"));
+                post(11,"Qcumber100",body + "适用版本：&#160;"),
+                post(12,"Qcumber100",body + "\uFEFF【适用版本】1.6.2及以上"),
+                post(13,"Qcumber100",body + "\u200B【适用版本】1.6.2及以上"),
+                post(14,"Qcumber100",body + "【适用版本\u200B】1.6.2及以上"));
         OkHttpClient fixture = HiwearAnnouncementApi.anonymousClientBuilder().addInterceptor(chain -> {
             assertNull(chain.request().header("Cookie"));
             assertNull(chain.request().header("Authorization"));
