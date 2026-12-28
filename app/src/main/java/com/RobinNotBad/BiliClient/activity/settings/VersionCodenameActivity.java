@@ -22,6 +22,7 @@ import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.widget.VinlandSeaView;
 import com.RobinNotBad.BiliClient.ui.widget.ClannadFamilyView;
+import com.RobinNotBad.BiliClient.ui.widget.CodenameScrollView;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VersionCodenames;
@@ -106,7 +107,12 @@ public class VersionCodenameActivity extends BaseActivity {
         ((TextView) findViewById(R.id.timeText)).setTextColor(color(palette.secondary));
 
         //圆屏：内容收进安全列宽，上下余量交给基类，让首尾内容都能滚进圆内
-        View scroll = findViewById(R.id.scrollView);
+        CodenameScrollView scroll = findViewById(R.id.scrollView);
+        // The pre-N fillViewport comparison ignored safe-area padding. Correct
+        // Clannad locally before round insets can constrain its long content.
+        if (clannad && Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            scroll.enableSafeLegacyFill();
+        }
         ScreenProfile.Profile profile = getScreenProfile();
         int sideInset = profile != null && profile.roundUi
                 ? profile.contentInsetH

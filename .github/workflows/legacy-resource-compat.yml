@@ -66,6 +66,7 @@ on:
       - 'app/src/main/java/com/RobinNotBad/BiliClient/model/VersionCodename.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/util/VersionCodenames.java'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ClannadFamilyView.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/CodenameScrollView.java'
       - 'app/src/main/res/values/codename.xml'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ColorPickerView.java'

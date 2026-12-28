@@ -216,6 +216,22 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     CLANNAD_RECORD=true
     TEST_ARGS+=(-e clannadRecord "$UI_DEVICE_ID")
 fi
+# Prepare Clannad native MP4 verifier for both hosted watch profiles. The
+# ordinary offline player fixture already provisions the same package on
+# some profiles, but square-watch has no such prerequisite.
+if [[ "$CLANNAD_RECORD" == true ]]; then
+    stage "prepare Clannad native recording verifier"
+    if ! command -v ffprobe >/dev/null; then
+        stage "prepare Clannad native recording verifier: install ffmpeg"
+        if ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 update -qq ||
+           ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg; then
+            stage "Clannad recording verifier provisioning failed (ffprobe)"
+            exit 2
+        fi
+    fi
+    command -v ffprobe >/dev/null || { stage "Clannad recording verifier missing (ffprobe)"; exit 2; }
+    stage "Clannad native recording verifier ready"
+fi
 # Separate API30 test-only IME, never selected on real devices or the API28 rotary lane.
 HIWEAR_WEAR_IME=none
 HIWEAR_IME_SERIAL=
@@ -456,14 +472,23 @@ if [[ "$CLANNAD_RECORD" == true ]]; then
         output="$REPORT/clannad-recordings/$name"
         # Only the two known fresh paths from the isolated fixture. No fabricated
         # replacement, and do not relabel missing/invalid recordings as passed.
-        if timeout -k 2 20 adb pull "/data/local/tmp/$name" "$output" >/dev/null 2>&1 &&
-           [[ -s "$output" && $(wc -c <"$output") -gt 1000 && $(wc -c <"$output") -le 32000000 ]] &&
-           command -v ffprobe >/dev/null &&
-           ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$output" >"$output.json" &&
-           python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); streams=d["streams"]; assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15' "$output.json"; then
+        failure=""
+        if ! timeout -k 2 20 adb pull "/data/local/tmp/$name" "$output" >/dev/null 2>&1; then
+            failure=pull-failed
+        elif [[ ! -s "$output" || $(wc -c <"$output") -le 1000 || $(wc -c <"$output") -gt 32000000 ]]; then
+            failure=invalid-size
+        elif ! command -v ffprobe >/dev/null; then
+            failure=ffprobe-missing
+        elif ! timeout -k 2 20 ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$output" >"$output.json"; then
+            failure=ffprobe-failed
+        elif ! python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); streams=d["streams"]; assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15' "$output.json"; then
+            failure=invalid-metadata
+        fi
+        if [[ -z "$failure" ]]; then
             printf '%s verified original video container\n' "$name" >> "$REPORT/clannad-recordings/status.txt"
         else
-            printf '%s unavailable or invalid; native recording NOT VERIFIED\n' "$name" >> "$REPORT/clannad-recordings/status.txt"
+            stage "Clannad $theme recording NOT VERIFIED ($failure)"
+            printf '%s unavailable or invalid (%s); native recording NOT VERIFIED\n' "$name" "$failure" >> "$REPORT/clannad-recordings/status.txt"
             CLANNAD_RECORD_EXIT=2
         fi
     done

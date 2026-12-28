@@ -12,7 +12,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = (ROOT / "scripts/ui/run-on-device.sh").read_text()
 PRE = SCRIPT[SCRIPT.index("CLANNAD_RECORD=false"):
-             SCRIPT.index("# Separate API30 test-only IME")]
+             SCRIPT.index("# Prepare Clannad native MP4 verifier")]
+PROVISION = SCRIPT[SCRIPT.index("# Prepare Clannad native MP4 verifier"):
+                   SCRIPT.index("# Separate API30 test-only IME")]
 COLLECT = SCRIPT[SCRIPT.index("CLANNAD_RECORD_EXIT=0"):
                  SCRIPT.index("# Classified existing exporter errors")]
 EXIT = 'if (( CLANNAD_RECORD_EXIT != 0 )); then exit "$CLANNAD_RECORD_EXIT"; fi'
@@ -70,11 +72,63 @@ printf '%s\n' "${TEST_ARGS[@]}"
             self.assertIn("false", result.stdout)
             self.assertFalse((directory / "requests.txt").exists())
 
+    def test_enabled_recording_explicitly_provisions_missing_verifier(self):
+        harness = r"""
+set -Eeuo pipefail
+CLANNAD_RECORD="${RECORD_ENABLED:-true}"
+stage(){ echo "$1"; }
+installed=false
+[[ "$MODE" == present ]] && installed=true || :
+command(){
+    [[ "$1" == -v && "$2" == ffprobe ]]
+    if [[ "$installed" == true && "$MODE" != missing_after_install ]]; then return 0; fi
+    return 1
+}
+timeout(){
+    [[ "$1" == -k && "$2" == 5 && "$3" == 180 ]]
+    shift 3
+    "$@"
+}
+sudo(){
+    printf '%s\n' "$*" >> provisioning.txt
+    [[ "$1" == apt-get && "$2" == -o && "$3" == Acquire::Retries=3 ]]
+    if [[ "$4" == update ]]; then
+        [[ "$5" == -qq && "$#" == 5 ]]
+    else
+        [[ "$4" == install && "$5" == -y && "$6" == -qq && "$7" == ffmpeg && "$#" == 7 ]]
+        if [[ "$MODE" == failed_install ]]; then return 1; fi
+        installed=true
+    fi
+}
+""" + PROVISION
+        for mode, status in (("present",0),("missing",0),("failed_install",2),("missing_after_install",2)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                directory = Path(folder)
+                result = self.execute(harness, directory, mode)
+                self.assertEqual(result.returncode, status, result.stderr)
+                log = directory / "provisioning.txt"
+                if mode == "present":
+                    self.assertFalse(log.exists())
+                else:
+                    self.assertEqual(log.read_text().splitlines(), [
+                        "apt-get -o Acquire::Retries=3 update -qq",
+                        "apt-get -o Acquire::Retries=3 install -y -qq ffmpeg"])
+                if status == 0:
+                    self.assertIn("Clannad native recording verifier ready", result.stdout)
+                else:
+                    self.assertNotIn("Clannad native recording verifier ready", result.stdout)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            result = self.execute(harness, directory, "failed_install", RECORD_ENABLED="false")
+            self.assertEqual(result.returncode, 0)
+            self.assertFalse((directory / "provisioning.txt").exists())
+
     def test_missing_short_or_unprobeable_recording_stays_red(self):
         self.assertEqual(SCRIPT.count(EXIT), 1)
         harness = r"""
 set -Eeuo pipefail
 CLANNAD_RECORD=true
+stage(){ echo "$1"; }
 timeout(){
     [[ "$1" == -k && "$2" == 2 && "$3" == 20 ]]
     shift 3
@@ -90,6 +144,10 @@ adb(){
     if [[ "$MODE" == short ]]; then head -c 1000 /dev/zero > "$3"
     else head -c 2048 /dev/zero > "$3"; fi
 }
+command(){
+    [[ "$1" == -v && "$2" == ffprobe ]]
+    [[ "$MODE" != noverifier ]]
+}
 ffprobe(){
     if [[ "$MODE" == badprobe ]]; then return 1; fi
     if [[ "$MODE" == wrongduration ]]; then
@@ -100,7 +158,7 @@ ffprobe(){
 }
 """ + COLLECT + "\n" + EXIT
         for mode, status in (("fixture_valid", 0), ("missing", 2), ("short", 2),
-                             ("badprobe", 2), ("wrongduration", 2)):
+                             ("noverifier", 2), ("badprobe", 2), ("wrongduration", 2)):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 directory = Path(folder)
                 result = self.execute(harness, directory, mode)
@@ -111,6 +169,10 @@ ffprobe(){
                 receipt = (directory / "report/clannad-recordings/status.txt").read_text()
                 if status:
                     self.assertIn("native recording NOT VERIFIED", receipt)
+                    expected = {"missing": "pull-failed", "short": "invalid-size",
+                                "noverifier": "ffprobe-missing", "badprobe": "ffprobe-failed", "wrongduration": "invalid-metadata"}[mode]
+                    self.assertIn(expected, receipt)
+                    self.assertIn(f"recording NOT VERIFIED ({expected})", result.stdout)
                 else:
                     self.assertEqual(receipt.count("verified original video container"), 2)
 
