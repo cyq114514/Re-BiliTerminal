@@ -60,7 +60,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:alpha="0.7"
-                android:text="这里只做统计，不会删除任何文件；清理请到「缓存」页逐条删除。"
+                android:text="仅统计配置目录中的文件大小，不会删除任何文件。目录重叠、不可读或超出扫描上限时，“已计”为部分结果，“未取得”表示该项未验证。清理请到「缓存」页逐条删除。"
                 android:textColor="@color/textwhite"
                 android:textSize="11sp" />
 
