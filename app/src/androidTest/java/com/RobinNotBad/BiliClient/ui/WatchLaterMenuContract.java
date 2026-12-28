@@ -639,9 +639,15 @@ public final class WatchLaterMenuContract {
                 if (retired) {
                     ok[0] = !root.isAttachedToWindow() && dialog == null && aid == 0;
                 } else {
+                    View list = root.findViewById(R.id.dialog_list);
+                    Object token = root.getWindowToken();
+                    // One main-thread snapshot: actual A dialog AND the
+                    // still visible list in that same attached window.
                     ok[0] = aid == A && dialog != null && dialog.isShowing() && dialog.getWindow() != null
                             && dialog.getWindow().getDecorView() == root && root.isAttachedToWindow()
-                            && root.hasWindowFocus() && root.getWindowToken() != null;
+                            && root.isShown() && root.hasWindowFocus() && token != null
+                            && list != null && list.isShown() && list.isAttachedToWindow()
+                            && list.getWindowToken() == token;
                 }
             } catch (IllegalAccessException unavailable) {
                 ok[0] = false;
@@ -653,12 +659,13 @@ public final class WatchLaterMenuContract {
         View current=active();
         if(current==host)return !second;
         if(current==null)return false;
+        if(second)return menuState(current,false) && SystemClock.uptimeMillis()<limit;
         final boolean[] menu={false};
         inst.runOnMainSync(() -> {
             View list=current.findViewById(R.id.dialog_list);
             menu[0]=list!=null&&list.isShown()&&list.isAttachedToWindow();
         });
-        return menu[0] && (!second || (menuState(current,false) && SystemClock.uptimeMillis()<limit));
+        return menu[0];
     }
     // END KITKAT SECOND CARD
 

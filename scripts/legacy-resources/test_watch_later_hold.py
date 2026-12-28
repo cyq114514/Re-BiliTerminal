@@ -19,11 +19,12 @@ class Hold {
     static class View {
         boolean visible=true,attached=true,focus=true;
         View list;
+        Object token=this;
         View findViewById(int id){return list;}
         boolean isShown(){return visible;}
         boolean hasWindowFocus(){return focus;}
         boolean isAttachedToWindow(){return attached;}
-        Object getWindowToken(){return attached?this:null;}
+        Object getWindowToken(){return attached?token:null;}
     }
     static class Window { View root; View getDecorView(){return root;} }
     static class android {static class app {static class Dialog {
@@ -56,13 +57,17 @@ class Hold {
         check(mayReleaseCard(host,false,1500)&&!mayReleaseCard(host,true,1500));
         current=null;check(!mayReleaseCard(host,true,1500));
         current=next;next.list=new View();
+        next.list.token=next.token;
         activity.itemMenu=new android.app.Dialog();
         check(!menuState(old,true));
         activity.itemMenu.window.root=next;check(!mayReleaseCard(host,true,1500));
         activity.itemMenuAid=A;activity.itemMenu.window.root=old;check(!mayReleaseCard(host,true,1500));
         activity.itemMenu.window.root=next;next.focus=false;check(!mayReleaseCard(host,true,1500));
-        next.focus=true;next.list.visible=false;check(!mayReleaseCard(host,true,1500));
-        next.list.visible=true;SystemClock.now=1499;check(mayReleaseCard(host,true,1500));
+        next.focus=true;next.visible=false;check(!mayReleaseCard(host,true,1500));
+        next.visible=true;next.list.visible=false;check(!mayReleaseCard(host,true,1500));
+        next.list.visible=true;next.list.attached=false;check(!mayReleaseCard(host,true,1500));
+        next.list.attached=true;next.list.token=new Object();check(!mayReleaseCard(host,true,1500));
+        next.list.token=next.token;SystemClock.now=1499;check(mayReleaseCard(host,true,1500));
         SystemClock.now=1500;check(!mayReleaseCard(host,true,1500));
     }
     public static void main(String[] args)throws Exception{new Hold().exercise();}

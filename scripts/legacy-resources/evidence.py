@@ -907,6 +907,50 @@ def watch_failure_fields(lines, result, suite):
     return (" " + marker) if re.fullmatch(pattern, marker) else ""
 
 
+# Red-only call-site bindings for WatchLaterMenuContract.java. The host
+# source-lock test checks these exact lines against the checked-out Java file.
+WATCH_LATER_OPTIONS_SOURCE = {
+    "await_throw": 1777, "require_throw": 1779,
+    "hold_wait": 747, "snackbar_wait": 681, "menu_wait": 781,
+    "open_hold": 618, "open_menu": 619, "open_last": 380, "open_first": 386,
+    "ordinary_open": 409, "run_options": 182, "runner_options": 140,
+    "options_begin": 378, "options_end": 417,
+}
+
+
+def watch_later_timeout_locations(locations, scale):
+    """Exact primary timeout into either real opening call, never an old/wrong call site."""
+    source = WATCH_LATER_OPTIONS_SOURCE
+    def at(method, name):
+        return method, str(source[name])
+    if not locations:
+        return False
+    if locations[0][0] == "require":
+        return locations[0] == at("require", "require_throw")
+    if locations[0][0] != "await":
+        return True  # unchanged other known primary failure classifications
+    if locations[0] != at("await", "await_throw"):
+        return False
+    if len(locations) < 2:
+        return False
+    last = at("options", "open_last")
+    first = at("options", "open_first")
+    run = at("run", "run_options")
+    if locations[1][0] == "physicalLongPress":
+        return (len(locations) == 5
+                and locations[1] in (at("physicalLongPress", "hold_wait"), at("physicalLongPress", "snackbar_wait"))
+                and locations[2] == at("openRow", "open_hold")
+                and locations[3] in (last, first) and locations[4] == run)
+    if locations[1][0] == "awaitDialog":
+        if len(locations) == 4:
+            return (scale == "100" and locations[1:] == [at("awaitDialog", "menu_wait"),
+                    at("options", "ordinary_open"), run])
+        return (len(locations) == 5 and locations[1] == at("awaitDialog", "menu_wait")
+                and locations[2] == at("openRow", "open_menu")
+                and locations[3] in (last, first) and locations[4] == run)
+    return True  # preserve other original await callers and constraints
+
+
 def options_failure(lines, suite, result, scale):
     """Red only. Require the actual primary call chain into the KitKat runner."""
     unavailable = "runner-fail frames=unavailable"
@@ -920,21 +964,24 @@ def options_failure(lines, suite, result, scale):
     index = lines.index(result)
     owner = r"[\t ]+at com\.RobinNotBad\.BiliClient\.ui\."
     locations = []
+    source = WATCH_LATER_OPTIONS_SOURCE
     for line in lines[index+1:-1]:
-        if re.fullmatch(owner+r"KitkatWatchUiDeviceTest\.onStart\(KitkatWatchUiDeviceTest\.java:140\)", line):
+        if re.fullmatch(owner+rf"KitkatWatchUiDeviceTest\.onStart\(KitkatWatchUiDeviceTest\.java:{source['runner_options']}\)", line):
             break
         frame = re.fullmatch(owner+r"WatchLaterMenuContract\.(require|await|options|run|verifyListCrown|"
                              r"physicalLongPress|openRow|awaitDialog|settledScroll|readable|crown|back|tap|"
                              r"proof|capture|active|scroll|pointer|saveFrame)\(WatchLaterMenuContract\.java:([1-9]\d{0,3})\)",
                              line, re.ASCII)
-        if not frame or int(frame[2]) > 1731:
+        if not frame or int(frame[2]) > source["require_throw"]:
             return unavailable
         locations.append(frame.groups())
     else:
         return unavailable
-    if len(locations) < 2 or locations[-2][0] != "options" or locations[-1] != ("run", "182"):
+    if len(locations) < 2 or locations[-2][0] != "options" or locations[-1] != ("run", str(source["run_options"])):
         return unavailable
-    if not 378 <= int(locations[-2][1]) < 417:
+    if not source["options_begin"] <= int(locations[-2][1]) < source["options_end"]:
+        return unavailable
+    if not watch_later_timeout_locations(locations, scale):
         return unavailable
     mode = re.fullmatch(r"watch-later-(options)-(round|square)", suite)
     prefix = f"watch-later-{mode[2]}-{scale}-options"
@@ -952,6 +999,14 @@ def options_failure(lines, suite, result, scale):
     if found != expected[:len(found)]:
         return unavailable
     last = expected[len(found)-1] if found else "start"
+    # An opening timeout is bound to the real pre-UP/UP and post-UP calls
+    # and to the corresponding card's already completed visual witness.
+    if locations[0] == ("await", str(source["await_throw"])) and len(locations) >= 4:
+        if locations[1] in (("physicalLongPress", str(source["hold_wait"])),
+                            ("awaitDialog", str(source["menu_wait"]))) and locations[2][0] == "openRow":
+            card = "first-card" if locations[3][1] == str(source["open_first"]) else "last-card"
+            if last != "frame:" + card:
+                return unavailable
     return "runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4]) + " last=" + last
 
 

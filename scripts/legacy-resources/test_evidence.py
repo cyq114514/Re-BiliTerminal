@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
-                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS)
+                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS,
+                      WATCH_LATER_OPTIONS_SOURCE)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -32,6 +33,75 @@ class LegacyEvidence(unittest.TestCase):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
+
+    def test_watch_later_timeout_source_binding_matches_checked_out_java(self):
+        root = Path(__file__).resolve().parents[2] / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui"
+        source = (root / "WatchLaterMenuContract.java").read_text().splitlines()
+        runner = (root / "KitkatWatchUiDeviceTest.java").read_text().splitlines()
+        anchors = {
+            "await_throw": "throw new AssertionError(error);",
+            "require_throw": "private static void require(boolean ok,String message)",
+            "hold_wait": "await(() -> {", "snackbar_wait": "await(() -> {", "menu_wait": "await(() -> {",
+            "open_hold": "physicalLongPress(aid);", "open_menu": "return awaitDialog(null, true);",
+            "open_last": "View last = openRow(C);", "open_first": "View menu = openRow(A);",
+            "ordinary_open": "View ordinary = awaitDialog(null, true);",
+            "run_options": "if (stateMode) removal(); else options();",
+            "options_begin": "private void options() throws Exception {",
+        }
+        numbers = WATCH_LATER_OPTIONS_SOURCE
+        for name, statement in anchors.items():
+            with self.subTest(name=name):
+                self.assertIn(statement, source[numbers[name] - 1])
+        self.assertIn("return mayReleaseCard(host,second,limit);", source[numbers["hold_wait"]])
+        self.assertIn("gone", source[numbers["snackbar_wait"]])
+        self.assertIn("View root = active();", source[numbers["menu_wait"]])
+        self.assertEqual("}", source[numbers["options_end"] - 2].strip())
+        self.assertIn('watchLaterSuite.contains("-removal-")).run();', runner[numbers["runner_options"] - 1])
+
+    def test_watch_later_current_pre_and_post_up_timeout_call_sites(self):
+        suite = "watch-later-options-round"
+        failure = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: fixture failure"
+        end = "INSTRUMENTATION_CODE: 0"
+        progress = self.watch_transcript(shape="round").splitlines()[:12]
+        def frame(method, line, owner="WatchLaterMenuContract"):
+            return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
+        final = [frame("options", 386), frame("run", 182),
+                 frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+        before = progress + [failure, frame("await", 1777), frame("physicalLongPress", 747),
+                             frame("openRow", 618)] + final
+        after = progress + [failure, frame("await", 1777), frame("awaitDialog", 781),
+                            frame("openRow", 619)] + final
+        for lines, chain in ((before, "await:1777,physicalLongPress:747,openRow:618,options:386"),
+                             (after, "await:1777,awaitDialog:781,openRow:619,options:386")):
+            expected = "runner-fail frames=" + chain + " last=frame:first-card"
+            self.assertEqual(expected, terminal_diagnostic(lines, suite, "180"))
+            with self.assertRaisesRegex(ValueError, "last=frame:first-card"):
+                verify_result("\n".join(lines), "19", suite, "180")
+            raw = "\n".join(lines)
+            for invalid in (raw.replace(":1777)", ":1729)"), raw.replace(":1777)", ":1770)"),
+                            raw.replace(":1777)", ":1780)"),
+                            raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
+                            raw.replace(":140)", ":138)"),
+                            raw.replace(":747)", ":740)").replace(":781)", ":733)"),
+                            raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
+                            "\n".join(lines[:9] + lines[12:])):
+                self.assertEqual("runner-fail frames=unavailable",
+                                 terminal_diagnostic(invalid.splitlines(), suite, "180"))
+                with self.assertRaises(ValueError):
+                    verify_result(invalid, "19", suite, "180")
+        # Preserve the first-card predecessor, the earlier real snackbar wait,
+        # and the generic scale-100 options route handled by the same parser.
+        last = progress[:6] + before[12:]
+        last = [line.replace(":386)", ":380)") for line in last]
+        self.assertIn("last=frame:last-card", terminal_diagnostic(last, suite, "180"))
+        snackbar = progress[:9] + [line.replace(":747)", ":681)") for line in before[12:]]
+        self.assertIn("last=stage:last-back", terminal_diagnostic(snackbar, suite, "180"))
+        ordinary = self.watch_transcript(shape="round", scale="100").splitlines()
+        cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
+        ordinary = ordinary[:cut] + [failure, frame("await", 1777), frame("awaitDialog", 781),
+                    frame("options", 409), frame("run", 182),
+                    frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+        self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
