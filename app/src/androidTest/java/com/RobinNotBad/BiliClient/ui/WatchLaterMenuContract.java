@@ -767,7 +767,7 @@ public final class WatchLaterMenuContract {
                         &&!list.isComputingLayout()&&!list.hasPendingAdapterUpdates()
                         &&rowPositionOnMain(aid)==position
                         &&list.getChildAdapterPosition(row)==position&&findText(row,title(aid))!=null
-                        &&row.isLongClickable()&&visible(row).contains(x,y)&&visible(list).contains(x,y)
+                        &&row.isLongClickable()&&visible(row).contains(x,y)&&paddedViewport(list).contains(x,y)
                         &&inputPoint(host,x,y,slop)&&!pointCoveredBySnackbar(host,x,y)
                         &&belongsTo(row,topmostAt(host,x,y));
             }catch(Exception|Error failure){error[0]=failure;}
@@ -1137,7 +1137,7 @@ public final class WatchLaterMenuContract {
 
     private Rect visible(View view) {
         Rect r = new Rect();
-        if (!view.getGlobalVisibleRect(r)) return r;
+        if (!view.getGlobalVisibleRect(r)) return new Rect(); // False may leave row-local bounds in r.
         int[] xy = new int[2]; view.getRootView().getLocationOnScreen(xy);
         r.offset(xy[0], xy[1]);
         if (!r.intersect(0,0,physical.widthPixels,physical.heightPixels)) r.setEmpty();
@@ -1234,9 +1234,9 @@ public final class WatchLaterMenuContract {
     private int[] safeRowPoint(View root, View row, int slop) {
         Rect card = visible(row);
         Rect input = inputInterior(root, slop);
-        if (!card.intersect(input)) return null;
-        int x0 = Math.min(Math.max(physical.widthPixels / 2, card.left), card.right - 1);
-        int y0 = Math.min(Math.max(physical.heightPixels / 2, card.top), card.bottom - 1);
+        if (!card.intersect(input) || !card.intersect(paddedViewport(activity.recyclerView))) return null;
+        // Aim inside the actual visible slice, not at its rounded outer edge.
+        int x0 = card.centerX(), y0 = card.centerY();
         int span = Math.max(physical.widthPixels, physical.heightPixels);
         for (int off = 0; off <= span; off += 4) {
             int[] xs = off == 0 ? new int[]{x0} : new int[]{x0 - off, x0 + off};
