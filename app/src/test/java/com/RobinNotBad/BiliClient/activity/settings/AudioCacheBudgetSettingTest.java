@@ -18,6 +18,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter;
 import com.RobinNotBad.BiliClient.model.SettingSection;
 import com.RobinNotBad.BiliClient.util.AudioCacheBudget;
+import com.RobinNotBad.BiliClient.util.ImageCacheBudget;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.junit.Test;
@@ -46,16 +47,26 @@ public class AudioCacheBudgetSettingTest {
         File root = new File(activity.getCacheDir(), "synthetic-setting-paths");
         prefs.edit().clear().putString("save_path_video", new File(root, "video").getAbsolutePath())
                 .putString("save_path_pictures", new File(root, "pictures").getAbsolutePath())
-                .putInt("cache_image_limit_index", 2).commit();
+                .putInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, 2).commit();
         try {
-            SettingSection budget = null;
-            for (SettingSection s : DownloadStorageSettingsActivity.buildSections(activity))
+            SettingSection budget = null, imageBudget = null;
+            for (SettingSection s : DownloadStorageSettingsActivity.buildSections(activity)) {
                 if (key.equals(s.id)) budget = s;
+                if (SharedPreferencesUtil.CACHE_IMAGE_LIMIT.equals(s.id)) {
+                    assertNull("image setting must not be duplicated", imageBudget);
+                    imageBudget = s;
+                }
+            }
             assertNotNull(budget);
             assertEquals("choose_dialog", budget.type);
             assertEquals("4", budget.defaultValue);
             assertArrayEquals(AudioCacheBudget.labels(), (String[]) budget.extra);
             assertTrue(budget.desc.contains("下次安全缓存维护") && budget.desc.contains("不立即清理"));
+            assertNotNull("both real budget options must be present", imageBudget);
+            assertEquals("choose_dialog", imageBudget.type);
+            assertEquals("3", imageBudget.defaultValue);
+            assertArrayEquals(ImageCacheBudget.labels(), (String[]) imageBudget.extra);
+            assertTrue(imageBudget.desc.contains("重启") && imageBudget.desc.contains("不保证立刻释放空间"));
             View row = LayoutInflater.from(themed).inflate(R.layout.cell_setting_open, null);
             new SettingsAdapter.ChooseDialogHolder(row).bind(budget);
             assertTrue(((TextView) row.findViewById(R.id.setting_open_desc)).getText().toString()
@@ -72,6 +83,7 @@ public class AudioCacheBudgetSettingTest {
             dialog = ShadowDialog.getLatestDialog();
             choice(dialog, 1).performClick();
             assertEquals(1, prefs.getInt(key, -1));
+            assertEquals(2, prefs.getInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, -1));
             row.performClick();
             dialog = ShadowDialog.getLatestDialog();
             assertTrue(((RadioButton) choice(dialog, 1).findViewById(R.id.choice_radio)).isChecked());
@@ -82,7 +94,23 @@ public class AudioCacheBudgetSettingTest {
             dialog = ShadowDialog.getLatestDialog();
             choice(dialog, 4).performClick();
             assertEquals(4, prefs.getInt(key, -1));
-            assertEquals(2, prefs.getInt("cache_image_limit_index", -1));
+            assertEquals(2, prefs.getInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, -1));
+
+            // Preserve the merged image policy and its independent, real dialog.
+            View imageRow = LayoutInflater.from(themed).inflate(R.layout.cell_setting_open, null);
+            new SettingsAdapter.ChooseDialogHolder(imageRow).bind(imageBudget);
+            imageRow.performClick();
+            dialog = ShadowDialog.getLatestDialog();
+            assertTrue(((RadioButton) choice(dialog, 2).findViewById(R.id.choice_radio)).isChecked());
+            choice(dialog, 1).performClick();
+            assertEquals(1, prefs.getInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, -1));
+            assertEquals(4, prefs.getInt(key, -1));
+            imageRow.performClick();
+            dialog = ShadowDialog.getLatestDialog();
+            assertTrue(((RadioButton) choice(dialog, 1).findViewById(R.id.choice_radio)).isChecked());
+            dialog.cancel();
+            assertEquals(1, prefs.getInt(SharedPreferencesUtil.CACHE_IMAGE_LIMIT, -1));
+            assertEquals(4, prefs.getInt(key, -1));
         } finally {
             SharedPreferencesUtil.sharedPreferences = previous;
             BiliTerminal.context = previousContext;

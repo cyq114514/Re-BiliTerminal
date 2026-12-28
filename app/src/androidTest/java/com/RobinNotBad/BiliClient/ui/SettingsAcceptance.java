@@ -322,6 +322,27 @@ final class SettingsAcceptance {
         runner.waitForIdleSync();
     }
 
+    void setChoiceTouchDensity(float density) {
+        clickTargetPx = Math.max(12, Math.round(12f * density));
+    }
+
+    void tapVisibleChoice(String label, Activity owner) {
+        Rect targetRect = choiceWithinScreen(label, owner);
+        gesture(targetRect.centerX(), targetRect.centerY(), targetRect.centerY());
+        runner.waitForIdleSync();
+    }
+
+    void awaitVisibleChoice(String label, Activity owner) {
+        choiceWithinScreen(label, owner);
+    }
+
+    private Rect choiceWithinScreen(String label, Activity owner) {
+        Rect targetRect = dialogOption(label);
+        check(OfflineFeedDeviceEvidence.inside(owner, targetRect.centerX(), targetRect.centerY()),
+                "choice touch is outside the actual logical screen: " + label);
+        return targetRect;
+    }
+
     /** Observe a choice in an exact previously identified dialog only. Existing
      * baseline runner calls retain their original behavior. No touch is injected here. */
     Rect awaitOwnedChoice(String label, int expectedWindow, int minTargetPx) {
@@ -337,7 +358,11 @@ final class SettingsAcceptance {
     }
 
     private Rect dialogOption(String label, int expectedWindow) {
-        long deadline = SystemClock.uptimeMillis() + 8500;
+        // Ordinary SettingsAcceptance and the already-accepted image test retain
+        // their original scan exactly. This only bounds the new five-choice
+        // budget walk, including its optional scrolling heading.
+        OwnedBudgetTraversal walk = expectedWindow >= 0 ? new OwnedBudgetTraversal(label, expectedWindow) : null;
+        long deadline = SystemClock.uptimeMillis() + (walk == null ? 8500 : 18000);
         Rect last = null, largest = new Rect();
         String geometry = "";
         int settled = 0, pages = 0;
@@ -350,7 +375,8 @@ final class SettingsAcceptance {
                     continue;
                 // Never scroll or return a candidate from a different dialog.
                 if (expectedWindow >= 0 && (!root.refresh() || root.getWindowId() != expectedWindow
-                        || !root.isVisibleToUser())) continue;
+                        || !root.isVisibleToUser() || !target.getPackageName().contentEquals(
+                        root.getPackageName() == null ? "" : root.getPackageName()))) continue;
                 // Reject the background Activity while the Dialog is appearing.
                 if (!hasDialogCancel(root)) continue;
                 Rect clip = new Rect();
@@ -408,20 +434,189 @@ final class SettingsAcceptance {
                 }
                 if (candidate != null) {
                     if (candidate.equals(last)) settled++; else { last = new Rect(candidate); settled = 1; }
-                    if (settled >= 3) return candidate;
+                    if (settled >= 3) {
+                        if (walk != null) walk.reached(candidate);
+                        return candidate;
+                    }
                 } else {
                     last = null; settled = 0;
-                    boolean older = "原版 DASH".equals(label);
-                    int action = ((pages++ / 3) % 2 == 0) == older
-                            ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
-                    scrollChoices(root, action);
+                    if (walk != null) {
+                        if (!walk.advance(root, clip)) break;
+                    } else {
+                        boolean older = "原版 DASH".equals(label);
+                        int action = ((pages++ / 3) % 2 == 0) == older
+                                ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+                        scrollChoices(root, action);
+                    }
                 }
             } finally {
                 root.recycle();
             }
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("dialog option not reachable: " + label + " minTouchPx=" + clickTargetPx
-                + " maxVisible=" + largest.toShortString() + geometry);
+                + " maxVisible=" + largest.toShortString() + geometry + (walk == null ? "" : walk.diagnostic()));
+    }
+
+    /** Follow actual, observable scrolling of exactly the budget Dialog RecyclerView.
+     * No coordinate guesses, direct adapter positioning or preference writes.
+     * A supported action with unchanged rows is NOT a successful advance.
+     */
+    private final class OwnedBudgetTraversal {
+        private final String[] fixedLabels = {"音频缓存上限", "自动", "16MB", "32MB", "64MB", "80MB"};
+        private final String label;
+        private final int windowId;
+        private int action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+        private int actions, changes, stableCount, missingCount;
+        private boolean reversed;
+        private String lastSignature, beforeAction;
+        private long sentAt;
+        private String lastViewport = "unobserved", lastReason = "not-started";
+
+        OwnedBudgetTraversal(String label, int windowId) {
+            this.label = label;
+            this.windowId = windowId;
+        }
+
+        private void receipt(String message) {
+            // Only these fixed synthetic controls and geometry, no arbitrary node text.
+            android.util.Log.i("AU-QA", "AUDIO_BUDGET_CHOICE label=" + label + " dialog="
+                    + windowId + " " + message);
+        }
+
+        private String visibleRows(AccessibilityNodeInfo list, Rect viewport) {
+            StringBuilder signature = new StringBuilder();
+            for (String fixed : fixedLabels) {
+                for (AccessibilityNodeInfo node : list.findAccessibilityNodeInfosByText(fixed)) {
+                    try {
+                        Rect bounds = new Rect();
+                        node.getBoundsInScreen(bounds);
+                        if (fixed.contentEquals(node.getText() == null ? "" : node.getText())
+                                && node.getWindowId() == windowId && node.isVisibleToUser()
+                                && bounds.intersect(viewport)) {
+                            signature.append(fixed).append('@').append(bounds.toShortString()).append(';');
+                        }
+                    } finally { node.recycle(); }
+                }
+            }
+            return signature.toString();
+        }
+
+        boolean advance(AccessibilityNodeInfo root, Rect clip) {
+            List<AccessibilityNodeInfo> lists = root.findAccessibilityNodeInfosByViewId(
+                    target.getPackageName() + ":id/dialog_list");
+            try {
+                AccessibilityNodeInfo exact = null;
+                Rect viewport = new Rect();
+                for (AccessibilityNodeInfo list : lists) {
+                    if (list.getWindowId() != windowId || !list.isVisibleToUser()) continue;
+                    Rect bounds = new Rect();
+                    list.getBoundsInScreen(bounds);
+                    if (!bounds.intersect(clip)) continue;
+                    if (exact != null) {
+                        lastReason = "ambiguous-list";
+                        receipt(lastReason);
+                        return false;
+                    }
+                    exact = list;
+                    viewport.set(bounds);
+                }
+                if (exact == null) {
+                    lastViewport = clip.toShortString();
+                    lastReason = "no-visible-exact-list";
+                    if (++missingCount < 4) return true;
+                    receipt(lastReason + " clip=" + clip.toShortString());
+                    return false;
+                }
+                String rows = visibleRows(exact, viewport);
+                lastViewport = viewport.toShortString();
+                if (rows.isEmpty()) {
+                    // A stale/squeezed hierarchy is not evidence of an endpoint.
+                    lastReason = "no-visible-known-rows";
+                    if (++missingCount < 4) return true;
+                    receipt(lastReason + " viewport=" + lastViewport + " actions=" + actions);
+                    return false;
+                }
+                missingCount = 0;
+                String signature = lastViewport + ":" + rows;
+                if (beforeAction != null) {
+                    if (!signature.equals(beforeAction)) {
+                        changes++;
+                        receipt("progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows);
+                        beforeAction = null;
+                        lastSignature = signature;
+                        stableCount = 1;
+                        return true; // wait for actual layout to settle before the next action
+                    }
+                    if (SystemClock.uptimeMillis() - sentAt < 900) return true;
+                    receipt("no-progress step=" + actions + " viewport=" + lastViewport + " rows=" + rows);
+                    beforeAction = null;
+                    if (reversed) {
+                        lastReason = "second-direction-no-progress";
+                        return false;
+                    }
+                    // An action that cannot move any further is our bounded turn,
+                    // not a claim that the hidden final choice was actually seen.
+                    reversed = true;
+                    action = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+                    lastSignature = signature;
+                    stableCount = 0;
+                }
+                if (!signature.equals(lastSignature)) {
+                    lastSignature = signature;
+                    stableCount = 1;
+                    return true;
+                }
+                if (++stableCount < 2) return true;
+                if (actions >= 16) {
+                    lastReason = "bounded-actions-exhausted";
+                    receipt(lastReason + " viewport=" + lastViewport + " rows=" + rows);
+                    return false;
+                }
+                if (!root.refresh() || root.getWindowId() != windowId || !root.isVisibleToUser()
+                        || !target.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())
+                        || !hasDialogCancel(root) || !exact.refresh() || exact.getWindowId() != windowId
+                        || !exact.isVisibleToUser() || !target.getPackageName().contentEquals(
+                        exact.getPackageName() == null ? "" : exact.getPackageName())) {
+                    lastReason = "owner-changed-before-scroll";
+                    receipt(lastReason);
+                    return false;
+                }
+                Rect again = new Rect();
+                exact.getBoundsInScreen(again);
+                if (!again.intersect(clip) || !again.equals(viewport)
+                        || !rows.equals(visibleRows(exact, again))) {
+                    stableCount = 0;
+                    return true;
+                }
+                // Respect the exact list's advertised real user accessibility action.
+                // Never scroll a different root or synthesize a new list position.
+                boolean supported = exact.isScrollable() && (exact.getActions() & action) != 0;
+                boolean accepted = supported && exact.performAction(action);
+                actions++;
+                receipt("scroll step=" + actions + " direction="
+                        + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? "forward" : "backward")
+                        + " supported=" + supported + " accepted=" + accepted
+                        + " rootClip=" + clip.toShortString() + " viewport=" + lastViewport + " rows=" + rows);
+                beforeAction = signature;
+                sentAt = SystemClock.uptimeMillis();
+                stableCount = 0;
+                lastReason = "awaiting-scroll-progress";
+                return true;
+            } finally {
+                for (AccessibilityNodeInfo list : lists) list.recycle();
+            }
+        }
+
+        void reached(Rect targetRect) {
+            receipt("target-reachable actualBounds=" + targetRect.toShortString()
+                    + " minTouchPx=" + clickTargetPx + " actions=" + actions
+                    + " verifiedInterimChanges=" + changes);
+        }
+
+        String diagnostic() {
+            return " walkActions=" + actions + " walkChanges=" + changes
+                    + " walkReversed=" + reversed + " walkViewport=" + lastViewport + " walkReason=" + lastReason;
+        }
     }
 
     private boolean hasDialogCancel(AccessibilityNodeInfo root) {
