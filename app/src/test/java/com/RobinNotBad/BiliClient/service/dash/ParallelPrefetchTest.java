@@ -31,6 +31,7 @@ public class ParallelPrefetchTest {
         final byte[] v=media(4000,4000,4000),a=media(2000,2000,2000,2000,2000,2000);
         final List<String> counts=Collections.synchronizedList(new ArrayList<>());
         final CountDownLatch both=new CountDownLatch(2), gate=new CountDownLatch(1);
+        final CountDownLatch videoRead = new CountDownLatch(1), audioRead = new CountDownLatch(1);
         final AtomicInteger denies=new AtomicInteger(),plans=new AtomicInteger(),handoffs=new AtomicInteger(),platformFallbacks=new AtomicInteger();
         final IndexedDashCore core;
         int off(byte[] b){return INIT+ByteBuffer.wrap(b,INIT,4).getInt();}
@@ -39,6 +40,9 @@ public class ParallelPrefetchTest {
         }
         Harness(boolean enable,boolean slow,boolean fail)throws Exception{this(enable,slow,fail,28);}
         Harness(boolean enable,boolean slow,boolean fail,int sdk)throws Exception{
+            this(enable, slow, fail, sdk, false);
+        }
+        Harness(boolean enable,boolean slow,boolean fail,int sdk,boolean pinReadsUntilShutdown)throws Exception{
             OkHttpClient client=new OkHttpClient.Builder().addInterceptor(ch->{
                 String name=ch.request().url().encodedPath().substring(1);byte[] b=name.equals("v")?v:a;
                 String[] pair=ch.request().header("Range").substring(6).split("-");
@@ -55,7 +59,12 @@ public class ParallelPrefetchTest {
                     int total;
                     @Override public long read(Buffer sink,long n)throws IOException{
                         if(slow && left>=off(b) && total>=8192)try{
-                            if(!gate.await(5,TimeUnit.SECONDS))throw new IOException("test gate timed out");
+                            if (pinReadsUntilShutdown) {
+                                (name.equals("v") ? videoRead : audioRead).countDown();
+                                // A fake origin has no real socket: Call.cancel() cannot release this gate.
+                                // The lane's shutdownNow interrupts it; test cleanup releases it on failures.
+                                gate.await();
+                            } else if(!gate.await(5,TimeUnit.SECONDS))throw new IOException("test gate timed out");
                         }catch(InterruptedException e){throw new IOException(e);}
                         long count=super.read(sink,Math.min(n,8192));if(count>0)total+=count;return count;
                     }
@@ -74,6 +83,9 @@ public class ParallelPrefetchTest {
                 if("prefetch_interactive_fallback".equals(name))handoffs.incrementAndGet();
                 if("parallel_platform_fallback".equals(name))platformFallbacks.incrementAndGet();
             },client,POLICY,enable,0,sdk);
+            if (!pinReadsUntilShutdown) requireIndexedManifest();
+        }
+        void requireIndexedManifest() throws IOException {
             assertTrue(new String(get("manifest.mpd"),"UTF-8").contains("SegmentTimeline"));
         }
         byte[] get(String suffix)throws IOException {
@@ -87,8 +99,11 @@ public class ParallelPrefetchTest {
         public void close(){gate.countDown();core.close();}
     }
     @Test public void listenerWorkerFailureWithBoundFlightsDoesNotStartAnyCleanupThread() throws Exception {
-        try (Harness h = new Harness(true, true, false, 30)) {
-            assertTrue("both prefetch calls must be active", h.both.await(3, TimeUnit.SECONDS));
+        try (Harness h = new Harness(true, true, false, 30, true); Closeable cleanup = releaseAfterAssertions(h)) {
+            // Issue the request that starts the pinned flights only after both cleanup owners are registered.
+            h.requireIndexedManifest();
+            assertTrue("video did not reach bound body read", h.videoRead.await(5, TimeUnit.SECONDS));
+            assertTrue("audio did not reach bound body read", h.audioRead.await(5, TimeUnit.SECONDS));
             List<Call> bound;
             synchronized (h.core.media) { bound = new ArrayList<>(h.core.media.active); }
             assertEquals(2, bound.size());
@@ -135,8 +150,30 @@ public class ParallelPrefetchTest {
                 for (Call call : bound) assertTrue("active origin call not canceled", call.isCanceled());
                 for (boolean video : new boolean[]{true, false})
                     assertTrue(h.core.parallel.lane(video).worker.awaitTermination(5, TimeUnit.SECONDS));
+                assertTrue("cancellation executor left open", cancellationExecutor(h).isShutdown());
             }
         }
+    }
+
+    // Test-only inspection: no public executor hook in production.
+    private static ExecutorService cancellationExecutor(Harness h) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = ParallelPrefetch.class.getDeclaredField("cancels");
+        field.setAccessible(true);
+        return (ExecutorService) field.get(h.core.parallel);
+    }
+
+    // An unfixed implementation may strand a blocked reader or executor. Dispose of it AFTER
+    // assertions, including on failure, so an intentional old-version negative can finish.
+    private static Closeable releaseAfterAssertions(Harness h) throws ReflectiveOperationException {
+        ExecutorService cancels = cancellationExecutor(h);
+        return () -> {
+            h.gate.countDown();
+            try { h.core.parallel.lane(true).worker.shutdownNow(); }
+            finally {
+                try { h.core.parallel.lane(false).worker.shutdownNow(); }
+                finally { cancels.shutdownNow(); }
+            }
+        };
     }
     @Test public void offKeepsMainStartupPrewarmWithoutExperimentalPlanning()throws Exception{
         try(Harness h=new Harness(false,false,false)){
