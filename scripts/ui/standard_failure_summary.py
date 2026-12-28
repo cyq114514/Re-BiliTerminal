@@ -95,6 +95,101 @@ def primary_frames(trace, classname, maxline):
     return fixed
 
 
+def sort_recreate_primary(key, trace):
+    """Last existing failed sample only (not a new post-timeout observation)."""
+    sort = (BASE + "ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag")
+    if key != sort or not trace.endswith("\n") or "\r" in trace:
+        return ""
+    lines = trace.split("\n")
+    if len(lines) < 5 or len(lines[0]) > 2048:
+        return ""
+    # Resolve exact checked-in recreation and catch sites, not guessed line numbers.
+    try:
+        helper = bounded(SOURCE / "com/RobinNotBad/BiliClient/ui/PlayerMoreSortTouch.java", SOURCE_LIMIT)
+        smoke = bounded(SOURCE / "com/RobinNotBad/BiliClient/ui/UiSmokeTest.java", SOURCE_LIMIT)
+        if helper is None or smoke is None:
+            return ""
+        def site(raw, statements):
+            found = [n for n, line in enumerate(raw.decode("utf-8").splitlines(), 1)
+                     if line.strip() in statements]
+            return found[0] if len(found) == 1 else None
+        failed = site(helper, {
+            '}catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}',
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'})
+        recreate = site(helper, {"awaitSortRetired(inst,beforeWindow,null,pages);"})
+        scale = None
+        for label, call in (("100", "PlayerMoreSortTouch.runSettings(inst,1.0f,false);"),
+                            ("180", "PlayerMoreSortTouch.runSettings(inst,1.8f,false);")):
+            at = site(smoke, {call})
+            if at is not None and re.fullmatch(
+                    r"[ \t]+at " + re.escape(sort[0] + "." + sort[1] +
+                    f"(UiSmokeTest.java:{at})"), lines[3]):
+                scale = label
+        if failed is None or recreate is None or scale is None:
+            return ""
+    except (OSError, UnicodeError):
+        return ""
+    for line, name, at in ((lines[1], "awaitSortRetired", failed), (lines[2], "runSettings", recreate)):
+        frame = BASE + f"ui.PlayerMoreSortTouch.{name}(PlayerMoreSortTouch.java:{at})"
+        if not re.fullmatch(r"[ \t]+at " + re.escape(frame), line):
+            return ""
+
+    number = r"-?(?:0|[1-9][0-9]{0,9})"
+    count = r"(?:0|[1-9][0-9]?)"
+    flag = r"(?:true|false)"
+    lifetime = re.fullmatch(
+        r"java\.lang\.AssertionError: known previous sort Activity/window did not fully retire "
+        + rf"old=({number}) destroyed=({flag}) detached=({flag}) sameActualDecor=({flag}) "
+        + rf"oldActivity={number} nextActivity={number} correctOwner=({flag}) nextId=({number})(.*)", lines[0])
+    if lifetime is None:
+        return ""
+    old, destroyed, detached, same, correct, following, tail = lifetime.groups()
+    old, following = int(old), int(following)
+    if not 0 <= old < 2147483647 or not -1 <= following < 2147483647:
+        return ""
+    if correct == "false" and (following != -1 or same == "true"):
+        return ""
+    state = (f"sort recreation scale={scale} destroyed={destroyed} detached={detached} sameDecor={same}"
+             f" correctOwner={correct} nextDefined={str(following >= 0).lower()}"
+             f" reusedId={str(following == old).lower()}")
+    if tail in ("", " "):
+        return state + " registrySample=false"
+
+    layer = (rf" \[({number})/({number}) layer={number} active=({flag}) focus=({flag}) "
+             rf"bounds=Rect\({number}, {number} - {number}, {number}\)\]")
+    root = rf" windowRoot={number} fresh=(?P<fresh>{flag}) samePackage=(?P<samePkg>{flag}) rootVisible=(?P<visible>{flag})"
+    observed = re.fullmatch(
+        rf" expected=(?:Audio|Music)PlayerMoreSortActivity decor=(?P<decor>{number}) retired=(?P<retired>{number}) "
+        rf"count=(?P<count>{count}) active=(?P<active>{count}) focused=(?P<focused>{count}) exact=(?P<exact>{count}) "
+        rf"oldPresent=(?P<oldPresent>{flag})(?P<layers>(?:{layer})*)"
+        rf"(?:{root})?(?: retiredRootAbsent=(?P<absent>{flag}))?", tail)
+    if observed is None or following < 0 or correct != "true" or destroyed != "true":
+        return ""
+    fields = observed.groupdict()
+    retired = -1 if following == old else old
+    if int(fields["decor"]) != following or int(fields["retired"]) != retired:
+        return ""
+    windows = [(int(w[0]), int(w[1]), w[2], w[3]) for w in re.findall(layer, fields["layers"])]
+    total, active, focused, exact = (int(fields[k]) for k in ("count", "active", "focused", "exact"))
+    if (total != len(windows) or active != sum(w[2] == "true" for w in windows)
+            or focused != sum(w[3] == "true" for w in windows)
+            or exact != sum(w == (following, 1, "true", "true") for w in windows)
+            or (fields["oldPresent"] == "true") != any(w[0] == retired for w in windows)):
+        return ""
+    root_sample = fields["fresh"] is not None
+    if root_sample and (active, focused, exact) != (1, 1, 1):
+        return ""
+    state += (f" registrySample=true count={total} active={active} focused={focused} exact={exact}"
+              f" oldPresent={fields['oldPresent']} rootSample={str(root_sample).lower()}")
+    if root_sample:
+        state += f" fresh={fields['fresh']} samePackage={fields['samePkg']} visible={fields['visible']}"
+    if fields["absent"] is not None:
+        if not root_sample or fields["oldPresent"] != "true":
+            return ""
+        state += " retiredRootAbsent=" + fields["absent"]
+    return state
+
+
 def failure_ids(xml_bytes, selected):
     suite = original_suite(xml_bytes, exact_outer=True)
     if suite is None or not selected:
@@ -149,6 +244,10 @@ def failure_ids(xml_bytes, selected):
                         fixed = locations[:3] + fixed[:1]
         if fixed:
             line += " frames=" + ",".join(fixed)
+        if row.status == "FAIL" and not re.search(rb"&#(?:0*10|[xX]0*[aA]);", xml_bytes):
+            retirement = sort_recreate_primary(key, trace)
+            if retirement:
+                line += " " + retirement
         failures.append(line)
     return failures[:MAX_FAILURES]
 
