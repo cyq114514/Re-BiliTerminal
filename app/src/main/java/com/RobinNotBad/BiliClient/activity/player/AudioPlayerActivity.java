@@ -546,7 +546,7 @@ public class AudioPlayerActivity extends BaseActivity implements AudioPlayerServ
         fastLoadTip = new AdaptiveDialog.Builder(this)
                 .setTitle("听歌快速加载已开启")
                 .setMessage("为了让你切歌、拖动进度条更快，会把听过的音频缓存到本地。\n\n"
-                        + "最多占用约 80MB 存储空间，超出后自动清理最久没听的；"
+                        + "默认缓存目标80MB，可在下载与存储调整；仅安全淘汰未使用的旧缓存，活跃缓存可暂时超限；"
                         + "可以随时在「设置 → 内置播放器设置 → 听歌快速加载」关闭。")
                 .setPositiveButton("知道了", null)
                 .setNegativeButton("关闭快速加载", (dialog, which) -> {

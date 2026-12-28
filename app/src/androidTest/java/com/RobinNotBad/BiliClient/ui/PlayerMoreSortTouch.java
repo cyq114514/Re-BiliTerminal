@@ -391,7 +391,7 @@ public final class PlayerMoreSortTouch {
     }
 
     // Also used by the real download/storage setting acceptance on the legacy runner.
-    static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
+    public static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
         try(Proof proof=labelWithScroll(inst,a,text,capture)) {
             if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
             recheck(inst,a,()->labels(a,text),proof,text);
