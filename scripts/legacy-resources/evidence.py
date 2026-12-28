@@ -363,14 +363,30 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
         crown=re.fullmatch(r"WATCH_LATER_CROWN "+re.escape(prefix)+
                            r" overflow=([01]) direction=(none|forward|backward)"
                            r" before=(\d+):(-?\d+):(-?\d+) after=(\d+):(-?\d+):(-?\d+)",message)
-        check(sum(x is not None for x in (stage,frame,crown))==1,"malformed Watch Later receipt")
-        if stage:
+        sample=r"([0-9]{1,4}:-?[0-9]{1,6}:-?[0-9]{1,7})"
+        listing=re.fullmatch(r"WATCH_LATER_LIST "+re.escape(prefix)+r" (fits|forward|backward)="
+                             +sample+">"+sample+r"(?:>"+sample+r" padding=([0-9]{1,4}),([0-9]{1,4}) height=([1-9][0-9]{0,3}))?",message)
+        check(sum(x is not None for x in (stage,frame,crown,listing))==1,"malformed Watch Later receipt")
+        if listing:
+            check(mode[1]=="options" and not found, "wrong list witness owner")
+            if listing[1]=="fits":
+                check(listing[2]==listing[3] and listing[4] is None, "unstable fitting list")
+            else:
+                check(listing[4] is not None and int(listing[5])+int(listing[6])<int(listing[7]),
+                      "collapsed or incomplete list")
+                def position(raw):
+                    row,top,_=map(int,raw.split(":"))
+                    return row,-top
+                a,b,c=map(position,listing.group(2,3,4))
+                check((a<b>c if listing[1]=="forward" else a>b<c), "missing actual list reversal")
+            found.append("list")
+        elif stage:
             found.append("stage:"+stage[1])
         elif frame:
             name=frame[1]
             check(name not in frames,"duplicate Watch Later frame")
             diagnostic=frame[5]=="diagnostic"
-            check(diagnostic == (name in ("opened","crown")),"diagnostic cannot satisfy actual glyph proof")
+            check(diagnostic == (name in ("opened","crown","last-card","first-card")),"diagnostic cannot satisfy actual glyph proof")
             if not diagnostic:
                 check(.45<=float(frame[6])<=1.000001 and 20<=float(frame[7])<=255,
                       "actual complete glyph/blank score below threshold")
@@ -399,7 +415,7 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
     def pair(name): return ["frame:"+name+"-first","frame:"+name]
     if mode[1]=="options":
         check(overflow is not None,"missing actual crown overflow disposition")
-        expected=["frame:opened","crown"]
+        expected=["list","frame:last-card","stage:last-back","frame:first-card","frame:opened","crown"]
         if overflow:expected.append("frame:crown")
         for i in range(4):expected+=pair(f"option{i}")+[f"stage:option{i}"]
         expected+=pair("cancel")+["stage:cancel"]

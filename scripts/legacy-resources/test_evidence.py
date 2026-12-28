@@ -191,6 +191,11 @@ class LegacyEvidence(unittest.TestCase):
         def stage(name):
             parts.append(f"WATCH_LATER_STAGE {prefix} {name}")
         if mode=="options":
+            sample="forward=0:50:0>0:30:20>0:49:1 padding=18,18 height=200" if overflow else "fits=0:50:0>0:50:0"
+            parts.append(f"WATCH_LATER_LIST {prefix} {sample}")
+            frame("last-card",True)
+            stage("last-back")
+            frame("first-card",True)
             frame("opened",True)
             if overflow:
                 parts.append(f"WATCH_LATER_CROWN {prefix} overflow=1 direction=forward before=0:50:0 after=0:37:13")
@@ -222,7 +227,12 @@ class LegacyEvidence(unittest.TestCase):
                         verify_result(good,api,suite,scale)
                         if mode=="options":
                             verify_result(self.watch_transcript(mode,shape,scale,api,overflow=False),api,suite,scale)
-                        for bad in (good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
+                        for bad in (good.replace("0:49:1","0:30:99",1),
+                                    good.replace("forward=","backward=",1),
+                                    good.replace("height=200","height=36",1),
+                                    good.replace("last-back","complete",1),
+                                    good.replace("WATCH_LATER_LIST","WATCH_LATER_OTHER",1),
+                                    good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
                                     good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
                                     good.replace("INSTRUMENTATION_STATUS: stream=","",1),
                                     good.replace(" 240x240 "," 241x240 ",1),

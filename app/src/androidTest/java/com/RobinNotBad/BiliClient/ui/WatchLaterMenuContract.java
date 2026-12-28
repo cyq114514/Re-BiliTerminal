@@ -335,14 +335,15 @@ public final class WatchLaterMenuContract {
             ScrollWitness second = settledScroll(root, list);
             require(!second.canDown && !second.canUp && before.receipt().equals(second.receipt()),
                     "list overflow changed");
-            status("INSET_LIST " + prefix + " fits=" + second.receipt());
+            status("WATCH_LATER_LIST " + prefix + " fits=" + before.receipt() + ">" + second.receipt());
             return;
         }
         boolean forward = before.canDown;
-        int[] edges = new int[2];
+        int[] edges = new int[3];
         inst.runOnMainSync(() -> {
             edges[0] = list.getPaddingTop();
             edges[1] = list.getPaddingBottom();
+            edges[2] = list.getHeight();
         });
         String start = before.receipt();
         for (int i = 0; i < 2; i++) {
@@ -365,12 +366,13 @@ public final class WatchLaterMenuContract {
             require(routed[0] && before.moved(after, down) && active() == root, "list crown did not move");
             boolean[] stable = new boolean[1];
             inst.runOnMainSync(() -> stable[0] = edges[0] == list.getPaddingTop()
-                    && edges[1] == list.getPaddingBottom() && list.getHeight() > edges[0] + edges[1]);
+                    && edges[1] == list.getPaddingBottom() && list.getHeight() == edges[2] && edges[2] > edges[0] + edges[1]);
             require(stable[0], "list insets changed during crown scroll");
             start += ">" + after.receipt();
             before = after;
         }
-        status("INSET_LIST " + prefix + " movement=" + start + " padding=" + edges[0] + "," + edges[1]);
+        status("WATCH_LATER_LIST " + prefix + (forward ? " forward=" : " backward=")
+                + start + " padding=" + edges[0] + "," + edges[1] + " height=" + edges[2]);
     }
 
     private void options() throws Exception {
@@ -379,6 +381,7 @@ public final class WatchLaterMenuContract {
         back(last);
         await(() -> active() == activity.getWindow().getDecorView(), 4500, "last card menu dismissed");
         require(deletes.get() == 0 && listReady(3), "last card Back changed list");
+        stage("last-back");
         View menu = openRow(A);
         capture(menu, "opened"); // original entry frame, diagnostic only
         RecyclerView list = menu.findViewById(R.id.dialog_list);
@@ -672,6 +675,10 @@ public final class WatchLaterMenuContract {
         }
         require(target != null, "actual card unreachable by physical scroll: " + aid);
         int x = target.centerX(), y = target.centerY();
+        if (!stateMode) {
+            require(rowOwnsPoint(host, aid, targetPosition, targetRow, x, y), "lost card before screenshot");
+            capture(host, aid == C ? "last-card" : "first-card");
+        }
         require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
                 "long press exact adapter/holder/target changed before DOWN");
         long down = SystemClock.uptimeMillis();

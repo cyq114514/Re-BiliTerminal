@@ -40,7 +40,7 @@ REMOVAL = ("confirm", "cancelled", "failed", "success", "malformed", "reread",
 FRAME = re.compile(r"WATCH_LATER_FRAME watch-later-(square|round)-(100|150|180)-(options|removal)"
                    r"-([a-z0-9-]+) ([1-9][0-9]{0,3})x([1-9][0-9]{0,3}) ([0-9a-f]{64})"
                    r" (diagnostic|score=([0-9]+(?:\.[0-9]+)?) contrast=([0-9]+(?:\.[0-9]+)?))")
-MARKER = re.compile(r"WATCH_LATER_(?:FRAME|STAGE|CROWN) watch-later-(square|round)-(100|150|180)-(options|removal)(?:[- ])")
+MARKER = re.compile(r"WATCH_LATER_(?:FRAME|STAGE|CROWN|LIST) watch-later-(square|round)-(100|150|180)-(options|removal)(?:[- ])")
 
 
 def device_info(info):
