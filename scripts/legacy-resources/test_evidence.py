@@ -56,6 +56,10 @@ class LegacyEvidence(unittest.TestCase):
             "scroll_before": "ScrollWitness before=settledScroll(root,list);",
             "scroll_up_wait": '700,"scroll owner changed before UP");',
             "scroll_after": "ScrollWitness after=settledScroll(root,list);",
+            "list_crown": "verifyListCrown();",
+            "list_initial": "ScrollWitness before = settledScroll(root, list);",
+            "list_second": "ScrollWitness second = settledScroll(root, list);",
+            "list_after": "ScrollWitness after = settledScroll(root, list);",
             "run_options": "if (stateMode) removal(); else options();",
             "options_begin": "private void options() throws Exception {",
         }
@@ -182,9 +186,33 @@ class LegacyEvidence(unittest.TestCase):
                 check_timeout(wrong,call,scale,False)
             for line in (379,380,381,383,384,385,386,389,391,400,409,413,416):
                 check_timeout(last_card,[("options",line)],scale,False)
-            # Preserve a real nested non-opening wait; this patch does not broaden
-            # or reclassify ordinary glyph/crown/gesture gate diagnostics.
-            check_timeout([], [("settledScroll",1318),("verifyListCrown",365),("options",379)],scale,True)
+            for call, right in (([("options",382)],last_card),
+                               ([("options",401)],cancel_frame),
+                               ([("options",412)],cancelled),
+                               ([("options",414)],cancelled),
+                               ([("awaitDialog",781),("options",409)],cancelled)):
+                # Even the right receipt cannot authenticate an invented frame.
+                check_timeout(right,[("readable",1037)]+call,scale,False)
+                check_timeout(prefix("WATCH_LATER_LIST"),[("readable",1037)]+call,scale,False)
+            check_timeout(prefix(" last-back"),[("readable",1037),("options",382)],scale,False)
+            for crown_call in (333,335,365):
+                chain = [("settledScroll",1318),("verifyListCrown",crown_call),("options",379)]
+                check_timeout([],chain,scale,True)
+                check_timeout(prefix("WATCH_LATER_LIST"),chain,scale,False)
+                check_timeout([],chain[1:],scale,False)
+                check_timeout([],chain[:1]+chain[2:],scale,False)
+                check_timeout([], [("readable",1037)]+chain,scale,False)
+                check_timeout([], [("settledScroll",1318),("verifyListCrown",334),("options",379)],scale,False)
+                check_timeout([], [("settledScroll",1319),("verifyListCrown",crown_call),("options",379)],scale,False)
+            # Unknown call chains are still a failure, with the original artifact,
+            # but do not claim a precise diagnosed source/phase or last receipt.
+            for unknown in ([("readable",1037),("options",391)],
+                            [("proof",1709),("options",392)],
+                            [("tap",1641),("options",400)],
+                            [("settledScroll",1318),("crown",390),("options",389)],
+                            [("readable",1037),("options",410)],
+                            [("awaitDialog",781),("options",410)]):
+                check_timeout(cancelled,unknown,scale,False)
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
