@@ -83,3 +83,9 @@
 - `../变更记录-番剧缓存-20261114.md`、`../变更记录-缓存听歌与网络错误-20261114.md`
 - `../architecture/data-flow.md`（下载/音频缓存数据流）、`../architecture/risk-map.md`
 - `../audit/收藏夹音频播放-源码审计.md`、`../更新日志.md`（1.2.3 候选+Range、1.2.4 收尾逻辑、1.3.8 番剧缓存）
+
+## 听歌快速加载的文件所有权
+
+`AudioCacheProxy` 的既有目标仍为 **80MB**（best effort，活跃文件可暂时超出），没有新增容量设置、默认变更或自动清理入口。普通视频的代理 URL 对每次 native 播放发放单独 source id；CID 仍是缓存键。服务持有 source 从 URL 发放到配对 IJK 实际 release 完成；setup 异常和换歌同样经过 AUDIO_OPS，旧释放不能释放新同 CID source。Range 请求与预取操作持实际使用租约，共享每 CID 写锁。LRU 仅在无 source pin/使用租约时预留内部、规范正整数 CID.m4s 文件，维护失败尽力保留，不阻塞主线程。
+
+关闭快速加载仍走原有直接播放及关闭后清理路径，但已有 source 在 native 退出前保留，必要时仅透传源站而不访问/写缓存；最后 source 退休后才允许原有关闭清理。未知/链接文件不由此删除。native release 无法确认时进程内禁用新的缓存使用和淘汰（既有 source 可透传），退出进程自然重置，不用长期悬挂 source 引用换取删除许可。URL source id 是代次标识而非授权凭据。该阶段不承诺小容量或马上回收，独立容量档位和其他清理需另验收。
