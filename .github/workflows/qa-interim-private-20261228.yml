@@ -67,13 +67,18 @@ jobs:
           rm -f "$tmp/release.jks"
           curl --fail --silent --show-error --location --retry 2 --proto "=https" --proto-redir "=https" -o "$tmp/official.apk" https://github.com/cyq114514/Re-BiliTerminal/releases/download/v1.6.1/Re-BiliTerminal-v1.6.1-release.apk
           printf "%s  %s\n" 6d67b3b6bf392c866e842826693f3d787f501a9215b19ea5f028e5a2d8b265ad "$tmp/official.apk" | sha256sum -c -
-          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$tmp/official.apk" > "$tmp/official-certs"
-          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/test-certs"
-          grep -E "^Signer #[0-9]+ certificate SHA-256 digest:" "$tmp/official-certs" > "$tmp/official-signer"
-          grep -E "^Signer #[0-9]+ certificate SHA-256 digest:" "$tmp/test-certs" > "$tmp/test-signer"
-          test -s "$tmp/official-signer" && test -s "$tmp/test-signer"
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$tmp/official.apk" > "$tmp/official-certs" || { cat "$tmp/official-certs"; exit 1; }
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/test-certs" || { cat "$tmp/test-certs"; exit 1; }
+          digest() {
+            sed -nE 's/^(Signer #[0-9]+ certificate SHA-256 digest:|V[0-9]+ Signer: certificate SHA-256 digest:)[[:space:]]+([0-9a-fA-F]{64})[[:space:]]*$/\2/p' "$1" | tr 'A-F' 'a-f' | sort -u
+          }
+          digest "$tmp/official-certs" > "$tmp/official-signer"
+          digest "$tmp/test-certs" > "$tmp/test-signer"
+          expected=8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
+          test "$(cat "$tmp/official-signer")" = "$expected" || { echo "::error::Official signer verification did not yield the pinned release certificate"; cat "$tmp/official-certs"; exit 1; }
+          test "$(cat "$tmp/test-signer")" = "$expected" || { echo "::error::Interim APK signer differs from pinned official release certificate"; cat "$tmp/test-certs"; exit 1; }
           cmp "$tmp/official-signer" "$tmp/test-signer"
-          echo "Verified matching official signer:"; cat "$tmp/test-signer"
+          echo "Verified matching official signer: $expected"
           "$bt/aapt" dump badging "$apk" > "$tmp/badging"
           grep -F "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261221' versionName='1.6.1'" "$tmp/badging"
           grep -E "^sdkVersion:'19'[[:space:]]*$" "$tmp/badging"
