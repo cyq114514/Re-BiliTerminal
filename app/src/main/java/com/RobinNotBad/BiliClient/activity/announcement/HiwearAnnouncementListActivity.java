@@ -61,6 +61,23 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
     private android.widget.ProgressBar progress;
     private static final String PROMPT = "hiwear_login_prompt_shown";
     private static final int PAGE = 6;
+    private static final String MANUAL = "manual_notice_batch";
+    // UI thread only. About owns the result through its button callbacks. Never
+    // parcel forum bodies or take account identity from Intent extras.
+    private static java.lang.ref.WeakReference<HiwearAnnouncementApi.Result> manualBatch;
+    private static long batchId;
+
+    static void openManual(HiwearAnnouncementActivity page, HiwearAnnouncementApi.Result batch,
+                           HiwearAnnouncement item) {
+        if (!batch.announcements.contains(item) || item.postId <= 0) return;
+        manualBatch = new java.lang.ref.WeakReference<>(batch);
+        page.startActivity(new Intent(page, HiwearAnnouncementListActivity.class)
+                .putExtra(MANUAL, ++batchId).putExtra("notice_post", item.postId));
+    }
+
+    @Override public boolean isRestorablePage() {
+        return !getIntent().hasExtra(MANUAL);
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -85,11 +102,21 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         account.setText("我的 · 账号与已保存附件");
         account.setOnClickListener(v -> profile());
         long post = getIntent().getLongExtra("notice_post", 0);
-        data = HiwearAnnouncementManager.snapshot(post);
+        if (getIntent().hasExtra(MANUAL)) {
+            if (manualBatch != null && getIntent().getLongExtra(MANUAL, -1) == batchId)
+                data = manualBatch.get();
+        } else {
+            data = HiwearAnnouncementManager.snapshot(post);
+        }
         if (data != null) {
             for (HiwearAnnouncement item : data.announcements) {
                 if (post == item.postId) { selected = item; break; }
             }
+        }
+        if (getIntent().hasExtra(MANUAL) && selected == null) {
+            // Process recreation or stale launch must not turn into a background fetch.
+            finish();
+            return;
         }
         loadButton.setOnClickListener(v -> {
             if (zoom != null) render(data);
@@ -99,6 +126,7 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
 
     @Override protected void onStart() {
         super.onStart();
+        if (isFinishing()) return;
         if (data == null) beginLoad();
         else if (selected != null) detail(selected);
         else render(data);
@@ -248,6 +276,10 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
     }
 
     private void detail(HiwearAnnouncement item) {
+        int index = data.announcements.indexOf(item);
+        if (index < 0) return;
+        stopAction();
+        offset = index / PAGE * PAGE;
         attachmentActions.removeAllViews();
         selected = item;
         if (zoom != null) zoom.reset();
@@ -257,7 +289,10 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
         zoom = new AnnouncementTextZoom(body);
         action("放大文字", zoom::zoomIn);
         action("缩小文字", zoom::zoomOut);
-        action("查看原文", () -> original(this, item.postId));
+        if (item.postId > 0) action("查看原文", () -> original(this, item.postId));
+        if (index > 0) action("上一条", () -> detail(data.announcements.get(index - 1)));
+        if (index + 1 < data.announcements.size())
+            action("下一条", () -> detail(data.announcements.get(index + 1)));
         result = new TextView(this);
         result.setTextSize(12);
         result.setText((Boolean.TRUE.equals(HiwearPrivateStore.reaction(item.postId)) ? "已赞 " : "赞 ")
@@ -276,6 +311,8 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
             if (!Boolean.TRUE.equals(liked)) action("点赞", () -> operate(item, true, null));
             if (!Boolean.FALSE.equals(liked)) action("取消赞", () -> operate(item, false, null));
             action("查看公告附件", () -> startActivity(HiwearAccountActivity.openNotice(this, item)));
+        } else {
+            result.append(" · 楼层信息不完整，无法点赞或查询附件");
         }
         for (String link : item.files) {
             Uri uri = Uri.parse(link);
@@ -422,11 +459,16 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
     }
 
     static void original(android.content.Context context, long post) {
+        if (post <= 0) return;
         String url = "https://bbs.hiwear.net/posts/" + post + "/";
         try {
             context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (android.content.ActivityNotFoundException | SecurityException absent) {
             ClipboardManager clipboard = (ClipboardManager) context.getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) {
+                android.widget.Toast.makeText(context, "剪贴板不可用", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
             clipboard.setPrimaryClip(ClipData.newPlainText("HiWear", url));
             android.widget.Toast.makeText(context, "已复制原文链接", android.widget.Toast.LENGTH_SHORT).show();
         }

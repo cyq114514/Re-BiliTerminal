@@ -50,6 +50,29 @@ class StandardFailureSummaryTest(unittest.TestCase):
         self.assertNotIn(helper, report(frame))
         self.assertNotIn(helper, report(entry + frame))
 
+    def test_player_more_reports_only_exact_primary_helper_frames(self):
+        helper = "PlayerMoreSortTouch"
+        frame = f" at {UI}{helper}.await({helper}.java:57)\n"
+        entry = f" at {SMOKE}.{KNOWN}(UiSmokeTest.java:190)\n"
+        expected = f"Standard failed {SMOKE}#{KNOWN} kind=FAIL frames=UiSmokeTest.java:190"
+
+        def report(trace, method=KNOWN):
+            xml = suite([row(SMOKE, method, "failure",
+                             "java.lang.AssertionError: SYNTHETIC_PRIVATE\n" + trace)], failures=1)
+            out = s.failure_ids(xml, self.selected)[0]
+            self.assertNotIn("SYNTHETIC_PRIVATE", out)
+            return out
+
+        self.assertEqual(report(frame + entry),
+                         f"Standard failed {SMOKE}#{KNOWN} kind=FAIL frames={helper}.java:57,UiSmokeTest.java:190")
+        for other in (frame.replace(UI, "wrong."), frame.replace(":57", ":99999"),
+                      frame.replace(".java", "Other.java")):
+            self.assertEqual(report(other + entry), expected)
+        self.assertNotIn(helper, report(frame + entry, "commentPreferenceSwitchesAreRealAndIndependent"))
+        self.assertNotIn(helper, report(entry + frame))
+        self.assertEqual(report(entry + "\nCaused by: synthetic\n" + frame), expected)
+        self.assertNotIn(helper, report(frame.rstrip() + " forged\n" + entry))
+
     def test_actual_selected_source_names_cover_required_and_optional_methods(self):
         all_methods = s.selected_methods(",".join(sorted(s.CLASSES)))
         runner = (s.ROOT/"scripts/ui/run-on-device.sh").read_text()
