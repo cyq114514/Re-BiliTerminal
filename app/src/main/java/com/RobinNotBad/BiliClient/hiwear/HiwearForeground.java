@@ -85,7 +85,8 @@ public final class HiwearForeground {
                 }
                 if(ready==null || !ready.success || !h.acceptConfirmation()) {
                     h.abandon();attempting=null;
-                    deliver(token,false,"HiWear 登录未完成",null,null);return;
+                    deliver(token,false,ready!=null&&ready.failureMessage!=null?ready.failureMessage:
+                            "HiWear 登录未完成",null,null);return;
                 }
                 // This is the live UI receipt; cancellation before this point never persists
                 // the new login. On subsequent screen exit this accepted login remains intentional.
