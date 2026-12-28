@@ -212,6 +212,12 @@ public class SharedPreferencesUtil {
     //允许单独关掉回到旧版纯黑+文字，而不影响其它页面的新版美学（仅在新版美学开启时生效）
     public static final String SPLASH_NEW_UI = "splash_new_ui";
     public static final String SHORT_VIDEO_HOME_FEED = "short_video_home_feed";
+    /**
+     * 短视频加载策略开关（实验室）：
+     * true = Fork 策略（所有设备优先走本地代理，仅限验证过的官方媒体 HTTPS 地址），
+     * false = 上游策略（Android 6.0 以下先 native 直连，跳转仅限 B 站域名）。
+     */
+    public static final String SHORT_VIDEO_FORK_POLICY = "short_video_fork_policy";
     // 与活跃统计一样，仅首次采用新键时重置旧版选择。
     public static final String CRASH_REPORT_ENABLE = "crash_report_enabled_v2";
     public static final boolean CRASH_REPORT_DEFAULT = true;
