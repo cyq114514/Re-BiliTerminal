@@ -102,6 +102,10 @@ final class HiwearLegacyAutomaticContract {
                 .put("authorName","Qcumber100").put("content","【公告】"+title+"\n公告类型："+tier
                         +"\n测试正文，明确显示公告内容。\n公告编号：T"+id);
     }
+    private static JSONObject scoped(int id,String tier,String title,String scope)throws Exception{
+        JSONObject item=post(id,tier,title);
+        return item.put("content",item.getString("content")+"\n【适用版本】"+scope);
+    }
     private static Response response(Request request,String content){
         return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
                 .message("fixture").body(ResponseBody.create(MediaType.parse("application/json"),content)).build();
@@ -146,8 +150,11 @@ final class HiwearLegacyAutomaticContract {
                 "dpi",ScreenProfile.KEY_ROUND_ENABLED,ScreenProfile.KEY_MODE};
         final boolean force=BiliTerminal.DPI_FORCE_CHANGE;
         JSONArray posts=new JSONArray().put(post(3,"次要公告","MINOR")).put(post(1,"重要公告","OLD"))
-                .put(post(4,"未知","UNKNOWN")).put(post(2,"重要公告","LATEST"));
-        String payload=new JSONObject().put("result",true).put("totalPostNum",4).put("posts",posts).toString();
+                .put(post(4,"未知","UNKNOWN")).put(scoped(2,"重要公告","LATEST","全版本"))
+                // Both posts would win or contaminate the badges if scoping ran after routing.
+                .put(scoped(5,"重要公告","FUTURE","99.0.0及以上"))
+                .put(scoped(6,"次要公告","FUTURE MINOR","99.0.0及以上"));
+        String payload=new JSONObject().put("result",true).put("totalPostNum",6).put("posts",posts).toString();
         Field anon=field(HiwearAnnouncementApi.class,"client"),busy=field(HiwearAnnouncementApi.class,"IN_FLIGHT");
         AtomicBoolean inFlight=(AtomicBoolean)busy.get(null);
         assertFalse("no previous forum request",inFlight.get());
@@ -170,7 +177,7 @@ final class HiwearLegacyAutomaticContract {
                             ||req.header("Cookie")!=null||req.header("Authorization")!=null
                             ||!"getThread".equals(q.getString("method"))||args.length()!=3
                             ||args.getLong("topicId")!=6087||args.getInt("startNum")!=1
-                            ||(args.getInt("lastNum")!=1&&args.getInt("lastNum")!=4))
+                            ||args.getInt("lastNum")!=(calls.get()%2==0?1:6))
                         throw new IOException("not the fixed anonymous fixture request");
                 }catch(Exception denied){invalid.incrementAndGet();throw new IOException("unexpected fixture request");}
                 // The real resume still initiates the check. Sequence only the synthetic
@@ -198,6 +205,7 @@ final class HiwearLegacyAutomaticContract {
             page=open(MenuActivity.class);String[] dismiss=touch(page,"稍后","menu");
             assertEquals(2,calls.get());assertEquals(0,invalid.get());
             assertTrue(p.contains(OK)&&!p.contains(FAIL));assertFalse(p.contains(READ));
+            assertEquals(key(2)+key(1),p.getString("hiwear_notice_important",""));
             assertEquals(key(3),p.getString(MINOR,""));badge(page,true,"later");
             step("menu-retire");
             receipt("menu",page,dismiss,2);retire(page);page=null;
@@ -415,7 +423,9 @@ final class HiwearLegacyAutomaticContract {
         // enabled, success, failure, accepted/invalid request counts.
         final int[] state=new int[12];
         void hit(int stage){count[stage]++;}
-        void score(double[] s){
+        String control="";
+        void score(double[] s,OfflineFeedDeviceEvidence.EntryTarget reference,
+                   OfflineFeedDeviceEvidence.EntryTarget current,Bitmap frame){
             // Floor the pair from the same sampled frame: a near miss
             // must not be reported as meeting either real threshold.
             int cov=(int)Math.floor(Math.max(0,Math.min(1,s[0]))*1000);
@@ -423,12 +433,26 @@ final class HiwearLegacyAutomaticContract {
             lastCoverage=cov;lastContrast=contrast;
             if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
                 bestCoverage=cov;bestContrast=contrast;
+                control="";
+                // Red-only paired control on the very same rejected compositor frame.
+                // Never relocate or search for ink. Keep only the previously accepted
+                // synthetic Menu mask, not a Bitmap or any text from the window.
+                if(reference!=null&&(s[0]<.45||s[1]<20)
+                        &&reference.title.left==current.title.left&&reference.title.top==current.title.top
+                        &&current.title.contains(reference.crop)){
+                    boolean same=reference.crop.equals(current.crop)
+                            &&java.util.Arrays.equals(reference.mask,current.mask);
+                    double[] ref=same?s:reference.score(frame);
+                    control=" menuControl="+count[13]+","+(same?1:0)+","
+                            +(int)Math.floor(Math.max(0,Math.min(1,ref[0]))*1000)+","
+                            +(int)Math.floor(Math.max(0,Math.min(255,ref[1])));
+                }
             }
         }
         void lateFrame(){
             // A qualifying frame returned only after the deadline is not
             // a witness. Preserve the actual paired score for red diagnosis.
-            late=true;bestCoverage=lastCoverage;bestContrast=lastContrast;
+            late=true;control="";bestCoverage=lastCoverage;bestContrast=lastContrast;
         }
         private static String numbers(int[] a){
             StringBuilder out=new StringBuilder();
@@ -546,6 +570,7 @@ final class HiwearLegacyAutomaticContract {
         OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(a,o.root,button,viewport(button));
         return glyph!=null&&safe(glyph.ink)?glyph:null;
     }
+    private OfflineFeedDeviceEvidence.EntryTarget acceptedMenu;
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
         return realFrame(o,glyph,null);
     }
@@ -558,7 +583,7 @@ final class HiwearLegacyAutomaticContract {
             frame.recycle();return null;
         }
         double[] score=glyph.score(frame);
-        if(proof!=null){proof.hit(13);proof.score(score);}
+        if(proof!=null){proof.hit(13);proof.score(score,acceptedMenu,glyph,frame);}
         if(score[0]<.45||score[1]<20){frame.recycle();return null;}
         return frame;
     }
@@ -614,6 +639,7 @@ final class HiwearLegacyAutomaticContract {
                     try{
                         if(SystemClock.uptimeMillis()>=titleDeadline){titleProof.lateFrame();break;}
                         titleSha=save(phase,"title",shot);titleInk=rect(g.ink);
+                        if(Build.VERSION.SDK_INT==21&&"menu".equals(phase))acceptedMenu=g;
                     }finally{shot.recycle();}
                     break;
                 }
@@ -629,7 +655,7 @@ final class HiwearLegacyAutomaticContract {
         int warningProbes=warningRecovery.probes()-beforeProbes;
         if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
-                +" warning="+warningAck+","+warningProbes);
+                +" warning="+warningAck+","+warningProbes+titleProof.control);
         step(phase+"-button");
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
