@@ -1,0 +1,120 @@
+name: Interim private overwrite QA APK
+on:
+  push:
+    branches: ['qa/interim-20261228-5c4fd9c']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: 5c4fd9c71b688065d6052a010d5bd3e04cc21b37
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build unsigned Release from pinned main
+        shell: bash
+        env:
+          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = 5c4fd9c71b688065d6052a010d5bd3e04cc21b37
+          test ! -e local.properties
+          ./scripts/ci-prepare-sdk.sh
+          test ! -e local.properties
+          trap 'rm -f -- local.properties' EXIT
+          {
+            printf 'sdk.dir=%s\n' "$ANDROID_HOME"
+            if [ -n "$BGM_PROXY_AUTH" ]; then printf 'BGM_PROXY_AUTH=%s\n' "$BGM_PROXY_AUTH"; fi
+            if [ -n "$BGM_RB_SECRET" ]; then printf 'BGM_RB_SECRET=%s\n' "$BGM_RB_SECRET"; fi
+            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
+              printf 'DANDAN_APP_ID=%s\nDANDAN_APP_SECRET=%s\n' "$DANDAN_APP_ID" "$DANDAN_APP_SECRET"
+            fi
+          } > local.properties
+          unset BGM_PROXY_AUTH BGM_RB_SECRET DANDAN_APP_ID DANDAN_APP_SECRET
+          ./gradlew :app:assembleRelease --no-daemon
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/release/app-release-unsigned.apk armeabi-v7a
+      - name: Sign, verify against official v1.6.1 and encrypt
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$KEY_PASSWORD" && test -n "$ALIAS_NAME" && test -n "$ALIAS_PASSWORD"
+          tmp="$(mktemp -d "$RUNNER_TEMP/interim-private.XXXXXX")"
+          trap 'rm -rf -- "$tmp"; rm -f -- app/build/outputs/apk/release/app-release-unsigned.apk' EXIT
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          printf "%s" "$KEYSTORE_B64" | base64 -d > "$tmp/release.jks"
+          unset KEYSTORE_B64
+          apk="$tmp/Re-BiliTerminal-1.6.1-5c4fd9c-test-release.apk"
+          "$bt/apksigner" sign --min-sdk-version 19 --v1-signing-enabled true --v2-signing-enabled true --ks "$tmp/release.jks" --ks-key-alias "$ALIAS_NAME" --ks-pass env:KEY_PASSWORD --key-pass env:ALIAS_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          unset KEY_PASSWORD ALIAS_NAME ALIAS_PASSWORD
+          rm -f "$tmp/release.jks"
+          curl --fail --silent --show-error --location --retry 2 --proto "=https" --proto-redir "=https" -o "$tmp/official.apk" https://github.com/cyq114514/Re-BiliTerminal/releases/download/v1.6.1/Re-BiliTerminal-v1.6.1-release.apk
+          printf "%s  %s\n" 6d67b3b6bf392c866e842826693f3d787f501a9215b19ea5f028e5a2d8b265ad "$tmp/official.apk" | sha256sum -c -
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$tmp/official.apk" > "$tmp/official-certs"
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/test-certs"
+          grep -E "^Signer #[0-9]+ certificate SHA-256 digest:" "$tmp/official-certs" > "$tmp/official-signer"
+          grep -E "^Signer #[0-9]+ certificate SHA-256 digest:" "$tmp/test-certs" > "$tmp/test-signer"
+          test -s "$tmp/official-signer" && test -s "$tmp/test-signer"
+          cmp "$tmp/official-signer" "$tmp/test-signer"
+          echo "Verified matching official signer:"; cat "$tmp/test-signer"
+          "$bt/aapt" dump badging "$apk" > "$tmp/badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261221' versionName='1.6.1'" "$tmp/badging"
+          grep -E "^sdkVersion:'19'[[:space:]]*$" "$tmp/badging"
+          grep -E "^native-code: 'armeabi-v7a'[[:space:]]*$" "$tmp/badging"
+          cat > "$tmp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEOzCCAqOgAwIBAgIUJyb4KoK6/iUL/Cg/Tnk8gufx8AAwDQYJKoZIhvcNAQEL
+          BQAwLTErMCkGA1UEAwwiUmUtQmlsaVRlcm1pbmFsIGludGVyaW0gUUEgNWM0ZmQ5
+          YzAeFw0yNjEyMjgxMzAzNDhaFw0yNjEyMzExMzAzNDhaMC0xKzApBgNVBAMMIlJl
+          LUJpbGlUZXJtaW5hbCBpbnRlcmltIFFBIDVjNGZkOWMwggGiMA0GCSqGSIb3DQEB
+          AQUAA4IBjwAwggGKAoIBgQCaBJdE1QShF0VexRnftEONDMGd/jA8G/WxFgYe+qF7
+          RmfVG0xUzr5AU0Z2HDSUPzPOqG0i1GYbvMmScQ4cUeuuzijG5qwG6LCRx2zAeC37
+          2Sr59BmSOYPPOg+IDVQPeb4MTLk4DCqJDMLDn3aLmjd80h2LyQS78+xrTPUmteJf
+          iPFsBTJ7z/U2Fhf5OXqVHMcEjQFKcFNONrgIPqkYRLy1AqHi6Be7xP/yMEJVrfGI
+          FrNI/31dXZYO4DaOSZxWsIHxxz5+VH9CboIh7LuPufgf0cAvzjcerQwVQDxBL9t2
+          TBCClSgZ6b8nva+L59EZXHGZEVZYtPdNbihVlUYYudY3poPbkX/ds/Zo6/cIHm+w
+          ekF2xtJMayCYDnkDHrTGbygEToFf3F04xB6AaeY2WUNPbEZqhOc3arltLeSgUxd2
+          QL+tJHGBYCBUAru/s/+ymZTOm7cpGihMTgho7T5fBDeuUXEGjy7r8EnR2MK7jr0A
+          5YP9r03zV3sGZWPDIzHYKvkCAwEAAaNTMFEwHQYDVR0OBBYEFJ9wMLunTE39Ufvo
+          +JiDJI37kaN+MB8GA1UdIwQYMBaAFJ9wMLunTE39Ufvo+JiDJI37kaN+MA8GA1Ud
+          EwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGBAA6d/tJgB8URNckflefEV4i+
+          1VB54d8sPQsy8X4QLXZ/2jM/BdgoSUwWWORwFABv+i9CRkmS2WGW6XO084za7zcf
+          /imffjxy+/u2KMHS2gU3jBjz5pqgkFllgkS5VkMCemqAPgH915Uz6kea7GCjuAWW
+          70xdvn8B7oCnGldpeDIKXeaRWasDmQU8dqeEIOKnCOv7H2ztiz6NSG8n6wzo/UOj
+          teJ4qtvHGkntxi+DMFrL59p2gMdclsanvdQjCpLthPh8pClHfM8klm4OSuScMWRH
+          DgZAWgRbP0/shceH5fX5baIIaqrCXr+3KoN/CPy8+MxW5M6YMvcP5VU6ABACcMaC
+          x4F/VCy22DZMD3A7BBR4MbUMkNJ8jcIoD2XkPwXzJ8RS7uDZY5J4VlZtb9raZAvq
+          YeXHxsIOSzZQyLvQyGZnqhWFybrSYdmxt1K4YStmWOd+ByWW8kHE6ojc+QKCB0Lc
+          tco2kNx2caH6oDRSqroIxIeX4f91D61PiLtJOg/g2Q==
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -m 700 "$RUNNER_TEMP/interim-qa-encrypted"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -out "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-5c4fd9c-test-release.apk.cms" -outform DER "$tmp/recipient.pem"
+          test -s "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-5c4fd9c-test-release.apk.cms"
+          printf "APK_SHA256="; sha256sum "$apk" | cut -d" " -f1
+          printf "APK_BYTES="; wc -c < "$apk"
+          printf "CIPHER_SHA256="; sha256sum "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-5c4fd9c-test-release.apk.cms" | cut -d" " -f1
+      - name: Upload encrypted APK only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: interim-main-5c4fd9c-encrypted
+          path: ${{ runner.temp }}/interim-qa-encrypted/Re-BiliTerminal-1.6.1-5c4fd9c-test-release.apk.cms
+          if-no-files-found: error
+          retention-days: 1
