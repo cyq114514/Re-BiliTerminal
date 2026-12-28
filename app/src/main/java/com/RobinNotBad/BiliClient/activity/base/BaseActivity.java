@@ -1047,7 +1047,7 @@ public class BaseActivity extends AppCompatActivity {
                     badge = QookieQuickPanelView.unreadBadgeText(
                             com.RobinNotBad.BiliClient.api.MessageApi.getMenuUnreadCount());
                 } else if ("announcement".equals(key)
-                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadMinorNotice()) {
+                        && com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.hasUnreadNotice()) {
                     badge = QookieQuickPanelView.unreadBadgeText(1);
                 }
                 out.add(new QookieQuickPanelView.Action(id, label,

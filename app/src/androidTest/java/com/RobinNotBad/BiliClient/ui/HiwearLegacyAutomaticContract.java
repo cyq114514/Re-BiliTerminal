@@ -138,7 +138,7 @@ final class HiwearLegacyAutomaticContract {
     @SuppressWarnings("unchecked")
     private void exercise(SharedPreferences p)throws Exception{
         Map<String,?> before=p.getAll();
-        String[] keys={AUTO,OK,FAIL,READ,MINOR,SharedPreferencesUtil.MENU_SORT,
+        String[] keys={AUTO,OK,FAIL,READ,MINOR,"hiwear_notice_important",SharedPreferencesUtil.MENU_SORT,
                 SharedPreferencesUtil.NEW_UI_DESIGN,SharedPreferencesUtil.QOOKIE_MENU_ENABLE,SharedPreferencesUtil.last_version,
                 SharedPreferencesUtil.UPDATE_LOG_SEEN_CODE,"menu_announcement","tutorial_ver_recommend","home_app_recommend",
                 "home_app_recommend_sign",SharedPreferencesUtil.UPDATE_CHECK_ON_START,
@@ -181,7 +181,7 @@ final class HiwearLegacyAutomaticContract {
                 }
                 return response(req,payload);
             }).build());
-            assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR)
+            assertTrue(p.edit().remove(AUTO).remove(OK).remove(FAIL).remove(READ).remove(MINOR).remove("hiwear_notice_important")
                     .putString(SharedPreferencesUtil.MENU_SORT,"announcement").putBoolean("menu_announcement",true)
                     .putBoolean(SharedPreferencesUtil.NEW_UI_DESIGN,true).putBoolean(SharedPreferencesUtil.QOOKIE_MENU_ENABLE,false)
                     .putString(SharedPreferencesUtil.last_version,BuildConfig.VERSION_NAME)
@@ -221,10 +221,15 @@ final class HiwearLegacyAutomaticContract {
             receipt("recommend",page,read,4);retire(page);page=null;
             step("reopen");
             page=open(MenuActivity.class);badge(page,true,"reopen");assertEquals(4,calls.get());
-            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,false,"off");
+            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,true,"off");
+            assertFalse(p.getBoolean(AUTO,true));
+            main(() -> assertNull(dialog()));
+            assertFalse(inFlight.get());
+            assertEquals(key(1), p.getString("hiwear_notice_important",""));
+            assertEquals(key(3), p.getString(MINOR,""));
             assertEquals(key(2),p.getString(READ,""));assertEquals(4,calls.get());assertEquals(0,invalid.get());
             OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
-            status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=0");
+            status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=1 popup=0 active=0");
         }catch(Throwable failure){
             primary=failure;
             feedGate.complete(false);

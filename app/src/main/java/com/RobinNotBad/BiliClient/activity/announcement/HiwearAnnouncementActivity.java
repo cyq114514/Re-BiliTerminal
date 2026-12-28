@@ -137,6 +137,7 @@ public final class HiwearAnnouncementActivity extends BaseActivity {
                 page.body.setText("公告加载失败。请检查网络后手动重试。");
                 return;
             }
+            com.RobinNotBad.BiliClient.util.HiwearAnnouncementManager.manualResult(response.announcements);
             StringBuilder text = new StringBuilder();
             java.util.List<HiwearAnnouncement> recent = response.announcements.subList(
                     0, Math.min(6, response.announcements.size()));

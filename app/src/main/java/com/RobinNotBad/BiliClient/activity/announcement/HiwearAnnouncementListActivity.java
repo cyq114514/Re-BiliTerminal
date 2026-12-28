@@ -196,6 +196,7 @@ public final class HiwearAnnouncementListActivity extends InstanceActivity {
                         if (from != null) newer.addLast(from);
                         offset = 0;
                     } else {
+                        HiwearAnnouncementManager.manualResult(ready.announcements);
                         newer.clear();
                         offset = 0;
                     }
