@@ -595,7 +595,7 @@ else
 fi
 for scale in 100 180; do
     run_suite codename "$scale"
-    for page in about page page-bottom; do
+    for page in about page page-bottom clannad-about clannad-family clannad-bottom; do
         copy_menu_shot "codename-$scale-$page.png" settings-acceptance
     done
 done
