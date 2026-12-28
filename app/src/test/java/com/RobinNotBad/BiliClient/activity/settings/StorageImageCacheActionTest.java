@@ -30,6 +30,9 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowViewRootImpl;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayDeque;
 
@@ -52,10 +55,14 @@ public class StorageImageCacheActionTest {
     public static class Owner {
         static int calls;
         static GlideImageCacheCleaner.Result result;
-        @Implementation protected static GlideImageCacheCleaner.Result clear(Context context) {
-            calls++;
+        static int submissions;
+        @Implementation protected static void submit(Context context, GlideImageCacheCleaner.Completion completion) {
+            submissions++;
             assertSame(context, context.getApplicationContext());
-            return result;
+            Work.tasks.add(() -> {
+                calls++;
+                completion.done(result);
+            });
         }
     }
 
@@ -74,6 +81,7 @@ public class StorageImageCacheActionTest {
         Work.capture = false;
         Work.tasks.clear();
         Owner.calls = 0;
+        Owner.submissions = 0;
         Owner.result = GlideImageCacheCleaner.Result.EMPTY;
     }
 
@@ -89,6 +97,7 @@ public class StorageImageCacheActionTest {
         try (ActivityController<StorageUsageActivity> controller =
                      Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
             StorageUsageActivity page = controller.get();
+            controller.windowFocusChanged(true);
             MaterialButton button = page.findViewById(R.id.storage_clear_image_cache);
             assertEquals("清理图片缓存", button.getText().toString());
             assertTrue(button.isEnabled());
@@ -103,7 +112,9 @@ public class StorageImageCacheActionTest {
             assertTrue(message.contains("音频缓存"));
             assertTrue(message.contains("账号和设置"));
             assertTrue(Work.tasks.isEmpty());
+            assertEquals(0, Owner.submissions);
             assertEquals(0, Owner.calls);
+            focus(confirm, true);
             clickButton(confirm, "取消");
             Work.capture = false;
             assertTrue(Work.tasks.isEmpty());
@@ -116,11 +127,13 @@ public class StorageImageCacheActionTest {
         try (ActivityController<StorageUsageActivity> controller =
                      Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
             StorageUsageActivity page = controller.get();
+            controller.windowFocusChanged(true);
             MaterialButton button = page.findViewById(R.id.storage_clear_image_cache);
             TextView result = page.findViewById(R.id.storage_image_cleanup_status);
             Owner.result = GlideImageCacheCleaner.Result.FAILED;
             button.performClick();
             Work.capture = true;
+            focus(ShadowDialog.getLatestDialog(), true);
             clickButton(ShadowDialog.getLatestDialog(), "清理");
             Work.capture = false;
             assertFalse(button.isEnabled());
@@ -129,6 +142,7 @@ public class StorageImageCacheActionTest {
             button.performClick(); // Even an injected duplicate activation cannot queue another job.
             Work.capture = false;
             assertEquals(1, Work.tasks.size());
+            assertEquals(1, Owner.submissions);
             assertEquals(0, Owner.calls);
             assertTrue(result.getText().toString().contains("正在"));
             Work.tasks.remove().run(); // Fake only the owner; no real user files or network.
@@ -144,9 +158,11 @@ public class StorageImageCacheActionTest {
         try (ActivityController<StorageUsageActivity> controller =
                      Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
             StorageUsageActivity page = controller.get();
+            controller.windowFocusChanged(true);
             Owner.result = GlideImageCacheCleaner.Result.REMAINING;
             page.findViewById(R.id.storage_clear_image_cache).performClick();
             Work.capture = true;
+            focus(ShadowDialog.getLatestDialog(), true);
             clickButton(ShadowDialog.getLatestDialog(), "清理");
             Work.capture = false;
             assertEquals(1, Work.tasks.size());
@@ -157,6 +173,65 @@ public class StorageImageCacheActionTest {
             assertFalse(status.getText().toString().contains("未发现剩余文件"));
             assertEquals(1, Owner.calls);
         }
+    }
+
+    @Test public void unfocusedOrStoppedConfirmationCannotAuthorizeCleanup() {
+        try (ActivityController<StorageUsageActivity> controller =
+                     Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
+            StorageUsageActivity page = controller.get();
+            controller.windowFocusChanged(true);
+            MaterialButton button = page.findViewById(R.id.storage_clear_image_cache);
+            button.performClick();
+            Dialog first = ShadowDialog.getLatestDialog();
+            focus(first, false);
+            clickButton(first, "清理");
+            assertEquals(0, Owner.submissions);
+            controller.windowFocusChanged(true);
+            button.performClick();
+            Dialog stale = ShadowDialog.getLatestDialog();
+            focus(stale, true);
+            View stalePositive = findButton(stale.getWindow().getDecorView(), "清理");
+            assertNotNull(stalePositive);
+            controller.pause().stop();
+            assertFalse(stale.isShowing());
+            stalePositive.performClick();
+            assertEquals(0, Owner.submissions);
+            assertTrue(Work.tasks.isEmpty());
+        }
+    }
+
+    @Test public void confirmedBackgroundCompletionDoesNotRestartScanUntilVisibleAgain() {
+        try (ActivityController<StorageUsageActivity> controller =
+                     Robolectric.buildActivity(StorageUsageActivity.class).setup()) {
+            StorageUsageActivity page = controller.get();
+            controller.windowFocusChanged(true);
+            page.findViewById(R.id.storage_clear_image_cache).performClick();
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            focus(dialog, true);
+            clickButton(dialog, "清理");
+            assertEquals(1, Owner.submissions);
+            controller.pause().stop();
+            assertNull(ReflectionHelpers.getField(page, "activeScan"));
+            Work.tasks.remove().run();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(1, Owner.calls);
+            assertNull("background must not start a scan", ReflectionHelpers.getField(page, "activeScan"));
+            controller.restart().start().resume();
+            assertNotNull(ReflectionHelpers.getField(page, "activeScan"));
+            TextView status = page.findViewById(R.id.storage_image_cleanup_status);
+            assertTrue(status.getText().toString().contains("图片磁盘缓存为空"));
+            assertTrue(page.findViewById(R.id.storage_clear_image_cache).isEnabled());
+        }
+    }
+
+    private static void focus(Dialog dialog, boolean focused) {
+        View decor = dialog.getWindow().getDecorView();
+        Object root = ReflectionHelpers.callInstanceMethod(decor, "getViewRootImpl");
+        assertNotNull("the real dialog must have an attached ViewRoot", root);
+        ShadowViewRootImpl shadow = Shadow.extract(root);
+        shadow.callWindowFocusChanged(focused);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("dialog decor focus", focused, decor.hasWindowFocus());
     }
 
     private static void clickButton(Dialog dialog, String label) {

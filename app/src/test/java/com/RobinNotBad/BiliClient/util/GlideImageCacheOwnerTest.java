@@ -32,6 +32,8 @@ import static org.junit.Assert.*;
 public class GlideImageCacheOwnerTest {
     @Test
     public void actualGlideClearRemovesItsOwnEntryAndPreservesOtherPrivateFiles() throws Exception {
+        // A previous Robolectric test may have initialized Glide in another app sandbox.
+        Glide.tearDown();
         Context app = ApplicationProvider.getApplicationContext();
         File otherDir = new File(app.getCacheDir(), "incoming_video");
         assertTrue(otherDir.isDirectory() || otherDir.mkdirs());
@@ -43,6 +45,8 @@ public class GlideImageCacheOwnerTest {
         ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
             File cached = worker.submit(() -> cache(app, image)).get(20, TimeUnit.SECONDS);
+            File data = new File(app.getApplicationInfo().dataDir).getCanonicalFile();
+            assertEquals(new File(data, "cache"), app.getCacheDir().getCanonicalFile());
             File expectedDir = new File(app.getCacheDir(), DiskCache.Factory.DEFAULT_DISK_CACHE_DIR).getCanonicalFile();
             assertEquals(expectedDir, cached.getCanonicalFile().getParentFile());
             assertTrue(cached.isFile());

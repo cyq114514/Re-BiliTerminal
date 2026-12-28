@@ -54,6 +54,7 @@ final class LegacyResourcesAcceptance {
     void run() {
         seed(runner);
         Context context = runner.getTargetContext();
+        verifyManualImageCache(context);
         Activity activity = runner.startActivitySync(new Intent(context, SearchActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         runner.waitForIdleSync();
@@ -125,6 +126,340 @@ final class LegacyResourcesAcceptance {
             throw new AssertionError(e);
         } finally {
             runner.runOnMainSync(activity::finish);
+        }
+        verifyStorageStats(context);
+    }
+
+    /** Genuine legacy-device touch + Glide owner fixture; never use an existing image entry. */
+    private void verifyManualImageCache(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("default", 0);
+        require(com.RobinNotBad.BiliClient.BuildConfig.DEBUG
+                && "com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName())
+                && ("goldfish".equals(android.os.Build.HARDWARE)
+                || "ranchu".equals(android.os.Build.HARDWARE)), "disposable synthetic debug emulator required");
+        require(prefs == com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.getSharedPreferences()
+                && prefs.getLong(com.RobinNotBad.BiliClient.util.SharedPreferencesUtil.mid, 0) == 0L,
+                "actual signed-out preference owner required");
+        final String mode = com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE;
+        final String shape = com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED;
+        Object oldScale = prefs.getAll().get("dpi");
+        Object oldMode = prefs.getAll().get(mode);
+        Object oldRound = prefs.getAll().get(shape);
+        Object oldLandscape = prefs.getAll().get("ui_landscape");
+        boolean oldForce = com.RobinNotBad.BiliClient.BiliTerminal.DPI_FORCE_CHANGE;
+        java.io.File sentinel = null;
+        try {
+            java.io.File data = new java.io.File(context.getApplicationInfo().dataDir).getCanonicalFile();
+            java.io.File root = context.getCacheDir().getCanonicalFile();
+            require(new java.io.File(data, "cache").equals(root), "private synthetic root");
+            java.io.File owner = new java.io.File(root,
+                    com.bumptech.glide.load.engine.cache.DiskCache.Factory.DEFAULT_DISK_CACHE_DIR);
+            require(owner.equals(owner.getCanonicalFile()), "synthetic owner path");
+            requireOnlyFixture(owner, null); // Fail before creating anything if existing entries are present.
+            sentinel = java.io.File.createTempFile("cleanup-fixture-", ".keep", root);
+            byte[] keep = "synthetic non-Glide sentinel".getBytes("UTF-8");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(sentinel)) { out.write(keep); }
+            byte[] image = android.util.Base64.decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1cAAAAASUVORK5CYII=",
+                    android.util.Base64.DEFAULT);
+            java.io.File cached = writeImageFixture(context, image);
+            // Reuse only the verified synthetic entry across the two independent,
+            // genuinely rendered square/forced-round screens. No other data is touched.
+            for (boolean round : new boolean[]{false, true}) {
+                require(cached.getParentFile().getCanonicalFile().equals(owner) && cached.isFile(),
+                        "real Glide entry missing");
+                requireOnlyFixture(owner, cached);
+                float scale = round ? 1.8f : 1f;
+                runner.runOnMainSync(() -> {
+                    require(prefs.edit().putFloat("dpi", scale).putBoolean(shape, round)
+                            .putString(mode, round
+                                    ? com.RobinNotBad.BiliClient.util.ScreenProfile.MODE_NAME_ROUND
+                                    : com.RobinNotBad.BiliClient.util.ScreenProfile.MODE_NAME_SQUARE)
+                            .putBoolean("ui_landscape", false).commit(), "cleanup fixture layout");
+                    com.RobinNotBad.BiliClient.BiliTerminal.DPI_FORCE_CHANGE = true;
+                });
+                Activity page = runner.startActivitySync(new Intent(context,
+                        com.RobinNotBad.BiliClient.activity.settings.StorageUsageActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                try {
+                    runner.runOnMainSync(() -> {
+                        require(com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(page) == round,
+                                "actual storage page shape");
+                        android.util.DisplayMetrics physical = new android.util.DisplayMetrics();
+                        page.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+                        require(physical.widthPixels == 240 && physical.heightPixels == 240,
+                                "physical 240x240 fixture");
+                        require(page.getResources().getDisplayMetrics().densityDpi
+                                        == Math.round(physical.densityDpi * scale), "actual storage page density");
+                    });
+                    openCleanupDialog(page);
+                    touchConfirmation(page, "取消");
+                    require(cached.isFile(), "cancel deleted the synthetic entry");
+                    checkSentinel(sentinel, keep);
+                    runner.runOnMainSync(() -> require(page.findViewById(R.id.storage_image_cleanup_status)
+                            .getVisibility() == View.GONE, "cancel submitted cleanup"));
+
+                    openCleanupDialog(page);
+                    require(cached.isFile(), "entry disappeared before confirmation");
+                    requireOnlyFixture(owner, cached);
+                    touchConfirmation(page, "清理");
+                    String[] status = {""};
+                    PlayerMoreSortTouch.await(() -> {
+                        runner.runOnMainSync(() -> status[0] = ((android.widget.TextView) page.findViewById(
+                                R.id.storage_image_cleanup_status)).getText().toString());
+                        return status[0].equals("清理完成，检查时图片磁盘缓存为空。");
+                    }, 10000, "manual owner cleanup not verified empty");
+                    require(!cached.exists(), "real confirmed clear retained synthetic entry");
+                    checkSentinel(sentinel, keep);
+                    cached = writeImageFixture(context, image);
+                    require(cached.isFile() && cached.getParentFile().getCanonicalFile().equals(owner),
+                            "normal Glide cache no longer regenerates");
+                    requireOnlyFixture(owner, cached);
+                    checkSentinel(sentinel, keep);
+                    android.os.Bundle evidence = new android.os.Bundle();
+                    evidence.putString("stream", "\nSTORAGE_IMAGE_CLEAR api=" + android.os.Build.VERSION.SDK_INT
+                            + " shape=" + (round ? "round" : "square")
+                            + " scale=" + (round ? 180 : 100)
+                            + " cancel=true confirm=true rebuilt=true sentinel=true\n");
+                    runner.sendStatus(0, evidence);
+                } finally {
+                    runner.runOnMainSync(page::finish);
+                    runner.waitForIdleSync();
+                    PlayerMoreSortTouch.await(() -> page.isFinishing() || page.isDestroyed(),
+                            5000, "storage fixture page not retired");
+                }
+            }
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        } finally {
+            boolean cleaned = sentinel == null || sentinel.delete(); // only our unique synthetic sentinel
+            runner.runOnMainSync(() -> {
+                android.content.SharedPreferences.Editor edit = prefs.edit();
+                restoreLayoutValue(edit, "dpi", oldScale);
+                restoreLayoutValue(edit, mode, oldMode);
+                restoreLayoutValue(edit, shape, oldRound);
+                restoreLayoutValue(edit, "ui_landscape", oldLandscape);
+                require(edit.commit(), "restore cleanup fixture layout");
+                com.RobinNotBad.BiliClient.BiliTerminal.DPI_FORCE_CHANGE = oldForce;
+            });
+            runner.waitForIdleSync();
+            require(cleaned, "synthetic sentinel cleanup");
+        }
+    }
+
+    private static void restoreLayoutValue(android.content.SharedPreferences.Editor edit, String key, Object value) {
+        if (value == null) edit.remove(key);
+        else if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
+        else if (value instanceof Float) edit.putFloat(key, (Float) value);
+        else if (value instanceof String) edit.putString(key, (String) value);
+        else throw new AssertionError("unexpected synthetic layout preference type");
+    }
+
+    private static void checkSentinel(java.io.File sentinel, byte[] keep) throws Exception {
+        require(sentinel.isFile() && sentinel.length() == keep.length, "unrelated file altered");
+        byte[] actual = new byte[keep.length];
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(sentinel))) {
+            in.readFully(actual);
+            require(in.read() == -1 && java.util.Arrays.equals(keep, actual), "sentinel contents changed");
+        }
+    }
+
+    private static java.io.File writeImageFixture(Context context, byte[] image) throws Exception {
+        com.bumptech.glide.RequestManager manager = com.bumptech.glide.Glide.with(context.getApplicationContext());
+        com.bumptech.glide.request.FutureTarget<java.io.File> target =
+                manager.downloadOnly().load(image).submit();
+        try {
+            return target.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            manager.clear(target);
+        }
+    }
+
+    private static void requireOnlyFixture(java.io.File owner, java.io.File fixture) throws Exception {
+        if (!owner.exists()) {
+            require(fixture == null, "missing owner for synthetic fixture");
+            return;
+        }
+        require(owner.isDirectory() && owner.equals(owner.getCanonicalFile()), "owner path changed");
+        java.io.File[] entries = owner.listFiles();
+        require(entries != null && entries.length <= 4, "non-fixture image cache present");
+        for (java.io.File entry : entries) {
+            String name = entry.getName();
+            require(entry.equals(entry.getCanonicalFile()) && entry.isFile()
+                    && ("journal".equals(name) || "journal.tmp".equals(name) || "journal.bkp".equals(name)
+                    || (fixture != null && fixture.getCanonicalFile().equals(entry.getCanonicalFile()))),
+                    "existing non-fixture Glide entry; refusing actual cleanup");
+        }
+    }
+
+    private void openCleanupDialog(Activity page) throws Exception {
+        PlayerMoreSortTouch.await(() -> {
+            boolean[] ready = {false};
+            runner.runOnMainSync(() -> ready[0] = page.hasWindowFocus()
+                    && !page.isFinishing() && !page.isDestroyed()
+                    && ((ViewGroup) page.findViewById(R.id.storage_rows)).getChildCount() >= 9);
+            return ready[0];
+        }, 10000, "storage page and actual statistics not ready");
+        View[] views = new View[2];
+        runner.runOnMainSync(() -> {
+            views[0] = page.findViewById(R.id.storage_clear_image_cache);
+            views[1] = page.findViewById(R.id.scroll);
+        });
+        View button = views[0], scroll = views[1];
+        require(button != null && scroll != null, "missing real cleanup views");
+        android.graphics.Rect hit = null;
+        for (int i = 0; i < 24 && hit == null; i++) {
+            android.graphics.Rect candidate = PlayerMoreSortTouch.visible(runner, page, button);
+            if (candidate != null && candidate.height() >= button.getHeight()) hit = candidate;
+            else {
+                android.graphics.Rect viewport = PlayerMoreSortTouch.visible(runner, page, scroll);
+                require(viewport != null, "storage scroll not focused");
+                int[] pos = new int[2];
+                int[] height = {0};
+                runner.runOnMainSync(() -> {
+                    button.getLocationOnScreen(pos);
+                    height[0] = button.getHeight();
+                });
+                int x = viewport.centerX();
+                int start = viewport.top + viewport.height() * 2 / 3;
+                int end = viewport.top + viewport.height() / 3;
+                if (pos[1] + height[0] / 2 < viewport.centerY()) {
+                    int reverse = start; start = end; end = reverse;
+                }
+                PlayerMoreSortTouch.drag(runner, x, start, x, end, 0);
+            }
+        }
+        require(hit != null, "cleanup button unreachable by real touch scrolling");
+        android.graphics.Rect actual = PlayerMoreSortTouch.visible(runner, page, button);
+        require(hit.equals(actual), "cleanup entry changed before touch");
+        PlayerMoreSortTouch.tap(runner, hit);
+        PlayerMoreSortTouch.await(() -> {
+            boolean[] focused = {false};
+            runner.runOnMainSync(() -> focused[0] = confirmationFocused(cleanupDialog(page)));
+            return focused[0];
+        }, 5000, "actual cleanup confirmation not focused");
+    }
+
+    private android.app.Dialog cleanupDialog(Activity page) {
+        try {
+            java.lang.reflect.Field field = page.getClass().getDeclaredField("confirmation");
+            field.setAccessible(true);
+            return (android.app.Dialog) field.get(page); // Observe the real dialog only; don't mutate it.
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+        }
+    }
+
+    private static boolean confirmationFocused(android.app.Dialog dialog) {
+        return dialog != null && dialog.isShowing() && dialog.getWindow() != null
+                && dialog.getWindow().getDecorView().isAttachedToWindow()
+                && dialog.getWindow().getDecorView().hasWindowFocus();
+    }
+
+    private void touchConfirmation(Activity page, String action) throws Exception {
+        android.app.Dialog[] dialog = {null};
+        View[] button = {null};
+        runner.runOnMainSync(() -> {
+            dialog[0] = cleanupDialog(page);
+            require(confirmationFocused(dialog[0]), "cleanup dialog no longer owned");
+            button[0] = cleanupButton(dialog[0].getWindow().getDecorView(), action);
+            require(button[0] != null && button[0].isEnabled(), "missing actual confirmation action");
+        });
+        android.graphics.Rect hit = PlayerMoreSortTouch.visible(runner, page, button[0]);
+        require(hit != null && hit.height() >= Math.min(24, button[0].getHeight()), "confirmation action clipped");
+        runner.runOnMainSync(() -> require(cleanupDialog(page) == dialog[0]
+                && confirmationFocused(dialog[0]) && button[0].hasWindowFocus(), "dialog ownership changed before touch"));
+        PlayerMoreSortTouch.tap(runner, hit);
+        PlayerMoreSortTouch.await(() -> {
+            boolean[] closed = {false};
+            runner.runOnMainSync(() -> closed[0] = !dialog[0].isShowing());
+            return closed[0];
+        }, 5000, "cleanup dialog did not dismiss");
+    }
+
+    private static View cleanupButton(View root, String label) {
+        if (root instanceof com.google.android.material.button.MaterialButton
+                && label.contentEquals(((android.widget.TextView) root).getText())) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = cleanupButton(group.getChildAt(i), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** Actual API 19/21/28 page and file-metadata path, with synthetic local cache only. */
+    private void verifyStorageStats(Context context) {
+        runner.waitForIdleSync();
+        android.content.SharedPreferences prefs = context.getSharedPreferences("default", 0);
+        String oldVideo = prefs.getString("save_path_video", null);
+        String oldPicture = prefs.getString("save_path_pictures", null);
+        java.io.File fixture = null;
+        Activity page = null;
+        try {
+            // Disallowed path: the page must display unavailable, not a fabricated zero.
+            String privatePath = new java.io.File(context.getFilesDir(), "storage-fixture-no-downloads").getPath();
+            require(prefs.edit().putString("save_path_video", privatePath)
+                    .putString("save_path_pictures", privatePath).commit(), "storage preferences");
+            java.io.File nested = new java.io.File(context.getCacheDir(), "update");
+            require(nested.isDirectory() || nested.mkdirs(), "storage fixture directory");
+            fixture = java.io.File.createTempFile("storage-stat-", ".apk", nested);
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(fixture)) {
+                output.write(new byte[4096]);
+            }
+            com.RobinNotBad.BiliClient.util.AppStorageStats measured =
+                    com.RobinNotBad.BiliClient.util.AppStorageStats.collect(context);
+            require(measured.apkBytes >= 4096, "nested APK missing from actual storage measurement");
+            require(measured.videoCoverage == com.RobinNotBad.BiliClient.util.AppStorageStats.Coverage.UNAVAILABLE,
+                    "private custom path must not be assigned a size");
+            page = runner.startActivitySync(new Intent(context,
+                    com.RobinNotBad.BiliClient.activity.settings.StorageUsageActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            final Activity opened = page;
+            final String[] rows = {""};
+            long deadline = android.os.SystemClock.elapsedRealtime() + 7000;
+            do {
+                runner.runOnMainSync(() -> {
+                    StringBuilder buffer = new StringBuilder();
+                    collectText(opened.findViewById(R.id.storage_rows), buffer);
+                    rows[0] = buffer.toString();
+                });
+                if (rows[0].contains("视频缓存\n未取得") && rows[0].contains("安装包\n")
+                        && rows[0].contains("其中：其他缓存")) break;
+                android.os.SystemClock.sleep(40);
+            } while (android.os.SystemClock.elapsedRealtime() < deadline);
+            require(rows[0].contains("统计状态\n部分结果"), "storage partial status missing");
+            require(rows[0].contains("视频缓存\n未取得") && rows[0].contains("图片下载\n未取得"),
+                    "storage unknown path displayed as zero");
+            require(rows[0].contains("其中：图片缓存") && rows[0].contains("其中：音频缓存")
+                    && rows[0].contains("其中：其他缓存"), "storage category rows missing");
+            require(rows[0].contains("安装包\n") && !rows[0].contains("安装包\n未取得"),
+                    "storage nested APK row unavailable");
+            require(fixture.length() == 4096, "read-only stats changed fixture");
+            android.util.Log.i("StorageStatsEvidence", "PASS storage categories and unknown roots SDK "
+                    + android.os.Build.VERSION.SDK_INT);
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        } finally {
+            if (page != null) runner.runOnMainSync(page::finish);
+            // This is only the unique synthetic file created by this test, never a user cache.
+            boolean cleaned = fixture == null || fixture.delete();
+            android.content.SharedPreferences.Editor editor = prefs.edit();
+            if (oldVideo == null) editor.remove("save_path_video"); else editor.putString("save_path_video", oldVideo);
+            if (oldPicture == null) editor.remove("save_path_pictures"); else editor.putString("save_path_pictures", oldPicture);
+            require(editor.commit(), "restore storage preferences");
+            require(cleaned, "storage fixture cleanup");
+        }
+    }
+
+    private static void collectText(View view, StringBuilder out) {
+        if (view instanceof android.widget.TextView)
+            out.append(((android.widget.TextView) view).getText()).append('\n');
+        else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collectText(group.getChildAt(i), out);
         }
     }
 

@@ -79,7 +79,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:alpha="0.7"
-                android:text="仅手动清理可重新加载的图片磁盘缓存。其他缓存、下载文件、账号和设置不受影响；自动清理未启用。"
+                android:text="仅统计配置目录中的文件大小。目录重叠、不可读或超出扫描上限时，“已计”为部分结果，“未取得”表示该项未验证。手动操作仅清理可重新加载的 Glide 图片磁盘缓存；其他缓存、下载文件、账号和设置不受影响，自动清理未启用。"
                 android:textColor="@color/textwhite"
                 android:textSize="11sp" />
 
