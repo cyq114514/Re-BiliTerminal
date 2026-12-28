@@ -8,12 +8,16 @@ import struct
 import tempfile
 from pathlib import Path
 import subprocess
+import socket
+import threading
+import time
 import unittest
 from unittest import mock
 from types import SimpleNamespace
 import zlib
 
 import qookie_transfer as q
+import qookie_socket_transport as channel
 from evidence import screenshot
 
 
@@ -112,7 +116,7 @@ class SourceTest(unittest.TestCase):
         for bad, expected in cases:
             with self.subTest(expected=expected):
                 out = io.StringIO()
-                with contextlib.redirect_stderr(out), mock.patch.object(q, "transfer_once") as transfer:
+                with contextlib.redirect_stderr(out), mock.patch.object(q, "receive_originals") as transfer:
                     with self.assertRaises(q.TransportFailure) as caught:
                         q.run_preflight(bad, Path("/synthetic/not-used"))
                 self.assertEqual(caught.exception.stage, "preflight-framing")
@@ -155,7 +159,7 @@ class SourceTest(unittest.TestCase):
                           warning+raw.replace(expected[q.PREFLIGHT[0]][1].encode(), b"x"*64, 1),
                           warning+raw.replace(q.PREFLIGHT[1].encode(), q.PREFLIGHT[0].encode(), 1),
                           warning+raw+b"\n"):
-            with mock.patch.object(q, "transfer_once") as transfer, \
+            with mock.patch.object(q, "receive_originals") as transfer, \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(q.TransportFailure):
                 q.run_preflight(candidate, Path("/synthetic/not-used"))
             transfer.assert_not_called()
@@ -187,237 +191,315 @@ class SourceTest(unittest.TestCase):
                 q.source_receipts(data)
 
 
-class Fake:
-    def __init__(self, payload, broken=None, cleanup_bad=False):
-        self.payload = payload
-        self.broken = broken
-        self.cleanup_bad = cleanup_bad
-        self.calls = []
 
-    def shell(self, args, **kw):
-        self.calls.append(args[-1])
-        # The stock KitKat AOSP mksh/toolbox has no printf implementation.
-        # adb's old PTY may report host success while carrying a guest error.
-        if "printf " in args[-1]:
-            return subprocess.CompletedProcess(args, 0, b"/system/bin/sh: printf: not found\r\n", b"")
-        if "mkdir " in args[-1]:
-            basename = args[-1].split("ls -ldn ")[1].split()[0].split("/")[-1].encode()
-            raw = b"drwx------ 2000     2000              2026-12-28 05:20 "+basename+b"\r\nREBILI_CREATED\r\n"
-            if self.broken == "create":
-                raw = b"unexpected stdout\r\n"
-            if self.broken == "missing-create-marker":
-                raw = raw.replace(b"REBILI_CREATED\r\n", b"/system/bin/sh: printf: not found\r\n")
-            if self.broken == "extra-create-line":
-                raw = b"synthetic-sensitive-value\r\n" + raw
-            if self.broken == "create-warning":
-                raw = q.KITKAT_LIBDVM_LINKER_PREFIX.encode("ascii") + b"\r\n" + raw
-            if self.broken == "foreign-owner":
-                raw = raw.replace(b"2000", b"0")
-        elif "run-as " in args[-1]:
-            raw = (b"-rw------- 2000     2000     %8d 2026-12-28 05:20 payload\r\nREBILI_COPIED\r\n" % len(self.payload))
-            if self.broken == "copy":
-                raw = b"permission denied\r\n"
-            if self.broken == "stage-file-oversize":
-                raw = raw.replace(b"%8d" % len(self.payload), b" 4194305")
-            if self.broken == "stage-file-zero":
-                raw = raw.replace(b"%8d" % len(self.payload), b"       0")
-        elif args[-1].startswith("ls -ldn "):
-            basename = args[-1].split("ls -ldn ")[1].split()[0].split("/")[-1].encode()
-            raw = b"drwx------ 2000 2000 2026-12-28 05:20 " + basename + b"\r\nREBILI_CREATED\r\n"
-            if self.broken == "cleanup-dir-owner":
-                raw = raw.replace(b"2000", b"0")
-            if self.broken == "cleanup-dir-mode":
-                raw = raw.replace(b"drwx------", b"lrwxrwxrwx")
-            if self.broken == "cleanup-dir-name":
-                raw = raw.replace(basename, b"wrong-stage")
-        elif args[-1].startswith("ls -ln "):
-            raw = b"-rw------- 2000 2000 %d 2026-12-28 05:20 payload\r\nREBILI_COPIED\r\n" % len(self.payload)
-            if self.broken == "cleanup-file-owner":
-                raw = raw.replace(b"2000", b"0")
-            if self.broken == "cleanup-file-mode":
-                raw = raw.replace(b"-rw-------", b"lrwxrwxrwx")
-            if self.broken == "cleanup-file-size":
-                raw = raw.replace(str(len(self.payload)).encode() + b" 2026", b"2 2026")
-        elif "rmdir " in args[-1]:
-            raw = b"REBILI_CLEANED\r\n"
-            if self.cleanup_bad:
-                raw = b"unexpected stdout\r\n"
+def patterns():
+    return {r["name"]: bytes((i*131+17)&255 for i in range(r["length"])) for r in q.expected_preflight()}
+
+
+def receive(sock, n):
+    data = bytearray()
+    while len(data) < n:
+        part = sock.recv(n-len(data))
+        if not part:
+            raise EOFError("fixture peer closed")
+        data.extend(part)
+    return bytes(data)
+
+
+class SocketProtocolTest(unittest.TestCase):
+    def session(self, mode, payloads, fault=None):
+        records = {name: receipt(data) for name, data in payloads.items()}
+        token = b"A"*32
+        host, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        peer.settimeout(4)
+        accepted, failures, got_ack = [], [], []
+        def producer():
+            try:
+                expected = (channel.REQUEST + token + bytes([0 if mode == "preflight" else 1]) +
+                            struct.pack(">I", len(records)))
+                for name, (length, sha) in records.items():
+                    expected += struct.pack(">I", length) + bytes.fromhex(sha)
+                self.assertEqual(receive(peer, len(expected)), expected)
+                peer.sendall(channel.DATA + struct.pack(">I", len(records)))
+                for i, (name, data) in enumerate(payloads.items()):
+                    if i == 0 and fault == "size":
+                        peer.sendall(struct.pack(">II", i, channel.MAX_BYTES+1))
+                        return
+                    if i == 1 and fault == "duplicate":
+                        peer.sendall(struct.pack(">II", 0, len(data)))
+                        return
+                    peer.sendall(struct.pack(">II", i, len(data)))
+                    if i == 0 and fault == "truncated":
+                        peer.sendall(data[:19])
+                        return
+                    if i == 0 and fault == "hash":
+                        peer.sendall(bytes([(data[0]+1) & 255])+data[1:])
+                        return
+                    peer.sendall(data)
+                if fault == "extra":
+                    peer.sendall(b"BADBYTES")
+                    return
+                peer.sendall(channel.DONE)
+                got_ack.append(receive(peer, len(channel.ACK)))
+                self.assertEqual(peer.recv(1), b"")
+                if fault == "trailer":
+                    peer.sendall(b"?")
+                peer.shutdown(socket.SHUT_WR)
+            except (OSError, EOFError):
+                if fault is None:
+                    failures.append("peer-io")
+            except BaseException as ex:
+                failures.append(ex)
+            finally:
+                peer.close()
+        t = threading.Thread(target=producer)
+        t.start()
+        failure = None
+        try:
+            channel.exchange(host, mode, records, token, time.monotonic()+10,
+                             lambda n, data, expected: accepted.append((n, data, expected)))
+        except channel.SocketFailure as ex:
+            failure = ex
+        finally:
+            host.close()
+            t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(failures, [])
+        return accepted, got_ack, failure
+
+    def test_real_unix_socket_six_binary_boundaries_and_fixed_69_order(self):
+        for mode, payloads in (("preflight", patterns()),
+                               ("capture", {n: b"fixed-original-"+n.encode("ascii") for n in q.SHOTS})):
+            accepted, ack, failure = self.session(mode, payloads)
+            self.assertIsNone(failure)
+            self.assertEqual(ack, [channel.ACK])
+            self.assertEqual(accepted, [(n, data, receipt(data)) for n, data in payloads.items()])
+
+    def test_partial_duplicate_wrong_length_hash_and_extra_fail_closed(self):
+        payloads = patterns()
+        for fault, stage, passed, ack_count in (
+                ("size", "socket-frame-header", 0, 0),
+                ("duplicate", "socket-frame-header", 1, 0),
+                ("truncated", "socket-frame-bytes", 0, 0),
+                ("hash", "socket-source-sha256", 0, 0),
+                ("extra", "socket-end", 6, 0),
+                ("trailer", "socket-eof", 6, 1)):
+            with self.subTest(fault=fault):
+                accepted, ack, failure = self.session("preflight", payloads, fault)
+                self.assertIsNotNone(failure)
+                self.assertEqual(failure.stage, stage)
+                self.assertEqual(len(accepted), passed)
+                self.assertEqual(len(ack), ack_count)
+                if fault == "truncated":
+                    self.assertEqual(failure.payload, payloads[q.PREFLIGHT[0]][:19])
+                if fault == "hash":
+                    self.assertEqual(len(failure.payload), len(payloads[q.PREFLIGHT[0]]))
+                    self.assertNotEqual(failure.payload, payloads[q.PREFLIGHT[0]])
+
+    def test_unexpected_inventory_paths_lengths_or_duplicates_not_requested(self):
+        records = {n: receipt(v) for n, v in patterns().items()}
+        for bad in ({"../private.bin": (8, "a"*64)},
+                    {**records, "account.bin": (8, "a"*64)},
+                    {n: (channel.MAX_BYTES+1, "a"*64) if i == 0 else v
+                     for i, (n, v) in enumerate(records.items())},
+                    {n: (0, "a"*64) if i == 0 else v for i, (n, v) in enumerate(records.items())},
+                    dict(list(records.items())[::-1])):
+            sock = mock.Mock()
+            with self.assertRaises(channel.SocketFailure):
+                channel.exchange(sock, "preflight", bad, b"A"*32, time.monotonic()+10, mock.Mock())
+            sock.sendall.assert_not_called()
+
+    def test_transfer_terminal_is_exact_and_independent_of_original(self):
+        runner = object.__new__(channel.TransferRunner)
+        runner.mode = "preflight"
+        ready = channel.ready_rows("preflight")
+        terminal = channel.terminal_rows("preflight")
+        exact = ready+terminal
+        warning = channel.KITKAT_LIBDVM_LINKER_PREFIX.encode("ascii")
+        valid = runner.variants(True)
+        self.assertEqual(valid, (exact, [warning]+exact))
+        for invalid in (terminal, ready, exact+[b"unknown"], [warning,warning]+exact,
+                        ready+[warning]+terminal, exact[:-1]+[b"INSTRUMENTATION_CODE: 0"],
+                        ready+[b"INSTRUMENTATION_RESULT: stream=PASS legacy resources SDK 19", terminal[1]]):
+            self.assertNotIn(invalid, valid)
+        self.assertEqual(channel.lines(b"\r\n".join(exact)+b"\r\n", "receipt"), exact)
+
+
+class MetadataFake:
+    def __init__(self, records, fault=None):
+        self.records, self.fault, self.calls = records, fault, []
+
+    def run(self, args, **kwargs):
+        self.calls.append(args)
+        script = args[-1]
+        app = "run-as "+q.APP+" "
+        if script == app+"id && echo REBILI_APP_META":
+            row = b"uid=10057(u0_a57) gid=10057(u0_a57) groups=3003(inet) context=u:r:untrusted_app:s0"
+            if self.fault == "root":
+                row = b"uid=0(root) gid=0(root)"
+            if self.fault == "shell":
+                row = b"uid=2000(shell) gid=2000(shell)"
+            if self.fault == "wrongid":
+                row = row.replace(b"gid=10057", b"gid=10058")
         else:
-            raise AssertionError("unexpected command")
+            assert script.startswith(app+"ls -ldn ") and script.endswith(" && echo REBILI_APP_META")
+            # run-as <app> ls -ldn <path>
+            file = script.split(" ")[4].split("/")[-1]
+            if file == "qookie-transfer-fixture":
+                row = b"drwx------ 10057 10057 2026-12-28 05:20 "+file.encode()
+            else:
+                row = b"-rw------- 10057 10057 %d 2026-12-28 05:20 " % self.records[file][0]+file.encode()
+                if self.fault == "owner":
+                    row = row.replace(b"10057 10057", b"0 0")
+                if self.fault == "mode":
+                    row = row.replace(b"-rw-------", b"lrwxrwxrwx")
+                if self.fault == "size":
+                    row = row.replace(str(self.records[file][0]).encode()+b" 2026", b"4194305 2026")
+        raw = row+b"\r\nREBILI_APP_META\r\n"
+        if self.fault == "extra":
+            raw = b"untrusted metadata\r\n"+raw
+        if self.fault == "marker":
+            raw = row+b"\r\nNOT_THE_MARKER\r\n"
         return subprocess.CompletedProcess(args, 0, raw, b"")
 
-    def pull(self, runner, path):
-        self.calls.append("pull " + path)
-        if self.broken == "pull":
-            raise q.TransportFailure("pull-once", self.payload)
-        return self.payload
 
+class MetadataTest(unittest.TestCase):
+    def test_numeric_app_owner_and_only_fixed_metadata_commands(self):
+        records = {n: receipt(v) for n,v in patterns().items()}
+        fake = MetadataFake(records)
+        self.assertEqual(channel.metadata_witness("preflight", records, run=fake.run), b"10057")
+        self.assertEqual(len(fake.calls), 8)  # app id, directory, six fixed files
+        for args in fake.calls:
+            self.assertIn("run-as "+q.APP+" ", args[-1])
+            self.assertNotIn("cat ", args[-1])
+            self.assertNotIn("chmod", args[-1])
+            self.assertNotIn("adb root", args[-1])
+            self.assertEqual(args[:4], ["adb", "-s", q.SERIAL, "shell"])
+        with self.assertRaises(channel.SocketFailure):
+            channel.metadata_witness("preflight", records, run=fake.run, expected_uid=b"10058")
 
-class OneTransferTest(unittest.TestCase):
-    def perform(self, fake, correct=b"A\r\n\x00\xff"):
-        return q.transfer_once(q.SHOTS[0], receipt(correct), run=fake.shell, pull=fake.pull)
-
-    def test_kitkat_numeric_metadata_and_no_cleanup_of_unknown_directory(self):
-        row = b"-rw------- 2000 2000 40885 2026-12-28 05:20 payload"
-        def parse(line):
-            return q.permission_witness([line, b"REBILI_COPIED"], "payload", directory=False)
-        self.assertEqual(40885, parse(row))
-        for invalid in (row.replace(b"2000 2000", b"2000 1000"), row.replace(b"2000", b"shell"),
-                        row.replace(b"-rw-------", b"lrwxrwxrwx"), row.replace(b"40885", b"0"),
-                        row.replace(b"40885", b"4194305"), row+b" -> other", row+b"2", row+b"\x0b"):
-            with self.assertRaises(q.TransportFailure):
-                parse(invalid)
-        fake = Fake(b"A", broken="foreign-owner")
-        with self.assertRaises(q.TransportFailure):
-            self.perform(fake)
-        self.assertEqual(len(fake.calls), 1)
-
-    def test_real_six_source_receipts_match_before_one_receive(self):
-        data = {r["name"]: bytes((i*131+17)&255 for i in range(r["length"])) for r in q.expected_preflight()}
-        raw = "".join(f"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE {k} length={len(v)} sha={receipt(v)[1]}\n"
-                      "INSTRUMENTATION_STATUS_CODE: 0\n" for k,v in data.items()).encode()
-        raw += b"INSTRUMENTATION_RESULT: stream=PASS qookie transfer preflight SDK 19\nINSTRUMENTATION_CODE: -1\n"
-        transfer = q.transfer_once
-        def send(name, expected):
-            fake = Fake(data[name])
-            result = transfer(name, expected, run=fake.shell, pull=fake.pull)
-            self.assertEqual(len(fake.calls), 6)
-            return result
-        warning = (b"WARNING: linker: libdvm.so has text relocations. "
-                   b"This is wasting memory and is a security risk. Please fix.\n")
-        for prefix in (b"", warning):
-            with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "transfer_once", side_effect=send) as once:
-                q.run_preflight(prefix+raw, Path(folder))
-                self.assertEqual(once.call_count, 6)
-                self.assertEqual(json.loads((Path(folder)/"qookie-transfer-preflight.json").read_text()),
-                                 q.expected_preflight())
-                with self.assertRaises(q.TransportFailure):
-                    q.run_preflight(prefix+raw.replace(b"length=32767", b"length=32766"), Path(folder))
-                self.assertEqual(once.call_count, 6)
-
-    def test_exact_once_and_no_permission_expansion(self):
-        fake = Fake(b"A\r\n\x00\xff")
-        self.assertEqual(self.perform(fake), fake.payload)
-        self.assertEqual(len(fake.calls), 6)
-        self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
-        self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
-        self.assertIn("umask 077; mkdir /data/local/tmp/rebili-qookie-", fake.calls[0])
-        self.assertIn("umask 077; run-as "+q.APP+" cat files/qookie-geometry/", fake.calls[1])
-        self.assertTrue(fake.calls[3].startswith("ls -ldn "))
-        self.assertTrue(fake.calls[4].startswith("ls -ln "))
-        self.assertTrue(fake.calls[5].startswith("rm "))
-        for i, marker in ((0, "REBILI_CREATED"), (1, "REBILI_COPIED"), (3, "REBILI_CREATED"),
-                          (4, "REBILI_COPIED"), (5, "REBILI_CLEANED")):
-            self.assertTrue(fake.calls[i].endswith(" && echo " + marker))
-        for command in fake.calls:
-            self.assertFalse(any(bad in command for bad in ("printf", "chmod", "adb root", "rm -rf", "/sdcard")))
-
-    def test_stage_listings_reject_missing_marker_and_extra_text_without_pull_or_cleanup(self):
-        for broken, expected in (
-                ("missing-create-marker", {"lineCount": 2, "markerCount": 0, "markerAtLast": False,
-                                           "expectedPathListingCount": 1, "unknownNonWhitespaceCount": 1}),
-                ("extra-create-line", {"lineCount": 3, "markerCount": 1, "markerAtLast": True,
-                                       "expectedPathListingCount": 1, "unknownNonWhitespaceCount": 1}),
-                ("create-warning", {"lineCount": 3, "markerCount": 1, "markerAtLast": True,
-                                    "expectedPathListingCount": 1, "exactLibdvmWarningCount": 1})):
-            fake = Fake(b"A", broken=broken)
+    def test_root_shell_foreign_owner_symlink_size_and_unknown_metadata_rejected(self):
+        records = {n: receipt(v) for n,v in patterns().items()}
+        for fault, stage in (("root","app-owner-id"), ("shell","app-owner-id"), ("wrongid","app-owner-id"),
+                             ("owner","app-meta-owner"), ("mode","app-meta-mode"), ("size","app-meta-size"),
+                             ("extra","app-owner-id"), ("marker","app-owner-id")):
+            fake = MetadataFake(records, fault)
             out = io.StringIO()
-            with self.subTest(broken=broken), contextlib.redirect_stderr(out), self.assertRaises(q.TransportFailure) as caught:
-                self.perform(fake)
-            self.assertEqual(caught.exception.stage, "stage-dir-framing")
-            self.assertEqual(len(fake.calls), 1)
-            self.assertTrue(fake.calls[0].endswith(" && echo REBILI_CREATED"))
-            msg = out.getvalue()
-            prefix = "Legacy Qookie stage listing diagnostic "
-            self.assertTrue(msg.startswith(prefix))
-            self.assertNotIn("/system/bin/sh", msg)
-            self.assertNotIn("synthetic-sensitive-value", msg)
-            self.assertNotIn("text relocations", msg)
-            self.assertNotIn("/data/local/tmp", msg)
-            actual = json.loads(msg[len(prefix):])
-            self.assertEqual(actual.pop("stage"), "stage-dir-framing")
-            self.assertTrue(all(type(value) in (int, bool) for value in actual.values()))
-            for key, value in expected.items():
-                self.assertEqual(actual[key], value)
-
-    def test_partial_and_cleanup_preserve_original_reason_no_retry(self):
-        fake = Fake(b"A", cleanup_bad=True)
-        with self.assertRaises(q.TransportFailure) as caught:
-            self.perform(fake)
-        self.assertEqual(caught.exception.stage, "source-length")
-        self.assertEqual(caught.exception.payload, b"A")
-        self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
-        self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
-
-    def test_copy_and_pull_fail_closed(self):
-        for break_stage, expected, pulls in (("create", "stage-dir-framing", 0), ("foreign-owner", "stage-dir-owner", 0),
-                                               ("copy", "stage-file-framing", 0), ("pull", "pull-once", 1)):
-            fake = Fake(b"A", broken=break_stage)
-            with self.assertRaises(q.TransportFailure) as caught:
-                self.perform(fake)
-            self.assertEqual(caught.exception.stage, expected)
-            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), pulls)
-        fake = Fake(b"A\r\n\x00\xff", cleanup_bad=True)
-        with self.assertRaises(q.TransportFailure) as caught:
-            self.perform(fake)
-        self.assertEqual(caught.exception.stage, "cleanup")
-
-    def test_cleanup_revalidates_without_deleting_unknown_path(self):
-        for broken in ("cleanup-dir-owner", "cleanup-dir-mode", "cleanup-dir-name",
-                       "cleanup-file-owner", "cleanup-file-mode", "cleanup-file-size"):
-            fake = Fake(b"A\r\n\x00\xff", broken=broken)
-            with self.subTest(broken=broken), self.assertRaises(q.TransportFailure) as caught:
-                self.perform(fake)
-            self.assertEqual(caught.exception.stage, "cleanup")
-            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
-            self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
-            self.assertFalse(any("rmdir " in x or x.startswith("rm ") for x in fake.calls))
-        fake = Fake(b"A", broken="cleanup-dir-owner")
-        with self.assertRaises(q.TransportFailure) as caught:
-            self.perform(fake)
-        self.assertEqual(caught.exception.stage, "source-length")
-        self.assertEqual(caught.exception.payload, b"A")
-        self.assertFalse(any("rmdir " in x or x.startswith("rm ") for x in fake.calls))
-
-    def test_unvalidated_payload_is_never_unlinked(self):
-        for broken, stage in (("copy", "stage-file-framing"),
-                              ("stage-file-oversize", "stage-file-size"),
-                              ("stage-file-zero", "stage-file-size")):
-            fake = Fake(b"A", broken=broken)
-            with self.subTest(broken=broken), self.assertRaises(q.TransportFailure) as caught:
-                self.perform(fake)
+            with self.subTest(fault=fault), contextlib.redirect_stderr(out), self.assertRaises(channel.SocketFailure) as caught:
+                channel.metadata_witness("preflight", records, run=fake.run)
             self.assertEqual(caught.exception.stage, stage)
-            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 0)
-            self.assertTrue(fake.calls[2].startswith("ls -ldn "))
-            self.assertTrue(fake.calls[3].startswith("rmdir "))
-            self.assertFalse(any(x.startswith("rm ") for x in fake.calls))
+            self.assertLessEqual(len(fake.calls), 3)
+            for private in ("10057", "10058", "uid=0", "shell)", "untrusted metadata", "files/"):
+                self.assertNotIn(private, out.getvalue())
 
-    def test_actual_sync_receive_attempt_count_and_partial_bytes_mock(self):
-        calls = []
-        class Local:
-            def __truediv__(self, name): return self
-            def __str__(self): return "/synthetic/payload"
-            def is_file(self): return True
-            def stat(self): return SimpleNamespace(st_size=2)
-            def read_bytes(self): return b"xy"
-        def run(args, **kw):
-            calls.append(args)
-            return subprocess.CompletedProcess(args, 1, b"", b"synthetic transfer failed")
-        with mock.patch.object(q.tempfile, "TemporaryDirectory", lambda **kw: contextlib.nullcontext("/synthetic")), \
-             mock.patch.object(q, "Path", lambda name: Local()):
-            with self.assertRaises(q.TransportFailure) as caught:
-                q.pull_once(run, "/data/local/tmp/rebili-qookie-fixture/payload")
-            self.assertEqual(caught.exception.stage, "pull-once")
-            self.assertEqual(caught.exception.payload, b"xy")
-        self.assertEqual(calls, [["adb", "-s", q.SERIAL, "pull",
-                                  "/data/local/tmp/rebili-qookie-fixture/payload", "/synthetic/payload"]])
 
-    def test_private_path_scope(self):
-        fake = Fake(b"A")
-        for path in ("../file.png", "account-data.bin", "/data/private", "hiwear-default.png"):
+class ForwardTest(unittest.TestCase):
+    def fake(self):
+        fwd = object.__new__(channel.Forward)
+        fwd.local, fwd.remote = "localfilesystem:/synthetic/private/socket", "localabstract:rebili-qookie-name"
+        fwd.row = (q.SERIAL, fwd.local, fwd.remote)
+        fwd.root, fwd.path = mock.Mock(), mock.Mock()
+        fwd.path.exists.return_value = False
+        fwd.path.is_symlink.return_value = False
+        fwd.path.__fspath__ = lambda self: "/synthetic/private/socket"
+        fwd.root_witness, fwd.socket_witness = mock.Mock(), mock.Mock()
+        fwd.attempted, fwd.run = False, mock.Mock()
+        fwd.socket_identity = None
+        return fwd
+
+    def test_no_rebind_exact_mapping_and_only_our_remove(self):
+        fwd = self.fake()
+        fwd.matching = mock.Mock(side_effect=[[], [fwd.row], [fwd.row], []])
+        with mock.patch.object(channel, "command", return_value=b"") as action:
+            fwd.start()
+            fwd.close()
+        self.assertEqual(action.call_args_list, [
+            mock.call(["forward", "--no-rebind", fwd.local, fwd.remote], "forward-add", run=fwd.run),
+            mock.call(["forward", "--remove", fwd.local], "forward-remove", run=fwd.run),
+        ])
+        fwd.root.rmdir.assert_called_once()
+
+    def test_foreign_or_stale_mapping_never_removed(self):
+        fwd = self.fake()
+        fwd.attempted = True
+        fwd.matching = mock.Mock(return_value=[("emulator-5556", fwd.local, fwd.remote)])
+        with mock.patch.object(channel, "command") as action, self.assertRaises(channel.SocketFailure):
+            fwd.close()
+        action.assert_not_called()
+        fwd.path.unlink.assert_not_called()
+        fwd.root.rmdir.assert_not_called()
+
+    def test_real_private_host_unix_listener_and_exact_inode_witness(self):
+        # Real filesystem/AF_UNIX on host only; adb mapping is deliberately
+        # simulated. The natural API19 workflow verifies the actual forward.
+        fwd = channel.Forward("rebili-qookie-"+"a"*24)
+        fwd.attempted = True
+        fwd.matching = mock.Mock(return_value=[])
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            fwd.root_witness()
+            listener.bind(str(fwd.path))
+            listener.listen(1)
+            fwd.socket_witness()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.connect(str(fwd.path))
+                accepted, _ = listener.accept()
+                with accepted:
+                    client.sendall(b"\x00\r\n\xff")
+                    self.assertEqual(receive(accepted, 4), b"\x00\r\n\xff")
+            listener.close()
+            fwd.close()
+            self.assertFalse(fwd.root.exists())
+        finally:
+            listener.close()
+            # Only this test's own unique directory, not production guest paths.
+            if fwd.path.exists():
+                fwd.path.unlink()
+            if fwd.root.exists():
+                fwd.root.rmdir()
+
+    def test_runner_start_error_never_exports_capability(self):
+        token = b"A"*32
+        def broken(*args, **kwargs):
+            raise OSError("synthetic-private-token-"+token.hex())
+        with self.assertRaises(channel.SocketFailure) as caught:
+            channel.TransferRunner("preflight", "rebili-qookie-"+"a"*24, token, popen=broken)
+        self.assertEqual(str(caught.exception), "socket-runner-start")
+        self.assertNotIn(token.hex(), str(caught.exception))
+
+    def test_untrusted_forward_list_line_rejected(self):
+        for output in (b"private\n", b"emu a b extra\n", b"emu a b\x01\n"):
+            with mock.patch.object(channel, "command", return_value=output), self.assertRaises(channel.SocketFailure):
+                channel.forwarding_rows(mock.Mock())
+
+
+class OriginalProofTest(unittest.TestCase):
+    def test_preflight_exact_original_receipts_and_second_session_required(self):
+        data = patterns()
+        raw = "".join(f"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE {name} length={len(value)} sha={receipt(value)[1]}\n"
+                      "INSTRUMENTATION_STATUS_CODE: 0\n" for name,value in data.items()).encode()
+        raw += b"INSTRUMENTATION_RESULT: stream=PASS qookie transfer preflight SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        def receive_originals(mode, records, out, consume):
+            self.assertEqual(mode, "preflight")
+            self.assertEqual(tuple(records), q.PREFLIGHT)
+            for name, value in data.items():
+                self.assertEqual(records[name], receipt(value))
+                consume(name, value, records[name])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "receive_originals",
+                                                                          side_effect=receive_originals) as receive:
+            q.run_preflight(raw, Path(folder))
+            self.assertEqual(receive.call_count, 1)
+            self.assertEqual(json.loads((Path(folder)/"qookie-transfer-preflight.json").read_text()),
+                             q.expected_preflight())
             with self.assertRaises(q.TransportFailure):
-                q.transfer_once(path, receipt(b"A"), run=fake.shell, pull=fake.pull)
-        self.assertEqual(fake.calls, [])
+                q.run_preflight(raw.replace(b"length=32767", b"length=32766"), Path(folder))
+            self.assertEqual(receive.call_count, 1)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "receive_originals",
+                     side_effect=channel.SocketFailure("socket-runner-terminal")):
+            with self.assertRaises(q.TransportFailure):
+                q.run_preflight(raw, Path(folder))
+            self.assertFalse((Path(folder)/"qookie-transfer-preflight.json").exists())
+            self.assertTrue((Path(folder)/"qookie-transport-failure/receipt.json").exists())
 
 
 if __name__ == "__main__":

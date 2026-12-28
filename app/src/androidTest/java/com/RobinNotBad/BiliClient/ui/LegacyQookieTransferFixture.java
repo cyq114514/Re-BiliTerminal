@@ -97,6 +97,29 @@ final class LegacyQookieTransferFixture {
         for (String name : shotNames()) emit(runner, directory, name, name + ".b64");
     }
 
+    /** Second instrumentation: read only the closed originals, never launch a renderer. */
+    static String serve(Instrumentation runner, Bundle args) throws Exception {
+        isolated(runner);
+        String mode = args.getString("qookieMode");
+        List<String> filenames = new ArrayList<>();
+        final File directory;
+        if ("preflight".equals(mode)) {
+            directory = directory(runner, "qookie-transfer-fixture", false);
+            for (int size : SIZES) filenames.add("bytes-" + size + ".bin");
+        } else if ("capture".equals(mode)) {
+            directory = directory(runner, "qookie-geometry", false);
+            for (String name : shotNames()) filenames.add(name + ".b64");
+        } else {
+            throw new AssertionError("unexpected Qookie socket fixture");
+        }
+        try {
+            LegacyQookieSocketSession.serve(runner, args, mode, directory, filenames);
+        } finally {
+            args.remove("qookieToken");
+        }
+        return mode;
+    }
+
     private static void emit(Instrumentation runner, File directory, String name, String filename) throws Exception {
         byte[] buffer = new byte[8192];
         final char[] hex = "0123456789abcdef".toCharArray();

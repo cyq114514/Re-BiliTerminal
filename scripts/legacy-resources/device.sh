@@ -419,7 +419,7 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || ( $API == 21 && $suite == menu-glyphs ) || ( $API == 19 && $suite == legacy-resources ) ]]; then
+    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) || ( $API == 19 && $suite == legacy-resources ) ]]; then
         # Preserve the new mandatory evidence verbatim: deleting embedded CR
         # could turn a malformed field into an apparently valid receipt.
         timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
@@ -448,7 +448,7 @@ run_suite() {
         # payloads or exception text. These are hints, not runner evidence.
         # The automatic suite already uses an envelope-bound red-only
         # diagnostic in evidence.py; never fall back to substring matching.
-        grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
+        grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract|LegacyImageCacheBudgetAcceptance)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
     if (( proof_rc != 0 )); then return "$proof_rc"; fi
     last_suite=$current_suite
@@ -457,8 +457,9 @@ run_suite() {
 }
 phase device-exercise
 if [[ $API == 19 ]]; then
-    # Actual API19 byte fixture, separate from all original UI tests. Fail
-    # closed if stock shell/sync or the inherited private-source fd is unsuitable.
+    # Actual API19 byte producer, separate from all original UI tests. Its
+    # independent transfer-only app socket must acknowledge the original bytes
+    # and produce its own real terminal receipt before the next suite.
     current_suite=qookie-transfer-preflight
     qookie_transfer_started=1
     timeout -k 5 90 adb shell am instrument -w -r -e suite qookie-transfer-preflight "$runner" \
@@ -634,6 +635,20 @@ for scale in 100 180; do
         done
     done
 done
+# Independent pairs on the existing offline AVD. run_suite force-stops the actual
+# debug app before every phase. No pm clear between set/cold; the only carried
+# state is the UI-chosen budget. Each pair restores that test key to absence.
+for shape_scale in square:100 round:180; do
+    shape=${shape_scale%:*}; scale=${shape_scale#*:}
+    run_suite "image-budget-set-$shape" "$scale" 150
+    for stage in before selected; do
+        copy_menu_shot "image-budget-$shape-$scale-$stage.png" image-budget
+    done
+    run_suite "image-budget-cold-$shape" "$scale" 150
+    copy_menu_shot "image-budget-$shape-$scale-reopened.png" image-budget
+    python3 -B scripts/legacy-resources/evidence.py image-budget-pair "$API" "$shape" "$scale" legacy-evidence
+done
+printf 'API %s: real download/storage image budget UI square 1x and logical round 1.8x, separate force-stop process phases, default/current Glide factory, cancel and persistent selection; no cache eviction or physical round hardware claimed.\n' "$API" >>"$GITHUB_STEP_SUMMARY"
 # API 19/21 lack getActiveNotifications(). Observe NotificationManagerService while
 # the process is alive, and acknowledge each expected system state. No synthetic PASS.
 # A clean, account-free test app follows the already recorded icon/codename

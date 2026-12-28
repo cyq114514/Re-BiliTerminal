@@ -4,38 +4,17 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import struct
-import subprocess
-import tempfile
 from pathlib import Path
 
 from evidence import screenshot
 
-APP = "com.RobinNotBad.BiliClient.re.test"
-SERIAL = "emulator-5554"
-MAX_BYTES = 4 * 1024 * 1024
-MAX_TRANSCRIPT = 512 * 1024
-SIZES = (32767, 32768, 32769, 65535, 65536, 65537)
-SUFFIXES = ("hud-135", "hud-148", "hud-150", "wheel-102-off", "wheel-102-on", "wheel-113-off",
-            "wheel-113-on", "wheel-113-rotated-on", "fan-102-off", "fan-102-on", "fan-113-off",
-            "fan-113-on", "fan-113-rotated-on")
-SHOTS = tuple(
-    f"qookie-{width}x240-{dpi}-{suffix}.png"
-    for width in (240, 320) for dpi in (160, 288) for suffix in SUFFIXES
-) + tuple(
-    f"qookie-window-240x240-288-hud-{r}{suffix}.png"
-    for r in (135, 148, 150) for suffix in ("", "-seek-0", "-seek-25", "-seek-75", "-seek-100")
-) + tuple(f"qookie-240x240-288-{style}-113-default-10-on.png" for style in ("wheel", "fan"))
-PREFLIGHT = tuple(f"bytes-{n}.bin" for n in SIZES)
-MARKER = "LEGACY_QOOKIE_SOURCE"
-# KitKat am execs app_process via the old PTY shell (stdout and stderr share
-# the slave). AOSP 4.4.4_r2 bionic linker.cpp emits this exact loader warning;
-# the identical line was observed in this API19 job's preceding PM commands.
-# It may be a single pre-run prefix, never a runner receipt or a generic filter.
-KITKAT_LIBDVM_LINKER_PREFIX = ("WARNING: linker: libdvm.so has text relocations. "
-                               "This is wasting memory and is a security risk. Please fix.")
-ADB = ["adb", "-s", SERIAL]
+# Stock KitKat emulator adbd remains root after the existing offline fence
+# and has no unroot service. Do not accept root-owned staging or alter it:
+# this module now validates source receipts, and the app-owned socket module
+# transfers originals from the debuggable synthetic test process.
+from qookie_socket_transport import (APP, SERIAL, MAX_BYTES, MAX_TRANSCRIPT, SIZES, SHOTS, PREFLIGHT,
+                                     MARKER, KITKAT_LIBDVM_LINKER_PREFIX, SocketFailure, receive_originals)
 
 
 class TransportFailure(Exception):
@@ -165,152 +144,6 @@ def validate_png(name, payload):
         raise TransportFailure("png-evidence", payload) from None
 
 
-def shell_lines(run, script, stage):
-    try:
-        proc = run(ADB + ["shell", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                   timeout=12, check=False)
-    except (OSError, subprocess.SubprocessError):
-        raise TransportFailure(stage) from None
-    require(proc.returncode == 0 and not proc.stderr and len(proc.stdout) <= 1024, stage)
-    out = proc.stdout.replace(b"\r\n", b"\n")
-    require(b"\r" not in out and out.endswith(b"\n"), stage)
-    return out[:-1].split(b"\n")
-
-
-def listing_diagnostic(lines, pattern, marker, mode, directory, stage):
-    # Red only, on the already bounded shell response. Preserve the original
-    # strict failure stage without leaking any guest text, path, ID or mode.
-    matched = [(i, pattern.fullmatch(line)) for i, line in enumerate(lines)]
-    matched = [(i, fields) for i, fields in matched if fields is not None]
-    recognized = {i for i, _ in matched}
-    report = {
-        "stage": stage,
-        "lineCount": len(lines),
-        "markerCount": sum(line == marker for line in lines),
-        "markerAtLast": bool(lines and lines[-1] == marker),
-        "emptyLines": sum(line == b"" for line in lines),
-        "whitespaceLines": sum(bool(line) and not line.strip() for line in lines),
-        "expectedPathListingCount": len(matched),
-        "expectedModeCount": sum(fields[1] == mode for _, fields in matched),
-        "expectedOwnerCount": sum(fields[2] == fields[3] == b"2000" for _, fields in matched),
-        "unknownNonWhitespaceCount": sum(bool(line.strip()) and i not in recognized and line != marker
-                                         for i, line in enumerate(lines)),
-        "exactLibdvmWarningCount": sum(line == KITKAT_LIBDVM_LINKER_PREFIX.encode("ascii") for line in lines),
-        "controlLines": sum(any(byte < 32 or 127 <= byte <= 159 for byte in line) for line in lines),
-    }
-    if not directory:
-        report["boundedSizeCount"] = sum(bool(re.fullmatch(rb"[1-9][0-9]{0,6}", fields[4]))
-                                         and int(fields[4]) <= MAX_BYTES for _, fields in matched)
-    print("Legacy Qookie stage listing diagnostic " + json.dumps(report, sort_keys=True), file=os.sys.stderr)
-
-
-def permission_witness(lines, basename, *, directory):
-    # Android 4.4.4 toolbox ls -ln prints the numeric uid/gid, no nlink,
-    # a decimal byte count only for regular files, then date, time and basename.
-    stage = "stage-dir" if directory else "stage-file"
-    marker = b"REBILI_CREATED" if directory else b"REBILI_COPIED"
-    mode = b"drwx------" if directory else b"-rw-------"
-    pattern = re.compile(rb"([^ ]+) +([0-9]+) +([0-9]+) +" +
-                         (b"" if directory else rb"([0-9]+) +") +
-                         rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} " +
-                         re.escape(basename.encode("ascii")))
-    if len(lines) != 2 or lines[1] != marker:
-        listing_diagnostic(lines, pattern, marker, mode, directory, stage + "-framing")
-        raise TransportFailure(stage + "-framing")
-    fields = pattern.fullmatch(lines[0])
-    if fields is None:
-        listing_diagnostic(lines, pattern, marker, mode, directory, stage + "-listing")
-        raise TransportFailure(stage + "-listing")
-    require(fields[1] == mode, stage + "-mode")
-    require(fields[2] == fields[3] == b"2000", stage + "-owner")
-    if not directory:
-        require(re.fullmatch(rb"[1-9][0-9]{0,6}", fields[4]) and int(fields[4]) <= MAX_BYTES,
-                stage + "-size")
-        return int(fields[4])
-
-
-def pull_once(run, stage_path):
-    with tempfile.TemporaryDirectory(prefix="rebili-qookie-bytes-") as temp:
-        path = Path(temp) / "payload"
-        ok = False
-        try:
-            proc = run(ADB + ["pull", stage_path, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       timeout=12, check=False)
-            ok = proc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            pass
-        payload = path.read_bytes() if path.is_file() and path.stat().st_size <= MAX_BYTES else None
-        if not ok or payload is None:
-            raise TransportFailure("pull-once", payload)
-        return payload
-
-
-def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
-    if name in SHOTS:
-        source = "files/qookie-geometry/" + name + ".b64"
-    elif name in PREFLIGHT:
-        source = "files/qookie-transfer-fixture/" + name
-    else:
-        raise TransportFailure("not-fixed-fixture")
-    # Fresh shell-owned directory, no permission expansion, no external storage.
-    # Remote redirection is opened by the shell, not by changing the app's permissions.
-    # Stock KitKat mksh lacks the optional printf builtin and toolbox has no
-    # printf executable. Its echo builtin writes these fixed, option-free
-    # ASCII markers with one LF, without any dynamic arguments.
-    stage = "/data/local/tmp/rebili-qookie-" + secrets.token_hex(12)
-    dest = stage + "/payload"
-    created = False
-    staged = None
-    failure = None
-    result = None
-    try:
-        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ldn {stage} && echo REBILI_CREATED",
-                             "stage-create")
-        permission_witness(create, stage.rsplit("/", 1)[1], directory=True)
-        created = True
-        copied = shell_lines(run, f"umask 077; run-as {APP} cat {source} >{dest} && ls -ln {dest} && "
-                             "echo REBILI_COPIED", "copy-once")
-        staged = permission_witness(copied, "payload", directory=False)
-        result = pull(run, dest)  # exactly one binary sync-service receive
-        if len(result) != staged:
-            raise TransportFailure("pull-length", result)
-        verify_source(result, expected)
-    except TransportFailure as exc:
-        failure = exc
-    finally:
-        if created:
-            try:
-                # Ownership can change after the creation/copy witness. Never
-                # unlink an unknown payload or a directory we cannot revalidate.
-                # These fixed path/mode/owner/size checks apply only to the
-                # random shell-private namespace of this offline test AVD;
-                # they are not an adversarial same-UID TOCTOU guarantee.
-                check_dir = shell_lines(run, f"ls -ldn {stage} && echo REBILI_CREATED",
-                                        "cleanup-dir-check")
-                permission_witness(check_dir, stage.rsplit("/", 1)[1], directory=True)
-                if staged is not None:
-                    check_file = shell_lines(run, f"ls -ln {dest} && echo REBILI_COPIED",
-                                             "cleanup-file-check")
-                    require(permission_witness(check_file, "payload", directory=False) == staged,
-                            "cleanup-file-size-changed")
-                    command = f"rm {dest} && rmdir {stage}"
-                else:
-                    # No validated regular payload exists. At most retire a
-                    # proven-empty directory. rmdir itself rejects nonempty.
-                    command = f"rmdir {stage}"
-                clean = shell_lines(run, command + " && echo REBILI_CLEANED", "cleanup")
-                require(clean == [b"REBILI_CLEANED"], "cleanup")
-            except TransportFailure as exc:
-                # Never hide the original failed data receipt behind cleanup.
-                # Keep fixed cleanup-phase identifiers, not permission/path text.
-                print("Legacy Qookie fixture cleanup failed stage=" + exc.stage, file=os.sys.stderr)
-                if failure is None:
-                    failure = TransportFailure("cleanup", result)
-    if failure is not None:
-        raise failure
-    return result
-
-
 def archive_failure(out, name, expected, exc):
     # Called only for the fixed synthetic Qookie/preflight inventory, never account data.
     print(f"Legacy Qookie transfer failed name={name} stage={exc.stage}", file=os.sys.stderr)
@@ -336,21 +169,32 @@ def expected_preflight():
     return records
 
 
+def checked_session(mode, records, out, consume):
+    try:
+        receive_originals(mode, records, out, consume)
+    except SocketFailure as exc:
+        if exc.name in records:
+            archive_failure(out, exc.name, records[exc.name], exc)
+        else:
+            # Session failures precede or follow a source; don't misattribute
+            # unknown data to the first file or export unbound bytes.
+            archive_failure(out, "session", (None, None), SocketFailure(exc.stage))
+        raise TransportFailure(exc.stage, exc.payload) from None
+
+
 def run_preflight(raw, out):
     records = source_receipts(raw, fixture=True)
-    proof = []
-    for name, size in zip(PREFLIGHT, SIZES):
-        known = bytes((i * 131 + 17) & 255 for i in range(size))
-        expected = len(known), hashlib.sha256(known).hexdigest()
-        require(records[name] == expected, "preflight-producer")
-        try:
-            received = transfer_once(name, expected)
-            if received != known:
-                raise TransportFailure("byte-preflight", received)
-        except TransportFailure as exc:
-            archive_failure(out, name, expected, exc)
-            raise
-        proof.append({"name": name, "length": expected[0], "sha256": expected[1]})
+    proof = expected_preflight()
+    known = {name: bytes((i * 131 + 17) & 255 for i in range(size))
+             for name, size in zip(PREFLIGHT, SIZES)}
+    for row in proof:
+        require(records[row["name"]] == (row["length"], row["sha256"]), "preflight-producer")
+
+    def consume(name, received, expected):
+        if received != known[name]:
+            raise SocketFailure("byte-preflight", name, received)
+
+    checked_session("preflight", records, out, consume)
     with (out / "qookie-transfer-preflight.json").open("x") as f:
         json.dump(proof, f, indent=2)
         f.write("\n")
@@ -366,15 +210,16 @@ def run_capture(raw, out):
         raise TransportFailure("preflight-required") from None
     require(proof == expected_preflight(), "preflight-required")
     records = source_receipts(raw)
-    for name, expected in records.items():
+
+    def consume(name, payload, expected):
         try:
-            payload = transfer_once(name, expected)
             image = validate_png(name, payload)
             with (out / name).open("xb") as f:
                 f.write(image)
         except TransportFailure as exc:
-            archive_failure(out, name, expected, exc)
-            raise
+            raise SocketFailure(exc.stage, name, exc.payload) from None
+
+    checked_session("capture", records, out, consume)
     print(f"Legacy Qookie source-bound original frames verified={len(records)}")
 
 
