@@ -7,9 +7,12 @@ import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.RadioButton;
@@ -510,12 +513,15 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         SettingSection bound; //当前绑定的设置项；重绑 setText 期间置空，防止把本项值串写进其他项的 key
 
         private RoundPlayerUi.CrownSteps gainSteps;
+        private SettingSection enterOwner;
+        private long enterDownTime = -1L;
 
         public InputHolder(@NonNull View itemView) {
             super(itemView);
             input = itemView.findViewById(R.id.setting_input_edittext);
             desc = itemView.findViewById(R.id.setting_input_desc);
             name = itemView.findViewById(R.id.setting_input_name);
+            input.setOnEditorActionListener((v, action, event) -> handleNumberEnter(action, event));
             //输入框聚焦时把本行滚进视口（适配审计 20261107 P2-20）：输入条目在列表中下部时，
             //即便列表页已补 adjustResize，光标行也可能停在 IME 后面；聚焦即定位一次
             input.setOnFocusChangeListener((v, hasFocus) -> {
@@ -597,6 +603,47 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             });
         }
 
+        /**
+         * Numeric settings are single-line actionDone editors, and persist valid text
+         * immediately. Android's bare ENTER nevertheless advances FOCUS_DOWN and
+         * throws in TextView.onKeyUp if the returned View rejects requestFocus.
+         * Consume this exact key pair through the editor callback, retain ordinary
+         * successful focus navigation, and leave the editor alone on a rejected move.
+         * Other keys, real IME action codes and multi-line editing stay on Android's path.
+         */
+        private boolean handleNumberEnter(int action, KeyEvent event) {
+            if (action != EditorInfo.IME_NULL || event == null
+                    || event.getKeyCode() != KeyEvent.KEYCODE_ENTER) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && enterDownTime == event.getDownTime()) {
+                SettingSection owner = enterOwner;
+                enterOwner = null;
+                enterDownTime = -1L;
+                // RecyclerView can rebind a holder during a held key. In that case
+                // consume the matching release without moving the new item's focus.
+                if (owner == null || owner != bound || event.isCanceled()
+                        || !event.hasNoModifiers() || !input.isFocused() || !input.isEnabled()) return true;
+                View next = input.focusSearch(View.FOCUS_DOWN);
+                if (next != null && next.requestFocus(View.FOCUS_DOWN)) return true;
+                // A generated IME Enter with no usable successor is a Done action,
+                // not a reason to force focus. Actual IME_ACTION_DONE remains native.
+                if ((event.getFlags() & KeyEvent.FLAG_EDITOR_ACTION) != 0) {
+                    InputMethodManager ime = (InputMethodManager) input.getContext()
+                            .getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (ime != null && input.getWindowToken() != null && ime.isActive(input))
+                        ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
+                }
+                return true;
+            }
+            if (event.getAction() != KeyEvent.ACTION_DOWN || !event.hasNoModifiers()
+                    || bound == null || !("input_int".equals(bound.type) || "input_float".equals(bound.type))
+                    || (input.getImeOptions() & EditorInfo.IME_MASK_ACTION) != EditorInfo.IME_ACTION_DONE
+                    || input.getKeyListener() == null || input.hasOnClickListeners()
+                    || !input.isFocused() || !input.isEnabled()) return false;
+            enterOwner = bound;
+            enterDownTime = event.getDownTime();
+            return true;
+        }
+
         public void bind(SettingSection settingSection) {
             if (settingSection.desc == null || settingSection.desc.isEmpty())
                 desc.setVisibility(View.GONE);
@@ -606,6 +653,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             }
             name.setText(settingSection.name);
             bound = null;
+            enterOwner = null;
             if (gainSteps != null) gainSteps.reset();
             input.setError(null);
             switch (settingSection.type) {
