@@ -193,9 +193,11 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 return;
             }
             if (shortMediaCase != null) {
-                if (!"expiry".equals(shortMediaCase) && !"manual".equals(shortMediaCase))
+                if ("enhanced".equals(shortMediaCase)) {
+                    ShortVideoLoadDeviceTest.enhanced(this);
+                } else if (!"expiry".equals(shortMediaCase) && !"manual".equals(shortMediaCase))
                     throw new IllegalArgumentException("unknown short-media case");
-                ShortVideoLoadDeviceTest.run(this, "manual".equals(shortMediaCase));
+                else ShortVideoLoadDeviceTest.run(this, "manual".equals(shortMediaCase));
                 result.putString("stream", "PASS short-media " + shortMediaCase + " SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
