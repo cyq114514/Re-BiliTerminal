@@ -9,11 +9,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.ContextThemeWrapper;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -101,6 +104,270 @@ public class SettingsControlsTest {
         edit.setText("1.5");
         assertNotNull(edit.getError());
         assertFalse(prefs.contains("player_danmaku_transparency"));
+    }
+
+    // The real Settings input row uses actionDone even for hardware Enter.
+    // A deliberately unrequestable FOCUS_DOWN result models precisely the
+    // Android TextView.onKeyUp failure condition; it does not claim to identify
+    // the original watch's particular next focus target.
+    private static class EnterHost extends LinearLayout {
+        EditText editor;
+        SettingsAdapter.InputHolder holder;
+        View next;
+        int searches;
+
+        EnterHost(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        @Override public View focusSearch(View focused, int direction) {
+            if (focused == editor && direction == View.FOCUS_DOWN) {
+                searches++;
+                return next;
+            }
+            return super.focusSearch(focused, direction);
+        }
+    }
+
+    private EnterHost actualNumberInput(boolean nextCanFocus) {
+        EnterHost host = new EnterHost(context);
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_input, host, false);
+        SettingsAdapter.InputHolder holder = new SettingsAdapter.InputHolder(row);
+        host.holder = holder;
+        holder.bind(new SettingSection("input_int", "快进快退秒数",
+                "player_doubletap_seek_seconds", "", "10"));
+        host.addView(row);
+        host.editor = row.findViewById(R.id.setting_input_edittext);
+        host.next = new View(context);
+        host.next.setFocusable(nextCanFocus);
+        host.next.setFocusableInTouchMode(nextCanFocus);
+        host.addView(host.next, new LinearLayout.LayoutParams(100, 100));
+        activity.setContentView(host);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("actual setting editor must take focus", host.editor.requestFocus());
+        assertTrue(host.editor.isFocused());
+        assertEquals(EditorInfo.IME_ACTION_DONE, host.editor.getImeOptions() & EditorInfo.IME_MASK_ACTION);
+        assertFalse(host.editor.hasOnClickListeners());
+        host.editor.setText("15");
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+        assertSame("actual FOCUS_DOWN search must use the supplied next view",
+                host.next, host.editor.focusSearch(View.FOCUS_DOWN));
+        host.searches = 0;
+        return host;
+    }
+
+    private void actualEnter(EditText editor) {
+        long now = SystemClock.uptimeMillis();
+        assertTrue(editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertTrue(editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+    }
+
+    @Test public void numberEditorBareEnterDoesNotCrashOnRejectedNextFocus() {
+        EnterHost host = actualNumberInput(false);
+        assertFalse("fixture target really must reject focus", host.next.requestFocus(View.FOCUS_DOWN));
+        assertTrue(host.editor.isFocused());
+        // Before the fix, the actual Android TextView hardware ENTER path
+        // throws the same IllegalStateException as the API 27 crash report.
+        actualEnter(host.editor);
+        assertEquals("one real focus search", 1, host.searches);
+        assertTrue("a rejected focus move must keep the existing editor", host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void numberEditorBareEnterKeepsNormalFocusNavigation() {
+        EnterHost host = actualNumberInput(true);
+        actualEnter(host.editor);
+        assertEquals("one real focus search", 1, host.searches);
+        assertTrue("a valid next view must still receive focus", host.next.isFocused());
+        assertFalse(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void numberEditorEnterWithoutNextViewKeepsSavedValue() {
+        EnterHost host = actualNumberInput(false);
+        host.next = null;
+        actualEnter(host.editor);
+        assertEquals(1, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void realImeDoneDoesNotBecomeHardwareFocusAdvance() {
+        EnterHost host = actualNumberInput(true);
+        host.editor.onEditorAction(EditorInfo.IME_ACTION_DONE);
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void recycledMultilineEditorStillInsertsEnter() {
+        EnterHost host = actualNumberInput(false);
+        host.holder.bind(new SettingSection("input_string", "弹幕屏蔽词", "danmaku_blocked_words", "", ""));
+        host.editor.setText("test");
+        host.editor.setSelection(host.editor.length());
+        host.searches = 0;
+        long now = SystemClock.uptimeMillis();
+        host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
+        host.editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
+        assertEquals("test\n", host.editor.getText().toString());
+        assertEquals("test\n", prefs.getString("danmaku_blocked_words", ""));
+        assertEquals(0, host.searches);
+    }
+
+    @Test public void canceledEnterDoesNotAdvanceFocus() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, 0)));
+        host.editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void generatedImeEnterAlsoHandlesRejectedFocus() {
+        EnterHost host = actualNumberInput(false);
+        long now = SystemClock.uptimeMillis();
+        int flags = KeyEvent.FLAG_EDITOR_ACTION | KeyEvent.FLAG_SOFT_KEYBOARD;
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, flags)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, flags)));
+        assertEquals(1, host.searches);
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void enterReleaseAfterRebindDoesNotMoveNewItemFocus() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        host.holder.bind(new SettingSection("input_int", "字幕竖直偏移", "player_subtitle_offset_y", "", "0"));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+        assertFalse(prefs.contains("player_subtitle_offset_y"));
+    }
+
+    @Test public void frameworkGeneratedEnterUsesSharedEventTimeNotDownTime() {
+        EnterHost host = actualNumberInput(false);
+        long now = SystemClock.uptimeMillis();
+        int flags = KeyEvent.FLAG_EDITOR_ACTION | KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        // Android 8.1 TextView.onEditorAction constructs UP(nowLater, originalEventTime).
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now + 20, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertEquals("the real generated pair still tries its one next focus", 1, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void unmatchedGeneratedEnterReleaseDoesNotNavigate() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        int flags = KeyEvent.FLAG_EDITOR_ACTION | KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now + 20, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertEquals("neither timestamp matches the owned generated DOWN", 0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void generatedEnterWithDifferentDeviceCannotClaimHeldEditor() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        int flags = KeyEvent.FLAG_EDITOR_ACTION | KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now + 20, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, flags)));
+        assertEquals("same generation timestamp is not enough across devices", 0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void generatedEnterReleaseAfterRebindCannotNavigate() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        int flags = KeyEvent.FLAG_EDITOR_ACTION | KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE;
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        host.holder.bind(new SettingSection("input_int", "字幕竖直偏移", "player_subtitle_offset_y", "", "0"));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now + 20, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0, 0, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+        assertFalse(prefs.contains("player_subtitle_offset_y"));
+    }
+
+    @Test public void heldEnterRepeatAfterRebindDoesNotArmNewNumericRow() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        host.holder.bind(new SettingSection("input_int", "字幕竖直偏移", "player_subtitle_offset_y", "", "0"));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 50, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 1)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 60, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+        assertFalse(prefs.contains("player_subtitle_offset_y"));
+    }
+
+    @Test public void heldEnterRepeatCannotInsertNewlineIntoRecycledMultilineRow() {
+        EnterHost host = actualNumberInput(false);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        host.holder.bind(new SettingSection("input_string", "弹幕屏蔽词", "danmaku_blocked_words", "", ""));
+        host.editor.setText("keep");
+        host.editor.setSelection(host.editor.length());
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 50, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 1)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 60, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertEquals("keep", host.editor.getText().toString());
+        assertEquals("keep", prefs.getString("danmaku_blocked_words", ""));
+        assertEquals(0, host.searches);
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void standalonePhysicalReleaseRetainsNativeFocusBehavior() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertEquals("the ordinary native focus search is not intercepted", 1, host.searches);
+        assertTrue(host.next.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void repeatWithoutInitialDownCannotArmFocusMove() {
+        EnterHost host = actualNumberInput(true);
+        long now = SystemClock.uptimeMillis();
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 50, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 1)));
+        assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now + 60, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertEquals(0, host.searches);
+        assertTrue(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
     }
 
     @Test public void dashRebindsOnlyDependentRowAndStopsAfterDetach() {
