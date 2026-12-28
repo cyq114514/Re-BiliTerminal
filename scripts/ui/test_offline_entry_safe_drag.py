@@ -49,7 +49,9 @@ class OfflineEntrySafeDragTest(unittest.TestCase):
         self.assertIn("score[0]>=.45&&score[1]>=20", reach)
         self.assertIn("if(successive>=2)", reach)
         self.assertNotIn("injectInputEvent", reach)
-        self.assertIn("assertFalse(\"actual round entry path overlaps a higher/ambiguous window\",Rect.intersects(path,bounds))", source)
+        self.assertIn('ENTRY_OVERLAP_ASSERTION="actual round entry path overlaps a higher/ambiguous window"', source)
+        self.assertIn("boolean overlap=Rect.intersects(path,bounds);", source)
+        self.assertIn("assertFalse(overlap?entryOverlapFailure(path,bounds,layer,ownerLayer):ENTRY_OVERLAP_ASSERTION,overlap);", source)
         self.assertIn("up?dy>0:dy<0", source)
         self.assertIn("sendPointerSync(e)", source)
 
