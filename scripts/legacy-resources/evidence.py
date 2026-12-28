@@ -322,9 +322,7 @@ def verify_hiwear_files(folder,transcript,shape,scale):
             check(hashlib.sha256(data).hexdigest()==digest,"HiWear screenshot digest mismatch")
             check(screenshot(base64.b64encode(data))==data,"invalid original PNG")
             check(struct.unpack(">II",data[16:24])==(width,height),"HiWear screenshot dimensions mismatch")
-def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
-    """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
-    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+def _watch_records(lines, result_index, mode, scale):
     # API19's boxed linker emits a benign startup warning on stdout before the
     # instrumentation stream. It has no owner and must not be parsed as a receipt.
     nonempty = [(index, line) for index, line in enumerate(lines)
@@ -335,7 +333,7 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
     found = []
     if mode is None:
         check(not any("WATCH_LATER_" in line for line in lines), "unexpected Watch Later evidence")
-        return codes, frames
+        return codes, frames, found, None, nonempty
     prefix = f"watch-later-{mode[2]}-{scale}-{mode[1]}"
     # No arbitrary status0/status2, unknown markers, leading/trailing garbage,
     # unpaired multiline streams or hidden duplicate phases in this new runner.
@@ -404,6 +402,25 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
                   or (overflow==1 and ((direction=="forward" and movement>0) or (direction=="backward" and movement<0))),
                   "unproven actual crown overflow/direction")
             found.append("crown")
+    return codes, frames, found, overflow, nonempty
+
+
+def _options_order(overflow, scale):
+    def pair(name): return ["frame:"+name+"-first","frame:"+name]
+    expected=["list","frame:last-card","stage:last-back","frame:first-card","frame:opened","crown"]
+    if overflow:expected.append("frame:crown")
+    for i in range(4):expected+=pair(f"option{i}")+[f"stage:option{i}"]
+    expected+=pair("cancel")+["stage:cancel"]
+    if scale=="100":expected.append("stage:ordinary")
+    return expected
+
+
+def watch_later_progress(lines, result_index, suite, api, scale, require_terminal=True):
+    """Strict Watch Later-only stream/code envelopes, exact ordered actual proofs."""
+    mode = re.fullmatch(r"watch-later-(options|removal)-(square|round)", suite)
+    codes, frames, found, overflow, nonempty = _watch_records(lines, result_index, mode, scale)
+    if mode is None:
+        return codes, frames
     if require_terminal:
         terminal=[line for index,line in nonempty if index>=result_index]
         check(len(terminal)==2 and terminal[0].startswith("INSTRUMENTATION_RESULT: stream=")
@@ -415,11 +432,7 @@ def watch_later_progress(lines, result_index, suite, api, scale, require_termina
     def pair(name): return ["frame:"+name+"-first","frame:"+name]
     if mode[1]=="options":
         check(overflow is not None,"missing actual crown overflow disposition")
-        expected=["list","frame:last-card","stage:last-back","frame:first-card","frame:opened","crown"]
-        if overflow:expected.append("frame:crown")
-        for i in range(4):expected+=pair(f"option{i}")+[f"stage:option{i}"]
-        expected+=pair("cancel")+["stage:cancel"]
-        if scale=="100":expected.append("stage:ordinary")
+        expected = _options_order(overflow, scale)
     else:
         expected=["stage:filter"] if scale=="100" else []
         expected+=["stage:ordinary"]+pair("confirm")
@@ -894,7 +907,55 @@ def watch_failure_fields(lines, result, suite):
     return (" " + marker) if re.fullmatch(pattern, marker) else ""
 
 
-def terminal_diagnostic(lines, suite=""):
+def options_failure(lines, suite, result, scale):
+    """Red only. Require the actual primary call chain into the KitKat runner."""
+    unavailable = "runner-fail frames=unavailable"
+    end = "INSTRUMENTATION_CODE: 0"
+    if (len(lines) > 512 or any(len(line) > 2048 for line in lines)
+            or not re.fullmatch(r"INSTRUMENTATION_RESULT: stream=FAIL: java\.lang\.AssertionError(?:: .*)?", result)
+            or sum(line.lstrip().startswith("INSTRUMENTATION_RESULT") for line in lines) != 1
+            or [line for line in lines if line.lstrip().startswith("INSTRUMENTATION_CODE")] != [end]
+            or lines[-1:] != [end] or scale not in ("100","150","180")):
+        return unavailable
+    index = lines.index(result)
+    owner = r"[\t ]+at com\.RobinNotBad\.BiliClient\.ui\."
+    locations = []
+    for line in lines[index+1:-1]:
+        if re.fullmatch(owner+r"KitkatWatchUiDeviceTest\.onStart\(KitkatWatchUiDeviceTest\.java:138\)", line):
+            break
+        frame = re.fullmatch(owner+r"WatchLaterMenuContract\.(require|await|options|run|verifyListCrown|"
+                             r"physicalLongPress|openRow|awaitDialog|settledScroll|readable|crown|back|tap|"
+                             r"proof|capture|active|scroll|pointer|saveFrame)\(WatchLaterMenuContract\.java:([1-9]\d{0,3})\)",
+                             line, re.ASCII)
+        if not frame or int(frame[2]) > 1731:
+            return unavailable
+        locations.append(frame.groups())
+    else:
+        return unavailable
+    if len(locations) < 2 or locations[-2][0] != "options" or locations[-1] != ("run", "182"):
+        return unavailable
+    if not 378 <= int(locations[-2][1]) < 417:
+        return unavailable
+    mode = re.fullmatch(r"watch-later-(options)-(round|square)", suite)
+    prefix = f"watch-later-{mode[2]}-{scale}-options"
+    progress = [line for line in lines[:index] if line.strip()]
+    # A post-failure diagnostic is never a completed action.
+    if (len(progress) >= 2 and progress[-1] == "INSTRUMENTATION_STATUS_CODE: 2" and
+            re.fullmatch(r"INSTRUMENTATION_STATUS: stream=WATCH_LATER_FRAME "+prefix+
+                         r"-failure [1-9][0-9]{0,3}x[1-9][0-9]{0,3} [0-9a-f]{64} diagnostic", progress[-2])):
+        progress = progress[:-2]
+    try:
+        _, _, found, overflow, _ = _watch_records(progress, len(progress), mode, scale)
+    except (ValueError, OverflowError):
+        return unavailable
+    expected = _options_order(overflow, scale)
+    if found != expected[:len(found)]:
+        return unavailable
+    last = expected[len(found)-1] if found else "start"
+    return "runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4]) + " last=" + last
+
+
+def terminal_diagnostic(lines, suite="", scale=""):
     # The runner includes stack traces in stream=FAIL. Never echo its message,
     # arguments, window titles, package names outside the fixture, or arbitrary text.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -902,6 +963,8 @@ def terminal_diagnostic(lines, suite=""):
         return "missing" if not results else "multiple"
     if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
         return "unexpected"
+    if re.fullmatch(r"watch-later-options-(round|square)", suite):
+        return options_failure(lines, suite, results[0], scale)
     frames = []
     watch = re.fullmatch(r"watch-later-(?:options|removal)-(?:round|square)", suite)
     primary = False
@@ -1255,7 +1318,7 @@ def verify_result(text, api, suite, scale):
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
         diagnostic = (hiwear_auto_failure_diagnostic(text,suite,api) if suite in HIWEAR_AUTO_SUITES
-                      else terminal_diagnostic(lines, suite))
+                      else terminal_diagnostic(lines, suite, scale))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
                          + diagnostic)
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and

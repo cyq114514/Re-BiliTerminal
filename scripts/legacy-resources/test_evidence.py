@@ -13,13 +13,24 @@ class LegacyEvidence(unittest.TestCase):
         suite = "watch-later-options-round"
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
         frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
-        self.assertEqual("runner-fail frames=WatchLaterMenuContract:381", terminal_diagnostic([fail, frame], suite))
-        self.assertEqual("multiple", terminal_diagnostic([fail, frame, fail], suite))
-        for lines in ([frame, fail], [fail, "Caused by: SECRET", frame],
-                      [fail, frame.replace(".ui.", ".foreign.")], [fail, frame.replace(".java", "Other.java")],
-                      [fail, frame.replace(":381", ":100000")], [fail, frame + " SECRET"]):
-            self.assertEqual("runner-fail frames=unavailable", terminal_diagnostic(lines, suite))
-        self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic([fail, frame], "hiwear-account"))
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:138)"
+        chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
+        terminal = "INSTRUMENTATION_CODE: 0"
+        prefix = self.watch_transcript(shape="round").splitlines()[:6]
+        lines = prefix + [fail] + chain + [terminal]
+        self.assertEqual("runner-fail frames=options:381,run:182 last=frame:last-card",
+                         terminal_diagnostic(lines, suite, "180"))
+        with self.assertRaisesRegex(ValueError, "last=frame:last-card"):
+            verify_result("\n".join(lines), "19", suite, "180")
+        for bad in (lines[:-1], lines + [terminal], lines + [fail], prefix + lines,
+                    [fail, "Caused by: SECRET"] + chain + [terminal],
+                    [fail, frame.replace(".ui.", ".foreign.")] + lines[-3:],
+                    [fail, frame.replace(":381", ":100000")] + lines[-3:],
+                    [fail, frame + " SECRET"] + lines[-3:],
+                    [fail, frame.replace("options", "unknown")] + lines[-3:]):
+            self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
+        self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
+        self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
