@@ -221,7 +221,7 @@ public class SettingsControlsTest {
         EnterHost host = actualNumberInput(true);
         long now = SystemClock.uptimeMillis();
         assertTrue(host.editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
-                KeyEvent.KEYCODE_ENTER, 0)));
+                KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, 0)));
         host.editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
                 KeyEvent.KEYCODE_ENTER, 0, 0, 0, 0, KeyEvent.FLAG_CANCELED));
         assertEquals(0, host.searches);
