@@ -1,5 +1,6 @@
 package com.RobinNotBad.BiliClient.hiwear;
 
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
@@ -20,6 +21,7 @@ import com.RobinNotBad.BiliClient.BuildConfig;
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.HiwearAnnouncement;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import java.io.File;
@@ -49,7 +51,9 @@ public final class HiwearAccountActivity extends BaseActivity {
     private final Map<Integer,String> providerIds=new HashMap<>();
     private HiwearForeground foreground;
     private HiwearAttachmentCatalog.Notice notice;
-    private boolean visible,busy;
+    private boolean visible,busy,profileMode;
+    private Dialog profileDialog;
+    private Runnable profileDialogWipe;
     private long uiGeneration;
     private String pendingPassword;
     private String message="";
@@ -78,7 +82,8 @@ public final class HiwearAccountActivity extends BaseActivity {
     @Override protected boolean applyScreenCenterInsets(){return false;}
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);setContentView(R.layout.activity_hiwear_account);
-        setPageName("HiWear");setTopbarExit();
+        profileMode=getIntent().getBooleanExtra("show_profile",false)&&!getIntent().hasExtra("notice_post");
+        setPageName(profileMode?"我的":"HiWear");setTopbarExit();
         ViewGroup scroll=findViewById(R.id.hiwear_account_scroll);
         ScreenProfile.Profile profile=getScreenProfile();
         if(profile!=null && profile.roundUi)scroll.setPadding(profile.contentInsetH,scroll.getPaddingTop(),
@@ -124,9 +129,9 @@ public final class HiwearAccountActivity extends BaseActivity {
         }catch(IllegalArgumentException invalid){message="公告身份已失效，请从公告重新进入。";}
         if(notice!=null){noticeLabel.setText("公告编号："+notice.number);noticeLabel.setVisibility(View.VISIBLE);}
         query.setVisibility(notice==null?View.GONE:View.VISIBLE);
-        login.setOnClickListener(v->startLogin());
-        findViewById(R.id.hiwear_profile).setOnClickListener(v -> interact(HiwearAccountClient.Action.PROFILE));
-        logout.setOnClickListener(v->startLogout());
+        login.setOnClickListener(v->{if(profileMode)showProfileForm(null);else startLogin();});
+        findViewById(R.id.hiwear_profile).setOnClickListener(v -> refreshProfileIfIdle(true));
+        logout.setOnClickListener(v->{if(profileMode)confirmProfileLogout();else startLogout();});
         verify.setOnClickListener(v->submitCode());
         cancel.setOnClickListener(v->cancelOperation());
         query.setOnClickListener(v->queryAttachments());
@@ -187,7 +192,7 @@ public final class HiwearAccountActivity extends BaseActivity {
     @Override protected void onStart(){
         super.onStart();visible=true;
         if(foreground==null)openLocal();
-        else {updateControls();refreshHistory();maybeExport();}
+        else {updateControls();refreshHistory();maybeExport();refreshProfileIfIdle(false);}
     }
     @Override protected void onStop(){
         visible=false;uiGeneration++;busy=false;
@@ -198,6 +203,9 @@ public final class HiwearAccountActivity extends BaseActivity {
         clearSensitive();name.setText("");attachments.removeAllViews(); // catalog snapshots never survive a hidden screen
         remember.setChecked(false);trust.setChecked(false);
         super.onStop();
+    }
+    @Override protected void onDestroy(){
+        dismissProfileDialog();super.onDestroy();
     }
 
     private void openLocal(){
@@ -216,8 +224,7 @@ public final class HiwearAccountActivity extends BaseActivity {
                 page.foreground=ready;
                 if(ready==null)page.message="本机 HiWear 状态无法读取，请退出页面后重试。";
                 page.updateControls();page.refreshHistory();page.maybeExport();
-                if (ready != null && ready.signedIn() && page.getIntent().getBooleanExtra("show_profile", false))
-                    page.interact(HiwearAccountClient.Action.PROFILE);
+                page.refreshProfileIfIdle(true);
             });
         });
     }
@@ -225,27 +232,132 @@ public final class HiwearAccountActivity extends BaseActivity {
     private boolean available(){return visible && foreground!=null && !busy && pendingPassword==null;}
     private long begin(String msg){clearAvatar();busy=true;message=msg;long token=++uiGeneration;updateControls();return token;}
     private void clearSensitive(){
+        dismissProfileDialog();
         pendingPassword=null;password.setText("");otp.setText("");
         providerIds.clear();providers.removeAllViews();challenge.setVisibility(View.GONE);
     }
-    private void hideKeyboard(){
+    private void hideKeyboard(){hideKeyboard(password);}
+    private void hideKeyboard(View editor){
         Object service=getSystemService(Context.INPUT_METHOD_SERVICE);
-        if(service instanceof android.view.inputmethod.InputMethodManager)
-            ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(password.getWindowToken(),0);
+        if(service instanceof android.view.inputmethod.InputMethodManager && editor.getWindowToken()!=null)
+            ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(editor.getWindowToken(),0);
     }
     private void startLogin(){
         if(!available())return;
         String identity=name.getText().toString().trim(), secret=password.getText().toString();
-        if(identity.isEmpty() || secret.isEmpty()){message="请输入用户名和密码。";updateControls();return;}
+        if(identity.isEmpty() || secret.isEmpty()){message="请输入用户名或邮箱和密码。";updateControls();return;}
+        hideKeyboard();
+        startLogin(identity,secret,remember.isChecked(),trust.isChecked());
+    }
+    private void startLogin(String identity,String secret,boolean keep,boolean trusted){
+        if(!available())return;
         pendingPassword=secret;password.setText("");attachments.removeAllViews();
-        boolean keep=remember.isChecked(), trusted=trust.isChecked();
-        hideKeyboard();long token=begin("正在请求登录…");
+        long token=begin("正在请求登录…");
         foreground.login(identity,secret,keep,trusted,(ok,msg,tfa,file)->accountReceipt(token,ok,msg,tfa));
+    }
+
+    // The Q100 "我的" entry restores an explicit login/challenge dialog. The
+    // per-announcement attachment screen keeps its existing inline controls,
+    // but both drive exactly the same foreground/session implementation.
+    // A dialog never stores its credential editors in an Activity state bundle.
+    private void dismissProfileDialog(){
+        Dialog current=profileDialog;profileDialog=null;
+        Runnable wipe=profileDialogWipe;profileDialogWipe=null;
+        if(wipe!=null)wipe.run();
+        if(current!=null)current.dismiss();
+    }
+    private void showProfileForm(List<String> methods){
+        boolean mfa=methods!=null;
+        if(!profileMode||!visible||busy||foreground==null||isFinishing()||isDestroyed()
+                ||(mfa?pendingPassword==null:profileDialog!=null||!available()||foreground.signedIn()))return;
+        dismissProfileDialog();
+        View form=getLayoutInflater().inflate(R.layout.dialog_hiwear_login,null);
+        HiwearCredentialEditText user=form.findViewById(R.id.hiwear_login_name),
+                secret=form.findViewById(R.id.hiwear_login_password),
+                code=form.findViewById(R.id.hiwear_otp);
+        CheckBox keep=form.findViewById(R.id.hiwear_remember),trusted=form.findViewById(R.id.hiwear_trust);
+        RadioGroup choices=form.findViewById(R.id.hiwear_providers);
+        TextView hint=form.findViewById(R.id.hiwear_dialog_hint);
+        TextView submit=form.findViewById(R.id.hiwear_dialog_submit);
+        user.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
+        secret.setFilters(new InputFilter[]{new InputFilter.LengthFilter(512)});
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(128)});
+        for(EditText editor:new EditText[]{user,secret,code})editor.setSaveFromParentEnabled(false);
+        Map<Integer,String> ids=new HashMap<>();
+        if(mfa){
+            user.setVisibility(View.GONE);secret.setVisibility(View.GONE);
+            keep.setVisibility(View.GONE);trusted.setVisibility(View.GONE);
+            code.setVisibility(View.VISIBLE);choices.setVisibility(View.VISIBLE);
+            hint.setText("该账号开启了两步验证，请输入验证码。");
+            submit.setText("验证");
+            for(String id:methods){
+                RadioButton button=new RadioButton(this);button.setId(View.generateViewId());button.setTextSize(12);
+                button.setText("验证方式："+id);ids.put(button.getId(),id);
+                choices.addView(button,new RadioGroup.LayoutParams(-1,-2));
+            }
+            // The client orders the server-preferred supported code provider
+            // first. Alternate legitimate code choices remain visible.
+            if(choices.getChildCount()>0)choices.check(choices.getChildAt(0).getId());
+        }
+        Dialog dialog=new AdaptiveDialog.Builder(this).setTitle(mfa?"HiWear 两步验证":"登录 HiWear")
+                .setView(form).setNegativeButton("取消",null).show();
+        profileDialog=dialog;
+        Runnable wipe=()->{user.setText("");secret.setText("");code.setText("");};
+        profileDialogWipe=wipe;
+        dialog.setOnDismissListener(d->{
+            wipe.run();
+            if(profileDialog!=dialog)return;
+            profileDialog=null;profileDialogWipe=null;
+            if(mfa&&pendingPassword!=null)cancelOperation();
+        });
+        submit.setOnClickListener(v->{
+            if(profileDialog!=dialog||!visible||busy)return;
+            if(mfa){
+                String provider=ids.get(choices.getCheckedRadioButtonId()),value=code.getText().toString().trim();
+                if(provider==null||value.isEmpty()){hint.setText("请选择验证方式并输入验证码。");return;}
+                hideKeyboard(code);
+                long token=begin("正在验证…");
+                if(!foreground.verifyCode(pendingPassword,provider,value,
+                        (ok,msg,tfa,file)->accountReceipt(token,ok,msg,tfa))){
+                    busy=false;hint.setText("验证码方式或当前登录已失效，请检查后重试。");updateControls();return;
+                }
+                if(profileDialog==dialog)dismissProfileDialog();
+            }else{
+                String identity=user.getText().toString().trim(),value=secret.getText().toString();
+                if(identity.isEmpty()||value.isEmpty()){hint.setText("请输入用户名或邮箱和密码。");return;}
+                if(!available()||foreground.signedIn())return;
+                boolean saved=keep.isChecked(),trustDevice=trusted.isChecked();
+                hideKeyboard(secret);dismissProfileDialog();
+                startLogin(identity,value,saved,trustDevice);
+            }
+        });
+    }
+    private void confirmProfileLogout(){
+        if(!available()||!foreground.signedIn()||profileDialog!=null)return;
+        HiwearSessions.Handle owner=foreground.currentOwner();
+        Dialog dialog=new AdaptiveDialog.Builder(this).setTitle("退出 HiWear 登录")
+                .setMessage("退出将清除本机登录与信任状态，可随时重新登录。")
+                .setPositiveButton("退出",(d,w)->{
+                    if(foreground!=null&&foreground.currentOwner()==owner&&owner.signedIn())startLogout();
+                })
+                .setNegativeButton("取消",null).show();
+        profileDialog=dialog;
+        dialog.setOnDismissListener(d->{if(profileDialog==dialog)profileDialog=null;});
+    }
+    private void showProfileLoginError(String msg){
+        if(!visible||isFinishing()||isDestroyed())return;
+        dismissProfileDialog();
+        Dialog dialog=new AdaptiveDialog.Builder(this).setTitle("登录失败").setMessage(msg)
+                .setPositiveButton("知道了",null).show();
+        profileDialog=dialog;
+        dialog.setOnDismissListener(d->{if(profileDialog==dialog)profileDialog=null;});
     }
     private void accountReceipt(long token,boolean ok,String msg,List<String> methods){
         if(!live(token))return;
         busy=false;message=msg;
-        if(methods!=null && !methods.isEmpty() && pendingPassword!=null) {
+        boolean credentialAttempt=pendingPassword!=null;
+        if(methods!=null && !methods.isEmpty() && credentialAttempt) {
+            if(profileMode){updateControls();showProfileForm(methods);return;}
             providerIds.clear();providers.removeAllViews();
             for(String id:methods) {
                 RadioButton b=new RadioButton(this);b.setId(View.generateViewId());b.setTextSize(12);b.setText("验证方式："+id);
@@ -258,6 +370,10 @@ public final class HiwearAccountActivity extends BaseActivity {
             name.setText("");
         }
         updateControls();
+        if(profileMode&&credentialAttempt){
+            if(ok&&foreground.signedIn())refreshProfileIfIdle(true);
+            else if(!ok)showProfileLoginError(msg);
+        }
     }
     private void submitCode(){
         if(!visible || foreground==null || busy || pendingPassword==null || challenge.getVisibility()!=View.VISIBLE)return;
@@ -291,13 +407,22 @@ public final class HiwearAccountActivity extends BaseActivity {
         image.setVisibility(View.GONE);
     }
 
-    private void interact(HiwearAccountClient.Action action) {
+    private void refreshProfileIfIdle(boolean showTop){
+        // Q100 refreshes on return to "我的". Do not interrupt a pending SAF
+        // choice, export, login dialog or any existing foreground operation.
+        if(profileMode&&available()&&foreground.signedIn()&&profileDialog==null
+                &&selectedExport==null&&selectedDestination==null&&export==null)
+            interact(HiwearAccountClient.Action.PROFILE,showTop);
+    }
+    private void interact(HiwearAccountClient.Action action,boolean showTop) {
         if (!available() || !foreground.signedIn()) return;
+        HiwearSessions.Handle profileOwner=action==HiwearAccountClient.Action.PROFILE?foreground.currentOwner():null;
         long token = begin("正在核对账号与请求…");
         foreground.interact(notice, action, (ok, msg, providers, file) -> {
             if (!live(token)) return;
             busy = false;
-            message = msg;
+            message = profileMode && action == HiwearAccountClient.Action.PROFILE && !ok && foreground.signedIn()
+                    ? "已登录；资料刷新失败，请稍后重试。" : msg;
             byte[] data = foreground.avatar();
             if (ok && action == HiwearAccountClient.Action.PROFILE && data != null) {
                 android.widget.ImageView image = findViewById(R.id.hiwear_avatar);
@@ -322,7 +447,11 @@ public final class HiwearAccountActivity extends BaseActivity {
                                 .skipMemoryCache(true).override(128, 128)).into(image);
             }
             updateControls();
-            findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
+            // begin()/interact() retires any earlier history callback. Re-list
+            // from this still-live exact owner instead of leaving history stale.
+            if(profileOwner!=null&&foreground.currentOwner()==profileOwner&&profileOwner.signedIn())
+                refreshHistory();
+            if(showTop)findViewById(R.id.hiwear_account_scroll).scrollTo(0, 0);
         });
     }
 
@@ -500,13 +629,20 @@ public final class HiwearAccountActivity extends BaseActivity {
     }
     private void updateControls(){
         if (!busy) findViewById(R.id.hiwear_progress).setVisibility(View.GONE);
-        boolean ready=foreground!=null && !busy, mfa=challenge.getVisibility()==View.VISIBLE;
+        boolean ready=foreground!=null && !busy;
+        boolean mfa=profileMode?pendingPassword!=null:challenge.getVisibility()==View.VISIBLE;
         boolean ordinary=ready && !mfa;
         name.setEnabled(ordinary);password.setEnabled(ordinary);remember.setEnabled(ordinary);trust.setEnabled(ordinary);
         login.setEnabled(ordinary);logout.setVisibility(foreground!=null?View.VISIBLE:View.GONE);
         logout.setEnabled(ordinary);
-        boolean signed = ordinary && foreground.signedIn() && getIntent().getBooleanExtra("show_profile", false);
-        findViewById(R.id.hiwear_profile).setVisibility(signed ? View.VISIBLE : View.GONE);
+        boolean signed=foreground!=null && foreground.signedIn();
+        findViewById(R.id.hiwear_profile).setVisibility(ordinary && signed && profileMode?View.VISIBLE:View.GONE);
+        if(profileMode){
+            name.setVisibility(View.GONE);password.setVisibility(View.GONE);
+            remember.setVisibility(View.GONE);trust.setVisibility(View.GONE);challenge.setVisibility(View.GONE);
+            login.setVisibility(signed?View.GONE:View.VISIBLE);
+            logout.setVisibility(signed?View.VISIBLE:View.GONE);
+        }
         otp.setEnabled(ready && mfa);verify.setEnabled(ready && mfa);
         setChildrenEnabled(providers,ready && mfa);
         cancel.setVisibility(busy || mfa?View.VISIBLE:View.GONE);
