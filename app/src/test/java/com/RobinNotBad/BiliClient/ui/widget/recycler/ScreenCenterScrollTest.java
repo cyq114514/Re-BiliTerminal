@@ -104,4 +104,31 @@ public class ScreenCenterScrollTest {
                     ScreenCenterScroll.bottomOnlyPadding(gap));
         }
     }
+
+    @Test public void footerDoesNotShiftTheViewport() {
+        for (int height : new int[]{600,560}) {
+            int[] result = ScreenCenterScroll.resolveRoundEdgePadding(
+                    0,0,80,80,185,40,600,640,height,80,false);
+            assertEquals(145,result[0]);
+            assertEquals(185,result[1]);
+        }
+    }
+
+    @Test public void nestedListAlreadyInsideBothArcsNeedsNoExtraPadding() {
+        int[] result = ScreenCenterScroll.resolveRoundEdgePadding(
+                0,0,0,0,70,80,200,384,200,40,false);
+        assertEquals(0,result[0]);
+        assertEquals(0,result[1]);
+    }
+
+    @Test public void preserveOneTouchRowAndNeverInsetBottomOnlyHeaders() {
+        int[] result = ScreenCenterScroll.resolveRoundEdgePadding(
+                5,7,80,80,110,0,240,240,200,72,false);
+        assertEquals(58,result[0]);
+        assertEquals(58,result[1]);
+        result = ScreenCenterScroll.resolveRoundEdgePadding(
+                5,7,0,80,110,0,240,240,200,72,true);
+        assertEquals(0,result[0]);
+        assertEquals(103,result[1]);
+    }
 }
