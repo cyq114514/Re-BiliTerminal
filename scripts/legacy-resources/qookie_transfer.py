@@ -66,18 +66,54 @@ def terminal(lines, expected):
     return lines.index(result)
 
 
+def preflight_framing_diagnostic(lines, result, inventory):
+    # Red only. Report the shape of this bounded, original synthetic receipt,
+    # never its text, names, hashes or a replacement success witness.
+    code = next(i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:"))
+    before = lines[:result]
+    matched = [(i, SOURCE_RECEIPT.fullmatch(line)) for i, line in enumerate(before)]
+    matched = [(i, match) for i, match in matched if match is not None]
+    status = "INSTRUMENTATION_STATUS_CODE: 0"
+    recognized = {i for i, _ in matched}
+    report = {
+        "lineCount": len(lines),
+        "resultIndex": result,
+        "codeIndex": code,
+        "emptyBefore": sum(line == "" for line in before),
+        "whitespaceBefore": sum(bool(line) and not line.strip() for line in before),
+        "sourceMarkersBefore": sum(MARKER in line for line in before),
+        "sourceRecordsBefore": len(matched),
+        "sourcePairsBefore": sum(i + 1 < result and lines[i + 1] == status for i, _ in matched),
+        "sourceOrderMatches": tuple(match.group(1) for _, match in matched) == inventory,
+        "statusZeroBefore": sum(line == status for line in before),
+        "unknownNonWhitespaceBefore": sum(bool(line.strip()) and i not in recognized and line != status
+                                          for i, line in enumerate(before)),
+        "controlLines": sum(any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in line) for line in lines),
+        "emptyBetweenTerminal": sum(line == "" for line in lines[result + 1:code]),
+        "nonemptyBetweenTerminal": sum(bool(line) for line in lines[result + 1:code]),
+        "emptyAfterCode": sum(line == "" for line in lines[code + 1:]),
+        "nonemptyAfterCode": sum(bool(line) for line in lines[code + 1:]),
+    }
+    print("Legacy Qookie preflight framing diagnostic " + json.dumps(report, sort_keys=True),
+          file=os.sys.stderr)
+
+
+SOURCE_RECEIPT = re.compile(r"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE ([a-z0-9.-]+)"
+                            r" length=([1-9][0-9]{0,6}) sha=([a-f0-9]{64})")
+
+
 def source_receipts(raw, *, fixture=False):
     lines = exact_lines(raw)
     result = terminal(lines, "PASS qookie transfer preflight SDK 19" if fixture else "PASS legacy resources SDK 19")
     inventory = PREFLIGHT if fixture else SHOTS
-    if fixture:
-        require(result == 2 * len(inventory) and len(lines) == result + 2, "preflight-framing")
+    if fixture and (result != 2 * len(inventory) or len(lines) != result + 2):
+        preflight_framing_diagnostic(lines, result, inventory)
+        raise TransportFailure("preflight-framing")
     result_map = {}
     for i, line in enumerate(lines):
         if MARKER not in line:
             continue
-        m = re.fullmatch(r"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE ([a-z0-9.-]+)"
-                         r" length=([1-9][0-9]{0,6}) sha=([a-f0-9]{64})", line)
+        m = SOURCE_RECEIPT.fullmatch(line)
         require(m is not None and i+1 < result and lines[i+1] == "INSTRUMENTATION_STATUS_CODE: 0",
                 "source-receipt")
         name, length, sha = m.group(1), int(m.group(2)), m.group(3)
@@ -169,6 +205,7 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
     stage = "/data/local/tmp/rebili-qookie-" + secrets.token_hex(12)
     dest = stage + "/payload"
     created = False
+    staged = None
     failure = None
     result = None
     try:
@@ -188,11 +225,30 @@ def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
     finally:
         if created:
             try:
-                clean = shell_lines(run, f"rm -f {dest} && rmdir {stage} && printf 'REBILI_CLEANED\\n'", "cleanup")
+                # Ownership can change after the creation/copy witness. Never
+                # unlink an unknown payload or a directory we cannot revalidate.
+                # These fixed path/mode/owner/size checks apply only to the
+                # random shell-private namespace of this offline test AVD;
+                # they are not an adversarial same-UID TOCTOU guarantee.
+                check_dir = shell_lines(run, f"ls -ldn {stage} && printf 'REBILI_CREATED\\n'",
+                                        "cleanup-dir-check")
+                permission_witness(check_dir, stage.rsplit("/", 1)[1], directory=True)
+                if staged is not None:
+                    check_file = shell_lines(run, f"ls -ln {dest} && printf 'REBILI_COPIED\\n'",
+                                             "cleanup-file-check")
+                    require(permission_witness(check_file, "payload", directory=False) == staged,
+                            "cleanup-file-size-changed")
+                    command = f"rm {dest} && rmdir {stage}"
+                else:
+                    # No validated regular payload exists. At most retire a
+                    # proven-empty directory. rmdir itself rejects nonempty.
+                    command = f"rmdir {stage}"
+                clean = shell_lines(run, command + " && printf 'REBILI_CLEANED\\n'", "cleanup")
                 require(clean == [b"REBILI_CLEANED"], "cleanup")
-            except TransportFailure:
+            except TransportFailure as exc:
                 # Never hide the original failed data receipt behind cleanup.
-                print("Legacy Qookie fixture cleanup failed", file=os.sys.stderr)
+                # Keep fixed cleanup-phase identifiers, not permission/path text.
+                print("Legacy Qookie fixture cleanup failed stage=" + exc.stage, file=os.sys.stderr)
                 if failure is None:
                     failure = TransportFailure("cleanup", result)
     if failure is not None:

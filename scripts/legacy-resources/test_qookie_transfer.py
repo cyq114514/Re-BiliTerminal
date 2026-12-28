@@ -2,6 +2,8 @@
 import base64
 import contextlib
 import hashlib
+import io
+import json
 import struct
 import tempfile
 from pathlib import Path
@@ -62,6 +64,44 @@ class SourceTest(unittest.TestCase):
             with self.assertRaises(q.TransportFailure):
                 q.validate_png(q.SHOTS[0], data)
 
+    def test_preflight_framing_stays_red_with_bounded_shape_only(self):
+        rows = [("INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE " + r["name"] +
+                 " length=" + str(r["length"]) + " sha=" + r["sha256"] +
+                 "\nINSTRUMENTATION_STATUS_CODE: 0\n").encode() for r in q.expected_preflight()]
+        terminal = b"INSTRUMENTATION_RESULT: stream=PASS qookie transfer preflight SDK 19\n"
+        code = b"INSTRUMENTATION_CODE: -1\n"
+        raw = b"".join(rows) + terminal + code
+        self.assertEqual(len(q.source_receipts(raw, fixture=True)), 6)
+        self.assertEqual(q.source_receipts(raw.replace(b"\n", b"\r\n"), fixture=True), q.source_receipts(raw, fixture=True))
+        cases = (
+            (b"\n"+raw, {"emptyBefore": 1, "sourcePairsBefore": 6}),
+            (raw+ b"\n", {"emptyAfterCode": 1, "sourcePairsBefore": 6}),
+            (b"".join(rows)+terminal+b"\n"+code, {"emptyBetweenTerminal": 1}),
+            (b"synthetic-sensitive-value\x1b\n"+raw, {"unknownNonWhitespaceBefore": 1, "controlLines": 1}),
+            (raw.replace(b"INSTRUMENTATION_STATUS_CODE: 0\n", b"", 1),
+             {"sourceRecordsBefore": 6, "sourcePairsBefore": 5, "statusZeroBefore": 5}),
+            (rows[0]+raw, {"sourceRecordsBefore": 7, "sourceOrderMatches": False}),
+            (b"".join(rows[:-1])+terminal+code, {"sourceRecordsBefore": 5, "sourceOrderMatches": False}),
+        )
+        prefix = "Legacy Qookie preflight framing diagnostic "
+        for bad, expected in cases:
+            with self.subTest(expected=expected):
+                out = io.StringIO()
+                with contextlib.redirect_stderr(out), mock.patch.object(q, "transfer_once") as transfer:
+                    with self.assertRaises(q.TransportFailure) as caught:
+                        q.run_preflight(bad, Path("/synthetic/not-used"))
+                self.assertEqual(caught.exception.stage, "preflight-framing")
+                transfer.assert_not_called()
+                msg = out.getvalue()
+                self.assertTrue(msg.startswith(prefix))
+                self.assertNotIn("synthetic-sensitive-value", msg)
+                self.assertNotIn("bytes-", msg)
+                self.assertNotIn(q.expected_preflight()[0]["sha256"], msg)
+                actual = json.loads(msg[len(prefix):])
+                self.assertTrue(all(type(value) in (int, bool) for value in actual.values()))
+                for key, value in expected.items():
+                    self.assertEqual(actual[key], value)
+
     def test_receipt_is_fixed_complete_ordered_and_bound(self):
         rows = [("INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE "+name+
                  " length=92 sha="+"a"*64+"\nINSTRUMENTATION_STATUS_CODE: 0\n").encode()
@@ -108,6 +148,27 @@ class Fake:
             raw = (b"-rw------- 2000     2000     %8d 2026-12-28 05:20 payload\r\nREBILI_COPIED\r\n" % len(self.payload))
             if self.broken == "copy":
                 raw = b"permission denied\r\n"
+            if self.broken == "stage-file-oversize":
+                raw = raw.replace(b"%8d" % len(self.payload), b" 4194305")
+            if self.broken == "stage-file-zero":
+                raw = raw.replace(b"%8d" % len(self.payload), b"       0")
+        elif args[-1].startswith("ls -ldn "):
+            basename = args[-1].split("ls -ldn ")[1].split()[0].split("/")[-1].encode()
+            raw = b"drwx------ 2000 2000 2026-12-28 05:20 " + basename + b"\r\nREBILI_CREATED\r\n"
+            if self.broken == "cleanup-dir-owner":
+                raw = raw.replace(b"2000", b"0")
+            if self.broken == "cleanup-dir-mode":
+                raw = raw.replace(b"drwx------", b"lrwxrwxrwx")
+            if self.broken == "cleanup-dir-name":
+                raw = raw.replace(basename, b"wrong-stage")
+        elif args[-1].startswith("ls -ln "):
+            raw = b"-rw------- 2000 2000 %d 2026-12-28 05:20 payload\r\nREBILI_COPIED\r\n" % len(self.payload)
+            if self.broken == "cleanup-file-owner":
+                raw = raw.replace(b"2000", b"0")
+            if self.broken == "cleanup-file-mode":
+                raw = raw.replace(b"-rw-------", b"lrwxrwxrwx")
+            if self.broken == "cleanup-file-size":
+                raw = raw.replace(str(len(self.payload)).encode() + b" 2026", b"2 2026")
         elif "rmdir " in args[-1]:
             raw = b"REBILI_CLEANED\r\n"
             if self.cleanup_bad:
@@ -151,7 +212,7 @@ class OneTransferTest(unittest.TestCase):
         def send(name, expected):
             fake = Fake(data[name])
             result = transfer(name, expected, run=fake.shell, pull=fake.pull)
-            self.assertEqual(len(fake.calls), 4)
+            self.assertEqual(len(fake.calls), 6)
             return result
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "transfer_once", side_effect=send) as once:
             q.run_preflight(raw, Path(folder))
@@ -163,11 +224,14 @@ class OneTransferTest(unittest.TestCase):
     def test_exact_once_and_no_permission_expansion(self):
         fake = Fake(b"A\r\n\x00\xff")
         self.assertEqual(self.perform(fake), fake.payload)
-        self.assertEqual(len(fake.calls), 4)
+        self.assertEqual(len(fake.calls), 6)
         self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
         self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
         self.assertIn("umask 077; mkdir /data/local/tmp/rebili-qookie-", fake.calls[0])
         self.assertIn("umask 077; run-as "+q.APP+" cat files/qookie-geometry/", fake.calls[1])
+        self.assertTrue(fake.calls[3].startswith("ls -ldn "))
+        self.assertTrue(fake.calls[4].startswith("ls -ln "))
+        self.assertTrue(fake.calls[5].startswith("rm "))
         for command in fake.calls:
             self.assertFalse(any(bad in command for bad in ("chmod", "adb root", "rm -rf", "/sdcard")))
 
@@ -192,6 +256,36 @@ class OneTransferTest(unittest.TestCase):
         with self.assertRaises(q.TransportFailure) as caught:
             self.perform(fake)
         self.assertEqual(caught.exception.stage, "cleanup")
+
+    def test_cleanup_revalidates_without_deleting_unknown_path(self):
+        for broken in ("cleanup-dir-owner", "cleanup-dir-mode", "cleanup-dir-name",
+                       "cleanup-file-owner", "cleanup-file-mode", "cleanup-file-size"):
+            fake = Fake(b"A\r\n\x00\xff", broken=broken)
+            with self.subTest(broken=broken), self.assertRaises(q.TransportFailure) as caught:
+                self.perform(fake)
+            self.assertEqual(caught.exception.stage, "cleanup")
+            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
+            self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
+            self.assertFalse(any("rmdir " in x or x.startswith("rm ") for x in fake.calls))
+        fake = Fake(b"A", broken="cleanup-dir-owner")
+        with self.assertRaises(q.TransportFailure) as caught:
+            self.perform(fake)
+        self.assertEqual(caught.exception.stage, "source-length")
+        self.assertEqual(caught.exception.payload, b"A")
+        self.assertFalse(any("rmdir " in x or x.startswith("rm ") for x in fake.calls))
+
+    def test_unvalidated_payload_is_never_unlinked(self):
+        for broken, stage in (("copy", "stage-file-framing"),
+                              ("stage-file-oversize", "stage-file-size"),
+                              ("stage-file-zero", "stage-file-size")):
+            fake = Fake(b"A", broken=broken)
+            with self.subTest(broken=broken), self.assertRaises(q.TransportFailure) as caught:
+                self.perform(fake)
+            self.assertEqual(caught.exception.stage, stage)
+            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 0)
+            self.assertTrue(fake.calls[2].startswith("ls -ldn "))
+            self.assertTrue(fake.calls[3].startswith("rmdir "))
+            self.assertFalse(any(x.startswith("rm ") for x in fake.calls))
 
     def test_actual_sync_receive_attempt_count_and_partial_bytes_mock(self):
         calls = []
