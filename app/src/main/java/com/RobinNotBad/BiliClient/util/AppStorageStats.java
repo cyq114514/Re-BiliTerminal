@@ -5,114 +5,281 @@ import android.os.Environment;
 import android.os.StatFs;
 
 import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.IOException;
 import java.util.Locale;
 
-/**
- * 应用占用的只读统计。
- *
- * <p>只统计、不删除：清理涉及用户文件与账号数据，必须单独走删除确认流程，
- * 不在这个类里做任何写操作。
- *
- * <p>统计范围刻意只覆盖「确定属于本应用」的目录：视频缓存目录、图片下载目录、
- * 应用缓存目录、缓存目录里的安装包。用户自定义的其他目录不扫，避免把别人的文件算进来。
- */
+/** A bounded, read-only estimate of configured storage directories; not a deletion inventory. */
 public final class AppStorageStats {
-
     public long videoBytes;
     public long pictureBytes;
+    /** Application cache excluding cached APK files. */
     public long cacheBytes;
+    public long imageBytes;
+    public long audioBytes;
+    public long otherBytes;
     public long apkBytes;
     public long availableBytes;
     public long totalBytes;
+    public boolean spaceAvailable;
+    public boolean partial;
+    public boolean cancelled;
 
-    private AppStorageStats() {
-    }
+    // One budget for all roots, including directories. File.list() on API 19 is one
+    // synchronous OS call; these are cooperative bounds between filesystem operations.
+    static final int MAX_DEPTH = 8;
+    static final int MAX_ENTRIES = 4096;
+    static final long MAX_NANOS = 2_000_000_000L;
+
+    public interface CancelCheck { boolean cancelled(); }
+    interface Clock { long now(); }
+    private static final int CACHE = 0, VIDEO = 1, PICTURE = 2;
+
+    private AppStorageStats() {}
 
     public static AppStorageStats collect(Context context) {
+        return collect(context, () -> false);
+    }
+
+    public static AppStorageStats collect(Context context, CancelCheck cancel) {
+        AppStorageStats result = new AppStorageStats();
+        Scanner scan = new Scanner(result, cancel, System::nanoTime, MAX_DEPTH, MAX_ENTRIES, MAX_NANOS);
+        if (context == null) {
+            result.partial = true;
+            return result;
+        }
+        // Context.getCacheDir()/getExternalCacheDir() may create their directories.
+        // Derive the existing standard app-private cache paths instead, and never call
+        // FileUtil.getVideoDownloadPath(), which maintains .nomedia.
+        File internal = null, external = null, video = null, pictures = null;
+        try {
+            File data = new File(context.getApplicationInfo().dataDir).getCanonicalFile();
+            internal = safeChild(data, new File(data, "cache"), scan);
+        } catch (IOException | RuntimeException failure) {
+            result.partial = true;
+        }
+        if (!scan.stopped()) {
+            try {
+                String state = Environment.getExternalStorageState();
+                if (Environment.MEDIA_MOUNTED.equals(state) || Environment.MEDIA_MOUNTED_READ_ONLY.equals(state)) {
+                    File shared = Environment.getExternalStorageDirectory();
+                    File root = shared.getCanonicalFile();
+                    if (root.getParentFile() == null) throw new IOException("invalid shared storage root");
+                    String pkg = context.getPackageName();
+                    external = safeChild(root, new File(root, "Android/data/" + pkg + "/cache"), scan);
+                    video = configuredRoot(shared, root, FileUtil.configuredVideoPath(context), pkg);
+                    pictures = configuredRoot(shared, root, FileUtil.getPicturePath(), pkg);
+                    if (video == null || pictures == null) result.partial = true;
+                } else {
+                    result.partial = true;
+                }
+            } catch (IOException | RuntimeException failure) {
+                result.partial = true;
+            }
+        }
+        scanRoots(scan, internal, external, video, pictures);
+        if (!cancel.cancelled()) {
+            try {
+                StatFs statFs = new StatFs(Environment.getDataDirectory().getAbsolutePath());
+                result.availableBytes = statFs.getAvailableBytes();
+                result.totalBytes = statFs.getTotalBytes();
+                result.spaceAvailable = true;
+            } catch (RuntimeException failure) {
+                // Device capacity is independent of the directory estimate.
+                result.spaceAvailable = false;
+            }
+        }
+        return result;
+    }
+
+    /** A configured shared directory may be a platform storage alias, but not a symlink
+     * within that storage, its root, another app's Android directory, or a broad system
+     * directory. Unsupported custom paths are reported as partial rather than scanned. */
+    static File configuredRoot(File shared, File root, File path, String pkg) throws IOException {
+        if (path == null || !path.isAbsolute()) return null;
+        File raw = path.getAbsoluteFile();
+        File alias = shared.getAbsoluteFile();
+        if (!inside(alias, raw) && !inside(root, raw)) {
+            for (String name : new String[]{"/sdcard", "/mnt/sdcard"}) {
+                File candidate = new File(name);
+                if (inside(candidate, raw) && root.equals(candidate.getCanonicalFile())) {
+                    alias = candidate;
+                    break;
+                }
+            }
+        }
+        File expected = raw;
+        if (inside(alias, raw)) {
+            expected = new File(root, raw.getPath().substring(alias.getPath().length() + 1));
+        }
+        if (!inside(root, expected) || !expected.equals(raw.getCanonicalFile())) {
+            return null;
+        }
+        String relative = expected.getPath().substring(root.getPath().length() + 1);
+        if (relative.indexOf('/') < 0 && relative.matches("(?i)Android|DCIM|Pictures|Download|Downloads|Documents|Movies|Music|Podcasts|Ringtones|Notifications|Alarms|Audiobooks|Recordings")) {
+            return null;
+        }
+        if (relative.regionMatches(true, 0, "Android/", 0, 8)) {
+            String media = "Android/media/" + pkg;
+            String files = "Android/data/" + pkg + "/files";
+            if (!relative.equals(media) && !relative.startsWith(media + "/")
+                    && !relative.equals(files) && !relative.startsWith(files + "/")) {
+                    return null;
+            }
+        }
+        return expected;
+    }
+
+    private static File safeChild(File parent, File child, Scanner scan) throws IOException {
+        if (!inside(parent, child) || !child.equals(child.getCanonicalFile())) {
+            scan.result.partial = true;
+            return null;
+        }
+        return child;
+    }
+
+    private static boolean inside(File parent, File child) {
+        return parent != null && child != null && !parent.equals(child)
+                && child.getPath().startsWith(parent.getPath() + File.separator);
+    }
+
+    private static boolean overlaps(File a, File b) {
+        return a != null && b != null && (a.equals(b) || inside(a, b) || inside(b, a));
+    }
+
+    /** Pure filesystem entry point used by deterministic synthetic-fixture tests. */
+    static AppStorageStats scan(File internal, File external, File video, File pictures,
+                                CancelCheck cancel, Clock clock, int depth, int entries, long nanos) {
         AppStorageStats stats = new AppStorageStats();
-        if (context == null) return stats;
-
-        stats.videoBytes = sizeOf(FileUtil.getVideoDownloadPath());
-        stats.pictureBytes = sizeOf(FileUtil.getPicturePath());
-
-        List<File> cacheRoots = new ArrayList<>();
-        try {
-            if (context.getCacheDir() != null) cacheRoots.add(context.getCacheDir());
-        } catch (Throwable ignored) {
-        }
-        try {
-            if (context.getExternalCacheDir() != null) cacheRoots.add(context.getExternalCacheDir());
-        } catch (Throwable ignored) {
-        }
-        long cache = 0;
-        long apk = 0;
-        for (File root : cacheRoots) {
-            cache += sizeOf(root);
-            apk += apkSizeOf(root);
-        }
-        stats.cacheBytes = Math.max(0, cache - apk);
-        stats.apkBytes = apk;
-
-        try {
-            File data = Environment.getDataDirectory();
-            StatFs statFs = new StatFs(data.getAbsolutePath());
-            stats.availableBytes = statFs.getAvailableBytes();
-            stats.totalBytes = statFs.getTotalBytes();
-        } catch (Throwable ignored) {
-        }
+        Scanner scanner = new Scanner(stats, cancel, clock, depth, entries, nanos);
+        scanRoots(scanner, internal, external, video, pictures);
         return stats;
     }
 
-    /** 递归求和的深度上限：缓存目录层级很浅，设 8 层足够，同时兜住异常目录结构 */
-    private static final int MAX_DEPTH = 8;
-
-    /** 递归求和；深度封顶，单文件读失败直接跳过 */
-    private static long sizeOf(File file) {
-        return sizeOf(file, 0);
+    private static void scanRoots(Scanner scan, File internal, File external, File video, File pictures) {
+        // Scan each physical directory at most once; never attribute a custom path
+        // overlapping cache or another download path to two categories.
+        boolean badVideo = overlaps(video, internal) || overlaps(video, external) || overlaps(video, pictures);
+        boolean badPicture = overlaps(pictures, internal) || overlaps(pictures, external) || overlaps(pictures, video);
+        if (overlaps(internal, external)) {
+            if (!internal.equals(external)) scan.result.partial = true;
+            external = null;
+        }
+        if (badVideo || badPicture) scan.result.partial = true;
+        scan.root(internal, CACHE, true);
+        scan.root(external, CACHE, false);
+        if (!badVideo) scan.root(video, VIDEO, false);
+        if (!badPicture) scan.root(pictures, PICTURE, false);
     }
 
-    private static long sizeOf(File file, int depth) {
-        if (file == null || depth > MAX_DEPTH) return 0;
-        try {
-            if (file.isFile()) return Math.max(0, file.length());
-            if (!file.isDirectory()) return 0;
-        } catch (Throwable ignored) {
-            return 0;
+    private static final class Scanner {
+        final AppStorageStats result;
+        final CancelCheck cancel;
+        final Clock clock;
+        final long started, budget;
+        final int maxDepth;
+        int remaining;
+        boolean exhausted;
+
+        Scanner(AppStorageStats result, CancelCheck cancel, Clock clock, int maxDepth, int entries, long budget) {
+            this.result = result;
+            this.cancel = cancel;
+            this.clock = clock;
+            this.started = clock.now();
+            this.budget = budget;
+            this.maxDepth = maxDepth;
+            this.remaining = entries;
         }
-        File[] children = file.listFiles();
-        if (children == null) return 0;
-        long total = 0;
-        for (File child : children) {
-            if (child == null) continue;
+
+        boolean stopped() {
+            if (cancel.cancelled()) {
+                result.cancelled = true;
+                result.partial = true;
+                return true;
+            }
+            if (exhausted || clock.now() - started >= budget) {
+                result.partial = true;
+                exhausted = true;
+                return true;
+            }
+            return false;
+        }
+
+        void root(File root, int category, boolean internal) {
+            if (root == null || stopped()) return;
             try {
-                if (child.isFile()) total += Math.max(0, child.length());
-                else if (child.isDirectory()) total += sizeOf(child, depth + 1);
-            } catch (Throwable ignored) {
+                File absolute = root.getAbsoluteFile();
+                if (!absolute.equals(absolute.getCanonicalFile())) { result.partial = true; return; }
+                if (!absolute.exists()) {
+                    // A not-yet-created directory is empty, unless its existing parent
+                    // is inaccessible. Do not create it to make the measurement succeed.
+                    File parent = absolute.getParentFile();
+                    while (parent != null && !parent.exists() && !stopped()) parent = parent.getParentFile();
+                    if (parent == null || !parent.isDirectory() || !parent.canRead()) result.partial = true;
+                    return;
+                }
+                if (!absolute.isDirectory() || !absolute.canRead()) { result.partial = true; return; }
+                visit(absolute, category, internal, 0, "");
+            } catch (IOException | RuntimeException failure) {
+                result.partial = true;
             }
         }
-        return total;
-    }
 
-    /** 缓存目录里的安装包（更新下载的 .apk）单独统计，方便用户判断能不能回收 */
-    private static long apkSizeOf(File dir) {
-        if (dir == null || !dir.isDirectory()) return 0;
-        File[] children = dir.listFiles();
-        if (children == null) return 0;
-        long total = 0;
-        for (File child : children) {
-            if (child == null) continue;
+        void visit(File file, int category, boolean internal, int depth, String top) {
+            if (stopped()) return;
+            if (remaining <= 0) { result.partial = true; exhausted = true; return; }
+            remaining--;
             try {
-                if (child.isFile() && child.getName().toLowerCase(Locale.US).endsWith(".apk"))
-                    total += Math.max(0, child.length());
-            } catch (Throwable ignored) {
+                // Never follow directory or file symlinks. Recheck after listing because
+                // the directory may change while stats are being read. No content is opened.
+                if (!file.equals(file.getCanonicalFile())) { result.partial = true; return; }
+                if (file.isFile()) {
+                    long length = file.length();
+                    if (stopped()) return;
+                    if (!file.equals(file.getCanonicalFile()) || !file.isFile()) { result.partial = true; return; }
+                    add(category, internal && depth > 1, top, file.getName(), Math.max(0, length));
+                    return;
+                }
+                if (!file.isDirectory() || !file.canRead()) { result.partial = true; return; }
+                if (depth >= maxDepth) { result.partial = true; return; }
+                String[] names;
+                try {
+                    names = file.list();
+                } catch (OutOfMemoryError listingTooLarge) {
+                    // Legacy File.list materializes one directory. Stop rather than retry.
+                    result.partial = true;
+                    exhausted = true;
+                    return;
+                }
+                if (names == null || !file.equals(file.getCanonicalFile())) { result.partial = true; return; }
+                for (String name : names) {
+                    if (stopped()) return;
+                    if (remaining <= 0) { result.partial = true; exhausted = true; return; }
+                    visit(new File(file, name), category, internal, depth + 1, depth == 0 ? name : top);
+                }
+            } catch (IOException | RuntimeException failure) {
+                result.partial = true;
             }
         }
-        return total;
+
+        long sum(long a, long b) {
+            if (Long.MAX_VALUE - a < b) { result.partial = true; return Long.MAX_VALUE; }
+            return a + b;
+        }
+
+        void add(int category, boolean internal, String top, String name, long bytes) {
+            if (category == VIDEO) result.videoBytes = sum(result.videoBytes, bytes);
+            else if (category == PICTURE) result.pictureBytes = sum(result.pictureBytes, bytes);
+            else if (name.toLowerCase(Locale.US).endsWith(".apk")) result.apkBytes = sum(result.apkBytes, bytes);
+            else {
+                result.cacheBytes = sum(result.cacheBytes, bytes);
+                if (internal && "image_manager_disk_cache".equals(top)) result.imageBytes = sum(result.imageBytes, bytes);
+                else if (internal && "audio_cache_v2".equals(top)) result.audioBytes = sum(result.audioBytes, bytes);
+                else result.otherBytes = sum(result.otherBytes, bytes);
+            }
+        }
     }
 
-    /** 人类可读的体积：B / KB / MB / GB，保留一位小数 */
+    /** Human-readable logical file lengths, not allocated blocks on disk. */
     public static String formatBytes(long bytes) {
         if (bytes <= 0) return "0B";
         if (bytes < 1024) return bytes + "B";

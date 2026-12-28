@@ -84,9 +84,14 @@ public class FileUtil {
         ActivityCompat.requestPermissions(activity, new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE}, STORAGE_PERMISSION_REQUEST_CODE);
     }
 
+    /** Lookup only; storage statistics must not create or delete .nomedia. */
+    static File configuredVideoPath(Context context) {
+        return new File(SharedPreferencesUtil.getString("save_path_video",
+                Environment.getExternalStorageDirectory() + "/Android/media/" + context.getPackageName() + "/"));
+    }
+
     public static File getVideoDownloadPath() {
-        File path = new File(SharedPreferencesUtil.getString("save_path_video",
-                Environment.getExternalStorageDirectory() + "/Android/media/" + BiliTerminal.context.getPackageName() + "/"));
+        File path = configuredVideoPath(BiliTerminal.context);
 
         try {
             File nomedia = new File(path, ".nomedia");
