@@ -128,8 +128,22 @@ run_suite "$1" "$2"
                 ("codename","100",
                  b"CODENAME codename-100 captured about\r\nCODENAME codename-100 captured page\r\n"
                  b"CODENAME codename-100 captured page-bottom\r\n"
+                 b"CODENAME codename-100 captured clannad-about\r\n"
+                 b"CODENAME codename-100 captured clannad-family\r\n"
+                 b"CODENAME codename-100 captured clannad-bottom\r\n"
                  b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\r\nINSTRUMENTATION_CODE: -1\r\n",
                  0,b"CODENAME codename-100 captured about\nCODENAME codename-100 captured page\n"
+                   b"CODENAME codename-100 captured page-bottom\n"
+                   b"CODENAME codename-100 captured clannad-about\n"
+                   b"CODENAME codename-100 captured clannad-family\n"
+                   b"CODENAME codename-100 captured clannad-bottom\n"
+                   b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\nINSTRUMENTATION_CODE: -1\n"),
+                # A pre-002 success marker must no longer satisfy the six-frame gate.
+                ("codename","100",
+                 b"CODENAME codename-100 captured about\r\nCODENAME codename-100 captured page\r\n"
+                 b"CODENAME codename-100 captured page-bottom\r\n"
+                 b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\r\nINSTRUMENTATION_CODE: -1\r\n",
+                 1,b"CODENAME codename-100 captured about\nCODENAME codename-100 captured page\n"
                    b"CODENAME codename-100 captured page-bottom\n"
                    b"INSTRUMENTATION_RESULT: stream=PASS codename SDK 19\nINSTRUMENTATION_CODE: -1\n")):
                 with self.subTest(suite=suite,expected_rc=expected_rc):

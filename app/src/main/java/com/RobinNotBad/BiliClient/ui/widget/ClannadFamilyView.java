@@ -158,13 +158,13 @@ public final class ClannadFamilyView extends ViewGroup {
         else stopMotion();
     }
 
-    private boolean canAnimate() {
+    private boolean canPlayDangoMotion() {
         return pageActive && isAttachedToWindow() && isShown()
                 && getWindowVisibility() == VISIBLE && hasWindowFocus();
     }
 
     private void maybeEntrance() {
-        if (!entrancePlayed && canAnimate()) {
+        if (!entrancePlayed && canPlayDangoMotion()) {
             entrancePlayed = true;
             begin(ENTRANCE, 0, ENTRANCE_MS);
         }
@@ -208,7 +208,7 @@ public final class ClannadFamilyView extends ViewGroup {
     private void begin(int kind, int index, int nominalDuration) {
         stopMotion();
         int duration = DesignTokens.duration(nominalDuration);
-        if (!canAnimate() || duration <= 0) return;
+        if (!canPlayDangoMotion() || duration <= 0) return;
 
         chosen = index;
         effect = kind;
