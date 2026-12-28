@@ -68,8 +68,18 @@ import java.util.Set;
 public class SendDynamicActivity extends BaseActivity {
 
     private static final int MAX_IMAGE_COUNT = 9;
+    private static final String STATE_IMAGES = "send_dynamic.images";
+    private static final String STATE_TEXT = "send_dynamic.text";
+    private static final String STATE_CURSOR_START = "send_dynamic.cursor_start";
+    private static final String STATE_CURSOR_END = "send_dynamic.cursor_end";
+    private static final String STATE_PRIVATE = "send_dynamic.private";
+    private static final String STATE_CLOSE_COMMENT = "send_dynamic.close_comment";
+    private static final String STATE_TIMER = "send_dynamic.timer";
 
     EditText editText;
+    // The text might also be restored before the asynchronous layout is ready.
+    private String pendingText;
+    private int pendingCursorStart = -1, pendingCursorEnd = -1;
 
     private final List<Uri> imageUris = new ArrayList<>();
     private final Map<Uri, ImageApi.UploadedImage> uploadedCache = new HashMap<>();
@@ -95,24 +105,50 @@ public class SendDynamicActivity extends BaseActivity {
         }
     });
 
-    private final ActivityResultLauncher<Intent> pickImageLauncher = PickImageUtil.registerMultiple(this, (List<Uri> uris) -> {
+    private final ActivityResultLauncher<Intent> pickImageLauncher =
+            PickImageUtil.registerMultiple(this, this::acceptPickedImages);
+
+    /**
+     * ActivityResultRegistry can deliver a pending picker result on START before
+     * asyncInflate has bound the preview views. The URI list is the source of
+     * truth; do not drop a valid selection or build an unattached preview.
+     */
+    private void acceptPickedImages(List<Uri> uris) {
         if (uris == null || uris.isEmpty()) return;
+        boolean previewReady = picsLayout != null && picsPreview != null
+                && !isFinishing() && !isDestroyed();
         for (Uri uri : uris) {
             if (imageUris.size() >= MAX_IMAGE_COUNT) {
                 MsgUtil.showMsg("一次最多带" + MAX_IMAGE_COUNT + "张图喵~");
                 break;
             }
-            if (!imageUris.contains(uri)) {
+            if (uri != null && !imageUris.contains(uri)) {
                 imageUris.add(uri);
-                addPicPreview(uri);
+                if (previewReady) addPicPreview(uri);
             }
         }
-        picsPreview.setVisibility(imageUris.isEmpty() ? View.GONE : View.VISIBLE);
-    });
+        if (previewReady) picsPreview.setVisibility(imageUris.isEmpty() ? View.GONE : View.VISIBLE);
+    }
 
     @SuppressLint("InflateParams")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Restore the compose model before the lifecycle can deliver a pending
+        // ActivityResult. No media is copied, and no permission is expanded.
+        if (savedInstanceState != null) {
+            ArrayList<Uri> saved = savedInstanceState.getParcelableArrayList(STATE_IMAGES);
+            if (saved != null) for (Uri uri : saved) {
+                if (imageUris.size() >= MAX_IMAGE_COUNT) break;
+                if (uri != null && !imageUris.contains(uri)) imageUris.add(uri);
+            }
+            pendingText = savedInstanceState.getString(STATE_TEXT);
+            pendingCursorStart = savedInstanceState.getInt(STATE_CURSOR_START, -1);
+            pendingCursorEnd = savedInstanceState.getInt(STATE_CURSOR_END, -1);
+            privatePub = savedInstanceState.getBoolean(STATE_PRIVATE, false);
+            closeComment = savedInstanceState.getBoolean(STATE_CLOSE_COMMENT, false);
+            if (savedInstanceState.containsKey(STATE_TIMER))
+                timerPubTime = savedInstanceState.getLong(STATE_TIMER);
+        }
         super.onCreate(savedInstanceState);
 
         asyncInflate(R.layout.activity_send_dynamic, (layoutView, resId) -> {
@@ -121,6 +157,7 @@ public class SendDynamicActivity extends BaseActivity {
                 setResult(RESULT_CANCELED);
                 finish();
                 MsgUtil.showMsg("还没有登录喵~");
+                return;
             }
 
             editText = findViewById(R.id.editText);
@@ -171,6 +208,21 @@ public class SendDynamicActivity extends BaseActivity {
             optVisibility.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
             optComment.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
             optTimer.setVisibility(normalPublish ? View.VISIBLE : View.GONE);
+
+            // Now the real layout exists. Render selections collected before
+            // inflation in their original order, including after a recreation.
+            for (Uri uri : imageUris) addPicPreview(uri);
+            picsPreview.setVisibility(imageUris.isEmpty() ? View.GONE : View.VISIBLE);
+            if (pendingText != null) {
+                editText.setText(pendingText);
+                if (pendingCursorStart >= 0 && pendingCursorEnd >= 0)
+                    editText.setSelection(Math.min(pendingCursorStart, editText.length()),
+                            Math.min(pendingCursorEnd, editText.length()));
+                pendingText = null;
+            }
+            optVisibilityText.setText(privatePub ? "仅自己可见" : "所有人可见");
+            optCommentText.setText(closeComment ? "关闭评论" : "允许评论");
+            if (timerPubTime != null) optTimerText.setText(scheduleLabel(timerPubTime));
 
             //发布选项：点击切换/选择
             optVisibility.setOnClickListener(view -> {
@@ -296,6 +348,20 @@ public class SendDynamicActivity extends BaseActivity {
         });
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putParcelableArrayList(STATE_IMAGES, new ArrayList<>(imageUris));
+        // Saving may happen while the replacement layout is still pending.
+        String text = editText == null ? pendingText : editText.getText().toString();
+        if (text != null) outState.putString(STATE_TEXT, text);
+        outState.putInt(STATE_CURSOR_START, editText == null ? pendingCursorStart : editText.getSelectionStart());
+        outState.putInt(STATE_CURSOR_END, editText == null ? pendingCursorEnd : editText.getSelectionEnd());
+        outState.putBoolean(STATE_PRIVATE, privatePub);
+        outState.putBoolean(STATE_CLOSE_COMMENT, closeComment);
+        if (timerPubTime != null) outState.putLong(STATE_TIMER, timerPubTime);
+        super.onSaveInstanceState(outState);
+    }
+
     private String buildOptionsJson() {
         try {
             JSONObject option = DynamicApi.buildPublishOption(privatePub,
@@ -372,10 +438,14 @@ public class SendDynamicActivity extends BaseActivity {
     private boolean applySchedule(long scheduledAt) {
         if (!checkSchedule(scheduledAt)) return false;
         timerPubTime = scheduledAt;
+        optTimerText.setText(scheduleLabel(scheduledAt));
+        return true;
+    }
+
+    private String scheduleLabel(long scheduledAt) {
         String label = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
                 .format(new java.util.Date(scheduledAt * 1000L));
-        optTimerText.setText("定时发布：" + label);
-        return true;
+        return "定时发布：" + label;
     }
 
     /**
