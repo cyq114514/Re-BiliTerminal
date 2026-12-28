@@ -222,7 +222,7 @@ def retrieve(pkg, name):
     match=re.fullmatch(r"watch-later-(?:round|square)-(?:100|150|180)-(options|removal)-([a-z0-9-]+)\.png",name)
     check(pkg==PKG and match is not None,"not exact debug fixture file")
     proof_names=OPTIONS if match[1]=="options" else REMOVAL
-    diagnostics=("opened","crown","failure") if match[1]=="options" else ("failure",)
+    diagnostics=("opened","crown","last-card","first-card","failure") if match[1]=="options" else ("failure",)
     check(match[2] in diagnostics or match[2] in proof_names or match[2] in [n+"-first" for n in proof_names],
           "not one of the fixed Watch Later fixture PNG names")
     result = subprocess.run(["adb", "exec-out", "run-as", pkg, "cat", "files/watch-later-menu/"+name],
@@ -245,7 +245,7 @@ def partial_diagnostics(info, transcript, directory, fetch=None):
             if match is None or match[1] != shape:
                 continue
             _, scale, mode, name = match.group(1, 2, 3, 4)
-            diagnostics = ("opened", "crown", "failure") if mode == "options" else ("failure",)
+            diagnostics = ("opened", "crown", "last-card", "first-card", "failure") if mode == "options" else ("failure",)
             proof_names = OPTIONS if mode == "options" else REMOVAL
             valid = name in diagnostics or name in proof_names or name in [x+"-first" for x in proof_names]
             check(valid and (match[8] == "diagnostic") == (name in diagnostics),

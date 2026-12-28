@@ -903,12 +903,26 @@ def terminal_diagnostic(lines, suite=""):
     if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
         return "unexpected"
     frames = []
+    watch = re.fullmatch(r"watch-later-(?:options|removal)-(?:round|square)", suite)
+    primary = False
     for line in lines:
+        if watch:
+            if line == results[0]:
+                primary = True
+                continue
+            if not primary:
+                continue
+            if not line.lstrip().startswith("at "):
+                break
         match = re.fullmatch(
             r"\s*at com\.RobinNotBad\.BiliClient\.ui\.[\w.$<>]+\("
             r"(HiwearManualAnnouncementContract|LegacyResourcesAcceptance|KitkatWatchUiDeviceTest"
             r"|LegacyRotarySensitivityAcceptance|PlayerMoreSortTouch|NotificationAcceptance"
             r"|QookieGeometryEvidence|QookieControlsDeviceTest|CodenameAcceptance)\.java:([1-9][0-9]{0,4})\)", line)
+        if watch and not match:
+            match = re.fullmatch(
+                r"\s*at com\.RobinNotBad\.BiliClient\.ui\.(WatchLaterMenuContract)\."
+                r"[a-zA-Z_$][a-zA-Z0-9_$]{0,127}\(\1\.java:([1-9][0-9]{0,4})\)", line)
         if not match and suite == "hiwear-account":
             for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
                 match = re.fullmatch(

@@ -9,6 +9,18 @@ from evidence import (screenshot, subject, verify_result, verify_native_seek, ve
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_list_primary_frames_are_bound_to_suite_and_file(self):
+        suite = "watch-later-options-round"
+        fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
+        frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
+        self.assertEqual("runner-fail frames=WatchLaterMenuContract:381", terminal_diagnostic([fail, frame], suite))
+        self.assertEqual("multiple", terminal_diagnostic([fail, frame, fail], suite))
+        for lines in ([frame, fail], [fail, "Caused by: SECRET", frame],
+                      [fail, frame.replace(".ui.", ".foreign.")], [fail, frame.replace(".java", "Other.java")],
+                      [fail, frame.replace(":381", ":100000")], [fail, frame + " SECRET"]):
+            self.assertEqual("runner-fail frames=unavailable", terminal_diagnostic(lines, suite))
+        self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic([fail, frame], "hiwear-account"))
+
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
         for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
