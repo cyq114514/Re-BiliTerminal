@@ -268,6 +268,26 @@ run_suite "$1" "$2"
             self.assertNotIn("platformPair",str(fail.exception))
             self.assertNotIn("PRIVATE",str(fail.exception))
 
+    def test_rejected_same_frame_control_is_only_red_metadata(self):
+        marker=("HIWEAR_AUTO_TITLE square recommend physical=480,800 "
+                "counts=151,150,149,149,149,149,149,149,149,149,149,149,149,149 window=109 area=80864 "
+                "shown=62,251,417,469 scroll=62,251,417,555 score=84,10 late=0 state=1,1,0,2,0,1,1,1,1,0,4,0 warning=0,0")
+        raw=("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "+marker+" menuControl=149,0,990,200"
+             "\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch"
+             "(HiwearLegacyAutomaticContract.java:658)\nINSTRUMENTATION_CODE: 0\n")
+        suite="hiwear-auto-square"
+        for valid in (raw,raw.replace("149,0,990,200","1,1,84,10")):
+            self.assertIn("menuControl=",hiwear_auto_failure_diagnostic(valid,suite,"21"))
+            with self.assertRaises(ValueError):
+                verify_result(valid,"21",suite,"180")
+        for bad in ("150,0,990,200","1,0,1001,20","0,0,990,20","1,1,990,20",
+                    "1,0,90,256","1,0,80,20 menuControl=1,0,80,20","1,0,990,20 SECRET"):
+            self.assertNotIn("HIWEAR_AUTO_TITLE",hiwear_auto_failure_diagnostic(
+                raw.replace("149,0,990,200",bad),suite,"21"))
+        for bad in (raw.replace("recommend","menu"),raw.replace("480,800","240,240")):
+            self.assertNotIn("HIWEAR_AUTO_TITLE",hiwear_auto_failure_diagnostic(bad,suite,"21"))
+        self.assertNotIn("HIWEAR_AUTO_TITLE",hiwear_auto_failure_diagnostic(raw,suite,"28"))
+
     def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
         badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "
                "viewport=0,68,480,776 padding=0,130,0,120 badgeAt=382,210 badgeSize=24,24 "

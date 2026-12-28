@@ -1050,12 +1050,22 @@ public final class HiwearAccountVisualEvidence {
     public void tap(Activity a,TextView view,int scrollId){tap(a,view,scrollId,null);}
     public void tap(Activity a,TextView view,int scrollId,Runnable immediatelyBeforeDown){
         try(Proof proof=reveal(a,view,scrollId,true)){
-            require(proof.window==awaitOwner(a),"same window after painted label");
-            Snapshot actual=snapshot(a,view,scrollId,true);
+            // One already-required owner/snapshot read; preserve the ordered
+            // fail-closed checks and the fixed login/verify pre-touch category.
+            boolean sameOwner=proof.window==awaitOwner(a);
+            Snapshot actual=sameOwner?snapshot(a,view,scrollId,true):null;
+            boolean sameSurface=actual!=null&&proof.snapshot.surface.same(actual.surface);
+            boolean sameTarget=sameSurface&&proof.snapshot.target.same(actual.target);
+            boolean sameProof=sameTarget&&proof.snapshot.same(actual);
+            if(!sameProof&&("tap-login".equals(stage)||"tap-verify".equals(stage))){
+                try{note("verify-pre-touch "+(!sameOwner?"owner-changed":actual==null?"snapshot-unavailable":"snapshot-changed"));}
+                catch(Throwable unavailable){/* preserve the original first failed proof */}
+            }
+            require(sameOwner,"same window after painted label");
             require(actual!=null,"complete label still present before touch");
-            require(proof.snapshot.surface.same(actual.surface),"same viewport before touch");
-            require(proof.snapshot.target.same(actual.target),"same drawn glyph before touch");
-            require(proof.snapshot.same(actual),"exact drawn label at real touch");
+            require(sameSurface,"same viewport before touch");
+            require(sameTarget,"same drawn glyph before touch");
+            require(sameProof,"exact drawn label at real touch");
             Rect path=pointPath(proof.x,proof.y);
             awaitClearPointer(a,proof.window,path);
             require(proof.snapshot.same(snapshot(a,view,scrollId,true))&&clearPointerNow(a,proof.window,path),
@@ -1275,6 +1285,8 @@ public final class HiwearAccountVisualEvidence {
         HideRequest request=requestOwnHide(a,edit,owner,expected);
         long end=SystemClock.uptimeMillis()+10000,stableSince=0;
         boolean lateHide=false;
+        // Failure-only funnel. No extra UI queries and no IDs, text or input in the receipt.
+        int polls=0,accepted=0,exact=0,noIme=0,owned=0,editor=0,marker=0,clear=0,captured=0,painted=0;
         ImeMarker prior=null;
         while(SystemClock.uptimeMillis()<end){
             require(consents(a)==initial,"IME dismissal cannot change either consent");
@@ -1295,17 +1307,26 @@ public final class HiwearAccountVisualEvidence {
                 lateHide=true;request=requestOwnHide(a,edit,owner,expected);
                 prior=null;stableSince=0;SystemClock.sleep(90);continue;
             }
-            if(transition.acceptedResult>=0&&observed.exact&&!observed.ime&&ownedWindow(a)==owner&&
-                    sameEditor(a,edit,owner,expected,true)){
+            polls++;
+            if(transition.acceptedResult>=0)accepted++;
+            if(transition.acceptedResult>=0&&observed.exact)exact++;
+            if(transition.acceptedResult>=0&&observed.exact&&!observed.ime)noIme++;
+            boolean hasOwner=transition.acceptedResult>=0&&observed.exact&&!observed.ime&&ownedWindow(a)==owner;
+            if(hasOwner)owned++;
+            if(hasOwner&&sameEditor(a,edit,owner,expected,true)){
+                editor++;
                 ImeMarker now=ownMarker(a,scrollId);
+                if(now!=null)marker++;
                 // Only the actually observed marker's ink must be clear here:
                 // an unrelated system strip elsewhere is not a keyboard and
                 // cannot authorize or veto an as-yet unchosen next touch.
                 // Each real subsequent DOWN independently proves its own path.
                 PointerWindow beforeMarker=now==null?null:Api21.pointer(runner,a,owner,now.glyph.ink);
+                if(beforeMarker!=null&&beforeMarker.clear)clear++;
                 Bitmap frame=now==null||beforeMarker==null||!beforeMarker.clear?null:OfflineFeedDeviceEvidence.capture(runner,a);
                 boolean good=false;
                 if(frame!=null)try{
+                    captured++;
                     double[] score=now.glyph.score(frame);
                     ImeMarker after=ownMarker(a,scrollId);
                     PointerWindow fresh=Api21.pointer(runner,a,owner,now.glyph.ink);
@@ -1314,6 +1335,7 @@ public final class HiwearAccountVisualEvidence {
                             score[0]>=.45&&score[1]>=20&&frame.getWidth()==physical[0].w&&frame.getHeight()==physical[0].h;
                     note("IME-hide real own marker score="+score[0]+","+score[1]+" current="+good+
                             " resource="+now.view.getId()+" fixedPrivacyLine="+now.line);
+                    if(good)painted++;
                     if(good&&prior!=null&&now.same(prior)&&SystemClock.uptimeMillis()-stableSince>=300){
                         require(consents(a)==initial,"IME hidden evidence consent unchanged");
                         android.util.Log.i("HIWEAR-IME","actual owned input window="+owner+" hiddenResult="+transition.acceptedResult+
@@ -1328,6 +1350,7 @@ public final class HiwearAccountVisualEvidence {
             }else{prior=null;stableSince=0;}
             SystemClock.sleep(120);
         }
+        note("ime-timeout "+polls+","+accepted+","+exact+","+noIme+","+owned+","+editor+","+marker+","+clear+","+captured+","+painted);
         throw new AssertionError("Wear IME not genuinely hidden with same owned compositor and touch path");
     }
     /** Fixture-only assignment after the successful real hide proof above.

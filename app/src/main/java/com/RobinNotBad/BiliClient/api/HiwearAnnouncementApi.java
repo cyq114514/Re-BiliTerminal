@@ -193,7 +193,8 @@ public final class HiwearAnnouncementApi {
                 }
                 HiwearAnnouncement item = HiwearAnnouncementParser.parse(
                         ANNOUNCEMENT_TOPIC_ID, "", content, positive(post.opt("timestamp")));
-                if (!item.formatValid || !item.hasContent()) continue;
+                if (!item.formatValid || !item.hasContent()
+                        || !com.RobinNotBad.BiliClient.util.HiwearAnnouncementScope.matchesInstalledVersion(item)) continue;
                 item.postId = id;
                 item.authorName = author;
                 long floor = positive(post.opt("position"));
