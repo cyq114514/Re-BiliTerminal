@@ -200,6 +200,19 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
       ( "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == round-watch ) &&
       "$PKG" == com.RobinNotBad.BiliClient.re.test &&
       "$(adb get-serialno | tr -d '\r')" =~ ^emulator-555[46]$ ]]; then
+    # Unlike UiAutomation's direct program execution, adb shell interprets
+    # the fixed remote freshness check. Bound it before any recording starts.
+    for theme in day night; do
+        clip="/data/local/tmp/rebili-clannad-$theme-180.mp4"
+        if ! witness=$(timeout -k 2 6 adb shell "test ! -e '$clip' && printf '%s\\n' CLANNAD_FRESH"); then
+            stage "Clannad recording path is not fresh or could not be checked"
+            exit 2
+        fi
+        if [[ "$witness" != CLANNAD_FRESH && "$witness" != $'CLANNAD_FRESH\r' ]]; then
+            stage "Clannad recording freshness witness unavailable"
+            exit 2
+        fi
+    done
     CLANNAD_RECORD=true
     TEST_ARGS+=(-e clannadRecord "$UI_DEVICE_ID")
 fi
@@ -444,7 +457,7 @@ if [[ "$CLANNAD_RECORD" == true ]]; then
         # Only the two known fresh paths from the isolated fixture. No fabricated
         # replacement, and do not relabel missing/invalid recordings as passed.
         if timeout -k 2 20 adb pull "/data/local/tmp/$name" "$output" >/dev/null 2>&1 &&
-           [[ -s "$output" && $(wc -c <"$output") -le 32000000 ]] &&
+           [[ -s "$output" && $(wc -c <"$output") -gt 1000 && $(wc -c <"$output") -le 32000000 ]] &&
            command -v ffprobe >/dev/null &&
            ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$output" >"$output.json" &&
            python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); streams=d["streams"]; assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15' "$output.json"; then

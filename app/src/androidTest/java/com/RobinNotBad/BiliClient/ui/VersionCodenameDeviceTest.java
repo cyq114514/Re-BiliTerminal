@@ -23,6 +23,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Debug;
 import android.os.SystemClock;
+import android.os.ParcelFileDescriptor;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.text.Layout;
 import android.util.TypedValue;
 import android.view.InputDevice;
@@ -55,6 +60,7 @@ import org.junit.runner.RunWith;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileDescriptor;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -327,6 +333,9 @@ public class VersionCodenameDeviceTest {
                         awaitMotion(family, false);
                     } else assertMotionDisabled(family);
 
+                    // The real tap and hold have both completed. Require them
+                    // to fit inside the native clip's existing finite duration.
+                    if (recording != null) recording.requireInteractionWindow();
                     assertAllTextsComplete(page);
                     assertEveryContentReachable(page);
                     scrollToBottom(page);
@@ -491,28 +500,77 @@ public class VersionCodenameDeviceTest {
         } finally { bitmap.recycle(); }
     }
 
-    private final class ClannadRecording implements AutoCloseable {
-        private final String path;
+    private static final class ClannadRecording implements AutoCloseable {
+        private static final long RECORD_LIMIT_MS = 12000;
+        private static final long PIPE_GRACE_MS = 3000;
+        private final ParcelFileDescriptor pipe;
         private final long started;
-        ClannadRecording(String tag) throws Exception {
+
+        ClannadRecording(String tag) {
             assertTrue(tag.equals("day-180") || tag.equals("night-180"));
-            path = "/data/local/tmp/rebili-clannad-" + tag + ".mp4";
-            assertEquals("fresh isolated recording path", "clean",
-                    device.executeShellCommand("if [ -e " + path + " ]; then echo stale; else echo clean; fi").trim());
+            // The hosted runner checks both exact paths are fresh before the
+            // instrumentation starts. UiAutomation executes a program, not a
+            // shell script: no if, redirect, & or other shell metacharacters.
+            String path = "/data/local/tmp/rebili-clannad-" + tag + ".mp4";
             started = SystemClock.elapsedRealtime();
-            String pid = device.executeShellCommand("screenrecord --time-limit 12 --bit-rate 1500000 "
-                    + path + " </dev/null >/dev/null 2>&1 & echo $!").trim();
-            assertTrue("native screenrecord did not launch", pid.matches("[1-9][0-9]{0,8}"));
+            pipe = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(
+                    "/system/bin/screenrecord --time-limit 12 --bit-rate 1500000 " + path);
+            assertNotNull("native screenrecord output pipe", pipe);
+        }
+
+        void requireInteractionWindow() {
+            // Conservatively measure from launch, not an inferred first video
+            // frame. Visual review of the original clip is still required.
+            assertTrue("actual entry/tap/hold exceeded native screenrecord window",
+                    SystemClock.elapsedRealtime() - started < RECORD_LIMIT_MS);
         }
 
         @Override public void close() throws Exception {
-            // No kill/restart, no shell writes outside the single fixture. Native
-            // recorder has its own hard time limit; allow it to finish MP4 indexing.
-            long left = started + 13500 - SystemClock.elapsedRealtime();
-            if (left > 0) SystemClock.sleep(left);
-            String bytes = device.executeShellCommand("wc -c < " + path).trim();
-            assertTrue("native recording missing or malformed", bytes.matches("[0-9]{1,8}")
-                    && Long.parseLong(bytes) > 1000 && Long.parseLong(bytes) <= 32000000);
+            // Native screenrecord has its own finite time limit. Keep its pipe
+            // open while driving actual UI, then drain with a deadline. An
+            // already-completed process may be drained after the deadline, but
+            // only nonblocking reads (bounded by a hard byte limit) are allowed.
+            try (ParcelFileDescriptor descriptor = pipe) {
+                FileDescriptor fd = descriptor.getFileDescriptor();
+                int flags = Os.fcntlInt(fd, OsConstants.F_GETFL, 0);
+                Os.fcntlInt(fd, OsConstants.F_SETFL, flags | OsConstants.O_NONBLOCK);
+                StructPollfd readable = new StructPollfd();
+                readable.fd = fd;
+                readable.events = (short) (OsConstants.POLLIN | OsConstants.POLLHUP);
+                StructPollfd[] watches = {readable};
+                byte[] buffer = new byte[512];
+                int total = 0;
+                long deadline = started + RECORD_LIMIT_MS + PIPE_GRACE_MS;
+                while (true) {
+                    int left = (int) Math.max(0, deadline - SystemClock.elapsedRealtime());
+                    int ready;
+                    try {
+                        ready = Os.poll(watches, left);
+                    } catch (ErrnoException e) {
+                        if (e.errno == OsConstants.EINTR && left > 0) continue;
+                        throw e;
+                    }
+                    assertTrue("native recording pipe did not finish by deadline", ready > 0);
+                    assertTrue("native recording pipe failure",
+                            (readable.revents & (OsConstants.POLLERR | OsConstants.POLLNVAL)) == 0);
+                    assertTrue("native recording pipe returned unknown event",
+                            (readable.revents & (OsConstants.POLLIN | OsConstants.POLLHUP)) != 0);
+                    int count;
+                    try {
+                        count = Os.read(fd, buffer, 0, buffer.length);
+                    } catch (ErrnoException e) {
+                        if ((e.errno == OsConstants.EAGAIN || e.errno == OsConstants.EINTR)
+                                && SystemClock.elapsedRealtime() < deadline) continue;
+                        throw e;
+                    }
+                    if (count == 0) break;
+                    assertTrue("native recording pipe read failed", count > 0);
+                    total += count;
+                    assertTrue("native recording pipe output exceeds fixture bound", total <= 4096);
+                }
+            }
+            // EOF alone is not a verified recording. The host requires the
+            // original two MP4 files with bounded size and ffprobe metadata.
         }
     }
 

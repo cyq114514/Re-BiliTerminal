@@ -207,7 +207,7 @@ final class CodenameAcceptance {
                     "own page gradient");
             TextView[] texts = new TextView[PAGE_TEXTS.length];
             for (int i = 0; i < texts.length; i++) texts[i] = (TextView) page.findViewById(id(PAGE_TEXTS[i]));
-            checkTextsComplete(texts);
+            checkTextsComplete(texts, true);
             boolean night = (page.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
             check(((TextView) page.findViewById(id("codename_title"))).getCurrentTextColor()
@@ -598,7 +598,12 @@ final class CodenameAcceptance {
 
     /** 每一行都没有省略、没有超出可用宽度，高度不被裁切 */
     private static void checkTextsComplete(TextView[] views) {
-        for (TextView view : views) {
+        checkTextsComplete(views, false);
+    }
+
+    private static void checkTextsComplete(TextView[] views, boolean clannadPage) {
+        for (int i = 0; i < views.length; i++) {
+            TextView view = views[i];
             Layout layout = view.getLayout();
             check(layout != null, "text not laid out");
             int available = view.getWidth() - view.getCompoundPaddingLeft() - view.getCompoundPaddingRight();
@@ -608,7 +613,19 @@ final class CodenameAcceptance {
                 check(width <= available + 1f,
                         "line " + line + " overflows " + width + " > " + available + ": " + view.getText());
             }
-            check(layout.getHeight() <= view.getHeight() + 1, "text clipped: " + view.getText());
+            int layoutHeight = layout.getHeight(), viewHeight = view.getHeight();
+            if (clannadPage && i == 1 && layoutHeight > viewHeight + 1) {
+                // Same original height invariant, only the known title's
+                // scalar geometry on its actual failed check. No extra layout
+                // or later samples to infer the cause of the clipping.
+                check(false, "text clipped: Clannad title layoutLines=" + layout.getLineCount()
+                        + " maxLines=" + view.getMaxLines() + " layoutH=" + layoutHeight
+                        + " viewH=" + viewHeight + " measuredH=" + view.getMeasuredHeight()
+                        + " viewW=" + view.getWidth() + " availableW=" + available
+                        + " layoutW=" + layout.getWidth() + " textSizePx=" + view.getTextSize()
+                        + " layoutRequested=" + view.isLayoutRequested());
+            }
+            check(layoutHeight <= viewHeight + 1, "text clipped: " + view.getText());
         }
     }
 
