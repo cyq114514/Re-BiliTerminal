@@ -1,0 +1,189 @@
+"""Deterministic API19 transport gates. No device, account, filesystem or network required."""
+import base64
+import contextlib
+import hashlib
+import struct
+import subprocess
+import unittest
+from unittest import mock
+from types import SimpleNamespace
+import zlib
+
+import qookie_transfer as q
+from evidence import screenshot
+
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind+data))
+
+
+def png(rgb):
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\0"+rgb)) + chunk(b"IEND", b""))
+
+
+def receipt(payload):
+    return len(payload), hashlib.sha256(payload).hexdigest()
+
+
+class SourceTest(unittest.TestCase):
+    def test_real_preflight_vectors_are_distinct_and_cover_binary_boundaries(self):
+        proof = q.expected_preflight()
+        self.assertEqual([row["length"] for row in proof], list(q.SIZES))
+        self.assertEqual(len({row["sha256"] for row in proof}), 6)
+        for row in proof:
+            payload = bytes((i*131+17)&255 for i in range(row["length"]))
+            self.assertTrue(set(b"\0\r\n\xff").issubset(set(payload)))
+            q.verify_source(payload, (row["length"], row["sha256"]))
+
+    def test_valid_equal_length_alternate_is_not_the_source(self):
+        first = base64.b64encode(png(b"\x00\x01\x02"))
+        other = base64.b64encode(png(b"\x01\x02\x03"))
+        self.assertEqual(len(first), len(other))
+        self.assertNotEqual(first, other)
+        self.assertEqual(screenshot(other), png(b"\x01\x02\x03"))
+        q.verify_source(first, receipt(first))
+        for data in (first[:-3], first[:-1], other, first+b"\r\n"):
+            with self.subTest(length=len(data)), self.assertRaises(q.TransportFailure):
+                q.verify_source(data, receipt(first))
+        for expected in ((len(first), "x"*64), (q.MAX_BYTES+1, receipt(first)[1])):
+            with self.assertRaises(q.TransportFailure):
+                q.verify_source(first, expected)
+
+    def test_independent_hash_does_not_weaken_original_decoder(self):
+        bad_crc = bytearray(png(b"\0\1\2"))
+        bad_crc[45] ^= 1
+        for data in (base64.b64encode(png(b"\0\1\2")[:-12]), base64.b64encode(bad_crc)):
+            q.verify_source(data, receipt(data))
+            with self.assertRaises(ValueError):
+                screenshot(data)
+            with self.assertRaises(q.TransportFailure):
+                q.validate_png(q.SHOTS[0], data)
+
+    def test_receipt_is_fixed_complete_ordered_and_bound(self):
+        rows = [("INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE "+name+
+                 " length=92 sha="+"a"*64+"\nINSTRUMENTATION_STATUS_CODE: 0\n").encode()
+                for name in q.SHOTS]
+        end = b"INSTRUMENTATION_RESULT: stream=PASS legacy resources SDK 19\nINSTRUMENTATION_CODE: -1\n"
+        raw = b"".join(rows)+end
+        self.assertEqual(len(q.source_receipts(raw)), 69)
+        self.assertEqual(q.source_receipts(raw.replace(b"\n", b"\r\n")), q.source_receipts(raw))
+        bad = (
+            b"".join(rows[:-1])+end,  # missing
+            rows[0]+raw,  # duplicate
+            rows[1]+rows[0]+b"".join(rows[2:])+end,
+            raw.replace(q.SHOTS[0].encode(), b"../private.png", 1),
+            raw.replace(q.SHOTS[0].encode(), b"qookie-unexpected.png", 1),
+            raw.replace(b" length=92", b" length=9999999", 1),
+            raw.replace(b"a"*64, b"x"*64, 1),
+            raw.replace(b"INSTRUMENTATION_STATUS_CODE: 0", b"INSTRUMENTATION_STATUS_CODE: 2", 1),
+            raw.replace(b" length=", b"\r length=", 1),
+            raw.replace(b"INSTRUMENTATION_CODE: -1", b"INSTRUMENTATION_CODE: 0"),
+            end+raw,
+        )
+        for data in bad:
+            with self.assertRaises(q.TransportFailure):
+                q.source_receipts(data)
+
+
+class Fake:
+    def __init__(self, payload, broken=None, cleanup_bad=False):
+        self.payload = payload
+        self.broken = broken
+        self.cleanup_bad = cleanup_bad
+        self.calls = []
+
+    def shell(self, args, **kw):
+        self.calls.append(args[-1])
+        if "mkdir " in args[-1]:
+            raw = b"drwx------ shell shell fixture\r\nREBILI_CREATED\r\n"
+            if self.broken == "create":
+                raw = b"unexpected stdout\r\n"
+            if self.broken == "foreign-owner":
+                raw = b"drwx------ root root fixture\r\nREBILI_CREATED\r\n"
+        elif "run-as " in args[-1]:
+            raw = b"-rw------- shell shell payload\r\nREBILI_COPIED\r\n"
+            if self.broken == "copy":
+                raw = b"permission denied\r\n"
+        elif "rmdir " in args[-1]:
+            raw = b"REBILI_CLEANED\r\n"
+            if self.cleanup_bad:
+                raw = b"unexpected stdout\r\n"
+        else:
+            raise AssertionError("unexpected command")
+        return subprocess.CompletedProcess(args, 0, raw, b"")
+
+    def pull(self, runner, path):
+        self.calls.append("pull " + path)
+        if self.broken == "pull":
+            raise q.TransportFailure("pull-once", self.payload)
+        return self.payload
+
+
+class OneTransferTest(unittest.TestCase):
+    def perform(self, fake, correct=b"A\r\n\x00\xff"):
+        return q.transfer_once(q.SHOTS[0], receipt(correct), run=fake.shell, pull=fake.pull)
+
+    def test_exact_once_and_no_permission_expansion(self):
+        fake = Fake(b"A\r\n\x00\xff")
+        self.assertEqual(self.perform(fake), fake.payload)
+        self.assertEqual(len(fake.calls), 4)
+        self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
+        self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
+        self.assertIn("umask 077; mkdir /data/local/tmp/rebili-qookie-", fake.calls[0])
+        self.assertIn("umask 077; run-as "+q.APP+" cat files/qookie-geometry/", fake.calls[1])
+        for command in fake.calls:
+            self.assertFalse(any(bad in command for bad in ("chmod", "adb root", "rm -rf", "/sdcard")))
+
+    def test_partial_and_cleanup_preserve_original_reason_no_retry(self):
+        fake = Fake(b"A", cleanup_bad=True)
+        with self.assertRaises(q.TransportFailure) as caught:
+            self.perform(fake)
+        self.assertEqual(caught.exception.stage, "source-length")
+        self.assertEqual(caught.exception.payload, b"A")
+        self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), 1)
+        self.assertEqual(sum("run-as " in x for x in fake.calls), 1)
+
+    def test_copy_and_pull_fail_closed(self):
+        for break_stage, expected, pulls in (("create", "stage-mode", 0), ("foreign-owner", "stage-mode", 0),
+                                               ("copy", "stage-mode", 0), ("pull", "pull-once", 1)):
+            fake = Fake(b"A", broken=break_stage)
+            with self.assertRaises(q.TransportFailure) as caught:
+                self.perform(fake)
+            self.assertEqual(caught.exception.stage, expected)
+            self.assertEqual(sum(x.startswith("pull ") for x in fake.calls), pulls)
+        fake = Fake(b"A\r\n\x00\xff", cleanup_bad=True)
+        with self.assertRaises(q.TransportFailure) as caught:
+            self.perform(fake)
+        self.assertEqual(caught.exception.stage, "cleanup")
+
+    def test_actual_sync_receive_attempt_count_and_partial_bytes_mock(self):
+        calls = []
+        class Local:
+            def __truediv__(self, name): return self
+            def __str__(self): return "/synthetic/payload"
+            def is_file(self): return True
+            def stat(self): return SimpleNamespace(st_size=2)
+            def read_bytes(self): return b"xy"
+        def run(args, **kw):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 1, b"", b"synthetic transfer failed")
+        with mock.patch.object(q.tempfile, "TemporaryDirectory", lambda **kw: contextlib.nullcontext("/synthetic")), \
+             mock.patch.object(q, "Path", lambda name: Local()):
+            with self.assertRaises(q.TransportFailure) as caught:
+                q.pull_once(run, "/data/local/tmp/rebili-qookie-fixture/payload")
+            self.assertEqual(caught.exception.stage, "pull-once")
+            self.assertEqual(caught.exception.payload, b"xy")
+        self.assertEqual(calls, [["adb", "-s", q.SERIAL, "pull",
+                                  "/data/local/tmp/rebili-qookie-fixture/payload", "/synthetic/payload"]])
+
+    def test_private_path_scope(self):
+        fake = Fake(b"A")
+        for path in ("../file.png", "account-data.bin", "/data/private", "hiwear-default.png"):
+            with self.assertRaises(q.TransportFailure):
+                q.transfer_once(path, receipt(b"A"), run=fake.shell, pull=fake.pull)
+        self.assertEqual(fake.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

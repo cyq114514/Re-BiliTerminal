@@ -1,0 +1,106 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.os.Build;
+import android.os.Bundle;
+
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+
+/** API19 hosted, signed-out instrumentation only. Never capture or re-render a frame. */
+final class LegacyQookieTransferFixture {
+    private static final int MAX_BYTES = 4 * 1024 * 1024;
+    private static final int[] SIZES = {32767, 32768, 32769, 65535, 65536, 65537};
+    private static final String[] SUFFIXES = {"hud-135", "hud-148", "hud-150",
+            "wheel-102-off", "wheel-102-on", "wheel-113-off", "wheel-113-on", "wheel-113-rotated-on",
+            "fan-102-off", "fan-102-on", "fan-113-off", "fan-113-on", "fan-113-rotated-on"};
+
+    private LegacyQookieTransferFixture() {}
+
+    private static Context isolated(Instrumentation runner) {
+        Context context = runner.getTargetContext();
+        if (Build.VERSION.SDK_INT != 19 || !BuildConfig.DEBUG
+                || !"com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName())
+                || !(Build.PRODUCT.contains("sdk") || Build.FINGERPRINT.contains("generic"))
+                || context.getSharedPreferences("default", Context.MODE_PRIVATE)
+                        .getLong(SharedPreferencesUtil.mid, 0L) != 0L)
+            throw new AssertionError("not a signed-out API19 debug emulator fixture");
+        return context;
+    }
+
+    static void preflight(Instrumentation runner) throws Exception {
+        File directory = new File(isolated(runner).getFilesDir(), "qookie-transfer-fixture");
+        if (!directory.mkdir()) throw new AssertionError("preflight fixture directory not fresh");
+        byte[] buffer = new byte[4096];
+        for (int size : SIZES) {
+            File output = new File(directory, "bytes-" + size + ".bin");
+            if (output.exists()) throw new AssertionError("stale preflight fixture");
+            try (FileOutputStream stream = new FileOutputStream(output)) {
+                for (int offset = 0; offset < size;) {
+                    int count = Math.min(buffer.length, size - offset);
+                    for (int i = 0; i < count; i++) buffer[i] = (byte) ((offset + i) * 131 + 17);
+                    stream.write(buffer, 0, count);
+                    offset += count;
+                }
+            }
+            if (output.length() != size) throw new AssertionError("preflight source length");
+        }
+    }
+
+    private static List<String> shotNames() {
+        List<String> names = new ArrayList<>();
+        for (int width : new int[]{240, 320}) {
+            for (int dpi : new int[]{160, 288}) {
+                for (String suffix : SUFFIXES) names.add("qookie-" + width + "x240-" + dpi + "-" + suffix + ".png");
+            }
+        }
+        for (int radius : new int[]{135, 148, 150}) {
+            String base = "qookie-window-240x240-288-hud-" + radius;
+            names.add(base + ".png");
+            for (int percent : new int[]{0, 25, 75, 100}) names.add(base + "-seek-" + percent + ".png");
+        }
+        for (String style : new String[]{"wheel", "fan"})
+            names.add("qookie-240x240-288-" + style + "-113-default-10-on.png");
+        if (names.size() != 69) throw new AssertionError("Qookie source inventory");
+        return names;
+    }
+
+    /** Independent binding to final private encoded bytes, after the existing renderer succeeds. */
+    static void emitSources(Instrumentation runner) throws Exception {
+        File directory = new File(isolated(runner).getFilesDir(), "qookie-geometry");
+        byte[] buffer = new byte[8192];
+        final char[] hex = "0123456789abcdef".toCharArray();
+        for (String name : shotNames()) {
+            File file = new File(directory, name + ".b64");
+            long expected = file.length(), count = 0;
+            if (!file.isFile() || expected <= 0 || expected > MAX_BYTES)
+                throw new AssertionError("invalid final Qookie source file");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (FileInputStream stream = new FileInputStream(file)) {
+                int n;
+                while ((n = stream.read(buffer)) != -1) {
+                    count += n;
+                    if (count > expected) throw new AssertionError("Qookie source grew");
+                    digest.update(buffer, 0, n);
+                }
+            }
+            if (count != expected || file.length() != expected)
+                throw new AssertionError("Qookie source changed");
+            StringBuilder hash = new StringBuilder(64);
+            for (byte b : digest.digest()) {
+                hash.append(hex[(b & 255) >>> 4]).append(hex[b & 15]);
+            }
+            Bundle receipt = new Bundle();
+            receipt.putString("stream", "LEGACY_QOOKIE_SOURCE " + name + " length=" + count + " sha=" + hash);
+            runner.sendStatus(0, receipt);
+        }
+    }
+}

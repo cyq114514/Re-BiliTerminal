@@ -1,0 +1,280 @@
+"""API19-only transport of fixed, synthetic Qookie evidence; no recapture or retries."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import struct
+import subprocess
+import tempfile
+from pathlib import Path
+
+from evidence import screenshot
+
+APP = "com.RobinNotBad.BiliClient.re.test"
+SERIAL = "emulator-5554"
+MAX_BYTES = 4 * 1024 * 1024
+MAX_TRANSCRIPT = 512 * 1024
+SIZES = (32767, 32768, 32769, 65535, 65536, 65537)
+SUFFIXES = ("hud-135", "hud-148", "hud-150", "wheel-102-off", "wheel-102-on", "wheel-113-off",
+            "wheel-113-on", "wheel-113-rotated-on", "fan-102-off", "fan-102-on", "fan-113-off",
+            "fan-113-on", "fan-113-rotated-on")
+SHOTS = tuple(
+    f"qookie-{width}x240-{dpi}-{suffix}.png"
+    for width in (240, 320) for dpi in (160, 288) for suffix in SUFFIXES
+) + tuple(
+    f"qookie-window-240x240-288-hud-{r}{suffix}.png"
+    for r in (135, 148, 150) for suffix in ("", "-seek-0", "-seek-25", "-seek-75", "-seek-100")
+) + tuple(f"qookie-240x240-288-{style}-113-default-10-on.png" for style in ("wheel", "fan"))
+PREFLIGHT = tuple(f"bytes-{n}.bin" for n in SIZES)
+MARKER = "LEGACY_QOOKIE_SOURCE"
+ADB = ["adb", "-s", SERIAL]
+
+
+class TransportFailure(Exception):
+    def __init__(self, stage, payload=None):
+        super().__init__(stage)
+        self.stage = stage
+        self.payload = payload
+
+
+def require(ok, stage):
+    if not ok:
+        raise TransportFailure(stage)
+
+
+def exact_lines(raw):
+    require(len(raw) <= MAX_TRANSCRIPT and raw.endswith(b"\n"), "receipt-framing")
+    raw = raw.replace(b"\r\n", b"\n")
+    require(b"\r" not in raw, "receipt-framing")
+    try:
+        return raw.decode("utf-8").split("\n")[:-1]
+    except UnicodeDecodeError:
+        raise TransportFailure("receipt-framing") from None
+
+
+def terminal(lines, expected):
+    result = "INSTRUMENTATION_RESULT: stream=" + expected
+    results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
+    codes = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
+    require(results == [result] and len(codes) == 1 and lines[codes[0]] == "INSTRUMENTATION_CODE: -1"
+            and lines.index(result) < codes[0] and not any(line.strip() for line in lines[codes[0]+1:])
+            and not any(any(b in line for b in ("INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED",
+                    "FAILURES!!!", "FAIL:", "Process crashed", "INSTRUMENTATION_STATUS: stack=",
+                    "INSTRUMENTATION_STATUS: Error=")) for line in lines), "runner-receipt")
+    return lines.index(result)
+
+
+def source_receipts(raw):
+    lines = exact_lines(raw)
+    result = terminal(lines, "PASS legacy resources SDK 19")
+    result_map = {}
+    for i, line in enumerate(lines):
+        if MARKER not in line:
+            continue
+        m = re.fullmatch(r"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE ([a-z0-9.-]+)"
+                         r" length=([1-9][0-9]{0,6}) sha=([a-f0-9]{64})", line)
+        require(m is not None and i+1 < result and lines[i+1] == "INSTRUMENTATION_STATUS_CODE: 0",
+                "source-receipt")
+        name, length, sha = m.group(1), int(m.group(2)), m.group(3)
+        require(name in SHOTS and name not in result_map and length <= MAX_BYTES, "source-inventory")
+        result_map[name] = (length, sha)
+    require(tuple(result_map) == SHOTS, "source-inventory")
+    return result_map
+
+
+def verify_source(payload, expected):
+    length, sha = expected
+    require(isinstance(length, int) and 0 < length <= MAX_BYTES and re.fullmatch(r"[a-f0-9]{64}", sha),
+            "source-metadata")
+    if payload is None or len(payload) != length:
+        raise TransportFailure("source-length", payload)
+    if hashlib.sha256(payload).hexdigest() != sha:
+        raise TransportFailure("source-sha256", payload)
+
+
+def validate_png(name, payload):
+    # Reuse the exact repository decoder; do not repair Base64 or alter any pixel.
+    try:
+        image = screenshot(payload)
+        width = 320 if name.startswith("qookie-320x240-") else 240
+        if not (len(image) > 500 and struct.unpack(">II",image[16:24]) == (width, 240)):
+            raise ValueError("invalid expected Qookie dimensions")
+        return image
+    except (ValueError, struct.error):
+        raise TransportFailure("png-evidence", payload) from None
+
+
+def shell_lines(run, script, stage):
+    try:
+        proc = run(ADB + ["shell", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                   timeout=12, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise TransportFailure(stage) from None
+    require(proc.returncode == 0 and not proc.stderr and len(proc.stdout) <= 1024, stage)
+    out = proc.stdout.replace(b"\r\n", b"\n")
+    require(b"\r" not in out and out.endswith(b"\n"), stage)
+    return out.splitlines()
+
+
+def permission_witness(lines, mode, marker, stage):
+    # A fixed isolated shell path only; never emit raw listing or arbitrary guest text.
+    fields = lines[0].split() if len(lines) == 2 else []
+    require(len(fields) >= 3 and fields[0] == mode and fields[1] in (b"shell", b"2000")
+            and lines[1] == marker, stage)
+
+
+def pull_once(run, stage_path):
+    with tempfile.TemporaryDirectory(prefix="rebili-qookie-bytes-") as temp:
+        path = Path(temp) / "payload"
+        ok = False
+        try:
+            proc = run(ADB + ["pull", stage_path, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=12, check=False)
+            ok = proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+        payload = path.read_bytes() if path.is_file() and path.stat().st_size <= MAX_BYTES else None
+        if not ok or payload is None:
+            raise TransportFailure("pull-once", payload)
+        return payload
+
+
+def transfer_once(name, expected, *, run=subprocess.run, pull=pull_once):
+    if name in SHOTS:
+        source = "files/qookie-geometry/" + name + ".b64"
+    elif name in PREFLIGHT:
+        source = "files/qookie-transfer-fixture/" + name
+    else:
+        raise TransportFailure("not-fixed-fixture")
+    # Fresh shell-owned directory, no permission expansion, no external storage.
+    # Remote redirection is opened by the shell, not by changing the app's permissions.
+    stage = "/data/local/tmp/rebili-qookie-" + secrets.token_hex(12)
+    dest = stage + "/payload"
+    created = False
+    failure = None
+    result = None
+    try:
+        create = shell_lines(run, f"umask 077; mkdir {stage} && ls -ld {stage} && printf 'REBILI_CREATED\\n'",
+                             "stage-create")
+        # Do not remove a directory unless the exact creation marker was seen.
+        created = bool(create and create[-1] == b"REBILI_CREATED")
+        permission_witness(create, b"drwx------", b"REBILI_CREATED", "stage-mode")
+        copied = shell_lines(run, f"umask 077; run-as {APP} cat {source} >{dest} && ls -l {dest} && "
+                             "printf 'REBILI_COPIED\\n'", "copy-once")
+        permission_witness(copied, b"-rw-------", b"REBILI_COPIED", "stage-mode")
+        result = pull(run, dest)  # exactly one binary sync-service receive
+        verify_source(result, expected)
+    except TransportFailure as exc:
+        failure = exc
+    finally:
+        if created:
+            try:
+                clean = shell_lines(run, f"rm -f {dest} && rmdir {stage} && printf 'REBILI_CLEANED\\n'", "cleanup")
+                require(clean == [b"REBILI_CLEANED"], "cleanup")
+            except TransportFailure:
+                # Never hide the original failed data receipt behind cleanup.
+                print("Legacy Qookie fixture cleanup failed", file=os.sys.stderr)
+                if failure is None:
+                    failure = TransportFailure("cleanup", result)
+    if failure is not None:
+        raise failure
+    return result
+
+
+def archive_failure(out, name, expected, exc):
+    # Called only for the fixed synthetic Qookie/preflight inventory, never account data.
+    print(f"Legacy Qookie transfer failed name={name} stage={exc.stage}", file=os.sys.stderr)
+    try:
+        folder = out / "qookie-transport-failure"
+        folder.mkdir(exist_ok=False)
+        payload = exc.payload
+        report = {"name": name, "stage": exc.stage, "expectedLength": expected[0], "expectedSha256": expected[1]}
+        if payload is not None and len(payload) <= MAX_BYTES:
+            (folder / "received.bin").write_bytes(payload)
+            report.update(receivedLength=len(payload), receivedSha256=hashlib.sha256(payload).hexdigest())
+        (folder / "receipt.json").write_text(json.dumps(report, sort_keys=True) + "\n")
+    except OSError:
+        # Archiving must not replace the original transport exception.
+        print("Legacy Qookie original failed bytes archive incomplete", file=os.sys.stderr)
+
+
+def expected_preflight():
+    records = []
+    for name, size in zip(PREFLIGHT, SIZES):
+        known = bytes((i * 131 + 17) & 255 for i in range(size))
+        records.append({"name": name, "length": size, "sha256": hashlib.sha256(known).hexdigest()})
+    return records
+
+
+def run_preflight(raw, out):
+    lines = exact_lines(raw)
+    terminal(lines, "PASS qookie transfer preflight SDK 19")
+    require(not any(line.startswith("INSTRUMENTATION_STATUS") for line in lines), "preflight-runner")
+    proof = []
+    for name, size in zip(PREFLIGHT, SIZES):
+        known = bytes((i * 131 + 17) & 255 for i in range(size))
+        expected = len(known), hashlib.sha256(known).hexdigest()
+        try:
+            received = transfer_once(name, expected)
+            if received != known:
+                raise TransportFailure("byte-preflight", received)
+        except TransportFailure as exc:
+            archive_failure(out, name, expected, exc)
+            raise
+        proof.append({"name": name, "length": expected[0], "sha256": expected[1]})
+    with (out / "qookie-transfer-preflight.json").open("x") as f:
+        json.dump(proof, f, indent=2)
+        f.write("\n")
+
+
+def run_capture(raw, out):
+    try:
+        with (out / "qookie-transfer-preflight.json").open("rb") as f:
+            raw_proof = f.read(4097)
+        require(len(raw_proof) <= 4096, "preflight-required")
+        proof = json.loads(raw_proof)
+    except (OSError, ValueError):
+        raise TransportFailure("preflight-required") from None
+    require(proof == expected_preflight(), "preflight-required")
+    records = source_receipts(raw)
+    for name, expected in records.items():
+        try:
+            payload = transfer_once(name, expected)
+            image = validate_png(name, payload)
+            with (out / name).open("xb") as f:
+                f.write(image)
+        except TransportFailure as exc:
+            archive_failure(out, name, expected, exc)
+            raise
+    print(f"Legacy Qookie source-bound original frames verified={len(records)}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("preflight", "capture"))
+    parser.add_argument("receipt", type=Path)
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    try:
+        require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                and os.environ.get("API") == "19" and os.environ.get("ANDROID_SERIAL") == SERIAL,
+                "not-api19-isolated-runner")
+        with args.receipt.open("rb") as receipt:
+            raw = receipt.read(MAX_TRANSCRIPT + 1)
+        if args.mode == "preflight":
+            run_preflight(raw, args.out)
+        else:
+            run_capture(raw, args.out)
+    except TransportFailure as exc:
+        print(f"Legacy Qookie transport rejected stage={exc.stage}", file=os.sys.stderr)
+        return 1
+    except OSError:
+        print("Legacy Qookie transport host I/O failed", file=os.sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
