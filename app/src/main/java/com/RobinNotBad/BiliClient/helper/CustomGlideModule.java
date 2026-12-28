@@ -28,9 +28,10 @@ import okhttp3.Request;
 public class CustomGlideModule extends AppGlideModule {
     @Override
     public void applyOptions(@NonNull Context context, @NonNull GlideBuilder builder) {
-        //磁盘缓存 64MB 上限（LRU 自动淘汰）：此前全线 NONE 不落盘，内存缓存回收后每图重走网络；
-        //上限防低存储手表被缓存占满
-        builder.setDiskCache(new InternalCacheDiskCacheFactory(context, 64 * 1024 * 1024));
+        // 缺省仍为原来的 64MB。只在 Glide 初始化时配置已有磁盘 LRU，
+        // 不重建实例、不手动清理；选新档位后须完整重启，已有缓存由 Glide 按需淘汰。
+        builder.setDiskCache(new InternalCacheDiskCacheFactory(context,
+                com.RobinNotBad.BiliClient.util.ImageCacheBudget.limitBytes(context)));
 
         //内存缓存与位图池显式封顶（memoryClass 的 1/8，4~32MB）：
         //Glide 默认按 memoryClass 的比例放大（memoryCache≈0.8×、bitmapPool≈1.6×），
