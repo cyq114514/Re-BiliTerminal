@@ -130,8 +130,6 @@ public class ImageCacheBudgetTest {
         prefs.edit().putInt(KEY, 0).commit();
         DiskCache.Factory auto = factory(fixture); // actual Glide module applyOptions
         assertEquals(0, accesses.get());
-        assertNull("defensive unexpected UI build must not inspect storage", auto.build());
-        assertEquals(0, accesses.get());
         prefs.edit().putInt(KEY, 3).commit(); // old factory is still the previously selected auto
         assertEquals(64 * MIB, fixedSize(factory(fixture)));
         assertEquals(0, accesses.get());

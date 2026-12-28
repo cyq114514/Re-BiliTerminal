@@ -2,7 +2,6 @@ package com.RobinNotBad.BiliClient.util;
 
 import android.app.ActivityManager;
 import android.content.Context;
-import android.os.Looper;
 import android.os.StatFs;
 
 import com.bumptech.glide.load.engine.cache.DiskCache;
@@ -38,7 +37,6 @@ public final class ImageCacheBudget {
         // Glide.clearDiskCache also requires a background thread. applyOptions itself may be on UI.
         // Freeze the explicit choice now, then probe storage only at the existing lazy build.
         return () -> {
-            if (Looper.myLooper() == Looper.getMainLooper()) return null;
             File cache;
             try { cache = context.getCacheDir(); }
             catch (RuntimeException unavailable) { return null; }
