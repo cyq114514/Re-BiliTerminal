@@ -32,6 +32,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private String watchLaterSuite, watchLaterScale;
     private boolean rotarySensitivity;
     private Bundle settingsArgs;
+    private Bundle imageBudgetArgs;
     private Bundle recommendCardsArgs;
     private Bundle codenameArgs;
     private Bundle pullArgs;
@@ -49,6 +50,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         boolean codename = args != null && "codename".equals(args.getString("suite"));
         boolean recommendCards = args != null && "recommend-cards".equals(args.getString("suite"));
         if (settings) settingsArgs = args;
+        if (args != null && args.getString("suite", "").startsWith("image-budget-")) imageBudgetArgs = args;
         if (codename) codenameArgs = args;
         if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
@@ -64,7 +66,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             watchLaterScale = args.getString("scale");
         }
         rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
-        if (hiwearAutoSuite != null || hiwearAccountScale != null || hiwearScale != null || watchLaterSuite != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        if (hiwearAutoSuite != null || hiwearAccountScale != null || hiwearScale != null || watchLaterSuite != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || imageBudgetArgs != null || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -175,6 +177,14 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 MenuMediaGlyphContract.run(this, false);
                 MenuMediaGlyphContract.run(this, true);
                 result.putString("stream", "PASS menu glyphs SDK " + Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (imageBudgetArgs != null) {
+                LegacyResourcesAcceptance.seed(this);
+                new LegacyImageCacheBudgetAcceptance(this).run(imageBudgetArgs);
+                result.putString("stream", "PASS " + imageBudgetArgs.getString("suite").replace('-', ' ')
+                        + " SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;
             }
