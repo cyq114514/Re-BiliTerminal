@@ -134,7 +134,7 @@ run_codename() {
         echo "::error::instrumentation transport exited with code $code (suite=codename scale=$scale)"
     fi
     local page filename exported
-    for page in about page page-bottom; do
+    for page in about page page-bottom clannad-about clannad-family clannad-bottom; do
         filename="codename-$scale-$page.png"
         if ! exported=$(device shell run-as "$app" cat "files/settings-acceptance/$filename.b64" | tr -d '\r') \
             || [[ "$exported" != iVBOR* ]]; then

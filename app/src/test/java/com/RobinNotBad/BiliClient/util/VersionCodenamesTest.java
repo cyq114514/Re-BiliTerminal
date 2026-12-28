@@ -125,10 +125,38 @@ public class VersionCodenamesTest {
     }
 
     @Test
+    public void clannadBindsOnlyToItsCycleOrExplicitDebugPreview() {
+        for (String version : Arrays.asList("1.7.0", "1.7.9", "1.7.0-BETA1")) {
+            assertEquals("Clannad", VersionCodenames.forVersion(version, false).name);
+            assertEquals("Clannad", VersionCodenames.forEntry(version, false, false).name);
+            assertEquals(2, VersionCodenames.forEntry(version, true, true).number);
+            assertEquals(true, VersionCodenames.canOpen(2, version, false, false));
+            assertEquals(false, VersionCodenames.isClannadPreview(version, true, true));
+        }
+        for (String version : Arrays.asList("1.6.0", "1.6.1", "1.6.7-BETA1")) {
+            assertEquals("Vinland", VersionCodenames.forEntry(version, false, true).name);
+            assertEquals("Vinland", VersionCodenames.forEntry(version, true, false).name);
+            assertEquals("Vinland", VersionCodenames.forVersion(version, true).name);
+            assertEquals("Clannad", VersionCodenames.forEntry(version, true, true).name);
+            assertEquals(true, VersionCodenames.isClannadPreview(version, true, true));
+            assertEquals(true, VersionCodenames.canOpen(2, version, true, true));
+            assertEquals(false, VersionCodenames.canOpen(2, version, true, false));
+            assertEquals(false, VersionCodenames.canOpen(2, version, false, true));
+        }
+        for (String version : Arrays.asList(null, "", "1.5.2", "1.60.0", "1.8.0", "1.70.0")) {
+            assertEquals(false, VersionCodenames.isClannadPreview(version, true, true));
+            assertEquals(false, VersionCodenames.canOpen(2, version, true, true));
+        }
+        assertEquals("Vinland historical preview remains available", "Vinland",
+                VersionCodenames.forEntry("1.5.2", true, true).name);
+    }
+
+    @Test
     public void realRegistryLooksUpByNumber() {
         assertEquals(1, VersionCodenames.byNumber(1).number);
         assertNull(VersionCodenames.byNumber(0));
-        assertNull(VersionCodenames.byNumber(2));
+        assertEquals(2, VersionCodenames.byNumber(2).number);
+        assertNull(VersionCodenames.byNumber(3));
         assertNull(VersionCodenames.byNumber(-1));
     }
 }
