@@ -48,16 +48,25 @@ final class ParallelPrefetch implements Closeable {
         boolean foregroundOnly;
         int demands;
         Lane(IndexedTransport.Track t,int budget){track=t;video=t.video;this.budget=budget;}
-        synchronized void invalidate() {
+        synchronized void invalidate() { invalidate(false); }
+        // Called under the lane lock. Only the background acceptor may cancel inline on teardown.
+        private void invalidate(boolean onListenerExit) {
             Flight f=current;
             if(f!=null) {
                 f.obsolete=true;current=null;
                 Call c=f.scope.invalidate();
                 // close()/seekTarget() can run on the main thread. No socket/response operation there.
-                if(c!=null)cancels.execute(() -> f.scope.cancelIfBound(c));
+                if(c!=null) {
+                    if(onListenerExit) f.scope.cancelIfBound(c);
+                    else cancels.execute(() -> f.scope.cancelIfBound(c));
+                }
                 event("prefetch_cancel",f,f.first,f.last,f.valid);
             }
             notifyAll();
+        }
+        synchronized void stop(boolean onListenerExit) {
+            try { invalidate(onListenerExit); }
+            finally { notifyAll(); worker.shutdownNow(); }
         }
         synchronized void suppress() {
             plannedFirst=plannedLast=-1;
@@ -236,8 +245,16 @@ final class ParallelPrefetch implements Closeable {
     }
     Lane lane(boolean video){return video?v:a;}
     synchronized void cancelAsync(Call c){if(c!=null && !closed)cancels.execute(c::cancel);}
-    @Override public synchronized void close(){
-        if(closed)return;closed=true;v.invalidate();a.invalidate();
-        v.worker.shutdownNow();a.worker.shutdownNow();cancels.shutdown();
+    @Override public void close(){ close(false); }
+    // A canceled transport call can remain scope-bound until its reader unwinds. Do not start
+    // another executor thread on the already-background listener to cancel that call again.
+    void closeOnListenerExit(){ close(true); }
+    private synchronized void close(boolean onListenerExit){
+        if(closed)return;closed=true;
+        try { v.stop(onListenerExit); }
+        finally {
+            try { a.stop(onListenerExit); }
+            finally { cancels.shutdown(); }
+        }
     }
 }
