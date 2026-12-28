@@ -881,14 +881,55 @@ public final class HiwearAccountVisualEvidence {
         @Override public void close(){first.recycle();second.recycle();}
     }
 
+    // BEGIN KITKAT ACTION SETTLE
+    private static final class ActionSettle {
+        private Object token;
+        private int window,scroll;
+        private long since;
+        private Snapshot previous;
+
+        boolean ready(long now,int id,Object current,int y,Snapshot next){
+            if(id<0||current==null||next==null){
+                token=null;previous=null;return false;
+            }
+            // Same continuous stability requirement as the KitKat editor. Every
+            // poll still observes the real owner and full glyph, without input.
+            if(now<since){token=null;previous=null;return false;}
+            if(current!=token||id!=window||y!=scroll||previous==null||!previous.same(next)){
+                token=current;window=id;scroll=y;previous=next;since=now;return false;
+            }
+            return now-since>=500;
+        }
+    }
+    // END KITKAT ACTION SETTLE
+
+    private boolean settledAction(ActionSettle gate,Activity a,TextView view,int scrollId,int owner,Snapshot now){
+        boolean[] ready={false};
+        main(()->{
+            View scroll=a.findViewById(scrollId),decor=a.getWindow().getDecorView();
+            IBinder token=view.getWindowToken();
+            boolean current=scroll!=null&&a.hasWindowFocus()&&token!=null&&scroll.getWindowToken()==token
+                    &&decor.getWindowToken()==token&&!view.isLayoutRequested()
+                    &&!scroll.isLayoutRequested()&&!decor.isLayoutRequested();
+            ready[0]=gate.ready(SystemClock.uptimeMillis(),owner,current?token:null,
+                    current?scroll.getScrollY():0,now);
+        });
+        return ready[0];
+    }
+
     private Proof painted(Activity a,TextView view,int scrollId,boolean clickable,int expectedConsents){
         long end=SystemClock.uptimeMillis()+6500;
+        ActionSettle settle=Build.VERSION.SDK_INT==19&&clickable&&scrollId==R.id.hiwear_account_scroll
+                &&(view.getId()==R.id.hiwear_login||view.getId()==R.id.hiwear_cancel)?new ActionSettle():null;
         Snapshot prior=null;Bitmap oldFrame=null;double[] oldScore=null;int oldWindow=-1;
         try {
             while(SystemClock.uptimeMillis()<end){
                 require(consents(a)==expectedConsents,"both consents unchanged before each real frame");
                 int owner=ownedWindow(a);Snapshot now=owner<0?null:snapshot(a,view,scrollId,clickable);
-                if(now!=null){
+                // A moving or relaid-out label also invalidates any retained frame.
+                // This consumes the original deadline, never a second reveal.
+                boolean settled=settle==null||settledAction(settle,a,view,scrollId,owner,now);
+                if(now!=null&&settled){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
                     if(frame!=null){
                         boolean retain=false;
@@ -904,7 +945,7 @@ public final class HiwearAccountVisualEvidence {
                                     " checked="+now.indicator.checked+" compositor="+icon+iconDiagnostic);
                             if(!good)note("painted score="+score[0]+","+score[1]+" stable="+now.same(after)+" owner="+owner+" indicator="+icon);
                             if(good&&oldWindow==owner&&prior!=null&&now.same(prior)&&oldScore!=null&&oldFrame!=null&&
-                                     beforeManualDeadline(a,end)){
+                                     beforeManualDeadline(a,end)&&(settle==null||SystemClock.uptimeMillis()<end)){
                                 int[] scroll={0};main(()->scroll[0]=((ScrollView)a.findViewById(scrollId)).getScrollY());
                                 Proof proof=new Proof(a,owner,scroll[0],now,oldFrame,frame,oldScore,score);
                                 oldFrame=null;retain=true;return proof;
@@ -962,7 +1003,12 @@ public final class HiwearAccountVisualEvidence {
     public void tap(Activity a,TextView view,int scrollId){tap(a,view,scrollId,null);}
     public void tap(Activity a,TextView view,int scrollId,Runnable immediatelyBeforeDown){
         try(Proof proof=reveal(a,view,scrollId,true)){
-            require(proof.window==awaitOwner(a)&&proof.snapshot.same(snapshot(a,view,scrollId,true)),"exact drawn label at real touch");
+            require(proof.window==awaitOwner(a),"same window after painted label");
+            Snapshot actual=snapshot(a,view,scrollId,true);
+            require(actual!=null,"complete label still present before touch");
+            require(proof.snapshot.surface.same(actual.surface),"same viewport before touch");
+            require(proof.snapshot.target.same(actual.target),"same drawn glyph before touch");
+            require(proof.snapshot.same(actual),"exact drawn label at real touch");
             Rect path=pointPath(proof.x,proof.y);
             awaitClearPointer(a,proof.window,path);
             require(proof.snapshot.same(snapshot(a,view,scrollId,true))&&clearPointerNow(a,proof.window,path),
