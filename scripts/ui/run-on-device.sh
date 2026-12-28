@@ -250,6 +250,10 @@ if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
     TEST_CLASSES+=(WatchVisualAuditDeviceTest)
     if (( UI_API >= 29 )); then TEST_CLASSES+=(BuiltinImagePickerDeviceTest); fi
     TEST_ARGS+=(-e watchVisualAudit "${UI_SHAPE:?缺少 UI_SHAPE}")
+elif [[ -n "$METHOD_CONTRACT" && "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 ]]; then
+    # Standard hosted round Wear: cover the actual compose picker and local image
+    # contract without another emulator or any change to local/legacy lanes.
+    TEST_CLASSES+=(BuiltinImagePickerDeviceTest)
 fi
 # 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then

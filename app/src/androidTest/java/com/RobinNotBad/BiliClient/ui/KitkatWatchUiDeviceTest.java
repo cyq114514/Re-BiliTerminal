@@ -25,12 +25,14 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private String hiwearAccountScale;
     private String hiwearAutoSuite, hiwearAutoScale;
     private boolean legacyResources;
+    private boolean qookieTransferPreflight;
     private boolean menuGlyphs;
     private boolean notifications;
     private String playerMoreScale;
     private boolean commentPaging;
     private String watchLaterSuite, watchLaterScale;
     private boolean rotarySensitivity;
+    private Bundle qookieTransferArgs;
     private Bundle settingsArgs;
     private Bundle imageBudgetArgs;
     private Bundle recommendCardsArgs;
@@ -57,6 +59,8 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (args != null && "short-media".equals(args.getString("suite"))) shortMediaCase = args.getString("case");
         if (args != null && "offline-cache-feed".equals(args.getString("suite"))) offlineFeedShape = args.getString("shape");
         legacyResources = args != null && "legacy-resources".equals(args.getString("suite"));
+        qookieTransferPreflight = args != null && "qookie-transfer-preflight".equals(args.getString("suite"));
+        if (args != null && "qookie-transfer-send".equals(args.getString("suite"))) qookieTransferArgs = args;
         menuGlyphs = args != null && "menu-glyphs".equals(args.getString("suite"));
         notifications = args != null && "notifications".equals(args.getString("suite"));
         if (args != null && "player-more-sort".equals(args.getString("suite"))) playerMoreScale = args.getString("scale");
@@ -66,7 +70,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             watchLaterScale = args.getString("scale");
         }
         rotarySensitivity = args != null && "rotary-sensitivity".equals(args.getString("suite"));
-        if (hiwearAutoSuite != null || hiwearAccountScale != null || hiwearScale != null || watchLaterSuite != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || settings || imageBudgetArgs != null || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
+        if (hiwearAutoSuite != null || hiwearAccountScale != null || hiwearScale != null || watchLaterSuite != null || playerMoreScale != null || commentPaging || rotarySensitivity || notifications || menuGlyphs || legacyResources || qookieTransferPreflight || qookieTransferArgs != null || settings || imageBudgetArgs != null || codename || recommendCards || pullArgs != null || shortMediaCase != null || offlineFeedShape != null) {
             // Apps install their own secondary DEX, not this separate instrumentation APK. The
             // framework runner is not AndroidJUnitRunner: attach both APKs before using helpers.
             if (Build.VERSION.SDK_INT < 21) {
@@ -188,8 +192,22 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if (qookieTransferArgs != null) {
+                String mode = LegacyQookieTransferFixture.serve(this, qookieTransferArgs);
+                result.putString("stream", "PASS qookie transfer transport " + mode + " SDK 19");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (qookieTransferPreflight) {
+                LegacyQookieTransferFixture.preflight(this);
+                result.putString("stream", "PASS qookie transfer preflight SDK 19");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (legacyResources) {
+                if (Build.VERSION.SDK_INT == 19) LegacyQookieTransferFixture.beginRender(this);
                 new LegacyResourcesAcceptance(this).run();
+                if (Build.VERSION.SDK_INT == 19) LegacyQookieTransferFixture.emitSources(this);
                 result.putString("stream", "PASS legacy resources SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;

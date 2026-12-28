@@ -13,6 +13,7 @@ esac
 mkdir legacy-evidence
 current_suite=none
 last_suite=none
+qookie_transfer_started=0
 # Fixed phase identifiers only; record before the command and leave normal failures intact.
 phase() { legacy_phase=$1; if [[ -n ${CI_PHASE_FILE:-} ]]; then printf '%s\n' "$1" >"$CI_PHASE_FILE"; fi; }
 phase pair-identity
@@ -225,11 +226,17 @@ cleanup() {
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
         printf 'start %s\n' qookie-frames >>legacy-evidence/optional-track.txt
-        while IFS= read -r -u 3 shot; do
-            if has_menu_shot "$shot" qookie-geometry; then
-                copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
-            fi
-        done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
+        if [[ $API == 19 && ${qookie_transfer_started:-0} == 1 ]]; then
+            # Preserve the original bounded transfer receipt/failed bytes. Never
+            # replace an attempted mandatory API19 Qookie frame via the optional path.
+            printf 'Qookie source-bound evidence preserved; no diagnostic re-copy\n' >&2
+        else
+            while IFS= read -r -u 3 shot; do
+                if has_menu_shot "$shot" qookie-geometry; then
+                    copy_menu_shot "$shot" qookie-geometry || printf 'Qookie diagnostic image could not be copied: %s\n' "$shot" >&2
+                fi
+            done 3< <(qookie_shots; printf 'qookie-attach-failure.png\n')
+        fi
         printf 'end %s\n' qookie-frames >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} ]]; then
@@ -314,7 +321,7 @@ cleanup() {
             python3 -B scripts/legacy-resources/hiwear_boundary.py "legacy-evidence/$current_suite.txt" || :
         fi
         : >legacy-evidence/optional-track.txt || :
-        export API app rc hiwear_manual_started hiwear_account_started hiwear_auto_pending
+        export API app rc hiwear_manual_started hiwear_account_started hiwear_auto_pending qookie_transfer_started
         export -f collect_optional has_menu_shot copy_menu_shot copy_hiwear_failure \
             copy_hiwear_marker_failure qookie_shots copy_ime_refresh_trace
         optional_rc=0
@@ -412,7 +419,7 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) ]]; then
+    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) || ( $API == 19 && $suite == legacy-resources ) ]]; then
         # Preserve the new mandatory evidence verbatim: deleting embedded CR
         # could turn a malformed field into an apparently valid receipt.
         timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
@@ -449,6 +456,18 @@ run_suite() {
     printf 'LEGACY_SUITE_VERIFIED %s\n' "$last_suite"
 }
 phase device-exercise
+if [[ $API == 19 ]]; then
+    # Actual API19 byte producer, separate from all original UI tests. Its
+    # independent transfer-only app socket must acknowledge the original bytes
+    # and produce its own real terminal receipt before the next suite.
+    current_suite=qookie-transfer-preflight
+    qookie_transfer_started=1
+    timeout -k 5 90 adb shell am instrument -w -r -e suite qookie-transfer-preflight "$runner" \
+        >legacy-evidence/qookie-transfer-preflight.txt
+    python3 -B scripts/legacy-resources/qookie_transfer.py preflight legacy-evidence/qookie-transfer-preflight.txt legacy-evidence
+    qookie_transfer_started=0
+    current_suite=between-suites
+fi
 run_suite legacy-resources 100
 hiwear_manual_started=1
 run_suite hiwear-manual 100
@@ -510,35 +529,40 @@ for shape in square round; do
 done
 printf 'API %s: actual automatic announcement Menu/Recommend, real touch and original PNG at 1.8×; non-round AVD, logical square/round (API19 physical 240×240); offline fixture. Not physical round hardware.\n' "$API" >> "$GITHUB_STEP_SUMMARY"
 current_suite=qookie-frame-transfer
-# Real Android Canvas renders saved by the isolated fixture. Keep the same private
-# base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
-for width in 240 320; do
-    for dpi in 160 288; do
-        stem="qookie-${width}x240-${dpi}"
-        for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
-            shot="$stem-$suffix.png"
-            copy_menu_shot "$shot" qookie-geometry
-            python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(int(sys.argv[2]),240)' "legacy-evidence/$shot" "$width"
+if [[ $API == 19 ]]; then
+    qookie_transfer_started=1
+    python3 -B scripts/legacy-resources/qookie_transfer.py capture legacy-evidence/legacy-resources-100.txt legacy-evidence
+else
+    # Real Android Canvas renders saved by the isolated fixture. Keep the same private
+    # base64 transport and strict PNG decoder as the menu-glyph and Vinland suites.
+    for width in 240 320; do
+        for dpi in 160 288; do
+            stem="qookie-${width}x240-${dpi}"
+            for suffix in hud-135 hud-148 hud-150 wheel-102-off wheel-102-on wheel-113-off wheel-113-on wheel-113-rotated-on fan-102-off fan-102-on fan-113-off fan-113-on fan-113-rotated-on; do
+                shot="$stem-$suffix.png"
+                copy_menu_shot "$shot" qookie-geometry
+                python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(int(sys.argv[2]),240)' "legacy-evidence/$shot" "$width"
+            done
         done
     done
-done
-# These are original compositor frames at the actual physical display size,
-# not crops or screenshots re-rendered to the synthetic 240px viewport.
-for radius in 135 148 150; do
-    shot="qookie-window-240x240-288-hud-$radius.png"
-    copy_menu_shot "$shot" qookie-geometry
-    test -s "legacy-evidence/$shot"
-    for percent in 0 25 75 100; do
-        shot="qookie-window-240x240-288-hud-$radius-seek-$percent.png"
+    # These are original compositor frames at the actual physical display size,
+    # not crops or screenshots re-rendered to the synthetic 240px viewport.
+    for radius in 135 148 150; do
+        shot="qookie-window-240x240-288-hud-$radius.png"
         copy_menu_shot "$shot" qookie-geometry
         test -s "legacy-evidence/$shot"
+        for percent in 0 25 75 100; do
+            shot="qookie-window-240x240-288-hud-$radius-seek-$percent.png"
+            copy_menu_shot "$shot" qookie-geometry
+            test -s "legacy-evidence/$shot"
+        done
     done
-done
-for style in wheel fan; do
-    shot="qookie-240x240-288-$style-113-default-10-on.png"
-    copy_menu_shot "$shot" qookie-geometry
-    python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(240,240)' "legacy-evidence/$shot"
-done
+    for style in wheel fan; do
+        shot="qookie-240x240-288-$style-113-default-10-on.png"
+        copy_menu_shot "$shot" qookie-geometry
+        python3 -B -c 'from pathlib import Path; import struct,sys; b=Path(sys.argv[1]).read_bytes(); assert len(b)>500 and struct.unpack(">II",b[16:24])==(240,240)' "legacy-evidence/$shot"
+    done
+fi
 for scale in 100 180; do
     run_suite codename "$scale"
     for page in about page page-bottom clannad-about clannad-family clannad-bottom; do
