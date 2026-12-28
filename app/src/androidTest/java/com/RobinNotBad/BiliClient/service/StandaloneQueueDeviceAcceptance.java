@@ -844,6 +844,9 @@ public final class StandaloneQueueDeviceAcceptance {
         // The ordinary AU routes have passed and the test service is now stopped.
         // The independent square guest exercises the cache's actual native source.
         if (!round) AudioCacheOwnershipDeviceAcceptance.run(inst);
+        // Both shapes exercise the real budget setting; the independent square
+        // guest also verifies the actual lower-budget LRU and native replay.
+        AudioCacheBudgetDeviceAcceptance.run(inst, round);
         return evidence;
     }
 }

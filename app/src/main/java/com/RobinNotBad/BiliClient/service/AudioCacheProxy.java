@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.util.AudioCacheBudget;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.NetworkCallScope;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
@@ -49,8 +50,8 @@ import okhttp3.ResponseBody;
 public final class AudioCacheProxy {
 
     private static final String TAG = "audio-proxy";
-    /** 缓存上限 80MB，约 12-18 首（192Kbps AAC，4 分钟约 5.8MB） */
-    public static final long MAX_CACHE_BYTES = 80L * 1024 * 1024;
+    /** Historical/default budget, retained for existing consumers and diagnostics. */
+    public static final long MAX_CACHE_BYTES = AudioCacheBudget.DEFAULT_BYTES;
     /** 下一首预取 1.5MB ≈ 62 秒音频，足够起播并撑到顺序下载追上 */
     private static final long PREFETCH_BYTES = 1536 * 1024L;
     private static final int MAX_CONNECTIONS = 4;
@@ -690,24 +691,34 @@ public final class AudioCacheProxy {
         }
     }
 
-    /** Existing best-effort 80MB LRU, now restricted to unpinned, unused files.
-     * Caller is a background cache user. Reservation and identity checks ensure
-     * another reader, prefetch or replacement proxy cannot own the deleted file. */
+    /** Existing best-effort LRU, restricted to unpinned, unused known files.
+     * The current explicit budget is sampled in this background cache operation.
+     * Reservation and identity checks remain authoritative: a smaller target is
+     * never permission to delete an active or unverified file. */
     private void enforceLimit() {
         if (closed || instance != this || OWNERSHIP.isQuarantined()) return;
         try {
             long totalSize = cachedBytes();
-            if (totalSize <= MAX_CACHE_BYTES) return;
+            if (totalSize <= AudioCacheBudget.MIN_BYTES) return;
+            int budgetIndex = AudioCacheBudget.selectedIndex();
+            if (budgetIndex == AudioCacheBudget.AUTO
+                    && !AudioCachePaths.ownedDirectory(applicationDataDirectory(appContext), cacheDir)) return;
+            long budget = AudioCacheBudget.limitBytes(budgetIndex, appContext, cacheDir);
+            if (totalSize <= budget) return;
             List<Track> all = new ArrayList<>(tracks.values());
             Collections.sort(all, (left, right) -> Long.compare(left.lastAccess, right.lastAccess));
             for (Track track : all) {
-                if (totalSize <= MAX_CACHE_BYTES || closed || instance != this || OWNERSHIP.isQuarantined()) break;
+                if (totalSize <= budget || closed || instance != this || OWNERSHIP.isQuarantined()
+                        || AudioCacheBudget.selectedIndex() != budgetIndex) break;
                 AudioCacheOwnership.Reservation reservation = OWNERSHIP.tryReserve(track.cid);
                 if (reservation == null) continue;
                 try {
                     if (closed || instance != this || OWNERSHIP.isQuarantined()
                             || tracks.get(track.cid) != track || !ownedPath(track.file, track.cid, false)) continue;
                     long length = track.file.length();
+                    // A preference change is not applied to an in-flight pass by
+                    // continuing to evict against an obsolete smaller target.
+                    if (AudioCacheBudget.selectedIndex() != budgetIndex) break;
                     if (track.file.delete()) {
                         tracks.remove(track.cid, track);
                         totalSize -= length;

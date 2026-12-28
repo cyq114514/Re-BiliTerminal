@@ -34,6 +34,11 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                 add(new SettingSection("choose", "快速缓存清晰度", QuickCacheQuality.PREF_KEY,
                         "仅用于普通视频列表的长按菜单。清晰度列表未提供该档时仍手动选择",
                         "0", QuickCacheQuality.labels()));
+                add(new SettingSection("choose_dialog", "音频缓存上限", SharedPreferencesUtil.CACHE_AUDIO_LIMIT,
+                        "用于听歌快速加载，默认80MB；自动档按设备内存与可用空间选16/32MB。"
+                                + "下次安全缓存维护时生效，不立即清理；正在播放、读取或预取的缓存可能暂时超出上限。",
+                        String.valueOf(com.RobinNotBad.BiliClient.util.AudioCacheBudget.DEFAULT_INDEX),
+                        com.RobinNotBad.BiliClient.util.AudioCacheBudget.labels()));
                 add(new SettingSection("switch", "普通 MP4 断点续传", SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
                         "普通单文件视频（含分 P）。中断后点击任务重试；不能核验文件时会重下。删除任务会清理暂存，默认开启。", "true"));
                 add(new SettingSection("switch", "禁止视频在相册中显示", "save_ban_gallery",
