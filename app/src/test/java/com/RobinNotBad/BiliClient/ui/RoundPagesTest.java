@@ -213,7 +213,7 @@ public class RoundPagesTest {
         java.lang.reflect.Field client = HiwearAnnouncementApi.class.getDeclaredField("client");
         client.setAccessible(true);
         Object old = client.get(null);
-        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<Integer> ends = new java.util.ArrayList<>();
         org.json.JSONArray posts = new org.json.JSONArray();
         for (int id = 1; id <= 2; id++)
             posts.put(new org.json.JSONObject().put("id", id).put("authorName", "Qcumber100")
@@ -221,22 +221,37 @@ public class RoundPagesTest {
                     .put("content", "【公告】合成" + id + "\n正文\n公告编号：T" + id));
         String response = new org.json.JSONObject().put("result", true).put("totalPostNum", 2)
                 .put("posts", posts).toString();
+        String probe = new org.json.JSONObject().put("result", true).put("totalPostNum", 2)
+                .put("posts", new org.json.JSONArray().put(posts.get(0))).toString();
         client.set(null, new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
             assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
             assertEquals(null, chain.request().header("Cookie"));
             assertEquals(null, chain.request().header("Authorization"));
-            calls.incrementAndGet();
+            okio.Buffer request = new okio.Buffer();
+            chain.request().body().writeTo(request);
+            int end;
+            try {
+                org.json.JSONObject body = new org.json.JSONObject(request.readUtf8());
+                assertEquals("getThread", body.getString("method"));
+                org.json.JSONObject params = body.getJSONObject("params");
+                assertEquals(HiwearAnnouncementApi.ANNOUNCEMENT_TOPIC_ID, params.getLong("topicId"));
+                assertEquals(1, params.getInt("startNum"));
+                end = params.getInt("lastNum");
+                ends.add(end);
+            } catch (org.json.JSONException invalid) { throw new java.io.IOException(invalid); }
             return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
                     .code(200).message("fixture").body(okhttp3.ResponseBody.create(
-                            okhttp3.MediaType.parse("application/json"), response)).build();
+                            okhttp3.MediaType.parse("application/json"), end == 1 ? probe : response)).build();
         }).build());
         try (var about = Robolectric.buildActivity(HiwearAnnouncementActivity.class).setup()) {
             HiwearAnnouncementActivity activity = about.get();
-            assertEquals(0, calls.get());
+            assertTrue(ends.isEmpty());
             Offline.capture = true;
             activity.findViewById(R.id.hiwear_announcement_load).performClick();
             Offline.capture = false;
             completeAnnouncementLoad();
+            assertEquals("one probe then one tail", java.util.Arrays.asList(1, 2), ends);
+            ends.clear();
             clickAnnouncementAction(activity.findViewById(R.id.hiwear_announcement_attachment_actions),
                     "原文、缩放与点赞 · T2");
             Intent launch = Shadows.shadowOf(activity).getNextStartedActivity();
@@ -258,13 +273,15 @@ public class RoundPagesTest {
                 clickAnnouncementAction(rows, "查看原文");
                 assertEquals("https://bbs.hiwear.net/posts/2/", Shadows.shadowOf(page).getNextStartedActivity().getDataString());
                 assertTrue(!prefs.contains("hiwear_notice_read"));
-                assertEquals(1, calls.get());
+                assertTrue("reader must not send any new request", ends.isEmpty());
                 assertTrue(Offline.loads.isEmpty());
             }
         } finally {
             Offline.capture = false;
             Offline.loads.clear();
-            client.set(null, old);
+            String probe = new org.json.JSONObject().put("result", true).put("totalPostNum", 2)
+                .put("posts", new org.json.JSONArray().put(posts.get(0))).toString();
+        client.set(null, old);
         }
     }
 
