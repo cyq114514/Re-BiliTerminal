@@ -209,6 +209,8 @@ public class AudioPlayerService extends Service {
     private int nativeOwnerResolving;
     /** 音频 au 条目（cid=0）的本机回环代理：绕开 IJK wolfSSL 握手失败 */
     private volatile DashPlaybackProxy audioStreamProxy;
+    /** One fast-load source belongs to this exact native player until AUDIO_OPS releases it. */
+    private AudioCacheProxy.PlaybackSource cachePlaybackSource;
     /**
      * 播放器生命周期专用单线程：native stop/release 内部要停解码/消息线程并 join，
      * 低端手表上可能秒级阻塞——此前在服务主线程同步调用是退出/切歌 ANR 的直接来源
@@ -1491,9 +1493,12 @@ public class AudioPlayerService extends Service {
             } else {
                 //「快速加载」开启时走本地缓存代理（读穿缓存，拖回已播位置不再回源）；
                 //关闭或代理不可用时回退直连，行为与改造前完全一致
-                String proxyUrl = fastLoadProxyUrl(item.cid, source);
-                if (proxyUrl != null) {
-                    mp.setDataSource(proxyUrl);
+                AudioCacheProxy.PlaybackSource cacheSource = fastLoadProxySource(item.cid, source);
+                if (cacheSource != null) {
+                    // Claim before setDataSource can fail; releasePlayer retires this
+                    // exact source with this exact native instance, never the next one.
+                    cachePlaybackSource = cacheSource;
+                    mp.setDataSource(cacheSource.url());
                 } else {
                     mp.setDataSource(source, PlayerApi.mediaHeadersFor(source));
                 }
@@ -2036,7 +2041,7 @@ public class AudioPlayerService extends Service {
      *
      * <p>换线时 URL 会变，但缓存键是 cid——同一分P 的不同 CDN 内容一致，已缓存的前缀可以直接复用。
      */
-    private String fastLoadProxyUrl(long cid, String source) {
+    private AudioCacheProxy.PlaybackSource fastLoadProxySource(long cid, String source) {
         if (!fastLoadEnabled()) {
             AudioCacheProxy.cleanWhenDisabled(this);
             return null;
@@ -2045,8 +2050,7 @@ public class AudioPlayerService extends Service {
         try {
             AudioCacheProxy proxy = AudioCacheProxy.get(this);
             if (proxy == null) return null;
-            proxy.setPlayingCid(cid);
-            return proxy.localUrl(cid, source);
+            return proxy.openPlayback(cid, source);
         } catch (Throwable t) {
             diag("缓存代理不可用，回退直连: " + errorCategory(t));
             return null;
@@ -2109,34 +2113,69 @@ public class AudioPlayerService extends Service {
             } catch (Throwable ignored) {
             }
         }
-        //先释放上一实例的音效（绑在旧 audioSessionId 上），新实例 prepared 时会重新创建并套用偏好
-        releaseAudioEffects();
         IjkMediaPlayer mp = player;
-        player = null;
-        nativeOwnerItem = null;
-        prepared = false;
-        playing = false;
-        if (mp == null) return;
-        if (currentPlayer == mp) currentPlayer = null;
-        //只摘引用，native stop/release 交给 AUDIO_OPS：主线程不再等待解码线程 join。
-        //旧实例与新实例可能短暂重叠，所有回调都用 thisPlayer/player 守卫（见 prepareAndPlay），
-        //不会把旧实例的完成/错误推给新歌；听歌没有 Surface 单实例约束。
-        retireNativePlayer(mp);
+        AudioCacheProxy.PlaybackSource cacheSource = cachePlaybackSource;
+        cachePlaybackSource = null;
+        try {
+            // 先释放上一实例的音效；即使音效释放异常，也不能丢掉已配对的 native/source。
+            releaseAudioEffects();
+        } finally {
+            player = null;
+            nativeOwnerItem = null;
+            prepared = false;
+            playing = false;
+            if (mp != null) {
+                if (currentPlayer == mp) currentPlayer = null;
+                // 旧实例与新实例可能短暂重叠；源 pin 必须等实际 release 完成。
+                retireNativePlayer(mp, cacheSource);
+            } else if (cacheSource != null) {
+                // Unexpected missing native ownership is not a release proof.
+                cacheSource.retired(false);
+            }
+        }
     }
 
     /** Serial native teardown shared by the queue service and the single-song page. */
     public static void retireNativePlayer(IjkMediaPlayer mp) {
-        if (mp == null) return;
-        AUDIO_OPS.execute(() -> {
-            try {
-                mp.stop();
-            } catch (Throwable ignored) {
-            }
-            try {
-                mp.release();
-            } catch (Throwable ignored) {
-            }
-        });
+        retireNativePlayer(mp, null);
+    }
+
+    static void retireNativePlayer(IjkMediaPlayer mp, AudioCacheProxy.PlaybackSource cacheSource) {
+        retireWithCompletion(mp, cacheSource == null ? null : cacheSource::retired);
+    }
+
+    interface RetirementCompletion { void finished(boolean nativeReleased); }
+
+    static void retireWithCompletion(IjkMediaPlayer mp, RetirementCompletion completion) {
+        if (mp == null) {
+            if (completion != null) completion.finished(false);
+            return;
+        }
+        try {
+            AUDIO_OPS.execute(() -> {
+                boolean released = false;
+                try {
+                    try {
+                        mp.stop();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        mp.release();
+                        released = true;
+                    } catch (Throwable ignored) {
+                    }
+                } finally {
+                    // JNI release throwing is not proof that its file handles are closed.
+                    if (completion != null) {
+                        try { completion.finished(released); } catch (RuntimeException ignored) {}
+                    }
+                }
+            });
+        } catch (RuntimeException | OutOfMemoryError rejected) {
+            if (completion != null) completion.finished(false);
+            // No blocking fallback stop/release on the UI thread.
+            Logu.w(TAG, "native retirement task unavailable");
+        }
     }
 
     // ==================== 通知 / MediaSession ====================
