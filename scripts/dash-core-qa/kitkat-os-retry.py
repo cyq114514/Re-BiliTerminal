@@ -22,6 +22,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -180,6 +181,205 @@ def _loopback_port(port: int) -> str:
     return "free"
 
 
+# These are only observations of the first hosted guest. They cannot authorize
+# a retry, remove locks, or establish the absence of an unobserved process.
+_KNOWN_LOCKS = ("hardware-qemu.ini.lock", "multiinstance.lock", "snapshot.lock")
+
+
+def _bounded_read(path: Path, limit: int) -> bytes:
+    with path.open("rb") as stream:
+        value = stream.read(limit + 1)
+    if len(value) > limit:
+        raise ValueError("oversize diagnostic input")
+    return value
+
+
+def _process_stat(path: Path, pid: int) -> tuple[int, bytes]:
+    # /proc/pid/stat's comm is parenthesized and may itself contain spaces or
+    # right parentheses. Only the starttime and state leave this parser.
+    raw = _bounded_read(path / "stat", 4096)
+    prefix, sep, rest = raw.rpartition(b") ")
+    fields = rest.split()
+    if (not sep or not prefix.startswith(str(pid).encode("ascii") + b" (")
+            or len(fields) < 20 or not fields[19].isdigit()
+            or len(fields[19]) > 20):
+        raise ValueError("invalid process stat")
+    return int(fields[19]), fields[0]
+
+
+def _known_emulator_executables(emulator: Path) -> set[str]:
+    # Exact SDK paths, not process names or arbitrary qemu-looking executables.
+    # Use the canonical SDK directory and exact image names; never trust an executable outside
+    # the SDK emulator tree through a symlink.
+    sdk_dir = emulator.parent.resolve(strict=True)
+    names = ["emulator"] + [
+        "qemu/linux-x86_64/qemu-system-" + arch + suffix
+        for arch in ("i386", "x86_64") for suffix in ("", "-headless")
+    ]
+    return {str(sdk_dir / name) for name in names}
+
+
+def _matches_emulator_args(raw: bytes, port: str, avd: str) -> bool:
+    if not raw.endswith(b"\0"):
+        return False
+    args = raw[:-1].split(b"\0")[1:]
+    # Runner v2 starts with explicit -port and -avd. Conflicting encodings
+    # and options are not evidence of the same guest.
+    if any(a == b"-ports" or a.startswith((b"-port=", b"-ports=", b"-avd=", b"@")) for a in args):
+        return False
+    for flag, expected in ((b"-port", port), (b"-avd", avd)):
+        if args.count(flag) != 1:
+            return False
+        i = args.index(flag)
+        if i + 1 == len(args) or args[i + 1] != expected.encode("ascii"):
+            return False
+    return True
+
+
+def _find_emulator(emulator: Path, port: str, avd: str,
+                   proc: Path = Path("/proc")) -> tuple[str, tuple[int, int] | None]:
+    known = _known_emulator_executables(emulator)
+    uid = os.getuid()
+    found = None
+    stop = time.monotonic() + 1
+    with os.scandir(proc) as entries:
+        for index, entry in enumerate(entries):
+            if index == 1024 or time.monotonic() >= stop:
+                return "scan-limited", None
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", entry.name):
+                continue
+            path = proc / entry.name
+            pid = int(entry.name)
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid:
+                    continue
+                if os.readlink(path / "exe") not in known:
+                    continue
+                first, _ = _process_stat(path, pid)
+                if not _matches_emulator_args(_bounded_read(path / "cmdline", 16384), port, avd):
+                    continue
+                last, _ = _process_stat(path, pid)
+                if (first != last or path.lstat().st_uid != uid
+                        or os.readlink(path / "exe") not in known):
+                    return "unknown", None
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except (OSError, ValueError):
+                return "unknown", None
+            if found is not None:
+                return "ambiguous", None
+            found = (pid, first)
+    return ("matched", found) if found is not None else ("unobserved", None)
+
+
+def _emulator_state(identity: tuple[int, int] | None, proc: Path = Path("/proc")) -> str:
+    if identity is None:
+        return "unobserved"
+    pid, first = identity
+    path = proc / str(pid)
+    try:
+        last, state = _process_stat(path, pid)
+        if last != first:
+            return "pid-reused"
+        if path.lstat().st_uid != os.getuid():
+            return "unknown"
+        if state == b"Z":
+            return "same-pid-zombie"
+        return "same-pid-live" if state in (b"R", b"S", b"D", b"T", b"t", b"I", b"W", b"P") else "unknown"
+    except (FileNotFoundError, ProcessLookupError):
+        return "pid-not-found"
+    except (OSError, ValueError):
+        return "unknown"
+
+
+def _lock_types(env: dict[str, str], avd: str) -> dict:
+    # Use directory fds and lstat semantics. Never open a lock, follow its
+    # symlink, record arbitrary filenames or inspect its contents.
+    home = env.get("ANDROID_AVD_HOME") or str(Path(env.get("HOME", ".")) / ".android" / "avd")
+    counts = {}
+    stop = time.monotonic() + 1
+    result = {"status": "complete", "types": counts}
+    home_fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        avd_fd = os.open(avd + ".avd", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home_fd)
+        try:
+            locks = 0
+            with os.scandir(avd_fd) as entries:
+                for index, entry in enumerate(entries):
+                    if index == 128 or time.monotonic() >= stop:
+                        result["status"] = "scan-limited"
+                        break
+                    if not entry.name.endswith(".lock"):
+                        continue
+                    if locks == 16:
+                        result["status"] = "scan-limited"
+                        break
+                    locks += 1
+                    try:
+                        mode = entry.stat(follow_symlinks=False).st_mode
+                        kind = ("file" if stat.S_ISREG(mode) else "directory" if stat.S_ISDIR(mode)
+                                else "symlink" if stat.S_ISLNK(mode) else "other")
+                    except OSError:
+                        kind = "unknown"
+                        result["status"] = "partial"
+                    name = entry.name if entry.name in _KNOWN_LOCKS else "other"
+                    group = counts.setdefault(name, {})
+                    group[kind] = group.get(kind, 0) + 1
+        finally:
+            os.close(avd_fd)
+    finally:
+        os.close(home_fd)
+    return result
+
+
+def _observe_locks(env: dict[str, str], avd: str) -> dict:
+    try:
+        return _lock_types(env, avd)
+    except Exception:
+        return {"status": "unknown", "types": {}}
+
+
+def _observe_shutdown_start(env: dict[str, str], emulator: Path, port: str, avd: str):
+    try:
+        match, identity = _find_emulator(emulator, port, avd)
+    except Exception:
+        match, identity = "unknown", None
+    return match, identity, _observe_locks(env, avd)
+
+
+def _write_shutdown_observation(env: dict[str, str], shard: str, root: Path,
+                                avd: str, start, kill, previous, final) -> None:
+    match, identity, locks_before = start
+    # Identity is a pre-kill observation only, never proof of lock ownership.
+    # An unobserved or gone PID does not prove no other VM is live.
+    process = {"match": match, "final": _emulator_state(identity)}
+    if identity is not None:
+        process.update(pid=identity[0], start_ticks=identity[1])
+    receipt = {"schema": 1, "observation_only": True, "process": process,
+               "locks_before": locks_before, "locks_after": _observe_locks(env, avd),
+               "emu_kill": kill, "previous_poll": previous, "final_poll": final}
+    # The sibling artifact is not one of the four boot-only authorizing
+    # receipts. Do not create directories, follow symlinks or replace files.
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        archive_fd = os.open("kitkat-os-retry", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+        try:
+            fd = os.open(shard + "-shutdown-v1.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=archive_fd)
+            with os.fdopen(fd, "w", encoding="utf-8") as dst:
+                json.dump(receipt, dst, sort_keys=True)
+                dst.write("\n")
+        finally:
+            os.close(archive_fd)
+    finally:
+        os.close(root_fd)
+
+
+def _shutdown_poll(transport, locks, console, data) -> dict:
+    return {"adb": transport, "avd_locks": locks, "console_port": console, "adb_port": data}
+
+
 def restart_emulator(
     env: dict[str, str],
     shard: str,
@@ -209,6 +409,16 @@ def restart_emulator(
 
     # Stop the failed guest and wait for both adb and the AVD locks to clear.
     # Never start a second instance while the old one still owns the AVD.
+    # Observe only the same authorized hosted guest, before the existing
+    # shutdown deadline starts. A diagnostic failure has no gate authority.
+    observation = ("unknown", None, {"status": "unknown", "types": {}})
+    diagnostics = (env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                   and (shard, port) in (("au", "5554"), ("core", "5556")))
+    if diagnostics:
+        try:
+            observation = _observe_shutdown_start(env, emulator, port, avd)
+        except Exception:
+            pass
     deadline = monotonic() + 120
     try:
         kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
@@ -217,10 +427,12 @@ def restart_emulator(
         kill = "timeout"
     transport, locks = "not-queried", None
     console = data = "not-queried"
+    previous = current = None
     while (remaining := deadline - monotonic()) > 0:
         transport = _transport_state(run, env, serial, min(5, remaining))
         locks = _avd_lock_count(env, avd)
         console, data = port_state(int(port)), port_state(int(port) + 1)
+        previous, current = current, (transport, locks, console, data)
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
@@ -228,6 +440,15 @@ def restart_emulator(
             break
         sleep(min(1, remaining))
     if remaining <= 0:
+        if diagnostics:
+            try:
+                _write_shutdown_observation(
+                    env, shard, root, avd, observation, kill,
+                    _shutdown_poll(*previous) if previous is not None else None,
+                    _shutdown_poll(transport, locks, console, data),
+                )
+            except Exception:
+                pass
         raise RuntimeError("KitKat guest shutdown timeout; refusing to launch a second one "
                            "(emu-kill=%s, adb=%s, avd-locks=%s, console-port=%s, adb-port=%s)"
                            % (kill, transport, "unknown" if locks is None else locks, console, data))
