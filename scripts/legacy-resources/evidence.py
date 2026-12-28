@@ -1178,7 +1178,7 @@ def hiwear_auto_receipts(text, api, suite, scale):
               and compact[i+1]=="INSTRUMENTATION_STATUS_CODE: 0", "unpaired automatic announcement evidence")
         pairs.append(line)
     check(compact.count("INSTRUMENTATION_STATUS_CODE: 0") == 3 and len(pairs) == 3
-          and pairs[2] == f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=0",
+          and pairs[2] == f"HIWEAR_AUTO_OFF {shape}-180 requests=4 read=1 badge=1 popup=0 active=0",
           "missing/repeated automatic announcement actions or OFF receipt")
     n = r"([0-9]{1,5})"
     digest = r"([0-9a-f]{64})"
