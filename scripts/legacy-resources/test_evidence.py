@@ -14,7 +14,7 @@ class LegacyEvidence(unittest.TestCase):
         suite = "watch-later-options-round"
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
         frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
-        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:140)"
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:144)"
         chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
         terminal = "INSTRUMENTATION_CODE: 0"
         prefix = self.watch_transcript(shape="round").splitlines()[:6]
@@ -29,7 +29,8 @@ class LegacyEvidence(unittest.TestCase):
                     [fail, frame.replace(":381", ":100000")] + lines[-3:],
                     [fail, frame + " SECRET"] + lines[-3:],
                     [fail, frame.replace("options", "unknown")] + lines[-3:],
-                    lines[:-2] + [runner.replace(":140", ":138"), terminal]):
+                    lines[:-2] + [runner.replace(":144", ":138"), terminal],
+                    lines[:-2] + [runner.replace(":144", ":140"), terminal]):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
@@ -86,7 +87,7 @@ class LegacyEvidence(unittest.TestCase):
         def frame(method, line, owner="WatchLaterMenuContract"):
             return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
         final = [frame("options", 386), frame("run", 182),
-                 frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+                 frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
         before = progress + [failure, frame("await", 1777), frame("physicalLongPress", 747),
                              frame("openRow", 618)] + final
         after = progress + [failure, frame("await", 1777), frame("awaitDialog", 781),
@@ -101,7 +102,8 @@ class LegacyEvidence(unittest.TestCase):
             for invalid in (raw.replace(":1777)", ":1729)"), raw.replace(":1777)", ":1770)"),
                             raw.replace(":1777)", ":1780)"),
                             raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
-                            raw.replace(":140)", ":138)"),
+                            raw.replace(":144)", ":138)"),
+                            raw.replace(":144)", ":140)"),
                             raw.replace(":747)", ":740)").replace(":781)", ":733)"),
                             raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
                             "\n".join(lines[:9] + lines[12:])):
@@ -120,7 +122,7 @@ class LegacyEvidence(unittest.TestCase):
         cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
         ordinary = ordinary[:cut] + [failure, frame("await", 1777), frame("awaitDialog", 781),
                     frame("options", 409), frame("run", 182),
-                    frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+                    frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
         self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
 
     def test_watch_later_opening_timeout_requires_actual_frames_and_preceding_receipt(self):
@@ -132,7 +134,7 @@ class LegacyEvidence(unittest.TestCase):
         def check_timeout(progress, calls, scale, accepted):
             lines = progress + [failure, frame("await",1777)] + [
                 frame(method,line) for method,line in calls] + [
-                frame("run",182), frame("onStart",140,"KitkatWatchUiDeviceTest"), end]
+                frame("run",182), frame("onStart",144,"KitkatWatchUiDeviceTest"), end]
             actual = terminal_diagnostic(lines, suite, scale)
             if accepted:
                 self.assertTrue(actual.startswith("runner-fail frames=await:1777,"), actual)
