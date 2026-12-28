@@ -226,7 +226,7 @@ public class OfflineFeedPlaybackDeviceTest {
             });
             receipt(inst,"OFFLINE_PREPARE_RETIRE player=null pending=null source=null");
             final LocalListActivity cover = blocker;
-            OfflineFeedDeviceEvidence.finishBlocker(inst, cover, playing);
+            OfflineFeedDeviceEvidence.finishBlocker(inst, cover, playing, round && !highZoom);
             blocker = null;
             assertTrue("retry did not reopen same repaired local source", await(inst, 12000, () ->
                     item(playing) != null && "bad".equals(item(playing).title)));

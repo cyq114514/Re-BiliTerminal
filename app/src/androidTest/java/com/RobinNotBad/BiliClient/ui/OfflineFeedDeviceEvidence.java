@@ -151,6 +151,10 @@ final class OfflineFeedDeviceEvidence {
     // the accessibility window registry. Track the transition, then restore the
     // observer before any subsequent frame, ownership or touch assertions.
     static void finishBlocker(Instrumentation inst, Activity blocker, Activity feed) {
+        finishBlocker(inst, blocker, feed, false);
+    }
+
+    static void finishBlocker(Instrumentation inst, Activity blocker, Activity feed, boolean diagnoseRoundLowZoom) {
         if (Build.VERSION.SDK_INT != 30) {
             main(blocker::finish);
             return;
@@ -160,24 +164,93 @@ final class OfflineFeedDeviceEvidence {
             assertTrue("covering cache screen did not retire", await(3000, () ->
                     blocker.isDestroyed() && !blocker.getWindow().getDecorView().isAttachedToWindow()
                     && feed.hasWindowFocus() && !feed.isFinishing() && !feed.isDestroyed()));
+            BlockerTrace trace=null;
+            if(diagnoseRoundLowZoom)try{trace=new BlockerTrace();}catch(Throwable unavailable){/* keep original gate */}
             long deadline = SystemClock.uptimeMillis() + 3000;
             do {
-                int owner = PlayerMoreSortTouch.currentWindow(inst, feed);
+                int owner = trace==null?PlayerMoreSortTouch.currentWindow(inst, feed)
+                        :PlayerMoreSortTouch.currentWindow(inst, feed, trace.initial);
                 java.util.List<android.view.accessibility.AccessibilityWindowInfo> snapshot = windows.ui.getWindows();
+                BlockerStage stage;
                 try {
-                    for (android.view.accessibility.AccessibilityWindowInfo window : snapshot) {
-                        if (owner >= 0 && window.getId() == owner && window.isActive() && window.isFocused()
-                                && window.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
-                                && PlayerMoreSortTouch.currentWindow(inst, feed) == owner) return;
-                    }
+                    stage=scanBlockerWindows(inst,feed,owner,snapshot,trace);
+                    if(stage==BlockerStage.PROVED)return;
                 } finally {
                     for (android.view.accessibility.AccessibilityWindowInfo window : snapshot) window.recycle();
                 }
+                if(trace!=null)trace.rejected(stage);
                 SystemClock.sleep(90);
             } while (SystemClock.uptimeMillis() < deadline);
-            fail("offline feed did not recover its active application window");
+            String failure="offline feed did not recover its active application window";
+            if(trace!=null)try{failure=trace.describe(failure);}catch(Throwable unavailable){/* retain original failure */}
+            fail(failure);
         }
     }
+
+    // BEGIN OFFLINE BLOCKER REGISTRY PROBE (existing short-circuit queries)
+    private enum BlockerStage {
+        INITIAL_OWNER, REGISTRY_MISSING, REGISTRY_INACTIVE, REGISTRY_UNFOCUSED,
+        REGISTRY_NON_APPLICATION, RECHECK_OWNER, PROVED
+    }
+    private static BlockerStage further(BlockerStage a,BlockerStage b){return a.ordinal()>=b.ordinal()?a:b;}
+
+    private static BlockerStage scanBlockerWindows(Instrumentation inst,Activity feed,int owner,
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> snapshot,BlockerTrace trace) {
+        BlockerStage stage=owner<0?BlockerStage.INITIAL_OWNER:BlockerStage.REGISTRY_MISSING;
+        for(android.view.accessibility.AccessibilityWindowInfo window:snapshot){
+            if(owner<0||window.getId()!=owner)continue;
+            stage=further(stage,BlockerStage.REGISTRY_INACTIVE);
+            if(!window.isActive())continue;
+            stage=further(stage,BlockerStage.REGISTRY_UNFOCUSED);
+            if(!window.isFocused())continue;
+            stage=further(stage,BlockerStage.REGISTRY_NON_APPLICATION);
+            if(window.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)continue;
+            stage=BlockerStage.RECHECK_OWNER;
+            int current=trace==null?PlayerMoreSortTouch.currentWindow(inst,feed)
+                    :PlayerMoreSortTouch.currentWindow(inst,feed,trace.recheck);
+            if(current==owner)return BlockerStage.PROVED;
+        }
+        return stage;
+    }
+
+    /** Records one furthest reached rejection per failed poll. On duplicate
+     * candidate entries, the last qualifying recheck is the observed reason.
+     * Fixed enum counters only; no window IDs, screenshots, text or metadata. */
+    private static final class BlockerTrace {
+        private static final int MAX_POLLS=34; // original 3000ms deadline / 90ms sleep
+        final PlayerMoreSortTouch.BlockerOwnerProbe initial=new PlayerMoreSortTouch.BlockerOwnerProbe();
+        final PlayerMoreSortTouch.BlockerOwnerProbe recheck=new PlayerMoreSortTouch.BlockerOwnerProbe();
+        final int[] initialCounts=new int[PlayerMoreSortTouch.BlockerOwnerResult.values().length];
+        final int[] registryCounts=new int[BlockerStage.values().length];
+        final int[] recheckCounts=new int[PlayerMoreSortTouch.BlockerOwnerResult.values().length];
+        int polls;
+        boolean invalid;
+        void rejected(BlockerStage stage){
+            if(polls>=MAX_POLLS||stage==BlockerStage.PROVED){invalid=true;return;}
+            polls++;
+            if(stage==BlockerStage.INITIAL_OWNER){
+                if(initial.result==PlayerMoreSortTouch.BlockerOwnerResult.PROVED)invalid=true;
+                initialCounts[initial.result.ordinal()]++;
+            }else if(stage==BlockerStage.RECHECK_OWNER){
+                // PROVED means another window was proved, not the original owner.
+                recheckCounts[recheck.result.ordinal()]++;
+            }else registryCounts[stage.ordinal()]++;
+        }
+        String describe(String original){
+            if(invalid||polls<1||polls>MAX_POLLS)return original;
+            StringBuilder out=new StringBuilder(original).append(" [blocker-owner-v1 polls=").append(polls);
+            for(PlayerMoreSortTouch.BlockerOwnerResult r:PlayerMoreSortTouch.BlockerOwnerResult.values())
+                if(initialCounts[r.ordinal()]!=0)out.append(" initial_").append(r.name()).append('=').append(initialCounts[r.ordinal()]);
+            for(BlockerStage r:BlockerStage.values())
+                if(registryCounts[r.ordinal()]!=0)out.append(" ").append(r.name()).append('=').append(registryCounts[r.ordinal()]);
+            for(PlayerMoreSortTouch.BlockerOwnerResult r:PlayerMoreSortTouch.BlockerOwnerResult.values())
+                if(recheckCounts[r.ordinal()]!=0)out.append(" recheck_")
+                        .append(r==PlayerMoreSortTouch.BlockerOwnerResult.PROVED?"OTHER_PROVED_OWNER":r.name())
+                        .append('=').append(recheckCounts[r.ordinal()]);
+            return out.append(']').toString();
+        }
+    }
+    // END OFFLINE BLOCKER REGISTRY PROBE
 
     /** Scope interactive-window observation to a round entry drag or cache return. */
     @androidx.annotation.RequiresApi(29)
