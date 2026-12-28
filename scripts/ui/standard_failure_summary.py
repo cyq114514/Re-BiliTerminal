@@ -95,6 +95,41 @@ def primary_frames(trace, classname, maxline):
     return fixed
 
 
+def window_observation(key, trace):
+    """Only the first suppressed frame on a matching primary Standard failure."""
+    entry = (BASE+"ui.OfflineFeedPlaybackDeviceTest", "cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause")
+    sort = (BASE+"ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag")
+    if key not in (entry, sort) or trace.count("WINDOW_EVIDENCE") != 1 or "\r" in trace:
+        return ""
+    prefix = ("actual round entry path overlaps a higher/ambiguous window" if key == entry
+              else "known previous sort Activity/window did not fully retire ")
+    lines = trace.split("\n")
+    if not lines[0].startswith("java.lang.AssertionError: " + prefix) or not trace.endswith("\n"):
+        return ""
+    helper = ("OfflineFeedDeviceEvidence$RoundEntryWindows.requirePath" if key == entry
+              else "PlayerMoreSortTouch.awaitSortRetired")
+    source = helper.split(".")[0].split("$")[0]
+    seen = False
+    for line in lines[1:]:
+        if not PRIMARY_FRAME.fullmatch(line):
+            break
+        if re.fullmatch(r"[ \t]+at " + re.escape(BASE+"ui."+helper) +
+                        r"\(" + source + r"\.java:[1-9][0-9]{0,4}\)", line):
+            seen = True
+    if not seen or len(line) > 1024:
+        return ""
+    number, flag = r"-?[0-9]{1,5}", r"(?:true|false)"
+    rect = ",".join([number]*4)
+    root = rf"(?:none|{number},(?:unknown|app|android|systemui|other),{flag},{flag})"
+    window = ",".join([number]*3 + [flag]*2 + [rect, root])
+    decor = "(?:none|" + ",".join([flag]*7 + [number]*4 + [flag, rect, rect]) + ")"
+    fields = (rf"entry check=[12] path={rect} owner={window} other={window}" if key == entry else
+              rf"sort old={number} prior={decor} sameClass={flag} current={decor} active={root}")
+    result = re.fullmatch(r"[ \t]+Suppressed: java\.lang\.IllegalStateException: "
+                          + rf"(WINDOW_EVIDENCE {fields} png={flag})", line)
+    return result[1] if result else ""
+
+
 def failure_ids(xml_bytes, selected):
     suite = original_suite(xml_bytes, exact_outer=True)
     if suite is None or not selected:
@@ -149,6 +184,10 @@ def failure_ids(xml_bytes, selected):
                         fixed = locations[:3] + fixed[:1]
         if fixed:
             line += " frames=" + ",".join(fixed)
+        if not re.search(rb"&#(?:0*10|[xX]0*[aA]);", xml_bytes):
+            observation = window_observation(key, trace)
+            if observation:
+                line += " " + observation
         failures.append(line)
     return failures[:MAX_FAILURES]
 

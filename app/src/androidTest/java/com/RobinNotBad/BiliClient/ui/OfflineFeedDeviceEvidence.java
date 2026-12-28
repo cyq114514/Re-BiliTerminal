@@ -185,7 +185,10 @@ final class OfflineFeedDeviceEvidence {
         final android.app.UiAutomation ui;
         final android.accessibilityservice.AccessibilityServiceInfo info;
         final int priorFlags;
+        final Instrumentation runner;
+        int checks;
         RoundEntryWindows(Instrumentation inst) {
+            runner=inst;
             ui=inst.getUiAutomation();info=ui.getServiceInfo();
             assertNotNull("actual accessibility window service unavailable",info);
             priorFlags=info.flags;
@@ -207,16 +210,23 @@ final class OfflineFeedDeviceEvidence {
             assertNotNull("actual interactive windows unavailable",windows);
             try {
                 Rect path=new Rect(x,Math.min(from,to),x+1,Math.max(from,to)+1);
+                checks++;
+                android.view.accessibility.AccessibilityWindowInfo owner=null;
                 int ownerLayer=Integer.MIN_VALUE; int matches=0;
                 for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()==activeId){
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
                     assertTrue("actual round entry path outside active app window",w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
-                            &&w.isActive()&&bounds.contains(path));ownerLayer=w.getLayer();matches++;
+                            &&w.isActive()&&bounds.contains(path));ownerLayer=w.getLayer();matches++;owner=w;
                 }
                 assertEquals("actual round entry active app window absent or ambiguous",1,matches);
                 for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()!=activeId&&w.getLayer()>=ownerLayer){
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
-                    assertFalse("actual round entry path overlaps a higher/ambiguous window",Rect.intersects(path,bounds));
+                    try {
+                        assertFalse("actual round entry path overlaps a higher/ambiguous window",Rect.intersects(path,bounds));
+                    } catch (AssertionError rejected) {
+                        RoundWindowFailure.overlap(rejected,runner,a,path,owner,w,checks);
+                        throw rejected;
+                    }
                 }
             } finally {for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
             main(()->assertTrue("actual cache owner lost focus before guarded round drag",

@@ -769,7 +769,13 @@ public final class PlayerMoreSortTouch {
                 }
                 return false;
             },7000,"known previous sort Activity/window did not fully retire");
-        }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}
+        } catch (AssertionError missing) {
+            AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);
+            if (returning == null && Build.VERSION.SDK_INT == 30 && inst.getTargetContext().getResources().getConfiguration().isScreenRound()
+                    && "known previous sort Activity/window did not fully retire".equals(missing.getMessage()))
+                RoundWindowFailure.retired(failure,inst,old.activity,old.decor,old.id,pages.resumed);
+            throw failure;
+        }
     }
 
     private static Activity open(Instrumentation inst, Pages pages, Activity settings, PlayerMoreOrder.Target t,
