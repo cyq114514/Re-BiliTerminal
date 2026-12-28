@@ -379,7 +379,8 @@ public final class WatchLaterMenuContract {
         verifyListCrown();
         View last = openRow(C);
         back(last);
-        await(() -> active() == activity.getWindow().getDecorView(), 4500, "last card menu dismissed");
+        await(() -> active() == activity.getWindow().getDecorView()
+                && (!kitKatSecond(A) || menuState(last, true)), 4500, "last card menu dismissed");
         require(deletes.get() == 0 && listReady(3), "last card Back changed list");
         stage("last-back");
         View menu = openRow(A);
@@ -618,6 +619,49 @@ public final class WatchLaterMenuContract {
         return awaitDialog(null, true);
     }
 
+    // BEGIN KITKAT SECOND CARD
+    private boolean kitKatSecond(long aid) {
+        return legacy && Build.VERSION.SDK_INT == 19 && round && scale == 180 && !stateMode && aid == A;
+    }
+
+    // Read the real OnDismiss result and selected item. Never clear the field,
+    // call the listener, or accept a stale dialog on the same activity.
+    private boolean menuState(View root, boolean retired) throws Exception {
+        Field menu = WatchLaterActivity.class.getDeclaredField("itemMenu");
+        Field selected = WatchLaterActivity.class.getDeclaredField("itemMenuAid");
+        menu.setAccessible(true);
+        selected.setAccessible(true);
+        boolean[] ok = {false};
+        inst.runOnMainSync(() -> {
+            try {
+                android.app.Dialog dialog = (android.app.Dialog) menu.get(activity);
+                long aid = selected.getLong(activity);
+                if (retired) {
+                    ok[0] = !root.isAttachedToWindow() && dialog == null && aid == 0;
+                } else {
+                    ok[0] = aid == A && dialog != null && dialog.isShowing() && dialog.getWindow() != null
+                            && dialog.getWindow().getDecorView() == root && root.isAttachedToWindow()
+                            && root.hasWindowFocus() && root.getWindowToken() != null;
+                }
+            } catch (IllegalAccessException unavailable) {
+                ok[0] = false;
+            }
+        });
+        return ok[0];
+    }
+    private boolean mayReleaseCard(View host, boolean second, long limit) throws Exception {
+        View current=active();
+        if(current==host)return !second;
+        if(current==null)return false;
+        final boolean[] menu={false};
+        inst.runOnMainSync(() -> {
+            View list=current.findViewById(R.id.dialog_list);
+            menu[0]=list!=null&&list.isShown()&&list.isAttachedToWindow();
+        });
+        return menu[0] && (!second || (menuState(current,false) && SystemClock.uptimeMillis()<limit));
+    }
+    // END KITKAT SECOND CARD
+
     private void physicalLongPress(long aid) throws Exception {
         View host = activity.getWindow().getDecorView();
         String text = title(aid);
@@ -686,18 +730,15 @@ public final class WatchLaterMenuContract {
         try {
             pointer(down, MotionEvent.ACTION_DOWN, x, y);pending=true;
             SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+180L);
+            // On KitKat a scrolling parent defers CheckForTap; UP can cancel
+            // a still queued CheckForLongPress. For the second card after Back,
+            // require the actual new menu inside the original ownership budget.
+            boolean second=kitKatSecond(aid);
+            long limit=SystemClock.uptimeMillis()+1500;
             // Long-press deliberately opens an owned app dialog while the
             // original card's gesture is held. Android keeps its touch stream.
             await(() -> {
-                View current=active();
-                if(current==host)return true;
-                if(current==null)return false;
-                final boolean[] menu={false};
-                inst.runOnMainSync(() -> {
-                    View list=current.findViewById(R.id.dialog_list);
-                    menu[0]=list!=null&&list.isShown()&&list.isAttachedToWindow();
-                });
-                return menu[0];
+                return mayReleaseCard(host,second,limit);
             },1500,"long press left the actual host or its real menu before UP");
             pointer(down, MotionEvent.ACTION_UP, x, y);pending=false;
         } catch(Exception|Error failure) {
