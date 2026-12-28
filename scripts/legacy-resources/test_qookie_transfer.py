@@ -4,6 +4,8 @@ import contextlib
 import hashlib
 import io
 import json
+import os
+import stat
 import struct
 import tempfile
 from pathlib import Path
@@ -467,10 +469,34 @@ class ForwardTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "socket-runner-start")
         self.assertNotIn(token.hex(), str(caught.exception))
 
+    def test_exact_host_adb_list_envelopes(self):
+        row = b"emulator-5554 localfilesystem:/tmp/rebili-private/socket localabstract:rebili-qookie-a"
+        foreign = b"emulator-5556 tcp:12345 tcp:54321"
+        for raw, expected in ((b"", []), (b"\n", []),
+                              (row+b"\n", [row]), (row+b"\n\n", [row]),
+                              (row+b"\n"+foreign+b"\n", [row,foreign]),
+                              (row+b"\n"+foreign+b"\n\n", [row,foreign])):
+            with self.subTest(raw=raw), mock.patch.object(channel, "command", return_value=raw):
+                self.assertEqual(channel.forwarding_rows(mock.Mock()),
+                                 [tuple(line.decode("ascii").split(" ")) for line in expected])
+
     def test_untrusted_forward_list_line_rejected(self):
-        for output in (b"private\n", b"emu a b extra\n", b"emu a b\x01\n"):
-            with mock.patch.object(channel, "command", return_value=output), self.assertRaises(channel.SocketFailure):
+        row = b"emulator-5554 localfilesystem:/tmp/rebili-private/socket localabstract:rebili-qookie-a"
+        for output in (b"private\n", b"emu a b extra\n", b"emu a b\x01\n", b"\r\n", b"\n\n",
+                       row+b"\n\n\n", b"\n"+row+b"\n", row+b"\n\n"+row+b"\n",
+                       row+b"\r\n", row, row+b" \n", row+b"\x7f\n",
+                       b"not-emulator tcp:1 tcp:2\n", b"emulator-5554 unknown:1 tcp:2\n",
+                       b"emulator-5554 tcp:0 tcp:65536\n",
+                       b"emulator-5554 localfilesystem:relative/socket localabstract:name\n",
+                       b"emulator-5554 localfilesystem:/tmp/../socket localabstract:name\n",
+                       row+b"\n"+row+b"\n", row+b"\n"+row.replace(b"qookie-a", b"qookie-b")+b"\n"):
+            out = io.StringIO()
+            with self.subTest(output=output), mock.patch.object(channel, "command", return_value=output), \
+                    contextlib.redirect_stderr(out), self.assertRaises(channel.SocketFailure) as caught:
                 channel.forwarding_rows(mock.Mock())
+            self.assertEqual(caught.exception.stage, "forward-list")
+            self.assertNotIn("/tmp/rebili-private", out.getvalue())
+            self.assertNotIn("rebili-qookie", out.getvalue())
 
 
 class OriginalProofTest(unittest.TestCase):
@@ -485,21 +511,212 @@ class OriginalProofTest(unittest.TestCase):
             for name, value in data.items():
                 self.assertEqual(records[name], receipt(value))
                 consume(name, value, records[name])
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "receive_originals",
-                                                                          side_effect=receive_originals) as receive:
-            q.run_preflight(raw, Path(folder))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(Path, "cwd", return_value=Path(folder)), \
+                mock.patch.object(q, "receive_originals", side_effect=receive_originals) as receive:
+            out = Path(folder) / "legacy-evidence"
+            out.mkdir()
+            q.run_preflight(raw, out)
             self.assertEqual(receive.call_count, 1)
-            self.assertEqual(json.loads((Path(folder)/"qookie-transfer-preflight.json").read_text()),
+            self.assertEqual(json.loads((out/"qookie-transfer-preflight.json").read_text()),
                              q.expected_preflight())
             with self.assertRaises(q.TransportFailure):
-                q.run_preflight(raw.replace(b"length=32767", b"length=32766"), Path(folder))
+                q.run_preflight(raw.replace(b"length=32767", b"length=32766"), out)
             self.assertEqual(receive.call_count, 1)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "receive_originals",
-                     side_effect=channel.SocketFailure("socket-runner-terminal")):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(Path, "cwd", return_value=Path(folder)), \
+                mock.patch.object(q, "receive_originals", side_effect=channel.SocketFailure("socket-runner-terminal")):
+            out = Path(folder) / "legacy-evidence"
+            out.mkdir()
             with self.assertRaises(q.TransportFailure):
-                q.run_preflight(raw, Path(folder))
-            self.assertFalse((Path(folder)/"qookie-transfer-preflight.json").exists())
-            self.assertTrue((Path(folder)/"qookie-transport-failure/receipt.json").exists())
+                q.run_preflight(raw, out)
+            self.assertFalse((out/"qookie-transfer-preflight.json").exists())
+            self.assertTrue((out/"qookie-transport-failure/receipt.json").exists())
+
+
+
+class HostEvidenceBoundaryPureTest(unittest.TestCase):
+    def test_outside_rejected_before_open_or_archive(self):
+        outside = Path("/synthetic-outside-root")
+        records = {name: receipt(value) for name,value in patterns().items()}
+        with mock.patch.object(channel.os, "open") as opened, mock.patch.object(q, "receive_originals") as transfer:
+            with self.assertRaises(channel.SocketFailure) as caught:
+                channel.read_producer_receipt("preflight", outside/"qookie-transfer-preflight.txt", outside)
+            self.assertEqual(caught.exception.stage, "socket-evidence-dir")
+            with self.assertRaises(q.TransportFailure):
+                q.checked_session("preflight", records, outside, mock.Mock())
+            q.archive_failure(outside, q.PREFLIGHT[0], records[q.PREFLIGHT[0]],
+                              channel.SocketFailure("socket-frame-bytes", q.PREFLIGHT[0], b"x"))
+            opened.assert_not_called()
+            transfer.assert_not_called()
+
+    def test_unverified_entry_or_replaced_inode_never_read(self):
+        for mode, count in ((stat.S_IFLNK | 0o777, 1), (stat.S_IFDIR | 0o700, 1),
+                            (stat.S_IFIFO | 0o600, 1), (stat.S_IFREG | 0o600, 2)):
+            fake = SimpleNamespace(st_mode=mode, st_uid=os.getuid(), st_nlink=count)
+            with self.subTest(mode=mode, links=count), mock.patch.object(channel.os, "stat", return_value=fake), \
+                    mock.patch.object(channel.os, "open") as opened, self.assertRaises(channel.SocketFailure):
+                channel.read_regular_at(8, "qookie-transfer-preflight.txt", 1024, "producer-receipt-path")
+            opened.assert_not_called()
+        before = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=os.getuid(), st_nlink=1,
+                                 st_dev=1, st_ino=1)
+        changed = SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_uid=os.getuid(), st_nlink=1,
+                                  st_dev=1, st_ino=2)
+        with mock.patch.object(channel.os, "stat", return_value=before), \
+                mock.patch.object(channel.os, "open", return_value=9), \
+                mock.patch.object(channel.os, "fstat", return_value=changed), \
+                mock.patch.object(channel.os, "fdopen") as opened, \
+                mock.patch.object(channel.os, "close") as closed, self.assertRaises(channel.SocketFailure):
+            channel.read_regular_at(8, "qookie-transfer-preflight.txt", 1024, "producer-receipt-path")
+        opened.assert_not_called()
+        closed.assert_called_once_with(9)
+
+
+class HostEvidenceBoundaryTest(unittest.TestCase):
+    ENV = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+           "API": "19", "ANDROID_SERIAL": "emulator-5554"}
+
+    def invoke(self, mode, producer, out):
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(q.sys, "argv", ["qookie_transfer.py", mode, str(producer), str(out)]), \
+                contextlib.redirect_stderr(output), mock.patch.object(q, "receive_originals") as transfer:
+            self.assertEqual(q.main(), 1)
+            transfer.assert_not_called()
+        return output.getvalue()
+
+    def test_invalid_root_never_opens_receipt_archives_or_transfers(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            parent, external = Path(folder), Path(other)
+            root = parent/"legacy-evidence"
+            outside_receipt = external/"qookie-transfer-preflight.txt"
+            outside_receipt.write_bytes(b"synthetic outside sentinel")
+            records = {name: receipt(value) for name, value in patterns().items()}
+            real_open = os.open
+            with mock.patch.object(Path, "cwd", return_value=parent):
+                for kind in ("outside", "symlink", "regular-file"):
+                    if kind == "outside":
+                        out = external
+                    elif kind == "symlink":
+                        root.symlink_to(external, target_is_directory=True)
+                        out = root
+                    else:
+                        root.write_bytes(b"not a directory")
+                        out = root
+                    with self.subTest(kind=kind), mock.patch.object(channel.os, "open", wraps=real_open) as opened:
+                        message = self.invoke("preflight", out/"qookie-transfer-preflight.txt", out)
+                        self.assertEqual(message.strip(),
+                                         "Legacy Qookie transport rejected stage=socket-evidence-dir")
+                        with mock.patch.object(q, "receive_originals") as transfer, \
+                                self.assertRaises(q.TransportFailure) as caught:
+                            q.checked_session("preflight", records, out, mock.Mock())
+                        self.assertEqual(caught.exception.stage, "socket-evidence-dir")
+                        transfer.assert_not_called()
+                        q.archive_failure(out, q.PREFLIGHT[0], records[q.PREFLIGHT[0]],
+                                          channel.SocketFailure("socket-frame-bytes", q.PREFLIGHT[0], b"x"))
+                        # Rejected roots are not opened at all, even by archive catch paths.
+                        opened.assert_not_called()
+                    if kind != "outside":
+                        root.unlink()
+                    self.assertFalse((external/"qookie-transport-failure").exists())
+                    self.assertEqual(outside_receipt.read_bytes(), b"synthetic outside sentinel")
+
+    def test_receipt_path_regular_only_and_no_open_of_symlink_directory_fifo(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            parent, external = Path(folder), Path(other)
+            root = parent/"legacy-evidence"
+            root.mkdir()
+            target = root/"qookie-transfer-preflight.txt"
+            outside = external/target.name
+            outside.write_bytes(b"outside sentinel")
+            real_open = os.open
+            with mock.patch.object(Path, "cwd", return_value=parent):
+                with mock.patch.object(channel.os, "open", wraps=real_open) as opened:
+                    message = self.invoke("preflight", outside, root)
+                    self.assertEqual(message.strip(),
+                                     "Legacy Qookie transport rejected stage=producer-receipt-path")
+                    self.assertEqual([c.args[0] for c in opened.call_args_list], [root])
+                for kind in ("symlink", "hardlink", "directory", "fifo"):
+                    if kind == "symlink":
+                        target.symlink_to(outside)
+                    elif kind == "hardlink":
+                        os.link(outside, target)
+                    elif kind == "directory":
+                        target.mkdir()
+                    else:
+                        os.mkfifo(target)
+                    with self.subTest(kind=kind), mock.patch.object(channel.os, "open", wraps=real_open) as opened:
+                        message = self.invoke("preflight", target, root)
+                        self.assertEqual(message.strip(),
+                                         "Legacy Qookie transport rejected stage=producer-receipt-path")
+                        # Only the validated root dirfd may be opened, never
+                        # the symlink, directory, FIFO, or outside raw file.
+                        self.assertEqual([c.args[0] for c in opened.call_args_list], [root])
+                    if kind == "directory":
+                        target.rmdir()
+                    else:
+                        target.unlink()
+                target.write_bytes(b"valid fixed source")
+                self.assertEqual(channel.read_producer_receipt("preflight", target, root),
+                                 b"valid fixed source")
+                with self.assertRaises(channel.SocketFailure):
+                    channel.read_producer_receipt("capture", target, root)
+            self.assertEqual(outside.read_bytes(), b"outside sentinel")
+            self.assertFalse((root/"qookie-transport-failure").exists())
+
+    def test_isolation_and_proof_symlinks_fail_before_transfer_without_archive(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            parent, external = Path(folder), Path(other)
+            root = parent/"legacy-evidence"
+            root.mkdir()
+            outside = external/"sentinel"
+            outside.write_bytes(b"outside sentinel")
+            proof = root/"qookie-transfer-preflight.json"
+            isolation = root/"isolation.txt"
+            proof.symlink_to(outside)
+            isolation.symlink_to(outside)
+            records = {name: receipt(value) for name, value in patterns().items()}
+            real_open = os.open
+            with mock.patch.object(Path, "cwd", return_value=parent), mock.patch.dict(os.environ, self.ENV):
+                with mock.patch.object(channel.os, "open", wraps=real_open) as opened, \
+                        mock.patch.object(q, "receive_originals") as transfer, self.assertRaises(q.TransportFailure) as caught:
+                    q.run_capture(b"unused", root)
+                self.assertEqual(caught.exception.stage, "preflight-required")
+                transfer.assert_not_called()
+                self.assertEqual([c.args[0] for c in opened.call_args_list], [root])
+                adb = mock.Mock()
+                with mock.patch.object(channel.os, "open", wraps=real_open) as opened, \
+                        self.assertRaises(channel.SocketFailure) as caught:
+                    channel.action_identity(root, run=adb)
+                self.assertEqual(caught.exception.stage, "socket-fence")
+                adb.assert_not_called()
+                self.assertEqual([c.args[0] for c in opened.call_args_list], [root])
+                for stage in ("socket-runner", "socket-evidence-dir", "socket-fence"):
+                    with mock.patch.object(q, "receive_originals", side_effect=channel.SocketFailure(stage)), \
+                            self.assertRaises(q.TransportFailure) as caught:
+                        q.checked_session("preflight", records, root, mock.Mock())
+                    self.assertEqual(caught.exception.stage, stage)
+                    self.assertFalse((root/"qookie-transport-failure").exists())
+            self.assertEqual(outside.read_bytes(), b"outside sentinel")
+            self.assertFalse((external/"qookie-transport-failure").exists())
+
+    def test_existing_archive_and_output_symlinks_are_never_followed_or_replaced(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as other:
+            parent, external = Path(folder), Path(other)
+            root = parent/"legacy-evidence"
+            root.mkdir()
+            outside = external/"image.png"
+            outside.write_bytes(b"outside image sentinel")
+            (root/"qookie-transport-failure").symlink_to(external, target_is_directory=True)
+            target = root/q.SHOTS[0]
+            target.symlink_to(outside)
+            with mock.patch.object(Path, "cwd", return_value=parent):
+                q.archive_failure(root, q.SHOTS[0], receipt(b"bad"),
+                                  channel.SocketFailure("socket-source-sha256", q.SHOTS[0], b"bad"))
+                with self.assertRaises(channel.SocketFailure):
+                    channel.write_evidence(root, q.SHOTS[0], b"image", "png-evidence-output")
+            self.assertTrue(target.is_symlink())
+            self.assertTrue((root/"qookie-transport-failure").is_symlink())
+            self.assertEqual(outside.read_bytes(), b"outside image sentinel")
+            self.assertEqual(list(external.iterdir()), [outside])
 
 
 if __name__ == "__main__":

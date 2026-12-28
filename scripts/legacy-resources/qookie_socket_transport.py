@@ -18,6 +18,7 @@ from pathlib import Path
 import hashlib
 import json
 import sys
+from contextlib import contextmanager
 
 APP = "com.RobinNotBad.BiliClient.re.test"
 SERIAL = "emulator-5554"
@@ -72,8 +73,16 @@ def command(args, stage, *, run=subprocess.run, bound=1024, timeout=12):
         proc = run(ADB + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                    stderr=subprocess.PIPE, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
+        if stage == "forward-list":
+            print("Qookie forward-list diagnostic command-failed", file=sys.stderr)
         raise SocketFailure(stage) from None
-    need(proc.returncode == 0 and not proc.stderr and len(proc.stdout) <= bound, stage)
+    okay = proc.returncode == 0 and not proc.stderr and len(proc.stdout) <= bound
+    if not okay and stage == "forward-list":
+        print("Qookie forward-list diagnostic " + json.dumps({
+            "hostExitZero": proc.returncode == 0, "stderrEmpty": not proc.stderr,
+            "stdoutBounded": len(proc.stdout) <= bound
+        }, sort_keys=True), file=sys.stderr)
+    need(okay, stage)
     return proc.stdout
 
 
@@ -161,18 +170,135 @@ def metadata_witness(mode, records, *, run=subprocess.run, expected_uid=None):
     return uid
 
 
+PRODUCER_RECEIPTS = {
+    "preflight": "qookie-transfer-preflight.txt",
+    "capture": "legacy-resources-100.txt",
+}
+READ_EVIDENCE = frozenset(PRODUCER_RECEIPTS.values()) | {"isolation.txt", "qookie-transfer-preflight.json"}
+WRITE_EVIDENCE = frozenset(SHOTS) | {"qookie-transfer-preflight.json",
+                                    "qookie-transfer-preflight-runner.txt",
+                                    "qookie-transfer-capture-runner.txt"}
+
+
+def inode(st):
+    return st.st_dev, st.st_ino, st.st_uid
+
+
+@contextmanager
+def evidence_directory(out):
+    """Open only the exact host CI evidence root; operations use its dirfd."""
+    fd = None
+    try:
+        expected = Path.cwd().resolve(strict=True) / "legacy-evidence"
+        need(Path(out).absolute() == expected, "socket-evidence-dir")
+        before = expected.lstat()
+        need(stat.S_ISDIR(before.st_mode) and before.st_uid == os.getuid() and
+             expected.resolve(strict=True) == expected, "socket-evidence-dir")
+        fd = os.open(expected, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        opened = os.fstat(fd)
+        need(stat.S_ISDIR(opened.st_mode) and inode(opened) == inode(before), "socket-evidence-dir")
+    except OSError:
+        if fd is not None:
+            os.close(fd)
+        raise SocketFailure("socket-evidence-dir") from None
+    except SocketFailure:
+        if fd is not None:
+            os.close(fd)
+        raise
+    try:
+        yield expected, fd
+    finally:
+        os.close(fd)
+
+
+def read_regular_at(root_fd, name, limit, stage):
+    fd = None
+    try:
+        before = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        need(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid() and before.st_nlink == 1, stage)
+        # O_NONBLOCK prevents a replaced FIFO from blocking before fstat;
+        # O_NOFOLLOW and inode comparison prevent following a substituted link.
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                     dir_fd=root_fd)
+        opened = os.fstat(fd)
+        need(stat.S_ISREG(opened.st_mode) and opened.st_nlink == 1 and
+             inode(opened) == inode(before), stage)
+        with os.fdopen(fd, "rb") as stream:
+            fd = None
+            return stream.read(limit)
+    except OSError:
+        raise SocketFailure(stage) from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def read_evidence(out, name, limit, stage):
+    need(name in READ_EVIDENCE, stage)
+    with evidence_directory(out) as (_, root_fd):
+        return read_regular_at(root_fd, name, limit, stage)
+
+
+def read_producer_receipt(mode, receipt, out):
+    name = PRODUCER_RECEIPTS.get(mode)
+    need(name is not None, "producer-receipt-path")
+    with evidence_directory(out) as (root, root_fd):
+        # Reject arbitrary paths/aliases before any receipt read.
+        need(Path(receipt).absolute() == root / name, "producer-receipt-path")
+        return read_regular_at(root_fd, name, MAX_TRANSCRIPT + 1, "producer-receipt-path")
+
+
+def write_exclusive_at(root_fd, name, data, stage):
+    fd = None
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=root_fd)
+        with os.fdopen(fd, "wb") as stream:
+            fd = None
+            stream.write(data)
+    except OSError:
+        raise SocketFailure(stage) from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def write_evidence(out, name, data, stage):
+    need(name in WRITE_EVIDENCE and isinstance(data, bytes) and len(data) <= MAX_BYTES, stage)
+    with evidence_directory(out) as (_, root_fd):
+        write_exclusive_at(root_fd, name, data, stage)
+
+
+def archive_evidence(out, report, payload):
+    # Archive only inside a freshly created directory of the verified CI root;
+    # no catch-path can follow an outside root, existing directory or symlink.
+    need(isinstance(report, bytes) and len(report) <= 4096, "socket-archive")
+    with evidence_directory(out) as (_, root_fd):
+        name = "qookie-transport-failure"
+        os.mkdir(name, mode=0o700, dir_fd=root_fd)
+        before = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
+        need(stat.S_ISDIR(before.st_mode) and stat.S_IMODE(before.st_mode) == 0o700 and
+             before.st_uid == os.getuid(), "socket-archive")
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     dir_fd=root_fd)
+        try:
+            actual = os.fstat(fd)
+            need(stat.S_ISDIR(actual.st_mode) and stat.S_IMODE(actual.st_mode) == 0o700 and
+                 inode(actual) == inode(before), "socket-archive")
+            if payload is not None:
+                need(len(payload) <= MAX_BYTES, "socket-archive")
+                write_exclusive_at(fd, "received.bin", payload, "socket-archive")
+            write_exclusive_at(fd, "receipt.json", report, "socket-archive")
+        finally:
+            os.close(fd)
+
+
 def action_identity(out, *, run=subprocess.run):
     need(os.environ.get("GITHUB_ACTIONS") == "true" and
          os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
          os.environ.get("API") == "19" and os.environ.get("ANDROID_SERIAL") == SERIAL,
          "socket-runner")
-    need(out.is_dir() and not out.is_symlink() and
-         out.resolve() == Path.cwd().resolve() / "legacy-evidence", "socket-evidence-dir")
-    try:
-        with (out / "isolation.txt").open("rb") as f:
-            proof = f.read(1025)
-    except OSError:
-        raise SocketFailure("socket-fence") from None
+    proof = read_evidence(out, "isolation.txt", 1025, "socket-fence")
     need(proof == b"Verified clean offline emulator (emulator-5554); loopback fixture port: 0\n",
          "socket-fence")
     need(lines(command(["get-state"], "socket-state", run=run), "socket-state") == [b"device"] and
@@ -189,16 +315,58 @@ def action_identity(out, *, run=subprocess.run):
          (prop("ro.kernel.qemu") == b"1" or prop("ro.boot.qemu") == b"1"), "socket-identity")
 
 
+def endpoint(value, *, remote):
+    kind, separator, rest = value.partition(b":")
+    if not separator:
+        return False
+    if kind == b"tcp":
+        return bool(re.fullmatch(rb"[1-9][0-9]{0,4}", rest) and int(rest) <= 65535)
+    if kind == b"localfilesystem":
+        return bool(re.fullmatch(rb"/[A-Za-z0-9._/-]{1,106}", rest) and
+                    all(part not in (b"", b".", b"..") for part in rest[1:].split(b"/")))
+    if kind in (b"localabstract", b"localreserved"):
+        return bool(re.fullmatch(rb"[A-Za-z0-9_.-]{1,107}", rest))
+    if remote and kind == b"jdwp":
+        return bool(re.fullmatch(rb"[1-9][0-9]{0,9}", rest))
+    return False
+
+
+def forward_list_failure(raw, reason):
+    print("Qookie forward-list framing diagnostic " + json.dumps({
+        "reason": reason, "byteCount": len(raw), "lfCount": raw.count(b"\n"),
+        "trailingLfCount": len(raw) - len(raw.rstrip(b"\n")),
+        "hasCR": b"\r" in raw,
+        "hasOtherControl": any(c < 32 and c != 10 and c != 13 or 127 <= c <= 159 for c in raw),
+    }, sort_keys=True), file=sys.stderr)
+    raise SocketFailure("forward-list")
+
+
 def forwarding_rows(run):
     raw = command(["forward", "--list"], "forward-list", run=run, bound=65536)
-    if not raw:
+    # ADB host adb_query_command prints exactly one LF after the server
+    # result (platform-tools 34 and current); format_listeners emits one LF
+    # per row. Older host clients may omit that final CLI LF. Accept only
+    # these two exact envelopes, never strip arbitrary whitespace/rows.
+    if raw in (b"", b"\n"):
         return []
-    rows = lines(raw, "forward-list")
-    result = []
-    for row in rows:
-        need(re.fullmatch(rb"[\x21-\x7e]+ [\x21-\x7e]+ [\x21-\x7e]+", row),
-             "forward-list")
-        result.append(tuple(row.decode("ascii").split(" ")))
+    original = raw
+    if raw.endswith(b"\n\n"):
+        raw = raw[:-1]
+    if not raw.endswith(b"\n") or b"\r" in raw:
+        forward_list_failure(original, "envelope")
+    result, seen_rows, seen_local = [], set(), set()
+    for row in raw[:-1].split(b"\n"):
+        if not re.fullmatch(rb"[\x21-\x7e]+ [\x21-\x7e]+ [\x21-\x7e]+", row):
+            forward_list_failure(original, "row-framing")
+        serial, local, remote = row.split(b" ")
+        if (not re.fullmatch(rb"emulator-[0-9]{4,5}", serial) or
+                not endpoint(local, remote=False) or not endpoint(remote, remote=True)):
+            forward_list_failure(original, "row-grammar")
+        if row in seen_rows or local in seen_local:
+            forward_list_failure(original, "duplicate-mapping")
+        seen_rows.add(row)
+        seen_local.add(local)
+        result.append((serial.decode("ascii"), local.decode("ascii"), remote.decode("ascii")))
     return result
 
 
@@ -457,8 +625,7 @@ def receive_originals(mode, records, out, consume):
                         failure = SocketFailure("socket-cleanup")
     if failure is not None:
         raise failure
-    with (out / ("qookie-transfer-" + mode + "-runner.txt")).open("xb") as f:
-        f.write(result)
+    write_evidence(out, "qookie-transfer-" + mode + "-runner.txt", result, "socket-runner-proof")
     print(f"Legacy Qookie app-owned socket verified mode={mode} sources={len(records)} "
           f"bytes={sum(length for length, _ in records.values())} owner-before-after=ok terminal=ok cleanup=ok",
           flush=True)

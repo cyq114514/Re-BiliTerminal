@@ -14,7 +14,9 @@ from evidence import screenshot
 # this module now validates source receipts, and the app-owned socket module
 # transfers originals from the debuggable synthetic test process.
 from qookie_socket_transport import (APP, SERIAL, MAX_BYTES, MAX_TRANSCRIPT, SIZES, SHOTS, PREFLIGHT,
-                                     MARKER, KITKAT_LIBDVM_LINKER_PREFIX, SocketFailure, receive_originals)
+                                     MARKER, KITKAT_LIBDVM_LINKER_PREFIX, SocketFailure, receive_originals,
+                                     evidence_directory, read_evidence, read_producer_receipt,
+                                     write_evidence, archive_evidence)
 
 
 class TransportFailure(Exception):
@@ -145,18 +147,29 @@ def validate_png(name, payload):
 
 
 def archive_failure(out, name, expected, exc):
-    # Called only for the fixed synthetic Qookie/preflight inventory, never account data.
+    # Only fixed synthetic Qookie/preflight sources; an invalid output root or
+    # fence must never lead to a catch-path archive on an outside directory.
+    if exc.stage in {"socket-runner", "socket-evidence-dir", "socket-fence",
+                     "producer-receipt-path", "socket-state", "socket-serial",
+                     "socket-property", "socket-identity"}:
+        return
+    if name not in SHOTS and name not in PREFLIGHT and name != "session":
+        return
+    try:
+        with evidence_directory(out):
+            pass
+    except SocketFailure:
+        return
     print(f"Legacy Qookie transfer failed name={name} stage={exc.stage}", file=os.sys.stderr)
     try:
-        folder = out / "qookie-transport-failure"
-        folder.mkdir(exist_ok=False)
         payload = exc.payload
         report = {"name": name, "stage": exc.stage, "expectedLength": expected[0], "expectedSha256": expected[1]}
         if payload is not None and len(payload) <= MAX_BYTES:
-            (folder / "received.bin").write_bytes(payload)
             report.update(receivedLength=len(payload), receivedSha256=hashlib.sha256(payload).hexdigest())
-        (folder / "receipt.json").write_text(json.dumps(report, sort_keys=True) + "\n")
-    except OSError:
+        else:
+            payload = None
+        archive_evidence(out, (json.dumps(report, sort_keys=True) + "\n").encode("utf-8"), payload)
+    except (OSError, SocketFailure):
         # Archiving must not replace the original transport exception.
         print("Legacy Qookie original failed bytes archive incomplete", file=os.sys.stderr)
 
@@ -171,6 +184,10 @@ def expected_preflight():
 
 def checked_session(mode, records, out, consume):
     try:
+        # Validate the host root before calling transport, even if the
+        # transport-side identity check itself would reject it.
+        with evidence_directory(out):
+            pass
         receive_originals(mode, records, out, consume)
     except SocketFailure as exc:
         if exc.name in records:
@@ -195,17 +212,17 @@ def run_preflight(raw, out):
             raise SocketFailure("byte-preflight", name, received)
 
     checked_session("preflight", records, out, consume)
-    with (out / "qookie-transfer-preflight.json").open("x") as f:
-        json.dump(proof, f, indent=2)
-        f.write("\n")
+    write_evidence(out, "qookie-transfer-preflight.json",
+                   (json.dumps(proof, indent=2) + "\n").encode("utf-8"), "preflight-proof-output")
 
 
 def run_capture(raw, out):
     try:
-        with (out / "qookie-transfer-preflight.json").open("rb") as f:
-            raw_proof = f.read(4097)
+        raw_proof = read_evidence(out, "qookie-transfer-preflight.json", 4097, "preflight-required")
         require(len(raw_proof) <= 4096, "preflight-required")
         proof = json.loads(raw_proof)
+    except SocketFailure as exc:
+        raise TransportFailure(exc.stage) from None
     except (OSError, ValueError):
         raise TransportFailure("preflight-required") from None
     require(proof == expected_preflight(), "preflight-required")
@@ -214,8 +231,7 @@ def run_capture(raw, out):
     def consume(name, payload, expected):
         try:
             image = validate_png(name, payload)
-            with (out / name).open("xb") as f:
-                f.write(image)
+            write_evidence(out, name, image, "png-evidence-output")
         except TransportFailure as exc:
             raise SocketFailure(exc.stage, name, exc.payload) from None
 
@@ -233,13 +249,12 @@ def main():
         require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
                 and os.environ.get("API") == "19" and os.environ.get("ANDROID_SERIAL") == SERIAL,
                 "not-api19-isolated-runner")
-        with args.receipt.open("rb") as receipt:
-            raw = receipt.read(MAX_TRANSCRIPT + 1)
+        raw = read_producer_receipt(args.mode, args.receipt, args.out)
         if args.mode == "preflight":
             run_preflight(raw, args.out)
         else:
             run_capture(raw, args.out)
-    except TransportFailure as exc:
+    except (TransportFailure, SocketFailure) as exc:
         print(f"Legacy Qookie transport rejected stage={exc.stage}", file=os.sys.stderr)
         return 1
     except OSError:
