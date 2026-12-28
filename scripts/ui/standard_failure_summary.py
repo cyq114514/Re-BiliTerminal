@@ -95,26 +95,52 @@ def primary_frames(trace, classname, maxline):
     return fixed
 
 
+def window_failure_site(source, statement):
+    """Find the one checked-in assertion site, never trust a device line number."""
+    try:
+        raw = bounded(SOURCE / "com/RobinNotBad/BiliClient/ui" / (source + ".java"), SOURCE_LIMIT)
+        if raw is None:
+            return None
+        matches = [n for n, line in enumerate(raw.decode("utf-8").splitlines(), 1)
+                   if line.strip() == statement]
+    except (OSError, UnicodeError):
+        return None
+    return matches[0] if len(matches) == 1 else None
+
+
 def window_observation(key, trace):
-    """Only the first suppressed frame on a matching primary Standard failure."""
+    """Only fixed metadata on a matching primary failure; always post-failure, no PNG."""
     entry = (BASE+"ui.OfflineFeedPlaybackDeviceTest", "cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause")
     sort = (BASE+"ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag")
     if key not in (entry, sort) or trace.count("WINDOW_EVIDENCE") != 1 or "\r" in trace:
         return ""
-    prefix = ("actual round entry path overlaps a higher/ambiguous window" if key == entry
-              else "known previous sort Activity/window did not fully retire ")
     lines = trace.split("\n")
-    if not lines[0].startswith("java.lang.AssertionError: " + prefix) or not trace.endswith("\n"):
+    header = "java.lang.AssertionError: "
+    if not trace.endswith("\n") or len(lines[0]) > 2048:
         return ""
-    helper = ("OfflineFeedDeviceEvidence$RoundEntryWindows.requirePath" if key == entry
-              else "PlayerMoreSortTouch.awaitSortRetired")
+    if key == entry:
+        if lines[0] != header + "actual round entry path overlaps a higher/ambiguous window":
+            return ""
+        helper = "OfflineFeedDeviceEvidence$RoundEntryWindows.requirePath"
+        statement = 'assertFalse("actual round entry path overlaps a higher/ambiguous window",Rect.intersects(path,bounds));'
+    else:
+        if not lines[0].startswith(header + "known previous sort Activity/window did not fully retire "):
+            return ""
+        helper = "PlayerMoreSortTouch.awaitSortRetired"
+        statement = 'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'
     source = helper.split(".")[0].split("$")[0]
+    site = window_failure_site(source, statement)
+    if site is None:
+        return ""
+    exact = re.compile(r"[ \t]+at " + re.escape(BASE+"ui."+helper) +
+                       r"\(" + re.escape(source) + r"\.java:" + str(site) + r"\)")
     seen = False
     for line in lines[1:]:
         if not PRIMARY_FRAME.fullmatch(line):
             break
-        if re.fullmatch(r"[ \t]+at " + re.escape(BASE+"ui."+helper) +
-                        r"\(" + source + r"\.java:[1-9][0-9]{0,4}\)", line):
+        if len(line) > 512:
+            return ""
+        if exact.fullmatch(line):
             seen = True
     if not seen or len(line) > 1024:
         return ""
@@ -126,7 +152,7 @@ def window_observation(key, trace):
     fields = (rf"entry check=[12] path={rect} owner={window} other={window}" if key == entry else
               rf"sort old={number} prior={decor} sameClass={flag} current={decor} active={root}")
     result = re.fullmatch(r"[ \t]+Suppressed: java\.lang\.IllegalStateException: "
-                          + rf"(WINDOW_EVIDENCE {fields} png={flag})", line)
+                          + rf"(WINDOW_EVIDENCE post-failure {fields} png=false)", line)
     return result[1] if result else ""
 
 
