@@ -111,7 +111,7 @@ public class RoundPagesTest {
         client.setAccessible(true);
         Object previousClient = client.get(null);
         String response = "{\"result\":true,\"totalPostNum\":1,\"posts\":[{\"authorName\":\"Qcumber100\","
-                + "\"id\":42,\"position\":1,\"timestamp\":1,\"content\":\"【公告】合成标题\\n正文\\n公告编号：T\"}]}";
+                + "\"id\":42,\"position\":1,\"timestamp\":1,\"content\":\"【公告】合成标题\\n正文 https://files.example.org/synthetic.png\\n公告编号：T\"}]}";
         client.set(null, new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
             assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
             assertEquals(null, chain.request().header("Cookie"));
@@ -133,7 +133,36 @@ public class RoundPagesTest {
             android.widget.LinearLayout rows = page.findViewById(R.id.hiwear_announcement_attachment_actions);
             assertEquals(1, rows.getChildCount());
             assertTrue(((TextView) rows.getChildAt(0)).getText().toString().contains("未读 · 合成标题"));
+            controller.windowFocusChanged(true);
+            Offline.capture = true;
             rows.getChildAt(0).performClick();
+            Offline.capture = false;
+            assertTrue("opening a detail must not enqueue image traffic", Offline.loads.isEmpty());
+            assertTrue(hasAnnouncementAction(rows, "匿名查看图片 · files.example.org"));
+            clickAnnouncementAction(rows, "匿名查看图片");
+            clickAnnouncementAction(rows, "匿名查看图片");
+            assertEquals("only one worker can own an explicit preview", 1, Offline.loads.size());
+            // Intercept only the operation the real reader owns, before executing its queued work.
+            java.lang.reflect.Field task = HiwearAnnouncementListActivity.class.getDeclaredField("preview");
+            task.setAccessible(true);
+            Object pendingImage = task.get(page);
+            assertTrue(pendingImage != null);
+            java.util.concurrent.atomic.AtomicInteger previews = new java.util.concurrent.atomic.AtomicInteger();
+            java.lang.reflect.Field picture = page.getClass().getDeclaredField("image");
+            picture.setAccessible(true);
+            deliverImageFixture(pendingImage, previews);
+            clickAnnouncementAction(rows, "取消操作");
+            assertEquals(null, task.get(page));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(null, picture.get(page));
+            for (int round = 0; round < 2; round++) {
+                clickAnnouncementAction(rows, "匿名查看图片");
+                deliverImageFixture(task.get(page), previews);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                android.widget.ImageView shown = (android.widget.ImageView) picture.get(page);
+                assertTrue(shown != null && shown.getDrawable() != null && shown.getParent() == rows);
+                assertEquals(round + 2, previews.get());
+            }
             TextView body = page.findViewById(R.id.hiwear_announcement_body);
             assertTrue(body.getText().toString().contains("论坛作者：Qcumber100"));
             float before = body.getTextSize();
@@ -143,7 +172,16 @@ public class RoundPagesTest {
             Intent original = Shadows.shadowOf(page).getNextStartedActivity();
             assertEquals("https://bbs.hiwear.net/posts/42/", original.getDataString());
             assertTrue("no implicit read on detail entry", !prefs.contains("hiwear_notice_read"));
+            clickAnnouncementAction(rows, "匿名查看图片");
+            assertTrue(task.get(page) != null && task.get(page) != pendingImage);
+            deliverImageFixture(task.get(page), previews);
             page.findViewById(R.id.hiwear_announcement_load).performClick();
+            assertEquals(null, task.get(page));
+            assertTrue(!prefs.contains("hiwear_notice_read"));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(null, picture.get(page));
+            assertEquals(4, previews.get());
+            assertTrue(Offline.loads.isEmpty());
             int width = page.getWindow().getDecorView().getWidth();
             float y = page.getWindow().getDecorView().getHeight() / 2f;
             android.view.MotionEvent down = android.view.MotionEvent.obtain(0,0,0,width*.75f,y,0);
@@ -161,6 +199,28 @@ public class RoundPagesTest {
             Offline.loads.clear();
             client.set(null, previousClient);
         }
+    }
+
+    private static void deliverImageFixture(Object task, java.util.concurrent.atomic.AtomicInteger calls) throws Exception {
+        java.io.ByteArrayOutputStream encoded = new java.io.ByteArrayOutputStream();
+        android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, encoded);
+        java.lang.reflect.Field fixture = task.getClass().getDeclaredField("fixture");
+        fixture.setAccessible(true);
+        fixture.set(task, (okhttp3.Interceptor) chain -> {
+            assertEquals("https://files.example.org/synthetic.png", chain.request().url().toString());
+            assertEquals(null, chain.request().header("Cookie"));
+            assertEquals(null, chain.request().header("Authorization"));
+            calls.incrementAndGet();
+            return new okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200).message("fixture").header("Content-Type", "image/png")
+                    .body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse("image/png"), encoded.toByteArray())).build();
+        });
+        assertEquals(1, Offline.loads.size());
+        Offline.loads.remove().run(); // The main queue has not delivered the result yet.
+        java.lang.reflect.Field pool = task.getClass().getDeclaredField("pool");
+        pool.setAccessible(true);
+        assertEquals(0, ((okhttp3.ConnectionPool) pool.get(task)).connectionCount());
     }
 
     @Test public void announcementHistoryTraversesBothDirectionsAndRetainsRowsWhenRequestFails() throws Exception {

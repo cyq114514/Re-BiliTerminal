@@ -25,10 +25,14 @@ public final class HiwearPublicFiles {
     }
 
     static OkHttpClient anonymous(OkHttpClient base) {
+        return anonymous(base, new ConnectionPool());
+    }
+
+    private static OkHttpClient anonymous(OkHttpClient base, ConnectionPool pool) {
         return base.newBuilder().cookieJar(CookieJar.NO_COOKIES).proxy(Proxy.NO_PROXY)
                 .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cache(null)
-                .connectionPool(new ConnectionPool()).dns(publicDns(Dns.SYSTEM)).build();
+                .connectionPool(pool).dns(publicDns(Dns.SYSTEM)).build();
     }
 
     static Dns publicDns(Dns resolver) {
@@ -97,10 +101,63 @@ public final class HiwearPublicFiles {
         }
     }
 
+    public static boolean previewable(String raw) {
+        HttpUrl url = validate(raw, false);
+        return url != null && leaf(url).matches("(?i).+\\.(jpe?g|png|webp)");
+    }
+
+    /** Single explicit inline preview. No session, disk cache, WebView or implicit link load. */
+    public static final class Preview {
+        private final HiwearCallSlot slot = new HiwearCallSlot();
+        private final java.util.concurrent.atomic.AtomicBoolean used = new java.util.concurrent.atomic.AtomicBoolean();
+
+        // Never share a pool with the account, downloads or other image operations.
+        private final ConnectionPool pool = new ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS);
+        private Interceptor fixture;
+
+        public void cancel() { slot.cancel(); }
+
+        public android.graphics.Bitmap load(String raw) throws IOException {
+            if (slot.cancelled()) return null;
+            OkHttpClient.Builder builder = new OkHttpClient.Builder();
+            if (com.RobinNotBad.BiliClient.BuildConfig.DEBUG && fixture != null) builder.addInterceptor(fixture);
+            if (android.os.Build.VERSION.SDK_INT <= 22)
+                com.RobinNotBad.BiliClient.util.NetWorkUtil.setOkHttpSsl(builder);
+            return load(HiwearHttp.oneAttempt(builder, 15).build(), raw);
+        }
+
+        android.graphics.Bitmap load(OkHttpClient base, String raw) throws IOException {
+            if (!used.compareAndSet(false, true) || !previewable(raw) || slot.cancelled()) return null;
+            byte[] bytes;
+            try {
+                bytes = image(anonymous(base, pool), validate(raw, false), slot, true);
+            } finally {
+                pool.evictAll();
+            }
+            if (bytes == null || slot.cancelled()) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (opts.outWidth > 512 || opts.outHeight > 512) opts.inSampleSize = 2;
+            opts.inJustDecodeBounds = false;
+            android.graphics.Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (bitmap != null && slot.cancelled()) {
+                bitmap.recycle();
+                return null;
+            }
+            return bitmap;
+        }
+    }
+
     static byte[] avatar(OkHttpClient base, String raw, HiwearCallSlot slot) throws IOException {
-        HttpUrl url = validate(raw, true);
+        return image(anonymous(base), validate(raw, true), slot, false);
+    }
+
+    private static byte[] image(OkHttpClient base, HttpUrl url, HiwearCallSlot slot,
+                                boolean requireExtension) throws IOException {
         if (url == null) return null;
-        Call call = anonymous(base).newCall(new Request.Builder().url(url).build());
+        Call call = base.newCall(new Request.Builder().url(url).build());
         slot.attach(call);
         try (Response response = call.execute()) {
             ResponseBody b = response.body();
@@ -110,6 +167,11 @@ public final class HiwearPublicFiles {
             String type = HiwearAttachmentCatalog.normalizedMime(response.header("Content-Type", ""));
             if (type == null) return null;
             if (!type.matches("image/(jpeg|png|webp)")) return null;
+            if (requireExtension) {
+                String ext = leaf(url).toLowerCase(java.util.Locale.US);
+                if (!ext.endsWith("." + type.substring(6))
+                        && !("image/jpeg".equals(type) && ext.endsWith(".jpg"))) return null;
+            }
             byte[] data = b.bytes();
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
