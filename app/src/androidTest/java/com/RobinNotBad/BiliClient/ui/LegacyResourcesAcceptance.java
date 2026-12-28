@@ -54,7 +54,6 @@ final class LegacyResourcesAcceptance {
     void run() {
         seed(runner);
         Context context = runner.getTargetContext();
-        verifyManualImageCache(context);
         Activity activity = runner.startActivitySync(new Intent(context, SearchActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         runner.waitForIdleSync();
@@ -128,6 +127,7 @@ final class LegacyResourcesAcceptance {
             runner.runOnMainSync(activity::finish);
         }
         verifyStorageStats(context);
+        verifyManualImageCache(context);
     }
 
     /** Genuine legacy-device touch + Glide owner fixture; never use an existing image entry. */
@@ -182,16 +182,27 @@ final class LegacyResourcesAcceptance {
                         com.RobinNotBad.BiliClient.activity.settings.StorageUsageActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 try {
+                    int[] geometry = {0, 0, 0};
                     runner.runOnMainSync(() -> {
                         require(com.RobinNotBad.BiliClient.util.ScreenProfile.isRoundUi(page) == round,
                                 "actual storage page shape");
                         android.util.DisplayMetrics physical = new android.util.DisplayMetrics();
                         page.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
-                        require(physical.widthPixels == 240 && physical.heightPixels == 240,
-                                "physical 240x240 fixture");
-                        require(page.getResources().getDisplayMetrics().densityDpi
-                                        == Math.round(physical.densityDpi * scale), "actual storage page density");
+                        // Match the existing Legacy runner's real profile, not an artificial
+                        // wm size override. Only KitKat has a physical 240x240 framebuffer.
+                        int api = android.os.Build.VERSION.SDK_INT;
+                        int expectedWidth = api == 19 ? 240 : api == 21 ? 480 : 360;
+                        int expectedHeight = api == 19 ? 240 : api == 21 ? 800 : 360;
+                        require((api == 19 || api == 21 || api == 28)
+                                        && physical.widthPixels == expectedWidth && physical.heightPixels == expectedHeight,
+                                "physical Legacy storage fixture geometry");
+                        geometry[0] = physical.widthPixels;
+                        geometry[1] = physical.heightPixels;
+                        geometry[2] = page.getResources().getDisplayMetrics().densityDpi;
+                        require(physical.densityDpi == 160 && geometry[2] == Math.round(160 * scale),
+                                "actual storage page density");
                     });
+                    String stem = "storage-image-clear-" + (round ? "round-180" : "square-100");
                     openCleanupDialog(page);
                     touchConfirmation(page, "取消");
                     require(cached.isFile(), "cancel deleted the synthetic entry");
@@ -202,6 +213,9 @@ final class LegacyResourcesAcceptance {
                     openCleanupDialog(page);
                     require(cached.isFile(), "entry disappeared before confirmation");
                     requireOnlyFixture(owner, cached);
+                    android.app.Dialog[] shown = {null};
+                    runner.runOnMainSync(() -> shown[0] = cleanupDialog(page));
+                    String confirmSha = saveCleanupFrame(context, page, shown[0], stem + "-confirm.png", geometry);
                     touchConfirmation(page, "清理");
                     String[] status = {""};
                     PlayerMoreSortTouch.await(() -> {
@@ -211,6 +225,10 @@ final class LegacyResourcesAcceptance {
                     }, 10000, "manual owner cleanup not verified empty");
                     require(!cached.exists(), "real confirmed clear retained synthetic entry");
                     checkSentinel(sentinel, keep);
+                    // A statistics refresh can move the status. Reach its real text by
+                    // physical scrolling, without changing programmatic scroll position.
+                    reachStorageView(page, R.id.storage_image_cleanup_status);
+                    String resultSha = saveCleanupFrame(context, page, null, stem + "-result.png", geometry);
                     cached = writeImageFixture(context, image);
                     require(cached.isFile() && cached.getParentFile().getCanonicalFile().equals(owner),
                             "normal Glide cache no longer regenerates");
@@ -219,8 +237,10 @@ final class LegacyResourcesAcceptance {
                     android.os.Bundle evidence = new android.os.Bundle();
                     evidence.putString("stream", "\nSTORAGE_IMAGE_CLEAR api=" + android.os.Build.VERSION.SDK_INT
                             + " shape=" + (round ? "round" : "square")
-                            + " scale=" + (round ? 180 : 100)
-                            + " cancel=true confirm=true rebuilt=true sentinel=true\n");
+                            + " scale=" + (round ? 180 : 100) + " dpi=" + geometry[2]
+                            + " px=" + geometry[0] + "x" + geometry[1] + " pid=" + android.os.Process.myPid()
+                            + " cancel=true confirm=true rebuilt=true sentinel=true before=" + confirmSha
+                            + " after=" + resultSha + "\n");
                     runner.sendStatus(0, evidence);
                 } finally {
                     runner.runOnMainSync(page::finish);
@@ -292,7 +312,7 @@ final class LegacyResourcesAcceptance {
         }
     }
 
-    private void openCleanupDialog(Activity page) throws Exception {
+    private android.graphics.Rect reachStorageView(Activity page, int controlId) throws Exception {
         PlayerMoreSortTouch.await(() -> {
             boolean[] ready = {false};
             runner.runOnMainSync(() -> ready[0] = page.hasWindowFocus()
@@ -302,11 +322,11 @@ final class LegacyResourcesAcceptance {
         }, 10000, "storage page and actual statistics not ready");
         View[] views = new View[2];
         runner.runOnMainSync(() -> {
-            views[0] = page.findViewById(R.id.storage_clear_image_cache);
+            views[0] = page.findViewById(controlId);
             views[1] = page.findViewById(R.id.scroll);
         });
         View button = views[0], scroll = views[1];
-        require(button != null && scroll != null, "missing real cleanup views");
+        require(button != null && scroll != null, "missing real storage views");
         android.graphics.Rect hit = null;
         for (int i = 0; i < 24 && hit == null; i++) {
             android.graphics.Rect candidate = PlayerMoreSortTouch.visible(runner, page, button);
@@ -326,18 +346,105 @@ final class LegacyResourcesAcceptance {
                 if (pos[1] + height[0] / 2 < viewport.centerY()) {
                     int reverse = start; start = end; end = reverse;
                 }
+                PlayerMoreSortTouch.await(() -> PlayerMoreSortTouch.currentWindow(runner, page) >= 0,
+                        4000, "storage scroll has no exact current app window");
                 PlayerMoreSortTouch.drag(runner, x, start, x, end, 0);
             }
         }
-        require(hit != null, "cleanup button unreachable by real touch scrolling");
-        android.graphics.Rect actual = PlayerMoreSortTouch.visible(runner, page, button);
-        require(hit.equals(actual), "cleanup entry changed before touch");
-        PlayerMoreSortTouch.tap(runner, hit);
+        require(hit != null, "storage control unreachable by real touch scrolling");
+        final android.graphics.Rect[] prior = {hit};
         PlayerMoreSortTouch.await(() -> {
-            boolean[] focused = {false};
-            runner.runOnMainSync(() -> focused[0] = confirmationFocused(cleanupDialog(page)));
-            return focused[0];
-        }, 5000, "actual cleanup confirmation not focused");
+            android.graphics.Rect actual = PlayerMoreSortTouch.visible(runner, page, button);
+            boolean stable = actual != null && actual.equals(prior[0])
+                    && actual.height() >= button.getHeight();
+            prior[0] = actual;
+            return stable;
+        }, 2500, "storage control did not settle naturally");
+        if (controlId == R.id.storage_clear_image_cache)
+            require(prior[0].width() >= 22 && prior[0].height() >= 22, "storage entry touch target too small");
+        return prior[0];
+    }
+
+    private void openCleanupDialog(Activity page) throws Exception {
+        reachStorageView(page, R.id.storage_clear_image_cache);
+        // The old raw rectangle touch did not establish the settled glyph nor
+        // stable active window before injection. Use the existing exact focused
+        // compositor/glyph route (no second touch) for this physical activation.
+        PlayerMoreSortTouch.tapLabel(runner, page, "清理图片缓存", null, null);
+        try {
+            PlayerMoreSortTouch.await(() -> {
+                android.app.Dialog[] dialog = {null};
+                runner.runOnMainSync(() -> dialog[0] = cleanupDialog(page));
+                return confirmationWindowOwned(page, dialog[0]);
+            }, 5000, "actual cleanup confirmation not focused and owned");
+        } catch (AssertionError failure) {
+            throw new AssertionError("storage confirmation after touch " + cleanupFocusDiagnostic(page), failure);
+        }
+    }
+
+    /** Only capture the already proven target while it is genuinely focused. */
+    private String saveCleanupFrame(Context context, Activity page, android.app.Dialog dialog,
+                                    String name, int[] geometry) throws Exception {
+        require(name.matches("storage-image-clear-(square-100|round-180)-(confirm|result)[.]png"),
+                "unexpected synthetic frame name");
+        android.os.IBinder owner = requireCleanupFrameOwner(page, dialog);
+        Bitmap frame = OfflineFeedDeviceEvidence.capture(runner, page);
+        try {
+            require(frame != null && frame.getWidth() == geometry[0] && frame.getHeight() == geometry[1],
+                    "actual storage compositor frame mismatch");
+            require(requireCleanupFrameOwner(page, dialog) == owner, "storage window changed during capture");
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            require(frame.compress(Bitmap.CompressFormat.PNG, 100, bytes), "storage compositor encode failed");
+            byte[] png = bytes.toByteArray();
+            java.io.File folder = new java.io.File(context.getFilesDir(), "storage-image-clear");
+            require(folder.isDirectory() || folder.mkdir(), "storage evidence folder");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(folder, name + ".b64"))) {
+                out.write(android.util.Base64.encode(png, android.util.Base64.NO_WRAP));
+            }
+            StringBuilder sha = new StringBuilder();
+            for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(png)) {
+                sha.append(Character.forDigit((b >>> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+            }
+            return sha.toString();
+        } finally {
+            if (frame != null) frame.recycle();
+        }
+    }
+
+    private android.os.IBinder requireCleanupFrameOwner(Activity page, android.app.Dialog dialog) {
+        View[] targets = {null, null};
+        android.os.IBinder[] token = {null};
+        runner.runOnMainSync(() -> {
+            require(!page.isFinishing() && !page.isDestroyed(), "storage frame page retired");
+            if (dialog == null) {
+                View status = page.findViewById(R.id.storage_image_cleanup_status);
+                require(page.hasWindowFocus() && status.isShown()
+                        && ((android.widget.TextView) status).getText().toString()
+                        .equals("清理完成，检查时图片磁盘缓存为空。"), "storage result frame no longer owned");
+                targets[0] = status;
+                token[0] = page.getWindow().getDecorView().getWindowToken();
+            } else {
+                require(cleanupDialog(page) == dialog && confirmationFocused(dialog), "storage dialog frame no longer owned");
+                View decor = dialog.getWindow().getDecorView();
+                View cancel = cleanupButton(decor, "取消"), positive = cleanupButton(decor, "清理");
+                require(cancel != null && positive != null && cancel.isShown() && positive.isShown()
+                        && cancel.isEnabled() && positive.isEnabled(), "storage confirmation frame missing actions");
+                targets[0] = cancel;
+                targets[1] = positive;
+                token[0] = decor.getWindowToken();
+            }
+            require(token[0] != null, "storage actual window token unavailable");
+        });
+        require(dialog == null ? PlayerMoreSortTouch.currentWindow(runner, page) >= 0
+                : confirmationWindowOwned(page, dialog), "storage compositor not in exact active owner");
+        for (View target : targets) {
+            if (target == null) continue;
+            android.graphics.Rect hit = PlayerMoreSortTouch.visible(runner, page, target);
+            require(hit != null && hit.height() >= Math.min(24, target.getHeight())
+                    && (dialog == null || (hit.width() >= 22 && hit.height() >= 22)),
+                    "storage compositor target clipped");
+        }
+        return token[0];
     }
 
     private android.app.Dialog cleanupDialog(Activity page) {
@@ -356,6 +463,47 @@ final class LegacyResourcesAcceptance {
                 && dialog.getWindow().getDecorView().hasWindowFocus();
     }
 
+    private int confirmationWindow(Activity page, android.app.Dialog expected) {
+        int[] id = {-1};
+        runner.runOnMainSync(() -> {
+            if (expected == null || cleanupDialog(page) != expected || !confirmationFocused(expected)) return;
+            android.view.accessibility.AccessibilityNodeInfo node =
+                    expected.getWindow().getDecorView().createAccessibilityNodeInfo();
+            if (node != null) try { id[0] = node.getWindowId(); } finally { node.recycle(); }
+        });
+        return id[0];
+    }
+
+    private boolean confirmationWindowOwned(Activity page, android.app.Dialog dialog) {
+        int expected = confirmationWindow(page, dialog);
+        if (expected < 0) return false;
+        android.view.accessibility.AccessibilityNodeInfo root = runner.getUiAutomation().getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            return root.refresh() && root.getWindowId() == expected && root.isVisibleToUser()
+                    && page.getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())
+                    && confirmationWindow(page, dialog) == expected;
+        } finally { root.recycle(); }
+    }
+
+    /** Only fixed focus/lifecycle booleans after failure, never unknown window contents. */
+    private String cleanupFocusDiagnostic(Activity page) {
+        String[] state = {""};
+        runner.runOnMainSync(() -> {
+            View button = page.findViewById(R.id.storage_clear_image_cache);
+            android.app.Dialog dialog = cleanupDialog(page);
+            View decor = dialog == null || dialog.getWindow() == null ? null : dialog.getWindow().getDecorView();
+            state[0] = "pageFocus=" + page.hasWindowFocus() + " finishing=" + page.isFinishing()
+                    + " destroyed=" + page.isDestroyed() + " button=" + (button != null)
+                    + " shown=" + (button != null && button.isShown())
+                    + " enabled=" + (button != null && button.isEnabled())
+                    + " dialog=" + (dialog != null) + " showing=" + (dialog != null && dialog.isShowing())
+                    + " attached=" + (decor != null && decor.isAttachedToWindow())
+                    + " dialogFocus=" + (decor != null && decor.hasWindowFocus());
+        });
+        return state[0];
+    }
+
     private void touchConfirmation(Activity page, String action) throws Exception {
         android.app.Dialog[] dialog = {null};
         View[] button = {null};
@@ -366,9 +514,11 @@ final class LegacyResourcesAcceptance {
             require(button[0] != null && button[0].isEnabled(), "missing actual confirmation action");
         });
         android.graphics.Rect hit = PlayerMoreSortTouch.visible(runner, page, button[0]);
-        require(hit != null && hit.height() >= Math.min(24, button[0].getHeight()), "confirmation action clipped");
+        require(hit != null && hit.width() >= 22 && hit.height() >= 22
+                && hit.height() >= Math.min(24, button[0].getHeight()), "confirmation action clipped");
         runner.runOnMainSync(() -> require(cleanupDialog(page) == dialog[0]
                 && confirmationFocused(dialog[0]) && button[0].hasWindowFocus(), "dialog ownership changed before touch"));
+        require(confirmationWindowOwned(page, dialog[0]), "no exact active confirmation window at touch");
         PlayerMoreSortTouch.tap(runner, hit);
         PlayerMoreSortTouch.await(() -> {
             boolean[] closed = {false};

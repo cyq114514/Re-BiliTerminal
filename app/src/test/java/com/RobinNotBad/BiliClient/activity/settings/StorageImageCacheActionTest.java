@@ -103,7 +103,7 @@ public class StorageImageCacheActionTest {
             assertTrue(button.isEnabled());
             Work.capture = true;
             assertTrue(button.performClick());
-            Dialog confirm = ShadowDialog.getLatestDialog();
+            Dialog confirm = ownedDialog(page);
             assertNotNull(confirm);
             assertTrue(confirm.isShowing());
             String message = ((TextView) confirm.findViewById(R.id.dialog_message)).getText().toString();
@@ -133,8 +133,8 @@ public class StorageImageCacheActionTest {
             Owner.result = GlideImageCacheCleaner.Result.FAILED;
             button.performClick();
             Work.capture = true;
-            focus(ShadowDialog.getLatestDialog(), true);
-            clickButton(ShadowDialog.getLatestDialog(), "清理");
+            focus(ownedDialog(page), true);
+            clickButton(ownedDialog(page), "清理");
             Work.capture = false;
             assertFalse(button.isEnabled());
             assertEquals(1, Work.tasks.size());
@@ -162,8 +162,8 @@ public class StorageImageCacheActionTest {
             Owner.result = GlideImageCacheCleaner.Result.REMAINING;
             page.findViewById(R.id.storage_clear_image_cache).performClick();
             Work.capture = true;
-            focus(ShadowDialog.getLatestDialog(), true);
-            clickButton(ShadowDialog.getLatestDialog(), "清理");
+            focus(ownedDialog(page), true);
+            clickButton(ownedDialog(page), "清理");
             Work.capture = false;
             assertEquals(1, Work.tasks.size());
             Work.tasks.remove().run();
@@ -182,13 +182,13 @@ public class StorageImageCacheActionTest {
             controller.windowFocusChanged(true);
             MaterialButton button = page.findViewById(R.id.storage_clear_image_cache);
             button.performClick();
-            Dialog first = ShadowDialog.getLatestDialog();
+            Dialog first = ownedDialog(page);
             focus(first, false);
             clickButton(first, "清理");
             assertEquals(0, Owner.submissions);
             controller.windowFocusChanged(true);
             button.performClick();
-            Dialog stale = ShadowDialog.getLatestDialog();
+            Dialog stale = ownedDialog(page);
             focus(stale, true);
             View stalePositive = findButton(stale.getWindow().getDecorView(), "清理");
             assertNotNull(stalePositive);
@@ -206,7 +206,7 @@ public class StorageImageCacheActionTest {
             StorageUsageActivity page = controller.get();
             controller.windowFocusChanged(true);
             page.findViewById(R.id.storage_clear_image_cache).performClick();
-            Dialog dialog = ShadowDialog.getLatestDialog();
+            Dialog dialog = ownedDialog(page);
             focus(dialog, true);
             clickButton(dialog, "清理");
             assertEquals(1, Owner.submissions);
@@ -224,14 +224,39 @@ public class StorageImageCacheActionTest {
         }
     }
 
+    private static Dialog ownedDialog(StorageUsageActivity page) {
+        Dialog dialog = ReflectionHelpers.getField(page, "confirmation");
+        assertNotNull("the page's current confirmation exists", dialog);
+        assertSame("fixture operates only on the exact shown confirmation", dialog, ShadowDialog.getLatestDialog());
+        return dialog;
+    }
+
     private static void focus(Dialog dialog, boolean focused) {
         View decor = dialog.getWindow().getDecorView();
+        // Robolectric's own ActivityController.windowFocusChanged flushes the
+        // pending window traversal before it accesses a ViewRoot. Dialog.show()
+        // likewise schedules this work; a synchronous performClick need not
+        // have attached its new window yet. Drive the real test window, never
+        // shadow every window as focused.
+        org.robolectric.shadows.ShadowLooper main = Shadows.shadowOf(Looper.getMainLooper());
         Object root = ReflectionHelpers.callInstanceMethod(decor, "getViewRootImpl");
-        assertNotNull("the real dialog must have an attached ViewRoot", root);
+        if (root == null) {
+            main.idle();
+            root = ReflectionHelpers.callInstanceMethod(decor, "getViewRootImpl");
+            if (root == null) {
+                main.idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+                root = ReflectionHelpers.callInstanceMethod(decor, "getViewRootImpl");
+            }
+            assertNotNull("the shown dialog must have its own real test ViewRoot after bounded traversal", root);
+            ShadowViewRootImpl resize = Shadow.extract(root);
+            resize.callDispatchResized();
+        }
+        assertTrue(dialog.isShowing() && decor.isAttachedToWindow() && decor.isShown());
         ShadowViewRootImpl shadow = Shadow.extract(root);
         shadow.callWindowFocusChanged(focused);
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertEquals("dialog decor focus", focused, decor.hasWindowFocus());
+        main.idle();
+        assertSame("the same shown dialog root", root, ReflectionHelpers.callInstanceMethod(decor, "getViewRootImpl"));
+        assertEquals("simulated focus event on the shown dialog decor", focused, decor.hasWindowFocus());
     }
 
     private static void clickButton(Dialog dialog, String label) {

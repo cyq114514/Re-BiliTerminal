@@ -76,6 +76,26 @@ class WatchLaterStandard(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_actual_private_retrieval_validates_both_card_witnesses_at_all_scales(self):
+        from unittest.mock import patch
+        names = {f"watch-later-square-{scale}-options-{end}-card.png"
+                 for end in ("first", "last") for scale in ("100", "150", "180")}
+        for name in names:
+            (self.folder / name).unlink()
+        with patch.object(VERIFY.subprocess, "run") as adb:
+            adb.return_value.stdout = self.png
+            adb.return_value.returncode = 0
+            fetch = lambda name: VERIFY.retrieve(VERIFY.PKG, name)
+            result = VERIFY.verify_standard(DEVICE, self.transcript, self.folder, fetch)
+            self.assertEqual(result["png_count"], len(self.names))
+            self.assertCountEqual([call.args[0] for call in adb.call_args_list],
+                    [["adb", "exec-out", "run-as", VERIFY.PKG, "cat", "files/watch-later-menu/" + name]
+                     for name in names])
+            for suffix in ("removal-first-card", "options-second-card", "options-last-card-first"):
+                with self.assertRaises(ValueError):
+                    fetch("watch-later-square-180-" + suffix + ".png")
+            self.assertEqual(adb.call_count, len(names))
+
     def test_exact_six_groups_and_all_original_pngs(self):
         result=VERIFY.verify_standard(DEVICE,self.transcript,self.folder)
         self.assertEqual(result["status"],"PASS")

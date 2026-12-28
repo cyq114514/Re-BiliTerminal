@@ -412,7 +412,13 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) ]]; then
+    if [[ $suite == legacy-resources ]]; then
+        # Preserve original legacy gate's normalized transcript AND the immutable
+        # raw status framing for the new evidence parser. Do not upload the extra
+        # raw copy; it is consumed once by the fixed storage-only verifier.
+        timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" \
+            | tee "$RUNNER_TEMP/legacy-storage-image-clear.raw" | tr -d '\r' >"$out"
+    elif [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) ]]; then
         # Preserve the new mandatory evidence verbatim: deleting embedded CR
         # could turn a malformed field into an apparently valid receipt.
         timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
@@ -450,6 +456,19 @@ run_suite() {
 }
 phase device-exercise
 run_suite legacy-resources 100
+# New independent storage evidence gate; original resource suite verifier above
+# must already have succeeded. Four original owner-scoped compositor frames, no
+# redraw, replacement, screenshot retry, or physical display reconfiguration.
+current_suite=storage-image-clear-evidence
+for stem in square-100 round-180; do
+    for stage in confirm result; do
+        copy_menu_shot "storage-image-clear-$stem-$stage.png" storage-image-clear
+    done
+done
+python3 -B scripts/legacy-resources/storage_image_clear_evidence.py \
+    "$RUNNER_TEMP/legacy-storage-image-clear.raw" "$API" legacy-evidence
+rm -f "$RUNNER_TEMP/legacy-storage-image-clear.raw"
+current_suite=between-suites
 hiwear_manual_started=1
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180
@@ -677,6 +696,8 @@ for shape in square round; do
             run_suite "$suite" "$scale"
             out="legacy-evidence/$suite-$scale.txt"
             if [[ $mode == options ]]; then
+                copy_menu_shot "$watch_prefix-last-card.png" watch-later-menu
+                copy_menu_shot "$watch_prefix-first-card.png" watch-later-menu
                 copy_menu_shot "$watch_prefix-opened.png" watch-later-menu
                 if grep -Fq "WATCH_LATER_CROWN $watch_prefix overflow=1 " "$out"; then
                     copy_menu_shot "$watch_prefix-crown.png" watch-later-menu
