@@ -104,3 +104,11 @@
 - `../decisions-tls-backport.md`（TLS 回移决策与验证记录）
 - `../architecture/risk-map.md`、`../architecture/data-flow.md`（登录态/更新/崩溃上报数据流）
 - `../更新日志.md`（1.2.3 / 1.2.4 / 1.3.7 网络相关根因）
+
+## HiWear 账号独立通道
+
+「我的」沿用 Q100 原公告入口的显式登录/两步验证弹窗与退出确认；每条公告的附件页仍可使用原有页内账号控件。两者必须共同使用 `hiwear/HiwearForeground` → `HiwearSessions` 和同一个 `no_backup/hiwear/session-v1`，不能另建 Cookie 罐或从备份恢复凭据。用户名/邮箱、密码、两步验证码不进入 Activity 保存状态；退出页面或取消未确认登录时清除当次敏感输入。记住本机登录和两步验证后信任本机是独立可选项，初始均关闭。
+
+仅显式账号的 login / logout / getUserInfo POST 沿用 Q100 的固定客户端标识、同源 Referer、HTTP/1.1 与 12s 连接、18s 读取、40s 总限。仍固定 HTTPS `bbs.hiwear.net/forumcopilot.php`，不恢复受信根扩展、IPv4-only 过滤、重定向、重复 POST、原始服务端错误文字或更大的响应上限；公开公告、附件和点赞请求策略不变。登录只接受严格成功标志、当前有效 Cookie 和服务端返回的用户名；服务端提供的合法用户 ID 可用于资料查询，但资料响应仍要与当前账号匹配。两步验证仅接受已提供的验证码方式；旧版省略 type 时仅识别 exact 已知验证码 ID，不把通行密钥、推送或未知方式当验证码。
+
+真实 HiWear 服务、证书链、物理小屏及输入法仍需用合法测试账号在用户设备手动复验；普通 CI 不连接真实服务、不使用账号或凭据。

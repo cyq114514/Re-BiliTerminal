@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Q100's explicit profile login dialog; the account state is owned by HiwearForeground. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <TextView android:id="@+id/hiwear_dialog_hint"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="12sp"
+        android:text="HiWear 独立账号。公开公告无需登录，密码和验证码不会保存。" />
+    <com.RobinNotBad.BiliClient.hiwear.HiwearCredentialEditText
+        android:id="@id/hiwear_login_name" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="用户名或邮箱"
+        android:inputType="text" android:imeOptions="actionNext" android:singleLine="true"
+        android:textSize="14sp" android:saveEnabled="false" />
+    <com.RobinNotBad.BiliClient.hiwear.HiwearCredentialEditText
+        android:id="@id/hiwear_login_password" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="密码"
+        android:inputType="textPassword" android:imeOptions="actionDone" android:singleLine="true"
+        android:textSize="14sp" android:saveEnabled="false" />
+    <com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox
+        android:id="@id/hiwear_remember" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="记住本机登录（可选）"
+        android:textSize="12sp" android:checked="false" android:saveEnabled="false" />
+    <com.RobinNotBad.BiliClient.hiwear.HiwearConsentCheckBox
+        android:id="@id/hiwear_trust" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="两步验证后信任本机（可选）"
+        android:textSize="12sp" android:checked="false" android:saveEnabled="false" />
+    <RadioGroup android:id="@id/hiwear_providers" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone"
+        android:saveEnabled="false" />
+    <com.RobinNotBad.BiliClient.hiwear.HiwearCredentialEditText
+        android:id="@id/hiwear_otp" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="两步验证码"
+        android:inputType="textPassword" android:imeOptions="actionDone" android:singleLine="true"
+        android:textSize="14sp" android:saveEnabled="false" android:visibility="gone" />
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/hiwear_dialog_submit" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="登录"
+        android:minHeight="40dp" android:textSize="12sp" android:textAllCaps="false" />
+</LinearLayout>

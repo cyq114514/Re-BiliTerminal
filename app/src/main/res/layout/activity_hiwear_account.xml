@@ -73,7 +73,7 @@
                 android:id="@+id/hiwear_login_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="HiWear 用户名"
+                android:hint="用户名或邮箱"
                 android:inputType="text"
                 android:textSize="12sp"
                 android:singleLine="true"
