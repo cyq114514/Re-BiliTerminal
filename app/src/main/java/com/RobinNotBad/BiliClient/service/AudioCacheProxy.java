@@ -57,7 +57,7 @@ public final class AudioCacheProxy {
     private static final int BUFFER_SIZE = 64 * 1024;
 
     private static volatile AudioCacheProxy instance;
-    private static final String CACHE_DIRECTORY = "audio_cache_v2";
+    private static final String CACHE_DIRECTORY = AudioCachePaths.DIRECTORY;
     private static final AudioCacheOwnership OWNERSHIP = new AudioCacheOwnership();
     private static final java.util.concurrent.atomic.AtomicLong SOURCE_IDS =
             new java.util.concurrent.atomic.AtomicLong();
@@ -82,7 +82,8 @@ public final class AudioCacheProxy {
         MAINTENANCE.purgeWhenDisabled(disabledAndIdle, () -> {
             try {
                 File dir = new File(app.getCacheDir(), CACHE_DIRECTORY);
-                if (!ownedDirectory(dir)) return false;
+                File appData = applicationDataDirectory(app);
+                if (!AudioCachePaths.ownedDirectory(appData, dir)) return false;
                 File[] files = dir.listFiles();
                 if (files == null && dir.exists()) return false;
                 boolean done = true;
@@ -90,11 +91,14 @@ public final class AudioCacheProxy {
                     for (File file : files) {
                         if (!disabledAndIdle.get()) return false;
                         long cid = ownedCid(file);
-                        if (cid <= 0 || !ownedPath(dir, file, cid) || !file.isFile()) continue;
+                        if (cid <= 0 || !AudioCachePaths.ownedFile(appData, dir, file, cid, false)) continue;
                         AudioCacheOwnership.Reservation reservation = OWNERSHIP.tryReserve(cid);
                         if (reservation == null) { done = false; continue; }
                         try {
-                            if (!disabledAndIdle.get() || !ownedPath(dir, file, cid)) { done = false; continue; }
+                            if (!disabledAndIdle.get() || !AudioCachePaths.ownedFile(appData, dir, file, cid, false)) {
+                                done = false;
+                                continue;
+                            }
                             if (file.delete() || !file.exists()) {
                                 AudioCacheProxy proxy = instance;
                                 if (proxy != null && dir.equals(proxy.cacheDir)) {
@@ -246,7 +250,10 @@ public final class AudioCacheProxy {
         try {
             if (cacheDisabled()) return null;
             pin = OWNERSHIP.tryPin(cid);
-            if (pin == null) return null;
+            // The preference may switch off just before acquiring the first pin.
+            // In that case the exclusive purge may already be pending. Do not
+            // publish a new source: close the pin before leaving the read lease.
+            if (pin == null || cacheDisabled() || OWNERSHIP.isQuarantined()) return null;
             Track track = track(cid);
             long id = SOURCE_IDS.incrementAndGet();
             if (id <= 0) return null;
@@ -255,11 +262,20 @@ public final class AudioCacheProxy {
             pin = null; // Source now owns this claim, until actual native release.
             return created;
         } finally {
-            if (pin != null) {
+            boolean rejectedPin = pin != null;
+            if (rejectedPin) {
                 if (created != null) sources.remove(created.id, created);
                 pin.close();
             }
             MAINTENANCE.endUse();
+            // OFF may have seen this transient pin and therefore deferred the
+            // original purge. A rejected source will never get native retirement.
+            // Reuse the existing coalesced background purge after releasing both
+            // leases; no disk operation or wait is added to source issuance.
+            if (rejectedPin && cacheDisabled()) {
+                try { cleanWhenDisabled(appContext); }
+                catch (RuntimeException unavailable) { Log.w(TAG, "关闭快载清理暂不可用", unavailable); }
+            }
         }
     }
 
@@ -272,7 +288,7 @@ public final class AudioCacheProxy {
             use = OWNERSHIP.tryUse(cid);
             if (use == null || !prepareOwnedDirectory()) return;
             Track track = track(cid);
-            if (!ownedPath(cacheDir, track.file, cid)) return;
+            if (!ownedPath(track.file, cid, true)) return;
             long prefix = track.prefix();
             if (prefix >= PREFETCH_BYTES) return;
             appendAndCopy(track, sourceUrl, prefix, PREFETCH_BYTES - 1, null, scope, use.writeLock());
@@ -289,7 +305,7 @@ public final class AudioCacheProxy {
     public long cachedBytes() {
         long total = 0;
         for (Track track : tracks.values())
-            if (ownedPath(cacheDir, track.file, track.cid)) total += track.file.length();
+            if (ownedPath(track.file, track.cid, false)) total += track.file.length();
         return total;
     }
 
@@ -378,9 +394,8 @@ public final class AudioCacheProxy {
                 requestUse = source.requestUse();
             }
             long[] range = parseRange(headers.get("range"));
-            if (requestUse != null && prepareOwnedDirectory() && ownedPath(cacheDir, track.file, cid)) {
-                serve(track, source.upstream, range[0], range[1], out, requestUse.writeLock());
-            } else {
+            boolean usingDisk = requestUse != null && prepareOwnedDirectory() && ownedPath(track.file, cid, true);
+            if (!usingDisk || !serve(track, source.upstream, range[0], range[1], out, requestUse.writeLock())) {
                 // A network-only response must not keep a file reserved when the
                 // final native pin retires. A pending purge can run during this call.
                 if (requestUse != null) {
@@ -391,7 +406,9 @@ public final class AudioCacheProxy {
                     MAINTENANCE.endUse();
                     cacheUse = false;
                 }
-                if (!source.live()) {
+                // A previously admitted disk response can become network-only
+                // before sending headers. It was already accepted while live.
+                if (!usingDisk && !source.live()) {
                     writeError(out, 404);
                     return;
                 }
@@ -415,7 +432,8 @@ public final class AudioCacheProxy {
         }
     }
 
-    private void serve(Track track, String upstream, long start, long end, OutputStream out, Object writeLock) throws IOException {
+    /** False only when the private path changed before sending response headers. */
+    private boolean serve(Track track, String upstream, long start, long end, OutputStream out, Object writeLock) throws IOException {
         long prefix = track.prefix();
         diag("请求 cid=" + track.cid + " start=" + start + " end=" + end
                 + " prefix=" + prefix + " total=" + track.total);
@@ -423,7 +441,7 @@ public final class AudioCacheProxy {
         //起点不在已缓存前缀里（含空缓存）：透传源站，行为与直连一致
         if (prefix <= 0 || start >= prefix) {
             proxyUpstream(track, upstream, start, end, out, writeLock);
-            return;
+            return true;
         }
 
         long total = track.total;
@@ -431,7 +449,7 @@ public final class AudioCacheProxy {
             total = probeTotal(upstream);
             if (total <= 0) {
                 proxyUpstream(track, upstream, start, end, out, writeLock);
-                return;
+                return true;
             }
             track.total = total;
         }
@@ -439,6 +457,9 @@ public final class AudioCacheProxy {
         long last = (end < 0 || end >= total) ? total - 1 : end;
         if (last < start) last = start;
         long cachedEnd = Math.min(last, prefix - 1);
+        // The private file may have changed during the origin probe (e.g. system
+        // cache reclamation). Never open an unverified/nonregular local object.
+        if (!ownedPath(track.file, track.cid, false) || track.prefix() <= cachedEnd) return false;
 
         writeHead(out, 206, "Partial Content", last - start + 1,
                 "bytes " + start + "-" + last + "/" + total, "audio/mp4", "bytes");
@@ -450,6 +471,7 @@ public final class AudioCacheProxy {
         if (last > cachedEnd) {
             appendAndCopy(track, upstream, cachedEnd + 1, last, out, null, writeLock);
         }
+        return true;
     }
 
     /** 透传源站：不缓存乱序区间，只在前缀刚好连续时顺手补进缓存 */
@@ -496,7 +518,9 @@ public final class AudioCacheProxy {
             writeHead(out, response.code() == 206 ? 206 : 200, response.message(),
                     contentLength, response.header("Content-Range"), contentType, "bytes");
             if (body != null) {
-                copyStream(body.byteStream(), out, writeLock != null && start == track.prefix() ? track : null, start, -1, writeLock);
+                Track append = writeLock != null && ownedPath(track.file, track.cid, true)
+                        && start == track.prefix() ? track : null;
+                copyStream(body.byteStream(), out, append, start, -1, writeLock);
             }
             if (writeLock != null) enforceLimit();
         } finally {
@@ -552,7 +576,7 @@ public final class AudioCacheProxy {
         synchronized (writeLock) {
             //偏移必须还等于当前文件长度（前缀仍然连续），否则说明另一个连接已经写到更后面：
             //这次只转发、不落盘，避免把已缓存的前缀覆盖成乱序数据
-            if (cacheOffset != cacheTrack.file.length()) {
+            if (!ownedPath(cacheTrack.file, cacheTrack.cid, true) || cacheOffset != cacheTrack.file.length()) {
                 int read;
                 while (remaining > 0
                         && (read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining))) > 0) {
@@ -609,18 +633,20 @@ public final class AudioCacheProxy {
         return track;
     }
 
-    private static boolean ownedDirectory(File dir) {
+    private static File applicationDataDirectory(Context app) {
         try {
-            File parent = dir.getParentFile().getCanonicalFile();
-            return dir.getCanonicalFile().equals(new File(parent, CACHE_DIRECTORY));
-        } catch (IOException | RuntimeException invalid) {
-            return false;
+            android.content.pm.ApplicationInfo info = app.getApplicationInfo();
+            return info == null || info.dataDir == null ? null : new File(info.dataDir);
+        } catch (RuntimeException invalid) {
+            return null;
         }
     }
 
     private boolean prepareOwnedDirectory() {
         try {
-            return ownedDirectory(cacheDir) && (cacheDir.isDirectory() || cacheDir.mkdirs() && ownedDirectory(cacheDir));
+            File appData = applicationDataDirectory(appContext);
+            return AudioCachePaths.ownedDirectory(appData, cacheDir)
+                    && (cacheDir.isDirectory() || cacheDir.mkdirs() && AudioCachePaths.ownedDirectory(appData, cacheDir));
         } catch (RuntimeException invalid) {
             return false;
         }
@@ -637,18 +663,13 @@ public final class AudioCacheProxy {
         }
     }
 
-    /** Internal, exact numeric CID path; never follow an unowned directory or file link. */
-    private static boolean ownedPath(File dir, File file, long cid) {
-        try {
-            return cid > 0 && ownedDirectory(dir) && file.getName().equals(cid + ".m4s")
-                    && file.getCanonicalFile().equals(new File(dir.getCanonicalFile(), cid + ".m4s"));
-        } catch (IOException | RuntimeException invalid) {
-            return false;
-        }
+    /** Only background index, Range, prefetch and maintenance paths call this. */
+    private boolean ownedPath(File file, long cid, boolean allowMissing) {
+        return AudioCachePaths.ownedFile(applicationDataDirectory(appContext), cacheDir, file, cid, allowMissing);
     }
 
     private void rebuildIndex() {
-        if (!ownedDirectory(cacheDir)) return;
+        if (!AudioCachePaths.ownedDirectory(applicationDataDirectory(appContext), cacheDir)) return;
         File[] files = cacheDir.listFiles();
         if (files == null) return;
         for (File file : files) {
@@ -657,7 +678,7 @@ public final class AudioCacheProxy {
             AudioCacheOwnership.Lease use = OWNERSHIP.tryUse(cid);
             if (use == null) continue;
             try {
-                if (!ownedPath(cacheDir, file, cid) || !file.isFile()) continue;
+                if (!ownedPath(file, cid, false)) continue;
                 Track restored = new Track(cid, file);
                 restored.lastAccess = file.lastModified();
                 // Never replace a currently issued Track (its write lock belongs to it).
@@ -685,8 +706,7 @@ public final class AudioCacheProxy {
                 if (reservation == null) continue;
                 try {
                     if (closed || instance != this || OWNERSHIP.isQuarantined()
-                            || tracks.get(track.cid) != track || !ownedPath(cacheDir, track.file, track.cid)
-                            || !track.file.isFile()) continue;
+                            || tracks.get(track.cid) != track || !ownedPath(track.file, track.cid, false)) continue;
                     long length = track.file.length();
                     if (track.file.delete()) {
                         tracks.remove(track.cid, track);

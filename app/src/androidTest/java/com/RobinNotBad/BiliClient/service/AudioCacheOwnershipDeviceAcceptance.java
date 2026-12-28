@@ -4,6 +4,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
@@ -51,12 +52,10 @@ public final class AudioCacheOwnershipDeviceAcceptance {
         boolean oldFast = prefs.getBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true);
         require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true).commit(), "fast load fixture preference");
         File root = new File(target.getCacheDir(), "ownership-fixture-" + System.nanoTime());
-        File dir = new File(root, "audio_cache_v2");
+        File cacheRoot = new File(root, "cache");
+        File dir = new File(cacheRoot, "audio_cache_v2");
         require(dir.mkdirs(), "isolated fixture directory");
-        Context fixtureContext = new ContextWrapper(target) {
-            @Override public Context getApplicationContext() { return this; }
-            @Override public File getCacheDir() { return root; }
-        };
+        Context fixtureContext = fixtureContext(target, root, cacheRoot);
 
         Field instance = AudioCacheProxy.class.getDeclaredField("instance");
         instance.setAccessible(true);
@@ -201,10 +200,11 @@ public final class AudioCacheOwnershipDeviceAcceptance {
             large = null;
             verifyPurge(fixtureContext, prefs, origin, bytes, dir, networkOnly, false);
             verifyPurge(fixtureContext, prefs, origin, bytes, dir, diskRead, true);
+            verifyPathSafety(target, fixtureContext, prefs, origin, bytes, root, dir, proxy);
             require(leaks.get() == 0, "fixture origin received account credentials");
             Log.i("AU-QA", "PASS AUDIO-CACHE-OWNERSHIP api=" + Build.VERSION.SDK_INT
                     + " nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true"
-                    + " noDiskPurge=true diskReleasePurge=true");
+                    + " noDiskPurge=true diskReleasePurge=true privateRoot=true nonregularFallback=true danglingLink=true");
         } finally {
             releaseRequest.countDown();
             releaseRetire.countDown();
@@ -231,7 +231,163 @@ public final class AudioCacheOwnershipDeviceAcceptance {
             // Only explicitly named synthetic files created by this test.
             for (long cid : new long[]{MEDIA, LARGE, PREFETCH}) new File(dir, cid + ".m4s").delete();
             dir.delete();
+            cacheRoot.delete();
             root.delete();
+        }
+    }
+
+    private static Context fixtureContext(Context target, File data, File cache) {
+        return new ContextWrapper(target) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public File getCacheDir() { return cache; }
+            @Override public ApplicationInfo getApplicationInfo() {
+                ApplicationInfo info = new ApplicationInfo(super.getApplicationInfo());
+                // Isolated test-only dataDir/cache pair. Production uses the OS
+                // ApplicationInfo directly and never accepts a test override.
+                info.dataDir = data.getAbsolutePath();
+                return info;
+            }
+        };
+    }
+
+    private static ExecutorService diskWorker() throws Exception {
+        Field maintenance = AudioCacheProxy.class.getDeclaredField("MAINTENANCE");
+        maintenance.setAccessible(true);
+        Field executor = AudioCacheMaintenance.class.getDeclaredField("diskWorker");
+        executor.setAccessible(true);
+        return (ExecutorService) executor.get(maintenance.get(null));
+    }
+
+    /** Real cache fallback and existing disable maintenance against isolated non-files/links. */
+    private static void verifyPathSafety(Context target, Context fixture, SharedPreferences prefs,
+                                         MockWebServer origin, byte[] bytes, File root, File dir,
+                                         AudioCacheProxy original) throws Exception {
+        ExecutorService worker = diskWorker();
+        require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true).commit(), "enable path fixture");
+        require(AudioCacheProxy.get(fixture) == original, "path fixture original proxy");
+
+        long badCid = 9901006L, linkCid = 9901007L, rootCid = 9901008L;
+        File nonregular = new File(dir, badCid + ".m4s");
+        File child = new File(nonregular, "child.keep");
+        File outside = new File(root, "isolated-unowned");
+        File missing = new File(outside, "missing");
+        File dangling = new File(dir, linkCid + ".m4s");
+        AudioCacheProxy.PlaybackSource bad = null, linked = null;
+        String originUrl = origin.url("/clip").toString();
+        try {
+            require(nonregular.mkdir() && outside.mkdir(), "nonregular/link fixture directories");
+            try (FileOutputStream output = new FileOutputStream(child)) { output.write(91); }
+            symlink(missing, dangling);
+            require(!dangling.exists() && !missing.exists() && entryExists(dir, dangling.getName()),
+                    "fixture is not a dangling link");
+            bad = original.openPlayback(badCid, originUrl);
+            linked = original.openPlayback(linkCid, originUrl);
+            require(bad != null && linked != null, "nonregular/link fixture routes");
+            require(readFirstFour(bad.url(), bytes) == 206, "nonregular path blocked origin playback");
+            require(readFirstFour(linked.url(), bytes) == 206, "dangling path blocked origin playback");
+            require(!missing.exists(), "fallback followed dangling link to create bytes");
+            require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false).commit(), "disable path fixture");
+            AudioCacheProxy.cleanWhenDisabled(fixture);
+            bad.retired(true);
+            linked.retired(true);
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            require(nonregular.isDirectory() && child.isFile() && entryExists(dir, dangling.getName())
+                    && !missing.exists(), "disable purge touched an unknown path");
+            try (FileInputStream input = new FileInputStream(child)) {
+                require(input.read() == 91 && input.read() == -1, "nonregular child changed");
+            }
+        } finally {
+            if (bad != null) bad.retired(true);
+            if (linked != null) linked.retired(true);
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            // Only explicitly created fixture names, never following directory links.
+            child.delete();
+            nonregular.delete();
+            dangling.delete();
+            missing.delete(); // Still required absent on the success path.
+            outside.delete();
+        }
+
+        // A normal dataDir whose cache component itself is a symlink. The target's
+        // numeric file looks cache-owned to the old parent-canonical check.
+        original.release();
+        File otherData = new File(root, "linked-data");
+        File foreignCache = new File(root, "isolated-other-cache");
+        File foreignAudio = new File(foreignCache, "audio_cache_v2");
+        File cacheLink = new File(otherData, "cache");
+        File sentinel = new File(foreignAudio, rootCid + ".m4s");
+        File unexpected = new File(foreignAudio, (rootCid + 1) + ".m4s");
+        AudioCacheProxy unsafe = null;
+        AudioCacheProxy.PlaybackSource source = null;
+        byte[] sentinelBytes = Arrays.copyOf(bytes, 4);
+        sentinelBytes[0] ^= (byte) 0xff;
+        try {
+            require(otherData.mkdir() && foreignAudio.mkdirs(), "redirected cache fixture directories");
+            try (FileOutputStream output = new FileOutputStream(sentinel)) { output.write(sentinelBytes); }
+            symlink(foreignCache, cacheLink);
+            require(cacheLink.isDirectory() && cacheLink.getCanonicalFile().equals(foreignCache.getCanonicalFile()),
+                    "fixture cache component is not a real link");
+            Context unsafeContext = fixtureContext(target, otherData, cacheLink);
+            require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true).commit(), "enable redirected fixture");
+            unsafe = AudioCacheProxy.get(unsafeContext);
+            require(unsafe != null, "redirected fixture must retain network fallback");
+            source = unsafe.openPlayback(rootCid, originUrl);
+            require(source != null && readFirstFour(source.url(), bytes) == 206,
+                    "non-private cache link read foreign prefix or blocked origin");
+            NetworkCallScope prefetchScope = new NetworkCallScope();
+            try { unsafe.prefetch(rootCid + 1, originUrl, prefetchScope); }
+            finally { prefetchScope.cancel(); }
+            require(!unexpected.exists(), "prefetch wrote outside app dataDir/cache");
+            require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false).commit(), "disable redirected fixture");
+            AudioCacheProxy.cleanWhenDisabled(unsafeContext);
+            source.retired(true);
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            require(sentinel.isFile() && sentinel.length() == 4 && !unexpected.exists(),
+                    "redirected cache maintenance modified foreign fixture");
+            byte[] retained = new byte[4];
+            try (FileInputStream input = new FileInputStream(sentinel)) {
+                int offset = 0;
+                while (offset < retained.length) {
+                    int n = input.read(retained, offset, retained.length - offset);
+                    require(n > 0, "redirected cache sentinel truncated");
+                    offset += n;
+                }
+            }
+            require(Arrays.equals(sentinelBytes, retained), "redirected cache sentinel content changed");
+        } finally {
+            if (source != null) source.retired(true);
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            if (unsafe != null) unsafe.release();
+            cacheLink.delete();
+            otherData.delete();
+            sentinel.delete();
+            unexpected.delete();
+            foreignAudio.delete();
+            foreignCache.delete();
+        }
+    }
+
+    private static boolean entryExists(File parent, String name) {
+        String[] matches = parent.list((directory, entry) -> name.equals(entry));
+        return matches != null && matches.length == 1;
+    }
+
+    private static void symlink(File target, File link) throws Exception {
+        // The stock Android 4.4/5/9 emulator toolbox/toybox provides this command.
+        // Run as the existing test UID with literal synthetic private paths; no
+        // shell, root, hidden Android API, permission change or user file access.
+        Process process = new ProcessBuilder("/system/bin/ln", "-s", target.getAbsolutePath(), link.getAbsolutePath()).start();
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        try {
+            while (SystemClock.elapsedRealtime() < deadline) {
+                try {
+                    require(process.exitValue() == 0, "could not create synthetic link fixture");
+                    return;
+                } catch (IllegalThreadStateException running) { SystemClock.sleep(20); }
+            }
+            throw new AssertionError("synthetic link fixture timed out");
+        } finally {
+            process.destroy();
         }
     }
 
@@ -257,11 +413,7 @@ public final class AudioCacheOwnershipDeviceAcceptance {
 
     private static void verifyPurge(Context context, SharedPreferences prefs, MockWebServer origin,
                                     byte[] bytes, File dir, RangeGate gate, boolean disk) throws Exception {
-        Field maintenance = AudioCacheProxy.class.getDeclaredField("MAINTENANCE");
-        maintenance.setAccessible(true);
-        Field executor = AudioCacheMaintenance.class.getDeclaredField("diskWorker");
-        executor.setAccessible(true);
-        ExecutorService worker = (ExecutorService) executor.get(maintenance.get(null));
+        ExecutorService worker = diskWorker();
         require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true).commit(), "enable before range");
         AudioCacheProxy proxy = AudioCacheProxy.get(context);
         require(proxy != null, "range fixture proxy");
