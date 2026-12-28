@@ -209,7 +209,7 @@ pathlib.Path(sys.argv[1]).write_bytes(b)' "$out/$shot.png"; then
         queue_failed=1
     fi
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-queue-$shape-logcat.txt"
-    if [[ "$shape" == square ]] && ! grep -F "PASS AUDIO-CACHE-OWNERSHIP api=$api nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true" "$out/au-queue-$shape-logcat.txt"; then
+    if [[ "$shape" == square ]] && ! grep -F "PASS AUDIO-CACHE-OWNERSHIP api=$api nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true noDiskPurge=true diskReleasePurge=true" "$out/au-queue-$shape-logcat.txt"; then
         echo 'audio cache ownership device receipt missing'
         queue_failed=1
     fi

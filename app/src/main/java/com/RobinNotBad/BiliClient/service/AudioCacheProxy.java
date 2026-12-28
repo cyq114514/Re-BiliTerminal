@@ -218,8 +218,12 @@ public final class AudioCacheProxy {
             return "http://127.0.0.1:" + port + "/a?cid=" + track.cid + "&source=" + id;
         }
 
+        boolean live() {
+            return !retired.get();
+        }
+
         AudioCacheOwnership.Lease requestUse() {
-            return retired.get() ? null : pin.relatedUse();
+            return live() ? pin.relatedUse() : null;
         }
 
         // Must follow the paired native player's actual retirement. Failed JNI release
@@ -359,7 +363,7 @@ public final class AudioCacheProxy {
             long cid = parseQueryId(parts[1], "cid");
             long sourceId = parseQueryId(parts[1], "source");
             PlaybackSource source = sourceId > 0 ? sources.get(sourceId) : null;
-            if (source == null || source.track.cid != cid || (requestUse = source.requestUse()) == null) {
+            if (source == null || source.track.cid != cid || !source.live()) {
                 writeError(out, 404);
                 return;
             }
@@ -370,17 +374,40 @@ public final class AudioCacheProxy {
             // the user switches fast-load off, or while unrelated maintenance is pending.
             // Keep playback flowing; simply use the upstream path without touching disk.
             cacheUse = !cacheDisabled() && !OWNERSHIP.isQuarantined() && MAINTENANCE.tryUse();
-            boolean cacheAllowed = cacheUse && prepareOwnedDirectory() && ownedPath(cacheDir, track.file, cid);
+            if (cacheUse && !cacheDisabled() && !OWNERSHIP.isQuarantined()) {
+                requestUse = source.requestUse();
+            }
             long[] range = parseRange(headers.get("range"));
-            if (cacheAllowed) serve(track, source.upstream, range[0], range[1], out, requestUse.writeLock());
-            else proxyUpstream(track, source.upstream, range[0], range[1], out, null);
+            if (requestUse != null && prepareOwnedDirectory() && ownedPath(cacheDir, track.file, cid)) {
+                serve(track, source.upstream, range[0], range[1], out, requestUse.writeLock());
+            } else {
+                // A network-only response must not keep a file reserved when the
+                // final native pin retires. A pending purge can run during this call.
+                if (requestUse != null) {
+                    requestUse.close();
+                    requestUse = null;
+                }
+                if (cacheUse) {
+                    MAINTENANCE.endUse();
+                    cacheUse = false;
+                }
+                if (!source.live()) {
+                    writeError(out, 404);
+                    return;
+                }
+                proxyUpstream(track, source.upstream, range[0], range[1], out, null);
+            }
             out.flush();
             noteSuccess();
         } catch (Throwable e) {
             diag("请求失败: " + e.getClass().getSimpleName());
         } finally {
-            if (cacheUse) MAINTENANCE.endUse();
-            if (requestUse != null) requestUse.close();
+            // The purge writer must never see a leftover request lease.
+            try {
+                if (requestUse != null) requestUse.close();
+            } finally {
+                if (cacheUse) MAINTENANCE.endUse();
+            }
             try {
                 socket.close();
             } catch (Throwable ignored) {

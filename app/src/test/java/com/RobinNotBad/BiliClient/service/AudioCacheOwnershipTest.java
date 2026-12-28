@@ -87,10 +87,8 @@ public class AudioCacheOwnershipTest {
         assertNull(ownership.tryReserve(1));
         assertNull(ownership.tryPin(3));
         assertNull(ownership.tryUse(3));
-        // Existing source can serve upstream during quarantine.
-        AudioCacheOwnership.Lease passthrough = existing.relatedUse();
-        assertNotNull(passthrough);
-        passthrough.close();
+        // Quarantine permits network passthrough, never a new disk claim.
+        assertNull(existing.relatedUse());
         existing.close();
         assertFalse(ownership.hasPins());
         assertNull(ownership.tryReserve(2));

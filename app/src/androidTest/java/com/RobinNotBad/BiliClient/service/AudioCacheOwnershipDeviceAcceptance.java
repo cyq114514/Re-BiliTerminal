@@ -26,6 +26,7 @@ import java.net.URL;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -81,6 +82,8 @@ public final class AudioCacheOwnershipDeviceAcceptance {
         CountDownLatch heldRequest = new CountDownLatch(1), releaseRequest = new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger leaks = new java.util.concurrent.atomic.AtomicInteger();
         CountDownLatch heldRetire = new CountDownLatch(1), releaseRetire = new CountDownLatch(1);
+        RangeGate networkOnly = new RangeGate("/network-only", 9901004L, "bytes=0-3");
+        RangeGate diskRead = new RangeGate("/disk-read", 9901005L, "bytes=0-0");
         NetworkCallScope scope = new NetworkCallScope();
         AudioCacheProxy proxy = null;
         AudioCacheProxy.PlaybackSource media = null, large = null, fresh = null, candidate = null;
@@ -90,6 +93,8 @@ public final class AudioCacheOwnershipDeviceAcceptance {
             origin.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
                 @Override public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
                     if (request.getHeader("Cookie") != null || request.getHeader("Authorization") != null) leaks.incrementAndGet();
+                    if (!networkOnly.accept(request) || !diskRead.accept(request))
+                        return new MockResponse().setResponseCode(503);
                     if ("/held".equals(request.getPath())) {
                         heldRequest.countDown();
                         if (!releaseRequest.await(10, TimeUnit.SECONDS))
@@ -192,9 +197,14 @@ public final class AudioCacheOwnershipDeviceAcceptance {
             require(!prefetch.isAlive(), "prefetch did not finish");
             trim.invoke(proxy);
             require(!prefix.exists() && largeFile.exists(), "LRU could not reclaim released prefetch");
+            large.retired(true);
+            large = null;
+            verifyPurge(fixtureContext, prefs, origin, bytes, dir, networkOnly, false);
+            verifyPurge(fixtureContext, prefs, origin, bytes, dir, diskRead, true);
             require(leaks.get() == 0, "fixture origin received account credentials");
             Log.i("AU-QA", "PASS AUDIO-CACHE-OWNERSHIP api=" + Build.VERSION.SDK_INT
-                    + " nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true");
+                    + " nativeClock=true idlePin=true disablePassthrough=true releasePair=true staleSource=true prefetchLease=true"
+                    + " noDiskPurge=true diskReleasePurge=true");
         } finally {
             releaseRequest.countDown();
             releaseRetire.countDown();
@@ -222,6 +232,89 @@ public final class AudioCacheOwnershipDeviceAcceptance {
             for (long cid : new long[]{MEDIA, LARGE, PREFETCH}) new File(dir, cid + ".m4s").delete();
             dir.delete();
             root.delete();
+        }
+    }
+
+    private static final class RangeGate {
+        final CountDownLatch held = new CountDownLatch(1), release = new CountDownLatch(1);
+        final String path, range;
+        final long cid;
+
+        RangeGate(String path, long cid, String range) {
+            this.path = path;
+            this.cid = cid;
+            this.range = range;
+        }
+
+        boolean accept(RecordedRequest request) throws InterruptedException {
+            if (!path.equals(request.getPath())) return true;
+            // An existing file with unknown total probes 0-0 before reading disk.
+            if (!range.equals(request.getHeader("Range"))) return false;
+            held.countDown();
+            return release.await(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void verifyPurge(Context context, SharedPreferences prefs, MockWebServer origin,
+                                    byte[] bytes, File dir, RangeGate gate, boolean disk) throws Exception {
+        Field maintenance = AudioCacheProxy.class.getDeclaredField("MAINTENANCE");
+        maintenance.setAccessible(true);
+        Field executor = AudioCacheMaintenance.class.getDeclaredField("diskWorker");
+        executor.setAccessible(true);
+        ExecutorService worker = (ExecutorService) executor.get(maintenance.get(null));
+        require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, true).commit(), "enable before range");
+        AudioCacheProxy proxy = AudioCacheProxy.get(context);
+        require(proxy != null, "range fixture proxy");
+        File data = new File(dir, gate.cid + ".m4s");
+        File sentinel = new File(dir, gate.cid + ".keep");
+        require(data.createNewFile() && sentinel.createNewFile(), "range fixtures not fresh");
+        AudioCacheProxy.PlaybackSource source = null, peer = null;
+        Thread reader = null;
+        try {
+            try (FileOutputStream output = new FileOutputStream(data)) { output.write(bytes, 0, 4); }
+            try (FileOutputStream output = new FileOutputStream(sentinel)) { output.write(91); }
+            source = proxy.openPlayback(gate.cid, origin.url(gate.path).toString());
+            require(source != null, "range source");
+            if (!disk) {
+                peer = proxy.openPlayback(gate.cid, origin.url("/clip").toString());
+                require(peer != null, "same CID peer");
+                require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false).commit(), "disable before range");
+            }
+            String route = source.url();
+            FutureTask<Integer> response = new FutureTask<>(() -> readFirstFour(route, bytes));
+            reader = new Thread(response, "audio-owner-range");
+            reader.start();
+            require(gate.held.await(5, TimeUnit.SECONDS), "expected Range never arrived");
+            if (disk) {
+                require(prefs.edit().putBoolean(SharedPreferencesUtil.AUDIO_FAST_LOAD, false).commit(), "disable during read");
+            }
+            source.retired(true);
+            if (!disk) {
+                worker.submit(() -> {}).get(2, TimeUnit.SECONDS);
+                require(data.isFile() && readFirstFour(peer.url(), bytes) == 206, "peer pin lost");
+                peer.retired(true);
+                worker.submit(() -> {}).get(2, TimeUnit.SECONDS);
+                require(!data.exists(), "network-only request retained cache file");
+            } else {
+                require(data.length() == 4, "purged while disk read pending");
+            }
+            require(!response.isDone(), "fixture Range ended before release");
+            gate.release.countDown();
+            require(response.get(5, TimeUnit.SECONDS) == 206, "held range failed");
+            // Join the original scheduled purge, without requesting another one.
+            worker.submit(() -> {}).get(3, TimeUnit.SECONDS);
+            require(!data.exists() && readFirstFour(route, bytes) == 404, "file retained or stale route accepted");
+            try (FileInputStream input = new FileInputStream(sentinel)) {
+                require(input.read() == 91 && input.read() == -1, "non-cache sentinel changed");
+            }
+        } finally {
+            gate.release.countDown();
+            if (reader != null) reader.join(5000);
+            if (source != null) source.retired(true);
+            if (peer != null) peer.retired(true);
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            data.delete();
+            sentinel.delete();
         }
     }
 

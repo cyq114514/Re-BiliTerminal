@@ -33,7 +33,7 @@ final class AudioCacheOwnership {
         /** Claim an in-flight operation from an actual, still-issued playback source. */
         Lease relatedUse() {
             synchronized (AudioCacheOwnership.this) {
-                if (!pin || closed || entries.get(entry.cid) != entry || entry.reserved) return null;
+                if (quarantined || !pin || closed || entries.get(entry.cid) != entry || entry.reserved) return null;
                 entry.users++;
                 return new Lease(entry, false);
             }
