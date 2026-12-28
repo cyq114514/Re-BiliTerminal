@@ -109,6 +109,28 @@ def account_summary(data, tag):
             if values[0] <= 80 and sum(values[1:]) == values[0]:
                 counts = " ".join(f"{name}={count}" for name, count in zip(OWNER_PROBES, values[1:]))
                 summary.append(f"HiWear owner timeout {tag} phase={phase} samples={values[0]} {counts}")
+    if exc == "AssertionError" and phase == "tap-login-name":
+        position = lines.index(failure[0])
+        markers = [line for line in lines if b" ime-timeout " in line]
+        if len(markers) == 1 and position > 1 and markers[0] == lines[position - 1]:
+            hit = re.fullmatch(rb"[0-9]{1,12} tap-login-name ime-timeout "
+                               rb"((?:0|[1-9][0-9]?)(?:,(?:0|[1-9][0-9]?)){9})", markers[0])
+            if hit:
+                values = list(map(int, hit[1].split(b",")))
+                if 0 < values[0] <= 84 and all(a >= b for a, b in zip(values, values[1:])):
+                    fields = "polls accepted exact noIme owner editor marker clear captured painted".split()
+                    summary.append("HiWear IME timeout " + tag + " " + " ".join(
+                        f"{name}={value}" for name, value in zip(fields, values)))
+    # Only the first failed pre-touch proof in the two fixed submission fixtures.
+    # This is observed category, not a diagnosis or a successful touch.
+    if exc == "AssertionError" and phase in ("tap-login", "tap-verify"):
+        position = lines.index(failure[0])
+        markers = [line for line in lines if b" verify-pre-touch " in line]
+        if len(markers) == 1 and position > 1 and markers[0] == lines[position - 1]:
+            hit = re.fullmatch(rb"[0-9]{1,12} " + re.escape(phase.encode("ascii")) +
+                               rb" verify-pre-touch (owner-changed|snapshot-unavailable|snapshot-changed)", markers[0])
+            if hit:
+                summary.append(f"HiWear verify pre-touch {tag} phase={phase} reason={hit[1].decode('ascii')}")
     # The scoped API30 manual attachment fallback has no effect on the
     # verdict. Accept only its unique fixed count receipt immediately after
     # the original first failure; never echo paths, window IDs or dump text.
