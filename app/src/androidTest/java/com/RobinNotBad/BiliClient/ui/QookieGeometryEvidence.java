@@ -218,7 +218,7 @@ final class QookieGeometryEvidence {
                 try {
                     // Save both the first diagnostic and final stable real frame at
                     // the same fixed path; a failing frame never yields a PASS.
-                    saveBitmap(host.getFilesDir(), "qookie-window-240x240-288-hud-" + (int) orbit, screen);
+                    saveBitmap(host.getFilesDir(), "qookie-window-240x240-288-hud-" + (int) orbit, screen, repeat == 0);
                     ink[0].verify(screen, origin[0], origin[1]);
                 } finally { screen.recycle(); }
                 if (repeat == 0) SystemClock.sleep(70);
@@ -356,7 +356,7 @@ final class QookieGeometryEvidence {
                     Bitmap screen = inst.getUiAutomation().takeScreenshot();
                     require(screen != null, "native seek original screenshot unavailable");
                     try {
-                        saveBitmap(host.getFilesDir(), "qookie-window-240x240-288-hud-" + (int) orbit + "-seek-" + percent, screen);
+                        saveBitmap(host.getFilesDir(), "qookie-window-240x240-288-hud-" + (int) orbit + "-seek-" + percent, screen, repeat == 0);
                         evidence[0].verify(screen, origin[0], origin[1]);
                     } finally { screen.recycle(); }
                     if (repeat == 0) SystemClock.sleep(70);
@@ -879,11 +879,25 @@ final class QookieGeometryEvidence {
     }
 
     private static void saveBitmap(File dir, String name, Bitmap b) throws Exception {
-        File target = new File(dir,"qookie-geometry");
-        require(target.isDirectory() || target.mkdirs(), "private render directory");
-        try (FileOutputStream out = new FileOutputStream(new File(target, name + ".png.b64"));
+        saveBitmap(dir, name, b, true);
+    }
+
+    private static void saveBitmap(File dir, String name, Bitmap b, boolean first) throws Exception {
+        File output;
+        if (android.os.Build.VERSION.SDK_INT == 19) {
+            output = LegacyQookieTransferFixture.renderTarget(dir, name + ".png.b64", first);
+        } else {
+            File target = new File(dir, "qookie-geometry");
+            require(target.isDirectory() || target.mkdirs(), "private render directory");
+            output = new File(target, name + ".png.b64");
+        }
+        try (FileOutputStream out = new FileOutputStream(output);
              android.util.Base64OutputStream encoded = new android.util.Base64OutputStream(out,android.util.Base64.NO_WRAP)) {
             require(b.compress(Bitmap.CompressFormat.PNG, 100, encoded), "screenshot encode");
+        }
+        if (android.os.Build.VERSION.SDK_INT == 19) {
+            require(output.equals(LegacyQookieTransferFixture.renderTarget(dir, name + ".png.b64", false)),
+                    "render target changed");
         }
     }
 
