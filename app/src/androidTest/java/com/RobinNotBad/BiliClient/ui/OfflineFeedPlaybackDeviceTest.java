@@ -161,9 +161,17 @@ public class OfflineFeedPlaybackDeviceTest {
                 entryState[3] = v != null && v.isClickable();
                 return entryState[0] && entryState[1] && entryState[2] && entryState[3];
             });
-            assertTrue("cache header never exposes a clickable 刷视频 card focus=" + entryState[0]
-                    + " present=" + entryState[1] + " visible=" + entryState[2]
-                    + " clickable=" + entryState[3], ready);
+            try {
+                assertTrue("cache header never exposes a clickable 刷视频 card focus=" + entryState[0]
+                        + " present=" + entryState[1] + " visible=" + entryState[2]
+                        + " clickable=" + entryState[3], ready);
+            } catch (AssertionError rejected) {
+                if (highZoom && Build.VERSION.SDK_INT == 19) {
+                    try { LegacyEntryFocusFailure.observe(rejected, inst, listing, round, entryState); }
+                    catch (Throwable unavailable) { /* diagnostic only; preserve original assertion */ }
+                }
+                throw rejected;
+            }
             watcher=new OfflineFeedDeviceEvidence.Route<>(listing.getApplication(),OfflineFeedActivity.class);
             final OfflineFeedDeviceEvidence.Route<OfflineFeedActivity> route=watcher;
             OfflineFeedDeviceEvidence.main(route::register);

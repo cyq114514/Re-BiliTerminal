@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate actual paired instrumentation receipts for the short-video hidden-control probe."""
+import os
 import re
 import struct
 import sys
@@ -245,6 +246,104 @@ def verify_artifacts(transcript):
         check_png(Path(str(transcript) + suffix).read_bytes(), video, radius, counts)
 
 
+# Optional post-failure metadata, independent of the mandatory failed verdict.
+_FOCUS_LIMIT = 1024 * 1024
+_FOCUS_MARKER = "OFFLINE_ENTRY_FOCUS_EVIDENCE"
+_JAVA_UI = Path(__file__).resolve().parents[2] / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui"
+_CLASS_UI = "com.RobinNotBad.BiliClient.ui."
+_FOCUS_HEADER = ("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+                 "cache header never exposes a clickable 刷视频 card focus=")
+_FLAG = r"(?:true|false)"
+
+
+def _focus_site(source, statement):
+    # Only these checked-in, fixed paths are passed below, never transcript input.
+    try:
+        with (_JAVA_UI / (source + ".java")).open("rb") as stream:
+            raw = stream.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return None
+        matches = [i for i, line in enumerate(raw.decode("utf-8").splitlines(), 1)
+                   if line.strip() == statement]
+        return matches[0] if len(matches) == 1 else None
+    except (OSError, UnicodeError):
+        return None
+
+
+def legacy_entry_focus_observation(text, shape, api):
+    """Red-only known API19 offline-cache header failure; never echoes device text."""
+    if (shape not in ("square", "round") or api != "19"
+            or len(text) > _FOCUS_LIMIT or "\r" in text or not text.endswith("\n")
+            or text.count(_FOCUS_MARKER) != 1):
+        return ""
+    lines = [line for line in text.split("\n") if line]
+    results = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_RESULT:")]
+    codes = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
+    if len(results) != 1 or codes != [len(lines)-1] or lines[-1] != "INSTRUMENTATION_CODE: 0":
+        return ""
+    if any(line.startswith(("PASS offline-cache-feed ", "INSTRUMENTATION_FAILED",
+                            "INSTRUMENTATION_ABORTED", "INSTRUMENTATION_STATUS_CODE: -"))
+           or "OFFLINE_ENTRY_TOUCH " in line or "OFFLINE_STAGE " in line for line in lines):
+        return ""
+    start = results[0]
+    head = re.fullmatch(re.escape(_FOCUS_HEADER) + rf"({_FLAG}) present=({_FLAG})"
+                        + rf" visible=({_FLAG}) clickable=({_FLAG})", lines[start])
+    if head is None or "false" not in head.groups():
+        return ""
+    sources = [
+        ("OfflineFeedPlaybackDeviceTest", "run",
+         'assertTrue("cache header never exposes a clickable 刷视频 card focus=" + entryState[0]'),
+        ("OfflineFeedPlaybackDeviceTest", "run", "run(inst, round, true);"),
+        ("KitkatWatchUiDeviceTest", "onStart",
+         'OfflineFeedPlaybackDeviceTest.run(this, "round".equals(offlineFeedShape));'),
+    ]
+    frames = []
+    for source, method, statement in sources:
+        site = _focus_site(source, statement)
+        if site is None:
+            return ""
+        frames.append(re.compile(r"[ \t]+at " + re.escape(_CLASS_UI+source+"."+method)
+                                 + r"\(" + re.escape(source) + r"\.java:" + str(site) + r"\)"))
+    primary = re.compile(r"[ \t]+at [A-Za-z0-9_$.]{1,512}\("
+                         r"(?:[A-Za-z0-9_$.]{1,128}:[1-9][0-9]{0,4}|Native Method|Unknown Source)\)")
+    matched = 0
+    for line in lines[start+1:]:
+        if not primary.fullmatch(line):
+            break
+        if matched < len(frames) and frames[matched].fullmatch(line):
+            matched += 1
+    if matched != len(frames) or len(line) > 1024:
+        return ""
+    num = r"-?[0-9]{1,5}"
+    rect = ",".join([num]*4)
+    owner = rf"(?:unknown|{_FLAG},{_FLAG},{_FLAG},unknown)"
+    decor = rf"(?:unknown|none|{_FLAG},{_FLAG},{_FLAG},{_FLAG},{num},{num},{_FLAG},{rect},{rect})"
+    root = rf"(?:none|unknown|stale|{num},(?:unknown|app|android|systemui|launcher|other),{_FLAG},{rect})"
+    last = ",".join(head.groups())
+    note = re.fullmatch(r"[ \t]+Suppressed: java\.lang\.IllegalStateException: "
+                        + rf"({_FOCUS_MARKER} post-failure sdk=19 shape={shape} last={last} "
+                        + rf"owner=({owner}) decor=({decor}) activeRoot={root} png=false)", line)
+    if note is None or (note[2] == "unknown") != (note[3] == "unknown"):
+        return ""
+    return note[1]
+
+
+def legacy_entry_focus_file(transcript, api):
+    # The action's existing TEST_API comes from the checked AVD matrix, not device
+    # text. Shape must match the exact known per-shape artifact filename.
+    match = re.fullmatch(r"short-result-offline-(square|round)", transcript.name)
+    if api != "19" or match is None:
+        return ""
+    try:
+        with transcript.open("rb") as stream:
+            raw = stream.read(_FOCUS_LIMIT + 1)
+        if len(raw) > _FOCUS_LIMIT:
+            return ""
+        return legacy_entry_focus_observation(raw.decode("utf-8"), match[1], api)
+    except (OSError, UnicodeError):
+        return ""
+
+
 if __name__ == "__main__":
     try:
         if len(sys.argv) != 2:
@@ -253,4 +352,8 @@ if __name__ == "__main__":
     except (OSError, UnicodeError, ValueError, struct.error, zlib.error) as exc:
         # Do not emit raw app text or any source paths from the transcript.
         print("Hidden-control receipt verification failed:", type(exc).__name__, file=sys.stderr)
+        if len(sys.argv) == 2:
+            observation = legacy_entry_focus_file(Path(sys.argv[1]), os.environ.get("TEST_API"))
+            if observation:
+                print(observation, file=sys.stderr)
         sys.exit(1)
