@@ -6,11 +6,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.content.res.Configuration;
+import android.provider.Settings;
 import android.text.Layout;
 import android.util.Base64;
 import android.util.Base64OutputStream;
@@ -18,6 +22,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -62,11 +67,13 @@ final class CodenameAcceptance {
         prefix = "codename-" + scale;
 
         SharedPreferences prefs = target.getSharedPreferences("default", Context.MODE_PRIVATE);
-        //开发者模式：当前版本还没走到登记的版本周期时，关于页据此预览最新一条代号
+        final String actualVersion = target.getPackageManager().getPackageInfo(target.getPackageName(), 0).versionName;
+        final boolean formalClannad = actualVersion.startsWith("1.7.");
+        // 普通 1.6.x 必须仍展示原文兰；开发预览另外验收，不取代原三帧。
         check(prefs.edit().putBoolean("setup", true).putBoolean("crash_report_enabled_v2", false)
                 .putBoolean("crash_report_notice_v2", true).putBoolean("usage_stats_enabled_v2", false)
                 .putBoolean("disclaimer_shown", true).putBoolean("night_reminder_enable", false)
-                .putBoolean("developer", true).putFloat("dpi", scale / 100f).commit(), "seed");
+                .putBoolean("developer", false).putFloat("dpi", scale / 100f).commit(), "seed");
 
         observeLifecycle();
         final Activity about = runner.startActivitySync(new Intent().setClassName(target, ABOUT)
@@ -76,7 +83,8 @@ final class CodenameAcceptance {
         TextView entryTitle = (TextView) card.findViewById(id("codename_card_title"));
         TextView entryHint = (TextView) card.findViewById(id("codename_card_hint"));
         String entry = String.valueOf(entryTitle.getText());
-        check(entry.endsWith("Vinland") && entryHint.getText().toString().equals("点击查看版本彩蛋"),
+        check(entry.endsWith(formalClannad ? "Clannad" : "Vinland")
+                && entryHint.getText().toString().equals("点击查看版本彩蛋"),
                 "entry card text: " + entry + " / " + entryHint.getText());
         checkTextsComplete(new TextView[]{entryTitle, entryHint});
         reveal(about, card);
@@ -93,7 +101,7 @@ final class CodenameAcceptance {
         check(page.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
                 "app density not applied: " + page.getResources().getDisplayMetrics().densityDpi);
 
-        String title = string("codename_001_title");
+        String title = string(formalClannad ? "codename_002_title" : "codename_001_title");
         TextView titleView = (TextView) page.findViewById(id("codename_title"));
         String shown = titleView.getText().toString();
         //API 21 起用 letterSpacing，更早的系统退回用空格把字拉开
@@ -103,12 +111,16 @@ final class CodenameAcceptance {
         for (int i = 0; i < PAGE_TEXTS.length; i++) texts[i] = (TextView) page.findViewById(id(PAGE_TEXTS[i]));
         checkTextsComplete(texts);
         check(((TextView) page.findViewById(id("codename_message"))).getText().toString()
-                .equals(string("codename_001_message")), "message text");
+                .equals(string(formalClannad ? "codename_002_message" : "codename_001_message")), "message text");
         int pageColor = target.getResources().getColor(resource("codename_001_page", "color"));
         View contentFrame = page.findViewById(android.R.id.content);
-        check(contentFrame.getBackground() instanceof ColorDrawable
-                && ((ColorDrawable) contentFrame.getBackground()).getColor() == pageColor,
-                "page must paint its own background");
+        if (formalClannad) {
+            check(contentFrame.getBackground() instanceof GradientDrawable, "Clannad own page gradient");
+        } else {
+            check(contentFrame.getBackground() instanceof ColorDrawable
+                    && ((ColorDrawable) contentFrame.getBackground()).getColor() == pageColor,
+                    "page must paint its own background");
+        }
         View illustration = (View) page.findViewById(id("codename_illustration"));
         check(illustration instanceof ViewGroup && ((ViewGroup) illustration).getChildCount() == 1
                 && ((ViewGroup) illustration).getChildAt(0).getHeight() > 0, "illustration missing");
@@ -144,6 +156,253 @@ final class CodenameAcceptance {
         awaitFocus(about);
         check(pageDestroyed || page.isFinishing(), "codename page should have closed");
         check(about.findViewById(id("codename_card")).isShown(), "about page lost the entry after returning");
+
+        // 自然 Legacy lane：真实 100% 方形/180% 逻辑圆。手动 settings lane
+        // 可以显式给出形状，沿用它实际选择的 100/150/180%。
+        final boolean round = args.getString("shape") == null ? scale == 180
+                : "round".equals(args.getString("shape"));
+        verifyClannad(prefs, actualVersion, formalClannad, round, scale);
+    }
+
+    private void verifyClannad(SharedPreferences prefs, String version, boolean formal,
+                               boolean round, int scale) throws Exception {
+        boolean hadRound = prefs.contains("player_ui_round");
+        boolean oldRound = prefs.getBoolean("player_ui_round", false);
+        boolean hadMode = prefs.contains("round_ui_mode");
+        String oldMode = prefs.getString("round_ui_mode", "auto");
+        Activity page = null;
+        try {
+            check(prefs.edit().putBoolean("developer", true).putBoolean("player_ui_round", round)
+                    .putString("round_ui_mode", round ? "round" : "square").commit(), "preview seed");
+            Activity about = runner.startActivitySync(new Intent().setClassName(target, ABOUT)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            View card = awaitView(about, "codename_card", false);
+            TextView title = (TextView) card.findViewById(id("codename_card_title"));
+            TextView hint = (TextView) card.findViewById(id("codename_card_hint"));
+            check(title.getText().toString().equals(string("app_name") + " " + version + " Clannad"),
+                    "same version card must show actual package version");
+            check(hint.getText().toString().equals(formal ? "点击查看版本彩蛋" : "开发预览 · 点击查看"),
+                    "explicit preview status");
+            checkTextsComplete(new TextView[]{title, hint});
+            centerClannad(about, card);
+            captureClannad(about, null, "clannad-about", round);
+            Instrumentation.ActivityMonitor monitor = runner.addMonitor(PAGE, null, false);
+            pageDestroyed = false;
+            touchClannad(about, card, false);
+            page = runner.waitForMonitorWithTimeout(monitor, 10000);
+            check(page != null, "one Clannad card touch did not open page");
+            awaitFocus(page);
+            awaitView(page, "codename_title", false);
+            check(page.getResources().getDisplayMetrics().densityDpi == (int) (160 * (scale / 100f)),
+                    "actual Clannad density");
+            final Activity active = page;
+            TextView caption = (TextView) page.findViewById(id("codename_caption"));
+            check(caption.getText().toString().equals("RE-BILITERMINAL · " + version + (formal ? "" : "\n开发预览")),
+                    "preview must never change displayed app version");
+            String shown = ((TextView) page.findViewById(id("codename_title"))).getText().toString();
+            check(shown.equals("Clannad") || shown.equals(spread("Clannad")), "Clannad heading");
+            check(((TextView) page.findViewById(id("codename_subtitle"))).getText().toString()
+                    .equals("だんご大家族"), "family subtitle");
+            check(page.findViewById(android.R.id.content).getBackground() instanceof GradientDrawable,
+                    "own page gradient");
+            TextView[] texts = new TextView[PAGE_TEXTS.length];
+            for (int i = 0; i < texts.length; i++) texts[i] = (TextView) page.findViewById(id(PAGE_TEXTS[i]));
+            checkTextsComplete(texts);
+            boolean night = (page.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            check(((TextView) page.findViewById(id("codename_title"))).getCurrentTextColor()
+                    == target.getResources().getColor(resource(night ? "codename_002_night_title" : "codename_002_title", "color")),
+                    "actual theme title");
+            final ViewGroup family = (ViewGroup) page.findViewById(id("codename_dango_family"));
+            check(family != null && family.getChildCount() == 6, "six dango views");
+            centerClannad(page, family);
+
+            boolean animationsOff = Settings.Global.getFloat(target.getContentResolver(),
+                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f) <= 0f
+                    || prefs.getBoolean("ui_disable_animation", false);
+            if (animationsOff) check(!motion(family), "disabled entrance remains static");
+            else waitClannadMotion(family, false);
+            captureClannad(page, family, "clannad-family", round);
+            touchClannad(page, family.getChildAt(0), false);
+            if (animationsOff) check(!motion(family), "system/project disabled tap animation");
+            else { waitClannadMotion(family, true); waitClannadMotion(family, false); }
+            touchClannad(page, family.getChildAt(5), true);
+            if (animationsOff) check(!motion(family), "system/project disabled long animation");
+            else { waitClannadMotion(family, true); waitClannadMotion(family, false); }
+
+            // 与旧套件同样检查最后一个文本能到达；放不下一整块时逐行滚进可视区。
+            final boolean[] footerReady = new boolean[1];
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() {
+                    ScrollView scroll = (ScrollView) active.findViewById(id("scrollView"));
+                    View child = scroll.getChildAt(0);
+                    int max = Math.max(0, child.getHeight() - (scroll.getHeight()
+                            - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+                    scroll.scrollTo(0, max);
+                    TextView footer = (TextView) active.findViewById(id("codename_footer"));
+                    Layout layout = footer.getLayout();
+                    Rect last = new Rect(), visible = new Rect();
+                    int line = layout.getLineCount() - 1;
+                    layout.getLineBounds(line, last);
+                    int[] xy = new int[2]; footer.getLocationOnScreen(xy);
+                    last.offset(xy[0], xy[1] + footer.getTotalPaddingTop());
+                    footerReady[0] = scroll.getScrollY() == max && footer.isShown() && footer.getGlobalVisibleRect(visible)
+                            && last.top >= visible.top && last.bottom <= visible.bottom;
+                }
+            });
+            check(footerReady[0], "Clannad footer final line reachable");
+            captureClannad(page, null, "clannad-bottom", round);
+            final boolean[] back = new boolean[1];
+            runner.runOnMainSync(new Runnable() {
+                @Override public void run() { back[0] = active.findViewById(id("top")).performClick(); }
+            });
+            check(back[0], "Clannad top back allowed");
+            awaitFocus(about);
+            check(pageDestroyed || page.isFinishing(), "Clannad page closed");
+            check(!motion(family), "animation retained after leaving");
+        } finally {
+            if (page != null && !page.isFinishing()) {
+                final Activity active = page;
+                runner.runOnMainSync(new Runnable() { @Override public void run() { active.finish(); } });
+            }
+            SharedPreferences.Editor restore = prefs.edit().putBoolean("developer", false);
+            if (hadRound) restore.putBoolean("player_ui_round", oldRound);
+            else restore.remove("player_ui_round");
+            if (hadMode) restore.putString("round_ui_mode", oldMode);
+            else restore.remove("round_ui_mode");
+            restore.commit();
+        }
+    }
+
+    private void centerClannad(final Activity page, final View view) {
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                ScrollView scroll = (ScrollView) page.findViewById(id("scrollView"));
+                int y = 0;
+                for (View v = view; v != null && v != scroll;
+                     v = v.getParent() instanceof View ? (View) v.getParent() : null) y += v.getTop();
+                int max = Math.max(0, scroll.getChildAt(0).getHeight() - (scroll.getHeight()
+                        - scroll.getPaddingTop() - scroll.getPaddingBottom()));
+                scroll.scrollTo(0, Math.max(0, Math.min(max, y - (scroll.getHeight() - view.getHeight()) / 2)));
+            }
+        });
+        SystemClock.sleep(180);
+    }
+
+    private void requireClannadOwner(final Activity page, final View view) {
+        final boolean[] valid = new boolean[1];
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                View decor = page.getWindow().getDecorView();
+                valid[0] = resumed == page && page.hasWindowFocus() && !page.isFinishing()
+                        && decor.isAttachedToWindow() && decor.getWindowToken() != null
+                        && (view == null || (view.isShown() && decor.getWindowToken() == view.getWindowToken()));
+            }
+        });
+        check(valid[0], "same resumed Clannad app window");
+    }
+
+    private void touchClannad(final Activity page, final View view, boolean hold) {
+        requireClannadOwner(page, view);
+        final Rect rect = new Rect();
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                check(view.getGlobalVisibleRect(rect) && rect.width() == view.getWidth()
+                        && rect.height() == view.getHeight() && rect.width() >= 22 && rect.height() >= 22,
+                        "complete Clannad target reachable");
+            }
+        });
+        long down = SystemClock.uptimeMillis();
+        sendClannadPointer(down, MotionEvent.ACTION_DOWN, rect);
+        boolean release = false;
+        try {
+            SystemClock.sleep(hold ? ViewConfiguration.getLongPressTimeout() + 80 : 35);
+            requireClannadOwner(page, view);
+            release = true;
+        } finally {
+            sendClannadPointer(down, release ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL, rect);
+        }
+    }
+
+    private void sendClannadPointer(long down, int action, Rect rect) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, rect.centerX(), rect.centerY(), 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { runner.sendPointerSync(event); } finally { event.recycle(); }
+    }
+
+    private boolean motion(final View family) {
+        final boolean[] running = new boolean[1];
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() { running[0] = family.hasTransientState(); }
+        });
+        return running[0];
+    }
+
+    private void waitClannadMotion(View family, boolean expected) {
+        long end = SystemClock.elapsedRealtime() + (expected ? 260 : 2400);
+        do {
+            if (motion(family) == expected) return;
+            SystemClock.sleep(20);
+        } while (SystemClock.elapsedRealtime() < end);
+        throw new AssertionError("actual Clannad animation state");
+    }
+
+    private void captureClannad(Activity page, final ViewGroup family, String name, final boolean round) throws Exception {
+        requireClannadOwner(page, family);
+        Bitmap frame = runner.getUiAutomation().takeScreenshot();
+        check(frame != null, "actual Clannad frame");
+        try {
+            requireClannadOwner(page, family);
+            if (family != null) {
+                // Verify the six original palette colors in the real compositor image.
+                // No view.draw/synthetic screenshot can satisfy this assertion.
+                final Rect[] bounds = new Rect[6];
+                runner.runOnMainSync(new Runnable() {
+                    @Override public void run() {
+                        int i = 0;
+                        for (int row = 0; row < 3; row++) {
+                            int lastRight = -1;
+                            for (int col = 0; col <= row; col++) {
+                                View child = family.getChildAt(i);
+                                check(child.isClickable() && child.isLongClickable() && child.isFocusable()
+                                        && child.getContentDescription() != null, "accessible dango");
+                                Rect rect = new Rect();
+                                check(child.getGlobalVisibleRect(rect) && rect.width() == child.getWidth()
+                                        && rect.height() == child.getHeight(), "complete dango visible");
+                                check(rect.left >= lastRight && child.getTop() == family.getChildAt(i-col).getTop(),
+                                        "1/2/3 family geometry");
+                                lastRight = rect.right;
+                                bounds[i++] = rect;
+                            }
+                        }
+                        check(family.getChildAt(0).getTop() < family.getChildAt(1).getTop()
+                                && family.getChildAt(1).getTop() < family.getChildAt(3).getTop(), "family rows");
+                    }
+                });
+                String[] palette = {"sakura", "leaf", "yellow", "sky", "cream", "lavender"};
+                if (Build.VERSION.SDK_INT == 19) check(frame.getWidth() == 240 && frame.getHeight() == 240,
+                        "actual API19 240x240 frame");
+                for (int i = 0; i < bounds.length; i++) {
+                    Rect b = bounds[i];
+                    check(b.left >= 0 && b.top >= 0 && b.right <= frame.getWidth() && b.bottom <= frame.getHeight(),
+                            "dango inside actual frame");
+                    int pixel = frame.getPixel(b.centerX(), b.top + Math.round(b.height() * .28f));
+                    int color = target.getResources().getColor(resource("codename_002_" + palette[i], "color"));
+                    check(Math.abs(Color.red(pixel)-Color.red(color)) <= 6
+                            && Math.abs(Color.green(pixel)-Color.green(color)) <= 6
+                            && Math.abs(Color.blue(pixel)-Color.blue(color)) <= 6, "dango palette pixel");
+                    if (round && frame.getWidth() == frame.getHeight()) {
+                        float radius = frame.getWidth() / 2f;
+                        double dist = Math.hypot(Math.max(Math.abs(b.left-radius), Math.abs(b.right-radius)),
+                                Math.max(Math.abs(b.top-radius), Math.abs(b.bottom-radius)));
+                        check(dist <= radius + 2f * page.getResources().getDisplayMetrics().density,
+                                "logical round dango reaches inside physical circle");
+                    }
+                }
+            }
+            writeFrame(frame, name);
+        } finally { frame.recycle(); }
+        status("captured " + name);
     }
 
     private void observeLifecycle() {
@@ -365,15 +624,18 @@ final class CodenameAcceptance {
         SystemClock.sleep(350);
         Bitmap screen = runner.getUiAutomation().takeScreenshot();
         check(screen != null, "no screenshot");
+        try { writeFrame(screen, page); }
+        finally { screen.recycle(); }
+        status("captured " + page);
+    }
+
+    private void writeFrame(Bitmap screen, String page) throws Exception {
         File directory = new File(target.getFilesDir(), "settings-acceptance");
         check(directory.isDirectory() || directory.mkdir(), "cannot create private screenshot directory");
         try (FileOutputStream file = new FileOutputStream(new File(directory, prefix + "-" + page + ".png.b64"));
              Base64OutputStream out = new Base64OutputStream(file, Base64.NO_WRAP)) {
             check(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "screenshot encoding");
-        } finally {
-            screen.recycle();
         }
-        status("captured " + page);
     }
 
     private static void check(boolean ok, String message) {

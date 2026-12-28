@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.ui;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.fail;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -12,11 +13,13 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Debug;
 import android.os.SystemClock;
@@ -26,10 +29,12 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewConfiguration;
 import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -75,7 +80,7 @@ public class VersionCodenameDeviceTest {
     /** 与代号页的 EXTRA_CODENAME_NUMBER 一致 */
     private static final String EXTRA_NUMBER = "codename_number";
     /** 已登记代号的版本周期与最新代号：和 util/VersionCodenames 的登记表保持一致，新增代号时同步 */
-    private static final String[] REGISTERED_CYCLES = {"1.6"};
+    private static final String[] REGISTERED_CYCLES = {"1.6", "1.7"};
     private static final String LATEST_CODENAME = "Vinland";
     private static final int LATEST_CODENAME_NUMBER = 1;
 
@@ -164,10 +169,12 @@ public class VersionCodenameDeviceTest {
 
             TextView title = card.findViewById(R.id.codename_card_title);
             TextView hint = card.findViewById(R.id.codename_card_hint);
+            boolean preview = versionName.startsWith("1.6.");
+            String expectedName = preview || versionName.startsWith("1.7.") ? "Clannad" : LATEST_CODENAME;
             assertEquals("标题 = 项目名 + 实际版本名 + 代号",
-                    context.getString(R.string.app_name) + " " + versionName + " " + LATEST_CODENAME,
+                    context.getString(R.string.app_name) + " " + versionName + " " + expectedName,
                     title.getText().toString());
-            assertEquals("点击查看版本彩蛋", hint.getText().toString());
+            assertEquals(preview ? "开发预览 · 点击查看" : "点击查看版本彩蛋", hint.getText().toString());
             assertTrue("第二行字号更小、权重更低",
                     hint.getTextSize() < title.getTextSize() && hint.getAlpha() < title.getAlpha());
 
@@ -191,7 +198,8 @@ public class VersionCodenameDeviceTest {
 
     @Test(timeout = 180000)
     public void entryOpensPageAndBackReturnsToSameScroll() {
-        prefs.edit().putBoolean("developer", true).commit();
+        // 普通 1.6.x 入口继续完整验收 Vinland，不以新开发预览替代历史覆盖。
+        prefs.edit().putBoolean("developer", !hasRegisteredCodename()).commit();
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(aboutIntent())) {
             Activity about = awaitAboutContent(scenario);
             View card = about.findViewById(R.id.codename_card);
@@ -203,7 +211,7 @@ public class VersionCodenameDeviceTest {
             //第一次进入，用系统返回键退出
             Activity page = openEntry(about, card);
             awaitPageReady(page);
-            assertPageContent(page);
+            assertFormalEntryContent(page);
             assertSwipeToDismissStillAllowed(page);
             capture("codename-page");
             device.pressBack();
@@ -214,10 +222,297 @@ public class VersionCodenameDeviceTest {
             //第二次进入，点顶栏返回；退出后页面销毁、视图脱离窗口
             Activity again = openEntry(about, card);
             awaitPageReady(again);
-            assertPageContent(again);
+            assertFormalEntryContent(again);
             assertTrue("顶栏必须可以点击", callOnMain(() -> again.findViewById(R.id.top).performClick()).booleanValue());
             awaitResumed(about);
             awaitClosed(again);
+        }
+    }
+
+    /**
+     * 单独验证下一周期：真实 About 卡片→真实页面/Canvas 像素、实触、日夜与缩放。
+     * 系统动画比例/局部 night 配置在测试后恢复；只在隔离的 Debug AVD 才录屏。
+     */
+    @Test(timeout = 180000)
+    public void clannadEntryRendersAndRespondsAcrossScaleAndNight() throws Exception {
+        assertEquals("com.RobinNotBad.BiliClient.re.test", packageName);
+        assertTrue("disposable emulator only", "goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE));
+        int previousNight = AppCompatDelegate.getDefaultNightMode();
+        boolean hadMotion = prefs.contains(SharedPreferencesUtil.DISABLE_ANIMATION);
+        boolean previousMotion = prefs.getBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, false);
+        boolean hadSpeed = prefs.contains(SharedPreferencesUtil.UI_ANIM_SCALE);
+        int previousSpeed = prefs.getInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100);
+        String priorScale = device.executeShellCommand("settings get global animator_duration_scale").trim();
+        assertTrue("known animator scale value", priorScale.matches("(?:null|[0-9]+(?:\\.[0-9]+)?)"));
+        String recordProfile = InstrumentationRegistry.getArguments().getString("clannadRecord", "");
+        boolean record = "square-watch".equals(recordProfile) || "round-watch".equals(recordProfile);
+        // 不修改系统夜间模式，使用 AppCompat 的测试进程本地配置，使真实 Activity 取得真实 night/notnight 资源。
+        try {
+            runClannadCase(false, 1f, false, false, false);
+            runClannadCase(false, 1.5f, true, false, false);
+            runClannadCase(true, 1.5f, false, true, false);
+            runClannadCase(false, 1.8f, false, false, record);
+            runClannadCase(true, 1.8f, false, false, record);
+        } finally {
+            onMain(() -> AppCompatDelegate.setDefaultNightMode(previousNight));
+            if ("null".equals(priorScale)) {
+                device.executeShellCommand("settings delete global animator_duration_scale");
+            } else {
+                device.executeShellCommand("settings put global animator_duration_scale " + priorScale);
+            }
+            SharedPreferences.Editor edit = prefs.edit().putBoolean("developer", false);
+            if (hadMotion) edit.putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, previousMotion);
+            else edit.remove(SharedPreferencesUtil.DISABLE_ANIMATION);
+            if (hadSpeed) edit.putInt(SharedPreferencesUtil.UI_ANIM_SCALE, previousSpeed);
+            else edit.remove(SharedPreferencesUtil.UI_ANIM_SCALE);
+            edit.commit();
+            restoreUiScale();
+        }
+    }
+
+    private void runClannadCase(boolean night, float scale, boolean systemOff,
+                                boolean projectOff, boolean record) throws Exception {
+        device.executeShellCommand("settings put global animator_duration_scale " + (systemOff ? "0" : "1"));
+        onMain(() -> AppCompatDelegate.setDefaultNightMode(night
+                ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO));
+        prefs.edit().putBoolean("developer", true).putFloat("dpi", scale)
+                .putBoolean(SharedPreferencesUtil.DISABLE_ANIMATION, projectOff)
+                .putInt(SharedPreferencesUtil.UI_ANIM_SCALE, 100).commit();
+        BiliTerminal.DPI_FORCE_CHANGE = true;
+        String tag = (night ? "night" : "day") + "-" + Math.round(scale * 100);
+        boolean animation = !systemOff && !projectOff;
+
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(aboutIntent())) {
+            Activity about = awaitAboutContent(scenario);
+            View card = about.findViewById(R.id.codename_card);
+            awaitWindowFocus(about);
+            centerInScroll(about, card);
+            assertUiScale(about, scale, tag);
+            assertEquals(context.getString(R.string.app_name) + " " + versionName + " Clannad",
+                    text(about, R.id.codename_card_title));
+            boolean preview = versionName.startsWith("1.6.");
+            assertEquals(preview ? "开发预览 · 点击查看" : "点击查看版本彩蛋",
+                    text(about, R.id.codename_card_hint));
+            assertTextsComplete(about, new TextView[]{card.findViewById(R.id.codename_card_title),
+                    card.findViewById(R.id.codename_card_hint)});
+            captureClannad(about, card, "clannad-" + tag + "-about");
+
+            // 原生录屏至固定 test-only shell 文件，截取实际入口到实触；不重绘、不合成动画。
+            try (ClannadRecording recording = record ? new ClannadRecording(tag) : null) {
+                touchClannad(about, card, false);
+                Activity page = awaitClannadEntry(about);
+                try {
+                    awaitPageReady(page);
+                    assertUiScale(page, scale, tag);
+                    assertClannadContent(page, night, preview);
+                    ViewGroup family = page.findViewById(R.id.codename_dango_family);
+                    centerInScroll(page, family);
+                    if (animation) awaitMotion(family, false);
+                    else assertMotionDisabled(family);
+                    if (ScreenProfile.isRoundUi(page)) assertInsideCircle(page, family);
+                    File picture = captureClannad(page, family, "clannad-" + tag + "-family");
+                    assertFamilyPixels(family, picture);
+
+                    View first = family.getChildAt(0);
+                    touchClannad(page, first, false);
+                    if (animation) {
+                        awaitMotion(family, true);
+                        awaitMotion(family, false);
+                    } else assertMotionDisabled(family);
+
+                    View last = family.getChildAt(5);
+                    touchClannad(page, last, true);
+                    if (animation) {
+                        awaitMotion(family, true);
+                        awaitMotion(family, false);
+                    } else assertMotionDisabled(family);
+
+                    assertAllTextsComplete(page);
+                    assertEveryContentReachable(page);
+                    scrollToBottom(page);
+                    assertBottomReachable(page, tag);
+                    captureClannad(page, null, "clannad-" + tag + "-bottom");
+
+                    // 新一轮真实长按，离开页面时检查其动效状态不残留；不是前一次失败的重试。
+                    centerInScroll(page, family);
+                    touchClannad(page, first, true);
+                    if (animation) awaitMotion(family, true);
+                    else assertMotionDisabled(family);
+                    device.pressBack();
+                    awaitResumed(about);
+                    awaitClosed(page);
+                    assertFalse("detached page still animating", callOnMain(family::hasTransientState));
+                    System.out.println("CLANNAD_RENDER tag=" + tag + " round=" + ScreenProfile.isRoundUi(about)
+                            + " animation=" + animation + " tap=true long=true closed=true");
+                } finally {
+                    if (!callOnMain(page::isFinishing) && !callOnMain(page::isDestroyed)) onMain(page::finish);
+                }
+            }
+        }
+    }
+
+    private Activity awaitClannadEntry(Activity about) {
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        do {
+            Activity page = activityInStage(Stage.RESUMED);
+            if (page != null && page != about && CODENAME_PAGE.equals(page.getClass().getName())
+                    && page.findViewById(R.id.codename_root) != null && callOnMain(page::hasWindowFocus)) return page;
+            SystemClock.sleep(50);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("one actual Clannad entry tap did not reach a focused page");
+    }
+
+    private void assertFormalEntryContent(Activity page) {
+        if (page.findViewById(R.id.codename_dango_family) != null) {
+            boolean night = (page.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+            assertClannadContent(page, night, false);
+        } else {
+            assertPageContent(page);
+        }
+    }
+
+    private static void assertClannadContent(Activity page, boolean night, boolean preview) {
+        assertEquals(night ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO,
+                page.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+        assertEquals("Clannad", text(page, R.id.codename_title));
+        assertEquals("だんご大家族", text(page, R.id.codename_subtitle));
+        try {
+            String actual = page.getPackageManager().getPackageInfo(page.getPackageName(), 0).versionName;
+            assertEquals("RE-BILITERMINAL · " + actual + (preview ? "\n开发预览" : ""), text(page, R.id.codename_caption));
+        } catch (PackageManager.NameNotFoundException impossible) {
+            throw new AssertionError(impossible);
+        }
+        assertEquals("Codename 002 · Clannad", text(page, R.id.codename_footer));
+        assertEquals(page.getResources().getColor(night ? R.color.codename_002_night_title : R.color.codename_002_title),
+                ((TextView) page.findViewById(R.id.codename_title)).getCurrentTextColor());
+        assertTrue(page.findViewById(android.R.id.content).getBackground() instanceof GradientDrawable);
+        ViewGroup art = page.findViewById(R.id.codename_dango_family);
+        assertEquals(6, art.getChildCount());
+    }
+
+    private static void requireClannadOwner(Activity page, View target) {
+        assertTrue("same focused app window", callOnMain(() -> {
+            View decor = page.getWindow().getDecorView();
+            return page.hasWindowFocus() && !page.isFinishing() && !page.isDestroyed()
+                    && decor.isAttachedToWindow() && decor.getWindowToken() != null
+                    && (target == null || (target.isShown() && target.getWindowToken() == decor.getWindowToken()));
+        }));
+    }
+
+    private static Rect clannadTouchRect(Activity page, View view) {
+        requireClannadOwner(page, view);
+        return callOnMain(() -> {
+            Rect bounds = new Rect();
+            assertTrue("whole target must be visible", view.getGlobalVisibleRect(bounds)
+                    && bounds.width() == view.getWidth() && bounds.height() == view.getHeight());
+            assertTrue("nonempty target", bounds.width() >= 22 && bounds.height() >= 22);
+            return bounds;
+        });
+    }
+
+    private static void touchClannad(Activity page, View view, boolean hold) {
+        Rect bounds = clannadTouchRect(page, view);
+        long down = SystemClock.uptimeMillis();
+        sendClannadPointer(down, MotionEvent.ACTION_DOWN, bounds);
+        boolean release = false;
+        try {
+            SystemClock.sleep(hold ? ViewConfiguration.getLongPressTimeout() + 80 : 35);
+            requireClannadOwner(page, view);
+            release = true;
+        } finally {
+            sendClannadPointer(down, release ? MotionEvent.ACTION_UP : MotionEvent.ACTION_CANCEL, bounds);
+        }
+    }
+
+    private static void sendClannadPointer(long down, int action, Rect bounds) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                bounds.centerX(), bounds.centerY(), 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { InstrumentationRegistry.getInstrumentation().sendPointerSync(event); }
+        finally { event.recycle(); }
+    }
+
+    private static void assertMotionDisabled(View family) {
+        for (int i = 0; i < 4; i++) {
+            assertFalse("disabled animations must remain static", callOnMain(family::hasTransientState));
+            SystemClock.sleep(45);
+        }
+    }
+
+    private static void awaitMotion(View family, boolean expected) {
+        long deadline = SystemClock.elapsedRealtime() + (expected ? 260 : 2400);
+        do {
+            if (callOnMain(family::hasTransientState) == expected) return;
+            SystemClock.sleep(15);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("actual dango motion did not reach expected state " + expected);
+    }
+
+    private File captureClannad(Activity page, View target, String name) {
+        requireClannadOwner(page, target);
+        File file = new File(shotDir, name + ".png");
+        assertTrue("real compositor screen capture", device.takeScreenshot(file) && hasVisiblePixels(file));
+        requireClannadOwner(page, target);
+        System.out.println("UI_SCREENSHOT=" + file.getAbsolutePath());
+        return file;
+    }
+
+    private void assertFamilyPixels(ViewGroup family, File picture) {
+        int[] palette = {R.color.codename_002_sakura, R.color.codename_002_leaf, R.color.codename_002_yellow,
+                R.color.codename_002_sky, R.color.codename_002_cream, R.color.codename_002_lavender};
+        Bitmap bitmap = BitmapFactory.decodeFile(picture.getAbsolutePath());
+        assertNotNull(bitmap);
+        try {
+            int i = 0;
+            for (int row = 0; row < 3; row++) {
+                int lastRight = -1;
+                for (int col = 0; col <= row; col++) {
+                    View child = family.getChildAt(i);
+                    assertTrue(child.isClickable() && child.isLongClickable() && child.isFocusable());
+                    assertEquals(child.getResources().getString(R.string.codename_002_dango_accessibility, i+1),
+                            child.getContentDescription());
+                    Rect bounds = callOnMain(() -> {
+                        Rect visible = new Rect();
+                        assertTrue(child.getGlobalVisibleRect(visible) && visible.width() == child.getWidth()
+                                && visible.height() == child.getHeight());
+                        return visible;
+                    });
+                    assertTrue(bounds.left >= lastRight);
+                    lastRight = bounds.right;
+                    assertEquals(family.getChildAt(i-col).getTop(), child.getTop());
+                    assertColor("original rendered dango " + i, child.getResources().getColor(palette[i]),
+                            bitmap.getPixel(bounds.centerX(), bounds.top + Math.round(bounds.height() * .28f)));
+                    i++;
+                }
+            }
+            assertTrue(family.getChildAt(0).getTop() < family.getChildAt(1).getTop());
+            assertTrue(family.getChildAt(1).getTop() < family.getChildAt(3).getTop());
+        } finally { bitmap.recycle(); }
+    }
+
+    private final class ClannadRecording implements AutoCloseable {
+        private final String path;
+        private final long started;
+        ClannadRecording(String tag) throws Exception {
+            assertTrue(tag.equals("day-180") || tag.equals("night-180"));
+            path = "/data/local/tmp/rebili-clannad-" + tag + ".mp4";
+            assertEquals("fresh isolated recording path", "clean",
+                    device.executeShellCommand("if [ -e " + path + " ]; then echo stale; else echo clean; fi").trim());
+            started = SystemClock.elapsedRealtime();
+            String pid = device.executeShellCommand("screenrecord --time-limit 12 --bit-rate 1500000 "
+                    + path + " </dev/null >/dev/null 2>&1 & echo $!").trim();
+            assertTrue("native screenrecord did not launch", pid.matches("[1-9][0-9]{0,8}"));
+        }
+
+        @Override public void close() throws Exception {
+            // No kill/restart, no shell writes outside the single fixture. Native
+            // recorder has its own hard time limit; allow it to finish MP4 indexing.
+            long left = started + 13500 - SystemClock.elapsedRealtime();
+            if (left > 0) SystemClock.sleep(left);
+            String bytes = device.executeShellCommand("wc -c < " + path).trim();
+            assertTrue("native recording missing or malformed", bytes.matches("[0-9]{1,8}")
+                    && Long.parseLong(bytes) > 1000 && Long.parseLong(bytes) <= 32000000);
         }
     }
 

@@ -14,6 +14,7 @@ public final class VersionCodename {
 
     /** 插画绘制实现标识：文兰的海、月与孤帆（{@link com.RobinNotBad.BiliClient.ui.widget.VinlandSeaView}） */
     public static final String ILLUSTRATION_VINLAND_SEA = "vinland_sea";
+    public static final String ILLUSTRATION_CLANNAD_FAMILY = "clannad_family";
 
     /** 代号编号，从 1 开始；展示时补零为 001 */
     public final int number;

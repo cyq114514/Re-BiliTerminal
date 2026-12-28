@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,7 +21,9 @@ import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.model.VersionCodename;
 import com.RobinNotBad.BiliClient.ui.theme.DesignTokens;
 import com.RobinNotBad.BiliClient.ui.widget.VinlandSeaView;
+import com.RobinNotBad.BiliClient.ui.widget.ClannadFamilyView;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.RobinNotBad.BiliClient.util.VersionCodenames;
 
 /**
@@ -28,8 +31,8 @@ import com.RobinNotBad.BiliClient.util.VersionCodenames;
  *
  * <p>页面用代号自己的主题配色，不跟随应用主题/壁纸：不铺氛围背景、顶栏不叠渐隐遮罩，
  * 并给内容容器铺整窗底色（「界面边距」让出的四周与自定义壁纸都被盖住）。
- * 全局字体与界面缩放仍由基类照常应用。本页不联网、不建线程、没有动画循环，
- * 只在进入时做一次淡入（时长走 {@link DesignTokens#duration}，受「关闭界面过渡动画」控制）。
+ * 全局字体与界面缩放仍由基类照常应用。本页不联网、不建线程、没有动画循环。
+ * 文兰沿用静态插画；002 在本页按系统日夜模式呈现，仅在入场和主动交互时播放有限动画。
  */
 public class VersionCodenameActivity extends BaseActivity {
 
@@ -44,6 +47,8 @@ public class VersionCodenameActivity extends BaseActivity {
     private static final float TITLE_LETTER_SPACING = 0.18f;
 
     private View content;
+    private ClannadFamilyView family;
+    private boolean preview;
 
     @Override
     protected boolean ambientEnabled() {
@@ -63,23 +68,36 @@ public class VersionCodenameActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        VersionCodename codename = VersionCodenames.byNumber(
-                getIntent() == null ? 0 : getIntent().getIntExtra(EXTRA_CODENAME_NUMBER, 0));
-        if (codename == null) {
+        int number = getIntent() == null ? 0 : getIntent().getIntExtra(EXTRA_CODENAME_NUMBER, 0);
+        boolean developer = SharedPreferencesUtil.getBoolean("developer", false);
+        VersionCodename codename = VersionCodenames.byNumber(number);
+        if (codename == null || !VersionCodenames.canOpen(number, BuildConfig.VERSION_NAME, developer, BuildConfig.DEBUG)) {
             //没有这个代号（登记表被改坏、入口与页面版本不一致）：直接退回关于页
             finish();
             return;
         }
+        preview = number == VersionCodenames.CLANNAD_NUMBER
+                && VersionCodenames.isClannadPreview(BuildConfig.VERSION_NAME, developer, BuildConfig.DEBUG);
         setContentView(R.layout.activity_version_codename);
         bind(codename);
         fadeIn();
     }
 
     private void bind(VersionCodename codename) {
-        VersionCodename.Palette palette = codename.palette;
+        boolean clannad = VersionCodename.ILLUSTRATION_CLANNAD_FAMILY.equals(codename.illustration);
+        boolean night = clannad && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        VersionCodename.Palette palette = night ? clannadNightPalette() : codename.palette;
         int pageColor = color(palette.page);
         View root = findViewById(R.id.codename_root);
-        paintWindowBackground(root, pageColor);
+        if (clannad) {
+            int end = color(night ? R.color.codename_002_night_end : R.color.codename_002_page_end);
+            GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{pageColor, end});
+            windowBackgroundTarget(root).setBackground(sky);
+        } else {
+            paintWindowBackground(root, pageColor);
+        }
 
         //顶栏：标题与返回箭头同色，时钟更淡一些
         TextView pageName = findViewById(R.id.pageName);
@@ -113,18 +131,19 @@ public class VersionCodenameActivity extends BaseActivity {
             //平板与横屏不让卡片（连同插画）无限拉宽，超过最大宽度后居中
             int columnWidth = getResources().getDisplayMetrics().widthPixels
                     - 2 * sideInset - 2 * getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
-            cardParams.width = Math.min(columnWidth - 2 * cardInset,
+            cardParams.width = Math.min(Math.max(1, columnWidth - 2 * cardInset),
                     getResources().getDimensionPixelSize(R.dimen.codename_card_max_width));
             ((ViewGroup.MarginLayoutParams) cardParams).setMargins(cardInset, 0, cardInset, 0);
             card.setLayoutParams(cardParams);
         }
 
         TextView caption = findViewById(R.id.codename_caption);
-        caption.setText(getString(R.string.codename_caption, BuildConfig.VERSION_NAME));
+        caption.setText(getString(preview ? R.string.codename_preview_caption : R.string.codename_caption,
+                BuildConfig.VERSION_NAME));
         caption.setTextColor(color(palette.secondary));
 
         ViewGroup illustrationHost = findViewById(R.id.codename_illustration);
-        View illustration = createIllustration(codename.illustration);
+        View illustration = createIllustration(codename.illustration, night);
         if (illustration == null) {
             illustrationHost.setVisibility(View.GONE);
         } else {
@@ -181,9 +200,21 @@ public class VersionCodenameActivity extends BaseActivity {
     }
 
     /** 绘制实现标识 → 插画视图；登记了未知标识时不画插画，其余内容照常展示。 */
-    private View createIllustration(String key) {
+    private View createIllustration(String key, boolean night) {
         if (VersionCodename.ILLUSTRATION_VINLAND_SEA.equals(key)) return new VinlandSeaView(this);
+        if (VersionCodename.ILLUSTRATION_CLANNAD_FAMILY.equals(key)) {
+            family = new ClannadFamilyView(this, night);
+            return family;
+        }
         return null;
+    }
+
+    private static VersionCodename.Palette clannadNightPalette() {
+        return new VersionCodename.Palette(
+                R.color.codename_002_night_page, R.color.codename_002_night_card,
+                R.color.codename_002_night_title, R.color.codename_002_night_secondary,
+                R.color.codename_002_night_message, R.color.codename_002_night_divider,
+                R.color.codename_002_night_footer, R.color.codename_002_sakura);
     }
 
     /**
@@ -194,12 +225,12 @@ public class VersionCodenameActivity extends BaseActivity {
      * 不必往视图层级里塞别的视图。取不到容器时退回只给页面根上色。
      */
     private void paintWindowBackground(View root, int pageColor) {
+        windowBackgroundTarget(root).setBackgroundColor(pageColor);
+    }
+
+    private View windowBackgroundTarget(View root) {
         View contentFrame = findViewById(android.R.id.content);
-        if (contentFrame != null && contentFrame != root) {
-            contentFrame.setBackgroundColor(pageColor);
-        } else {
-            root.setBackgroundColor(pageColor);
-        }
+        return contentFrame == null ? root : contentFrame;
     }
 
     /** 内容淡入；用户关掉界面过渡动画时直接落终态，不做动画。 */
@@ -211,10 +242,28 @@ public class VersionCodenameActivity extends BaseActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (family != null) family.setPageActive(true);
+    }
+
+    @Override
+    protected void onPause() {
+        if (family != null) family.setPageActive(false);
+        if (family != null && content != null) {
+            content.animate().cancel();
+            content.setAlpha(1f);
+        }
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         //淡入途中退出：摘掉还挂在内容列上的属性动画，页面销毁后不留引用
         if (content != null) content.animate().cancel();
         content = null;
+        if (family != null) family.setPageActive(false);
+        family = null;
         super.onDestroy();
     }
 

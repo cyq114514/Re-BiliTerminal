@@ -193,6 +193,16 @@ TEST_CLASSES=(UiSmokeTest RoundLayoutDeviceTest DanmakuRetirementDeviceTest P2Li
 # 版本代号彩蛋（关于页入口 → 代号页）：所有矩阵设备都跑，顺带产出圆屏/方屏/高倍缩放截图
 TEST_CLASSES+=(VersionCodenameDeviceTest HiwearAnnouncementDeviceTest HiwearAccountDeviceTest)
 TEST_ARGS=(-e p2_fixture 1)
+# Native screenrecord is evidence for the new codename, not a simulated
+# animation. The hosted disposable watch profiles have no real account/data.
+CLANNAD_RECORD=false
+if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      ( "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == round-watch ) &&
+      "$PKG" == com.RobinNotBad.BiliClient.re.test &&
+      "$(adb get-serialno | tr -d '\r')" =~ ^emulator-555[46]$ ]]; then
+    CLANNAD_RECORD=true
+    TEST_ARGS+=(-e clannadRecord "$UI_DEVICE_ID")
+fi
 # Separate API30 test-only IME, never selected on real devices or the API28 rotary lane.
 HIWEAR_WEAR_IME=none
 HIWEAR_IME_SERIAL=
@@ -425,6 +435,26 @@ fi
 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$SHOT_TMP" >/dev/null 2>&1 || true
 find "$SHOT_TMP" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || true
 rm -rf "$SHOT_TMP"
+CLANNAD_RECORD_EXIT=0
+if [[ "$CLANNAD_RECORD" == true ]]; then
+    mkdir -p "$REPORT/clannad-recordings"
+    for theme in day night; do
+        name="rebili-clannad-$theme-180.mp4"
+        output="$REPORT/clannad-recordings/$name"
+        # Only the two known fresh paths from the isolated fixture. No fabricated
+        # replacement, and do not relabel missing/invalid recordings as passed.
+        if timeout -k 2 20 adb pull "/data/local/tmp/$name" "$output" >/dev/null 2>&1 &&
+           [[ -s "$output" && $(wc -c <"$output") -le 32000000 ]] &&
+           command -v ffprobe >/dev/null &&
+           ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$output" >"$output.json" &&
+           python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); streams=d["streams"]; assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15' "$output.json"; then
+            printf '%s verified original video container\n' "$name" >> "$REPORT/clannad-recordings/status.txt"
+        else
+            printf '%s unavailable or invalid; native recording NOT VERIFIED\n' "$name" >> "$REPORT/clannad-recordings/status.txt"
+            CLANNAD_RECORD_EXIT=2
+        fi
+    done
+fi
 # Classified existing exporter errors from the isolated synthetic run, no raw payload.
 timeout 20 adb shell "logcat -d -v brief 'SettingsBackupUtil>exportToFile:E' 'System.out:I' '*:S'" |
     python3 -B scripts/legacy-resources/hiwear_backup_diag.py > "$REPORT/hiwear-backup-error-category.txt" || :
@@ -568,6 +598,9 @@ fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
 fi
+if [[ "$CLANNAD_RECORD" == true ]]; then
+    printf '\n- Clannad device screenrecord (day/night at 1.8x): exit %s; see clannad-recordings/status.txt and original MP4s.\n' "$CLANNAD_RECORD_EXIT" >> "$REPORT/job-summary.md"
+fi
 
 # Reuse the already running hosted round-watch emulator; no other matrix entry/event changes.
 # The existing UI suite must pass first, and the fixture itself is a real additional gate.
@@ -624,6 +657,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     printf '\n- Isolated menu glyphs (API %s): exit %s; see menu-glyphs/.\n' "$UI_API" "$MENU_GLYPH_EXIT" >> "$REPORT/job-summary.md"
 fi
 if (( REPORT_EXIT != 0 )); then exit "$REPORT_EXIT"; fi
+if (( CLANNAD_RECORD_EXIT != 0 )); then exit "$CLANNAD_RECORD_EXIT"; fi
 if (( HIWEAR_CAPTURE_EXIT != 0 )); then exit "$HIWEAR_CAPTURE_EXIT"; fi
 if (( WATCH_VISUAL_CAPTURE_EXIT != 0 )); then exit "$WATCH_VISUAL_CAPTURE_EXIT"; fi
 if (( MENU_GLYPH_EXIT != 0 )); then exit "$MENU_GLYPH_EXIT"; fi
