@@ -128,6 +128,13 @@ public class HiwearAnnouncementScopeTest {
         assertTrue(HiwearAnnouncementParser.parse(6087, "", body, 1).formatValid);
         for (String prefix : new String[]{"【适用版本】", "适用版本："}) {
             assertFalse(HiwearAnnouncementParser.parse(6087, "", body + prefix, 1).formatValid);
+            for (String pad : new String[]{"\u3000", "\u00a0", "&#x2002;"}) {
+                HiwearAnnouncement restricted = HiwearAnnouncementParser.parse(6087, "",
+                        body + pad + prefix + pad + "99.0.0及以上", 1);
+                assertTrue(restricted.formatValid);
+                assertFalse(HiwearAnnouncementScope.matchesInstalledVersion(restricted));
+                assertFalse(HiwearAnnouncementParser.parse(6087, "", body + prefix + pad, 1).formatValid);
+            }
             for (String sep : new String[]{"\u2028", "\u2029", "\u0085", "&#x2028;", "&#133;", "&#13;"}) {
                 HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087, "",
                         body + "[b]" + prefix + "[/b]1.6.2" + sep + "及以上", 1);

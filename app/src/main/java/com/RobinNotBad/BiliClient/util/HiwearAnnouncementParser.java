@@ -69,11 +69,19 @@ public final class HiwearAnnouncementParser {
             // Do not let an unsupported line separator turn a restriction into
             // ordinary body text. Check after entity and BBCode normalization.
             if (stripped.contains("适用版本")) {
+                StringBuilder field = new StringBuilder(stripped.length());
                 for (int j = 0; j < stripped.length(); j++) {
                     char c = stripped.charAt(j);
                     if ((Character.isISOControl(c) && c != '\t') || c == 0x2028 || c == 0x2029)
                         return announcement;
+                    field.append(Character.isSpaceChar(c) ? ' ' : c);
                 }
+                // Treat full-width or non-breaking indentation like ASCII spaces,
+                // without changing prose or the contents of unrelated fields.
+                String candidate = field.toString().trim();
+                if (candidate.startsWith("适用版本") ||
+                        (candidate.startsWith("【") && candidate.substring(1).trim().startsWith("适用版本")))
+                    stripped = candidate;
             }
             String line = stripped.trim();
             if (line.isEmpty()) {
