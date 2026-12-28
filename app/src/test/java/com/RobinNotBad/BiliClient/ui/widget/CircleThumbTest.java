@@ -84,7 +84,17 @@ public class CircleThumbTest {
 
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void switchPreservesOldMeasuredWidthAndBothPhysicalEndpoints() {
-        Context context = themed();
+        try (var window = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            android.app.Activity host = window.get();
+            Context context = new ContextThemeWrapper(host, R.style.Theme_BiliClient);
+            android.widget.LinearLayout container = new android.widget.LinearLayout(context);
+            container.setOrientation(android.widget.LinearLayout.VERTICAL);
+            host.setContentView(container);
+            verifyEndpoints(context, container);
+        }
+    }
+
+    private void verifyEndpoints(Context context, android.widget.LinearLayout container) {
         float density = context.getResources().getDisplayMetrics().density;
         int inset = Math.round(3 * density), dot = Math.round(14 * density);
         SettingSwitch before = new SettingSwitch(context, null);
@@ -99,9 +109,12 @@ public class CircleThumbTest {
             sw.setPadding(0, 0, 0, 0);
             sw.setMinWidth(0);
             sw.setMinimumWidth(0);
-            sw.measure(0, 0);
-            sw.layout(0, 0, sw.getMeasuredWidth(), sw.getMeasuredHeight());
+            container.addView(sw, new android.widget.LinearLayout.LayoutParams(-2, -2));
         }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(after.isAttachedToWindow());
+        container.measure(0, 0);
+        container.layout(0, 0, container.getMeasuredWidth(), container.getMeasuredHeight());
         assertEquals(before.getMeasuredWidth(), after.getMeasuredWidth());
         assertEquals(before.getMeasuredHeight(), after.getMeasuredHeight());
         android.graphics.Rect padding = new android.graphics.Rect();
@@ -125,6 +138,8 @@ public class CircleThumbTest {
                 android.view.MotionEvent event = android.view.MotionEvent.obtain(now, now + action * 30L, action, x, y, 0);
                 try { assertTrue(after.dispatchTouchEvent(event)); } finally { event.recycle(); }
             }
+            // View posts its click to the attached handler after ACTION_UP.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertEquals(i == 0, after.isChecked());
             image.recycle();
         }
