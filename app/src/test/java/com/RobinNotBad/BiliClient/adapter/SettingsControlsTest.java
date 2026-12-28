@@ -9,11 +9,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.ContextThemeWrapper;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -101,6 +104,84 @@ public class SettingsControlsTest {
         edit.setText("1.5");
         assertNotNull(edit.getError());
         assertFalse(prefs.contains("player_danmaku_transparency"));
+    }
+
+    // The real Settings input row uses actionDone even for hardware Enter.
+    // A deliberately unrequestable FOCUS_DOWN result models precisely the
+    // Android TextView.onKeyUp failure condition; it does not claim to identify
+    // the original watch's particular next focus target.
+    private static class EnterHost extends LinearLayout {
+        EditText editor;
+        View next;
+        int searches;
+
+        EnterHost(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        @Override public View focusSearch(View focused, int direction) {
+            if (focused == editor && direction == View.FOCUS_DOWN) {
+                searches++;
+                return next;
+            }
+            return super.focusSearch(focused, direction);
+        }
+    }
+
+    private EnterHost actualNumberInput(boolean nextCanFocus) {
+        EnterHost host = new EnterHost(context);
+        View row = LayoutInflater.from(context).inflate(R.layout.cell_setting_input, host, false);
+        SettingsAdapter.InputHolder holder = new SettingsAdapter.InputHolder(row);
+        holder.bind(new SettingSection("input_int", "快进快退秒数",
+                "player_doubletap_seek_seconds", "", "10"));
+        host.addView(row);
+        host.editor = row.findViewById(R.id.setting_input_edittext);
+        host.next = new View(context);
+        host.next.setFocusable(nextCanFocus);
+        host.next.setFocusableInTouchMode(nextCanFocus);
+        host.addView(host.next, new LinearLayout.LayoutParams(100, 100));
+        activity.setContentView(host);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("actual setting editor must take focus", host.editor.requestFocus());
+        assertTrue(host.editor.isFocused());
+        assertEquals(EditorInfo.IME_ACTION_DONE, host.editor.getImeOptions() & EditorInfo.IME_MASK_ACTION);
+        assertFalse(host.editor.hasOnClickListeners());
+        host.editor.setText("15");
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+        assertSame("actual FOCUS_DOWN search must use the supplied next view",
+                host.next, host.editor.focusSearch(View.FOCUS_DOWN));
+        host.searches = 0;
+        return host;
+    }
+
+    private void actualEnter(EditText editor) {
+        long now = SystemClock.uptimeMillis();
+        assertTrue(editor.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0)));
+        assertTrue(editor.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0)));
+    }
+
+    @Test public void numberEditorBareEnterDoesNotCrashOnRejectedNextFocus() {
+        EnterHost host = actualNumberInput(false);
+        assertFalse("fixture target really must reject focus", host.next.requestFocus(View.FOCUS_DOWN));
+        assertTrue(host.editor.isFocused());
+        // Before the fix, the actual Android TextView hardware ENTER path
+        // throws the same IllegalStateException as the API 27 crash report.
+        actualEnter(host.editor);
+        assertEquals("one real focus search", 1, host.searches);
+        assertTrue("a rejected focus move must keep the existing editor", host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
+    }
+
+    @Test public void numberEditorBareEnterKeepsNormalFocusNavigation() {
+        EnterHost host = actualNumberInput(true);
+        actualEnter(host.editor);
+        assertEquals("one real focus search", 1, host.searches);
+        assertTrue("a valid next view must still receive focus", host.next.isFocused());
+        assertFalse(host.editor.isFocused());
+        assertEquals(15, prefs.getInt("player_doubletap_seek_seconds", -1));
     }
 
     @Test public void dashRebindsOnlyDependentRowAndStopsAfterDetach() {
