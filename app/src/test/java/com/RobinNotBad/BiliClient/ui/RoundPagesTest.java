@@ -110,7 +110,7 @@ public class RoundPagesTest {
         client.setAccessible(true);
         Object previousClient = client.get(null);
         String response = "{\"result\":true,\"totalPostNum\":1,\"posts\":[{\"authorName\":\"Qcumber100\","
-                + "\"id\":42,\"position\":1,\"timestamp\":1,\"content\":\"【公告】合成标题\\n正文\\n公告编号：T\"}]}";
+                + "\"id\":42,\"position\":1,\"timestamp\":1,\"content\":\"【公告】合成标题\\n正文 https://files.example.org/synthetic.png\\n公告编号：T\"}]}";
         client.set(null, new okhttp3.OkHttpClient.Builder().addInterceptor(chain -> {
             assertEquals(HiwearAnnouncementApi.ENDPOINT, chain.request().url().toString());
             assertEquals(null, chain.request().header("Cookie"));
@@ -132,7 +132,23 @@ public class RoundPagesTest {
             android.widget.LinearLayout rows = page.findViewById(R.id.hiwear_announcement_attachment_actions);
             assertEquals(1, rows.getChildCount());
             assertTrue(((TextView) rows.getChildAt(0)).getText().toString().contains("未读 · 合成标题"));
+            controller.windowFocusChanged(true);
+            Offline.capture = true;
             rows.getChildAt(0).performClick();
+            Offline.capture = false;
+            assertTrue("opening a detail must not enqueue image traffic", Offline.loads.isEmpty());
+            assertTrue(hasAnnouncementAction(rows, "匿名查看图片 · files.example.org"));
+            clickAnnouncementAction(rows, "匿名查看图片");
+            clickAnnouncementAction(rows, "匿名查看图片");
+            assertEquals("only one worker can own an explicit preview", 1, Offline.loads.size());
+            // Do not run external I/O. Inspect the same operation that the real reader owns.
+            java.lang.reflect.Field task = HiwearAnnouncementListActivity.class.getDeclaredField("preview");
+            task.setAccessible(true);
+            Object pendingImage = task.get(page);
+            assertTrue(pendingImage != null);
+            clickAnnouncementAction(rows, "取消操作");
+            assertEquals(null, task.get(page));
+            Offline.loads.clear();
             TextView body = page.findViewById(R.id.hiwear_announcement_body);
             assertTrue(body.getText().toString().contains("论坛作者：Qcumber100"));
             float before = body.getTextSize();
@@ -142,7 +158,12 @@ public class RoundPagesTest {
             Intent original = Shadows.shadowOf(page).getNextStartedActivity();
             assertEquals("https://bbs.hiwear.net/posts/42/", original.getDataString());
             assertTrue("no implicit read on detail entry", !prefs.contains("hiwear_notice_read"));
+            clickAnnouncementAction(rows, "匿名查看图片");
+            assertTrue(task.get(page) != null && task.get(page) != pendingImage);
             page.findViewById(R.id.hiwear_announcement_load).performClick();
+            assertEquals(null, task.get(page));
+            assertTrue(!prefs.contains("hiwear_notice_read"));
+            Offline.loads.clear();
             int width = page.getWindow().getDecorView().getWidth();
             float y = page.getWindow().getDecorView().getHeight() / 2f;
             android.view.MotionEvent down = android.view.MotionEvent.obtain(0,0,0,width*.75f,y,0);

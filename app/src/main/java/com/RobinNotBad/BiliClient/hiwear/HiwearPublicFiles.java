@@ -132,6 +132,7 @@ public final class HiwearPublicFiles {
         public void cancel() { slot.cancel(); }
 
         public android.graphics.Bitmap load(String raw) throws IOException {
+            if (slot.cancelled()) return null;
             OkHttpClient.Builder builder = new OkHttpClient.Builder();
             if (android.os.Build.VERSION.SDK_INT <= 22)
                 com.RobinNotBad.BiliClient.util.NetWorkUtil.setOkHttpSsl(builder);
