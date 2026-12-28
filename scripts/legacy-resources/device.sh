@@ -449,6 +449,11 @@ run_suite() {
         # diagnostic in evidence.py; never fall back to substring matching.
         grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract|LegacyImageCacheBudgetAcceptance)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
+    if (( proof_rc != 0 )) && [[ $suite == legacy-resources ]]; then
+        # Only exact fixed storage diagnostics from a primary failure; never
+        # replace the original red or emit unknown window text.
+        python3 -B scripts/legacy-resources/storage_image_clear_evidence.py diagnostic "$out" "$API" || :
+    fi
     if (( proof_rc != 0 )); then return "$proof_rc"; fi
     last_suite=$current_suite
     current_suite=between-suites

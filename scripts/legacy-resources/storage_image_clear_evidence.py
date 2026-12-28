@@ -71,7 +71,55 @@ def verify(folder, raw, api):
         decoded_account_ink(data, width, height, (0, 0, width, height))
 
 
+def failure_diagnostic(raw, api):
+    """Report only exact allowed fixed fields from the primary failed storage frame.
+
+    Never promote an invalid result, print raw exception/log content, or infer a
+    specific system overlay. The original old-suite result gate remains red.
+    """
+    if api not in PROFILES:
+        return ""
+    try:
+        lines = [line for line in raw.decode("utf-8", errors="strict").splitlines() if line.strip()]
+    except UnicodeError:
+        return ""
+    results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
+    if (len(results) != 1 or lines[-1:] != ["INSTRUMENTATION_CODE: 0"]
+            or sum(line.startswith("INSTRUMENTATION_CODE:") for line in lines) != 1):
+        return ""
+    prefix = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+    if not results[0].startswith(prefix):
+        return ""
+    value = results[0][len(prefix):]
+    flag = r"(?:true|false)"
+    owner = r"(?:none|unknown|app|android|systemui|launcher|other)"
+    profile = r"shape=(?:square|round) dpi=[0-9]{1,4}"
+    size = r"[0-9]{1,5}x[0-9]{1,5}"
+    ready = rf"STORAGE_CLEAR_READY {profile} focus={flag} finishing={flag} destroyed={flag} rows=[0-9]{{1,3}} owner={owner}"
+    action = (rf"STORAGE_CLEAR_ACTION {profile} action=(?:cancel|confirm) owner={owner} "
+              rf"(?:target=false|target=true size={size} clip={size} viewport={size} "
+              rf"scroll={flag} y=-?[0-9]{{1,5}} up={flag} down={flag} settled={flag})")
+    method = "reachStorageView" if re.fullmatch(ready, value) else "touchConfirmation" if re.fullmatch(action, value) else None
+    if method is None:
+        return ""
+    primary = lines[lines.index(results[0])+1:]
+    # Only the exception's direct stack, not a later cause or log line.
+    direct = []
+    for line in primary:
+        if not re.match(r"\s*at ", line):
+            break
+        direct.append(line)
+    expected = (r"\s*at com\.RobinNotBad\.BiliClient\.ui\.LegacyResourcesAcceptance\." + method
+                + r"\(LegacyResourcesAcceptance\.java:[1-9][0-9]{0,4}\)")
+    return value if any(re.fullmatch(expected, line) for line in direct) else ""
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "diagnostic":
+        value = failure_diagnostic(Path(sys.argv[2]).read_bytes(), sys.argv[3])
+        if value:
+            print(value)
+        sys.exit(0)
     check(len(sys.argv) == 4, "expected raw transcript, API and evidence folder")
     verify(Path(sys.argv[3]), Path(sys.argv[1]).read_bytes(), sys.argv[2])
     print(f"STORAGE_IMAGE_CLEAR_VERIFIED api={sys.argv[2]} cases=2 frames=4 hashes=ok native_png=ok")

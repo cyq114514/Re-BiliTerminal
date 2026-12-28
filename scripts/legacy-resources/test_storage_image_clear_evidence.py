@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zlib
 
-from storage_image_clear_evidence import PROFILES, receipts, verify
+from storage_image_clear_evidence import PROFILES, failure_diagnostic, receipts, verify
 
 
 def chunk(tag, data):
@@ -63,6 +63,24 @@ class StorageImageClearEvidenceTest(unittest.TestCase):
         for index, case in enumerate(malformed):
             with self.subTest(case=index), self.assertRaises(ValueError):
                 receipts(case, "19")
+
+    def test_failure_diagnostic_is_fixed_and_bound_to_primary_frame_only(self):
+        value = "STORAGE_CLEAR_READY shape=round dpi=288 focus=false finishing=false destroyed=false rows=10 owner=android"
+        header = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "
+        frame = "\tat com.RobinNotBad.BiliClient.ui.LegacyResourcesAcceptance.reachStorageView(LegacyResourcesAcceptance.java:321)"
+        finish = "INSTRUMENTATION_CODE: 0"
+        raw = ("\n".join((header + value, frame, finish)) + "\n").encode()
+        self.assertEqual(value, failure_diagnostic(raw, "28"))
+        for bad in (
+            raw.replace(b"owner=android", b"owner=private.example"),
+            raw.replace(b"reachStorageView", b"touchConfirmation"),
+            raw.replace(b"INSTRUMENTATION_CODE: 0", b"INSTRUMENTATION_CODE: -1"),
+            raw.replace(b"\tat ", b"Caused by: java.lang.AssertionError\n\tat "),
+            raw.replace(b"rows=10", b"rows=secret")):
+            self.assertEqual("", failure_diagnostic(bad, "28"))
+        action = "STORAGE_CLEAR_ACTION shape=square dpi=160 action=cancel owner=app target=true size=80x48 clip=80x12 viewport=180x120 scroll=true y=0 up=false down=true settled=true"
+        raw = ("\n".join((header + action, frame.replace("reachStorageView", "touchConfirmation"), finish)) + "\n").encode()
+        self.assertEqual(action, failure_diagnostic(raw, "19"))
 
     def test_frames_bound_to_actual_checks_not_just_png_headers(self):
         names, _ = receipts(transcript("19"), "19")
