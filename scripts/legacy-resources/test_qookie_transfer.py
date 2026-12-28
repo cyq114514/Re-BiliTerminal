@@ -73,7 +73,32 @@ class SourceTest(unittest.TestCase):
         raw = b"".join(rows) + terminal + code
         self.assertEqual(len(q.source_receipts(raw, fixture=True)), 6)
         self.assertEqual(q.source_receipts(raw.replace(b"\n", b"\r\n"), fixture=True), q.source_receipts(raw, fixture=True))
+        warning = (b"WARNING: linker: libdvm.so has text relocations. "
+                   b"This is wasting memory and is a security risk. Please fix.\n")
         cases = (
+            (rows[0]+warning+b"".join(rows[1:])+terminal+code,
+             {"unknownNonWhitespaceBefore": 1, "unknownNonWhitespaceAtFirst": False,
+              "unknownNonWhitespaceAfterFirst": 1, "sourcePairsBefore": 6,
+              "exactLibdvmLinkerWarningBefore": 1, "exactLibdvmLinkerWarningAtFirst": False,
+              "exactLibdvmLinkerWarningAfterFirst": 1}),
+            (warning+warning+raw, {"unknownNonWhitespaceBefore": 2, "exactLibdvmLinkerWarningBefore": 2,
+                                  "exactLibdvmLinkerWarningAtFirst": True, "exactLibdvmLinkerWarningAfterFirst": 1}),
+            (warning.replace(b"libdvm.so", b"another.so")+raw,
+             {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningBefore": 0}),
+            (warning.rstrip(b"\n")+b" extra\n"+raw,
+             {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningBefore": 0}),
+            (b" "+warning+raw, {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningBefore": 0}),
+            (warning.replace(b"WARNING:", b"warning:")+raw,
+             {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningBefore": 0}),
+            (warning.rstrip(b"\n")+b"\x1b\n"+raw,
+             {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningBefore": 0, "controlLines": 1}),
+            (warning+b"unexpected-private-line\n"+raw,
+             {"unknownNonWhitespaceBefore": 2, "exactLibdvmLinkerWarningBefore": 1}),
+            (b"unexpected-private-line\n"+warning+raw,
+             {"unknownNonWhitespaceBefore": 2, "exactLibdvmLinkerWarningAfterFirst": 1}),
+            (b"".join(rows)+warning+terminal+code,
+             {"unknownNonWhitespaceBefore": 1, "exactLibdvmLinkerWarningAfterFirst": 1}),
+            (b"".join(rows)+terminal+warning+code, {"nonemptyBetweenTerminal": 1}),
             (b"\n"+raw, {"emptyBefore": 1, "sourcePairsBefore": 6}),
             (raw+ b"\n", {"emptyAfterCode": 1, "sourcePairsBefore": 6}),
             (b"".join(rows)+terminal+b"\n"+code, {"emptyBetweenTerminal": 1}),
@@ -95,12 +120,46 @@ class SourceTest(unittest.TestCase):
                 msg = out.getvalue()
                 self.assertTrue(msg.startswith(prefix))
                 self.assertNotIn("synthetic-sensitive-value", msg)
+                self.assertNotIn("unexpected-private-line", msg)
+                self.assertNotIn("text relocations", msg)
                 self.assertNotIn("bytes-", msg)
                 self.assertNotIn(q.expected_preflight()[0]["sha256"], msg)
                 actual = json.loads(msg[len(prefix):])
                 self.assertTrue(all(type(value) in (int, bool) for value in actual.values()))
                 for key, value in expected.items():
                     self.assertEqual(actual[key], value)
+
+    def test_only_one_exact_platform_prefix_can_precede_complete_preflight(self):
+        expected = {r["name"]: (r["length"], r["sha256"]) for r in q.expected_preflight()}
+        records = "".join(f"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE {name}"
+                          f" length={size} sha={sha}\nINSTRUMENTATION_STATUS_CODE: 0\n"
+                          for name, (size, sha) in expected.items()).encode()
+        terminal = b"INSTRUMENTATION_RESULT: stream=PASS qookie transfer preflight SDK 19\n"
+        code = b"INSTRUMENTATION_CODE: -1\n"
+        warning = (b"WARNING: linker: libdvm.so has text relocations. "
+                   b"This is wasting memory and is a security risk. Please fix.\n")
+        raw = records+terminal+code
+        for prefix, accepted in ((b"", 0), (warning, 1)):
+            for candidate in (prefix+raw, (prefix+raw).replace(b"\n", b"\r\n")):
+                out = io.StringIO()
+                with contextlib.redirect_stderr(out):
+                    self.assertEqual(q.source_receipts(candidate, fixture=True), expected)
+                self.assertEqual(out.getvalue(),
+                                 f"Legacy Qookie preflight platform prefix recognized={accepted}\n")
+        # A perfectly recognized prefix cannot replace an incomplete source,
+        # invalid hash, omitted status, terminal, or extra text after it.
+        for candidate in (raw+warning, warning+raw+warning,
+                          warning+raw.replace(b"INSTRUMENTATION_STATUS_CODE: 0\n", b"", 1),
+                          warning+raw.replace(b"INSTRUMENTATION_CODE: -1", b"INSTRUMENTATION_CODE: 0"),
+                          warning+raw.replace(q.PREFLIGHT[0].encode(), b"bad-source.bin", 1),
+                          warning+raw.replace(expected[q.PREFLIGHT[0]][1].encode(), b"x"*64, 1),
+                          warning+raw.replace(q.PREFLIGHT[1].encode(), q.PREFLIGHT[0].encode(), 1),
+                          warning+raw+b"\n"):
+            with mock.patch.object(q, "transfer_once") as transfer, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(q.TransportFailure):
+                q.run_preflight(candidate, Path("/synthetic/not-used"))
+            transfer.assert_not_called()
+
 
     def test_receipt_is_fixed_complete_ordered_and_bound(self):
         rows = [("INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURCE "+name+
@@ -214,12 +273,17 @@ class OneTransferTest(unittest.TestCase):
             result = transfer(name, expected, run=fake.shell, pull=fake.pull)
             self.assertEqual(len(fake.calls), 6)
             return result
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "transfer_once", side_effect=send) as once:
-            q.run_preflight(raw, Path(folder))
-            self.assertEqual(once.call_count, 6)
-            with self.assertRaises(q.TransportFailure):
-                q.run_preflight(raw.replace(b"length=32767", b"length=32766"), Path(folder))
-            self.assertEqual(once.call_count, 6)
+        warning = (b"WARNING: linker: libdvm.so has text relocations. "
+                   b"This is wasting memory and is a security risk. Please fix.\n")
+        for prefix in (b"", warning):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(q, "transfer_once", side_effect=send) as once:
+                q.run_preflight(prefix+raw, Path(folder))
+                self.assertEqual(once.call_count, 6)
+                self.assertEqual(json.loads((Path(folder)/"qookie-transfer-preflight.json").read_text()),
+                                 q.expected_preflight())
+                with self.assertRaises(q.TransportFailure):
+                    q.run_preflight(prefix+raw.replace(b"length=32767", b"length=32766"), Path(folder))
+                self.assertEqual(once.call_count, 6)
 
     def test_exact_once_and_no_permission_expansion(self):
         fake = Fake(b"A\r\n\x00\xff")

@@ -57,7 +57,10 @@ public final class AudioCacheProxy {
     private static final int BUFFER_SIZE = 64 * 1024;
 
     private static volatile AudioCacheProxy instance;
-    private static final String CACHE_DIRECTORY = "audio_cache_v2";
+    private static final String CACHE_DIRECTORY = AudioCachePaths.DIRECTORY;
+    private static final AudioCacheOwnership OWNERSHIP = new AudioCacheOwnership();
+    private static final java.util.concurrent.atomic.AtomicLong SOURCE_IDS =
+            new java.util.concurrent.atomic.AtomicLong();
     private static final AudioCacheMaintenance MAINTENANCE = new AudioCacheMaintenance(
             Executors.newSingleThreadExecutor(task -> {
                 Thread thread = new Thread(task, "audio-cache-maintenance");
@@ -71,20 +74,43 @@ public final class AudioCacheProxy {
 
     static void cleanWhenDisabled(Context context) {
         final Context app = context.getApplicationContext();
-        MAINTENANCE.purgeWhenDisabled(AudioCacheProxy::cacheDisabled, () -> {
+        // The old fast-load-off purge remains opt-in through that preference.
+        // A player may be idle between Range requests; defer until its paired
+        // native source has retired instead of deducing ownership from mtime.
+        AudioCacheMaintenance.Check disabledAndIdle =
+                () -> cacheDisabled() && !OWNERSHIP.hasPins() && !OWNERSHIP.isQuarantined();
+        MAINTENANCE.purgeWhenDisabled(disabledAndIdle, () -> {
             try {
                 File dir = new File(app.getCacheDir(), CACHE_DIRECTORY);
+                File appData = applicationDataDirectory(app);
+                if (!AudioCachePaths.ownedDirectory(appData, dir)) return false;
                 File[] files = dir.listFiles();
                 if (files == null && dir.exists()) return false;
                 boolean done = true;
                 if (files != null) {
                     for (File file : files) {
-                        if (!cacheDisabled()) return false;
-                        if (!file.delete() && file.exists()) done = false;
+                        if (!disabledAndIdle.get()) return false;
+                        long cid = ownedCid(file);
+                        if (cid <= 0 || !AudioCachePaths.ownedFile(appData, dir, file, cid, false)) continue;
+                        AudioCacheOwnership.Reservation reservation = OWNERSHIP.tryReserve(cid);
+                        if (reservation == null) { done = false; continue; }
+                        try {
+                            if (!disabledAndIdle.get() || !AudioCachePaths.ownedFile(appData, dir, file, cid, false)) {
+                                done = false;
+                                continue;
+                            }
+                            if (file.delete() || !file.exists()) {
+                                AudioCacheProxy proxy = instance;
+                                if (proxy != null && dir.equals(proxy.cacheDir)) {
+                                    Track indexed = proxy.tracks.get(cid);
+                                    if (indexed != null) proxy.tracks.remove(cid, indexed);
+                                }
+                            } else done = false;
+                        } finally {
+                            reservation.close();
+                        }
                     }
                 }
-                AudioCacheProxy proxy = instance;
-                if (proxy != null) proxy.tracks.clear();
                 return done;
             } catch (Exception failure) {
                 Log.w(TAG, "清理音频缓存失败", failure);
@@ -95,9 +121,9 @@ public final class AudioCacheProxy {
 
     /** 清理中或关闭时不等待磁盘，返回 null 让播放走已有的直连路径。 */
     public static AudioCacheProxy get(Context context) {
-        if (cacheDisabled() || !MAINTENANCE.tryUse()) return null;
+        if (cacheDisabled() || OWNERSHIP.isQuarantined() || !MAINTENANCE.tryUse()) return null;
         try {
-            if (cacheDisabled()) return null;
+            if (cacheDisabled() || OWNERSHIP.isQuarantined()) return null;
             MAINTENANCE.markReenabled();
             AudioCacheProxy proxy = instance;
             if (proxy == null) {
@@ -106,6 +132,7 @@ public final class AudioCacheProxy {
                     if (proxy == null) {
                         proxy = new AudioCacheProxy(context.getApplicationContext());
                         instance = proxy;
+                        proxy.startIndex();
                     }
                 }
             }
@@ -118,11 +145,9 @@ public final class AudioCacheProxy {
     private static final class Track {
         final long cid;
         final File file;
-        volatile String url;
         /** 全程字节数，0 表示未知 */
         volatile long total;
         volatile long lastAccess;
-        final Object writeLock = new Object();
 
         Track(long cid, File file) {
             this.cid = cid;
@@ -134,33 +159,36 @@ public final class AudioCacheProxy {
         }
     }
 
+    private final Context appContext;
     private final File cacheDir;
     private final ConcurrentHashMap<Long, Track> tracks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, PlaybackSource> sources = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CONNECTIONS);
     private ServerSocket serverSocket;
     private int port = -1;
     private volatile boolean closed;
-    /** 正在播放的 cid：LRU 清理时跳过，避免把当前这首删掉 */
-    private volatile long playingCid;
     /**
-     * 熔断：代理连续失败 3 次就本进程停用，{@link #localUrl} 返回 null 回退直连。
+     * 熔断：代理连续失败 3 次就本进程停用，{@link #openPlayback(long, String)} 返回 null 回退直连。
      * 保证"代理自身有缺陷"最坏只影响几首，而不会让整个听歌功能不可用。
      */
     private volatile boolean circuitOpen;
     private int consecutiveFailures;
 
     private AudioCacheProxy(Context context) {
+        appContext = context.getApplicationContext();
         cacheDir = new File(context.getCacheDir(), CACHE_DIRECTORY);
-        if (!cacheDir.exists() && !cacheDir.mkdirs()) {
-            Log.w(TAG, "缓存目录创建失败: " + cacheDir);
-        }
         startServer();
+    }
+
+    private void startIndex() {
         //索引重建要扫缓存目录，放到后台：本类可能在主线程 get()，不能让磁盘 IO 卡住起播
         Thread indexer = new Thread(() -> {
             if (!MAINTENANCE.tryUse()) return;
             try {
-                rebuildIndex();
-                enforceLimit();
+                if (prepareOwnedDirectory()) {
+                    rebuildIndex();
+                    enforceLimit();
+                }
             } finally {
                 MAINTENANCE.endUse();
             }
@@ -172,57 +200,113 @@ public final class AudioCacheProxy {
     // ==================== 对外接口 ====================
 
     /**
-     * 把远程地址换成代理地址；代理不可用时返回 null。
-     *
-     * @param cid       稿件分P 的 cid，用作缓存键（URL 会过期，cid 不会）
-     * @param sourceUrl 原始播放地址
+     * A URL is paired with one native player. A separate source id distinguishes
+     * retry/switch generations (including A->B->A); CID still identifies cache bytes.
+     * This is freshness/ownership, not an authentication token.
      */
-    public String localUrl(long cid, String sourceUrl) {
-        if (circuitOpen || port <= 0 || cid <= 0 || sourceUrl == null || sourceUrl.isEmpty()
-                || cacheDisabled() || !MAINTENANCE.tryUse()) return null;
+    final class PlaybackSource {
+        final long id;
+        final Track track;
+        final String upstream;
+        private final AudioCacheOwnership.Lease pin;
+        private final java.util.concurrent.atomic.AtomicBoolean retired = new java.util.concurrent.atomic.AtomicBoolean();
+
+        private PlaybackSource(long id, Track track, String upstream, AudioCacheOwnership.Lease pin) {
+            this.id = id;
+            this.track = track;
+            this.upstream = upstream;
+            this.pin = pin;
+        }
+
+        String url() {
+            return "http://127.0.0.1:" + port + "/a?cid=" + track.cid + "&source=" + id;
+        }
+
+        boolean live() {
+            return !retired.get();
+        }
+
+        AudioCacheOwnership.Lease requestUse() {
+            return live() ? pin.relatedUse() : null;
+        }
+
+        // Must follow the paired native player's actual retirement. Failed JNI release
+        // quarantines eviction for this process without accumulating permanent Source objects.
+        void retired(boolean nativeReleased) {
+            if (!retired.compareAndSet(false, true)) return;
+            if (!nativeReleased) OWNERSHIP.quarantine();
+            sources.remove(id, this);
+            pin.close();
+            if (nativeReleased && cacheDisabled()) cleanWhenDisabled(appContext);
+        }
+    }
+
+    /** No disk IO or blocking lock on the URL-issuance path. */
+    PlaybackSource openPlayback(long cid, String sourceUrl) {
+        if (closed || circuitOpen || port <= 0 || cid <= 0 || sourceUrl == null || sourceUrl.isEmpty()
+                || cacheDisabled() || OWNERSHIP.isQuarantined() || !MAINTENANCE.tryUse()) return null;
+        AudioCacheOwnership.Lease pin = null;
+        PlaybackSource created = null;
         try {
-            track(cid, sourceUrl);
-            return "http://127.0.0.1:" + port + "/a?cid=" + cid;
+            if (cacheDisabled()) return null;
+            pin = OWNERSHIP.tryPin(cid);
+            // The preference may switch off just before acquiring the first pin.
+            // In that case the exclusive purge may already be pending. Do not
+            // publish a new source: close the pin before leaving the read lease.
+            if (pin == null || cacheDisabled() || OWNERSHIP.isQuarantined()) return null;
+            Track track = track(cid);
+            long id = SOURCE_IDS.incrementAndGet();
+            if (id <= 0) return null;
+            created = new PlaybackSource(id, track, sourceUrl, pin);
+            sources.put(id, created);
+            pin = null; // Source now owns this claim, until actual native release.
+            return created;
         } finally {
+            boolean rejectedPin = pin != null;
+            if (rejectedPin) {
+                if (created != null) sources.remove(created.id, created);
+                pin.close();
+            }
             MAINTENANCE.endUse();
+            // OFF may have seen this transient pin and therefore deferred the
+            // original purge. A rejected source will never get native retirement.
+            // Reuse the existing coalesced background purge after releasing both
+            // leases; no disk operation or wait is added to source issuance.
+            if (rejectedPin && cacheDisabled()) {
+                try { cleanWhenDisabled(appContext); }
+                catch (RuntimeException unavailable) { Log.w(TAG, "关闭快载清理暂不可用", unavailable); }
+            }
         }
     }
 
     /** 在服务有界预取线程中读首段，不占本地音频 HTTP 播放连接池。 */
     void prefetch(long cid, String sourceUrl, NetworkCallScope scope) {
-        if (port <= 0 || cid <= 0 || sourceUrl == null || scope.isCancelled()
+        if (closed || port <= 0 || cid <= 0 || sourceUrl == null || scope.isCancelled()
                 || cacheDisabled() || !MAINTENANCE.tryUse()) return;
+        AudioCacheOwnership.Lease use = null;
         try {
-            Track track = track(cid, sourceUrl);
+            use = OWNERSHIP.tryUse(cid);
+            if (use == null || !prepareOwnedDirectory()) return;
+            Track track = track(cid);
+            if (!ownedPath(track.file, cid, true)) return;
             long prefix = track.prefix();
             if (prefix >= PREFETCH_BYTES) return;
-            appendAndCopy(track, prefix, PREFETCH_BYTES - 1, null, scope);
+            appendAndCopy(track, sourceUrl, prefix, PREFETCH_BYTES - 1, null, scope, use.writeLock());
             if (!scope.isCancelled()) diag("预取完成 cid=" + cid + " 已缓存=" + track.prefix());
         } catch (IOException e) {
-            if (!scope.isCancelled()) diag("预取失败 cid=" + cid + " : " + e);
+            if (!scope.isCancelled()) diag("预取失败 " + e.getClass().getSimpleName());
         } finally {
+            if (use != null) use.close();
             MAINTENANCE.endUse();
         }
     }
 
-    /** 当前正在播的 cid：LRU 清理时保护它 */
-    public void setPlayingCid(long cid) {
-        playingCid = cid;
-    }
-
-    /** 已缓存的总字节数（用于设置页展示/诊断） */
+    /** 已缓存的总字节数（LRU 估计；不是物理释放空间承诺）。 */
     public long cachedBytes() {
         long total = 0;
-        for (Track track : tracks.values()) total += track.file.length();
+        for (Track track : tracks.values())
+            if (ownedPath(track.file, track.cid, false)) total += track.file.length();
         return total;
-    }
-
-    public void clear() {
-        for (Track track : tracks.values()) {
-            //noinspection ResultOfMethodCallIgnored
-            track.file.delete();
-        }
-        tracks.clear();
     }
 
     public void release() {
@@ -232,7 +316,10 @@ public final class AudioCacheProxy {
         } catch (Throwable ignored) {
         }
         pool.shutdownNow();
-        instance = null;
+        // Source pins belong to the native player, not this proxy server's lifetime.
+        synchronized (AudioCacheProxy.class) {
+            if (instance == this) instance = null;
+        }
     }
 
     // ==================== 服务端 ====================
@@ -264,9 +351,9 @@ public final class AudioCacheProxy {
     }
 
     private void handle(Socket socket) {
-        boolean cacheUse = !cacheDisabled() && MAINTENANCE.tryUse();
+        boolean cacheUse = false;
+        AudioCacheOwnership.Lease requestUse = null;
         try {
-            if (!cacheUse) return;
             socket.setSoTimeout(20000);
             InputStream in = socket.getInputStream();
             OutputStream out = new BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE);
@@ -289,22 +376,55 @@ public final class AudioCacheProxy {
                 }
             }
 
-            long cid = parseCid(parts[1]);
-            Track track = cid > 0 ? tracks.get(cid) : null;
-            if (track == null || track.url == null) {
+            long cid = parseQueryId(parts[1], "cid");
+            long sourceId = parseQueryId(parts[1], "source");
+            PlaybackSource source = sourceId > 0 ? sources.get(sourceId) : null;
+            if (source == null || source.track.cid != cid || !source.live()) {
                 writeError(out, 404);
                 return;
             }
+            Track track = source.track;
             track.lastAccess = System.currentTimeMillis();
 
+            // A legitimately issued source may still have native Range requests after
+            // the user switches fast-load off, or while unrelated maintenance is pending.
+            // Keep playback flowing; simply use the upstream path without touching disk.
+            cacheUse = !cacheDisabled() && !OWNERSHIP.isQuarantined() && MAINTENANCE.tryUse();
+            if (cacheUse && !cacheDisabled() && !OWNERSHIP.isQuarantined()) {
+                requestUse = source.requestUse();
+            }
             long[] range = parseRange(headers.get("range"));
-            serve(track, range[0], range[1], out);
+            boolean usingDisk = requestUse != null && prepareOwnedDirectory() && ownedPath(track.file, cid, true);
+            if (!usingDisk || !serve(track, source.upstream, range[0], range[1], out, requestUse.writeLock())) {
+                // A network-only response must not keep a file reserved when the
+                // final native pin retires. A pending purge can run during this call.
+                if (requestUse != null) {
+                    requestUse.close();
+                    requestUse = null;
+                }
+                if (cacheUse) {
+                    MAINTENANCE.endUse();
+                    cacheUse = false;
+                }
+                // A previously admitted disk response can become network-only
+                // before sending headers. It was already accepted while live.
+                if (!usingDisk && !source.live()) {
+                    writeError(out, 404);
+                    return;
+                }
+                proxyUpstream(track, source.upstream, range[0], range[1], out, null);
+            }
             out.flush();
             noteSuccess();
         } catch (Throwable e) {
-            diag("请求失败: " + e);
+            diag("请求失败: " + e.getClass().getSimpleName());
         } finally {
-            if (cacheUse) MAINTENANCE.endUse();
+            // The purge writer must never see a leftover request lease.
+            try {
+                if (requestUse != null) requestUse.close();
+            } finally {
+                if (cacheUse) MAINTENANCE.endUse();
+            }
             try {
                 socket.close();
             } catch (Throwable ignored) {
@@ -312,23 +432,24 @@ public final class AudioCacheProxy {
         }
     }
 
-    private void serve(Track track, long start, long end, OutputStream out) throws IOException {
+    /** False only when the private path changed before sending response headers. */
+    private boolean serve(Track track, String upstream, long start, long end, OutputStream out, Object writeLock) throws IOException {
         long prefix = track.prefix();
         diag("请求 cid=" + track.cid + " start=" + start + " end=" + end
                 + " prefix=" + prefix + " total=" + track.total);
 
         //起点不在已缓存前缀里（含空缓存）：透传源站，行为与直连一致
         if (prefix <= 0 || start >= prefix) {
-            proxyUpstream(track, start, end, out);
-            return;
+            proxyUpstream(track, upstream, start, end, out, writeLock);
+            return true;
         }
 
         long total = track.total;
         if (total <= 0) {
-            total = probeTotal(track);
+            total = probeTotal(upstream);
             if (total <= 0) {
-                proxyUpstream(track, start, end, out);
-                return;
+                proxyUpstream(track, upstream, start, end, out, writeLock);
+                return true;
             }
             track.total = total;
         }
@@ -336,6 +457,9 @@ public final class AudioCacheProxy {
         long last = (end < 0 || end >= total) ? total - 1 : end;
         if (last < start) last = start;
         long cachedEnd = Math.min(last, prefix - 1);
+        // The private file may have changed during the origin probe (e.g. system
+        // cache reclamation). Never open an unverified/nonregular local object.
+        if (!ownedPath(track.file, track.cid, false) || track.prefix() <= cachedEnd) return false;
 
         writeHead(out, 206, "Partial Content", last - start + 1,
                 "bytes " + start + "-" + last + "/" + total, "audio/mp4", "bytes");
@@ -345,15 +469,16 @@ public final class AudioCacheProxy {
 
         //② 缓存没覆盖的部分回源续传（同时把数据补进缓存）
         if (last > cachedEnd) {
-            appendAndCopy(track, cachedEnd + 1, last, out, null);
+            appendAndCopy(track, upstream, cachedEnd + 1, last, out, null, writeLock);
         }
+        return true;
     }
 
     /** 透传源站：不缓存乱序区间，只在前缀刚好连续时顺手补进缓存 */
-    private void proxyUpstream(Track track, long start, long end, OutputStream out) throws IOException {
+    private void proxyUpstream(Track track, String upstream, long start, long end, OutputStream out, Object writeLock) throws IOException {
         Response response = null;
         try {
-            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(track.url, start, end)).execute();
+            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(upstream, start, end)).execute();
             ResponseBody body = response.body();
             if (!response.isSuccessful() && response.code() != 206) {
                 noteFailure("upstream " + response.code());
@@ -381,7 +506,7 @@ public final class AudioCacheProxy {
                             "bytes " + start + "-" + last + "/" + fullLength, contentType, "bytes");
                     InputStream in = body.byteStream();
                     skipFully(in, start);
-                    copyStream(in, out, null, 0, last - start + 1);
+                    copyStream(in, out, null, 0, last - start + 1, null);
                     return;
                 }
                 noteFailure("upstream 200 without length");
@@ -393,9 +518,11 @@ public final class AudioCacheProxy {
             writeHead(out, response.code() == 206 ? 206 : 200, response.message(),
                     contentLength, response.header("Content-Range"), contentType, "bytes");
             if (body != null) {
-                copyStream(body.byteStream(), out, start == track.prefix() ? track : null, start, -1);
+                Track append = writeLock != null && ownedPath(track.file, track.cid, true)
+                        && start == track.prefix() ? track : null;
+                copyStream(body.byteStream(), out, append, start, -1, writeLock);
             }
-            enforceLimit();
+            if (writeLock != null) enforceLimit();
         } finally {
             if (response != null) response.close();
         }
@@ -404,11 +531,11 @@ public final class AudioCacheProxy {
     // ==================== 缓存读写 ====================
 
     /** 从 from 开始拉取到 to（含），可同时写给客户端；用于预取与续传 */
-    private void appendAndCopy(Track track, long from, long to, OutputStream out, NetworkCallScope scope) throws IOException {
+    private void appendAndCopy(Track track, String upstream, long from, long to, OutputStream out, NetworkCallScope scope, Object writeLock) throws IOException {
         if (from > to) return;
         Response response = null;
         try {
-            Request request = buildRequest(track.url, from, to);
+            Request request = buildRequest(upstream, from, to);
             response = (scope == null ? NetWorkUtil.getOkHttpInstance().newCall(request)
                     : scope.newCall(NetWorkUtil.getOkHttpInstance(), request)).execute();
             ResponseBody body = response.body();
@@ -419,8 +546,8 @@ public final class AudioCacheProxy {
                 long total = parseTotal(response.header("Content-Range"));
                 if (total > 0) track.total = total;
             }
-            copyStream(body.byteStream(), out, track, from, to - from + 1);
-            enforceLimit();
+            copyStream(body.byteStream(), out, writeLock != null ? track : null, from, to - from + 1, writeLock);
+            if (writeLock != null) enforceLimit();
         } finally {
             if (response != null) response.close();
         }
@@ -434,7 +561,7 @@ public final class AudioCacheProxy {
      * 播放同时卡顿就是它。
      */
     private void copyStream(InputStream in, OutputStream out, Track cacheTrack, long cacheOffset,
-                            long maxBytes) throws IOException {
+                            long maxBytes, Object writeLock) throws IOException {
         byte[] buffer = new byte[BUFFER_SIZE];
         long remaining = maxBytes > 0 ? maxBytes : Long.MAX_VALUE;
         if (cacheTrack == null) {
@@ -446,10 +573,10 @@ public final class AudioCacheProxy {
             }
             return;
         }
-        synchronized (cacheTrack.writeLock) {
+        synchronized (writeLock) {
             //偏移必须还等于当前文件长度（前缀仍然连续），否则说明另一个连接已经写到更后面：
             //这次只转发、不落盘，避免把已缓存的前缀覆盖成乱序数据
-            if (cacheOffset != cacheTrack.file.length()) {
+            if (!ownedPath(cacheTrack.file, cacheTrack.cid, true) || cacheOffset != cacheTrack.file.length()) {
                 int read;
                 while (remaining > 0
                         && (read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining))) > 0) {
@@ -494,51 +621,106 @@ public final class AudioCacheProxy {
 
     // ==================== 索引与 LRU ====================
 
-    private Track track(long cid, String url) {
+    /** Call only while holding the correct file claim. This method does not touch disk. */
+    private Track track(long cid) {
         Track track = tracks.get(cid);
         if (track == null) {
             Track created = new Track(cid, new File(cacheDir, cid + ".m4s"));
             Track old = tracks.putIfAbsent(cid, created);
             track = old != null ? old : created;
         }
-        track.url = url;
         track.lastAccess = System.currentTimeMillis();
         return track;
     }
 
-    /** 重启后把已有缓存文件重新挂到索引上（url 为空，等播放时补） */
+    private static File applicationDataDirectory(Context app) {
+        try {
+            android.content.pm.ApplicationInfo info = app.getApplicationInfo();
+            return info == null || info.dataDir == null ? null : new File(info.dataDir);
+        } catch (RuntimeException invalid) {
+            return null;
+        }
+    }
+
+    private boolean prepareOwnedDirectory() {
+        try {
+            File appData = applicationDataDirectory(appContext);
+            return AudioCachePaths.ownedDirectory(appData, cacheDir)
+                    && (cacheDir.isDirectory() || cacheDir.mkdirs() && AudioCachePaths.ownedDirectory(appData, cacheDir));
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+    }
+
+    private static long ownedCid(File file) {
+        String name = file.getName();
+        if (!name.endsWith(".m4s")) return -1;
+        try {
+            long cid = Long.parseLong(name.substring(0, name.length() - 4));
+            return cid > 0 && name.equals(cid + ".m4s") ? cid : -1;
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+
+    /** Only background index, Range, prefetch and maintenance paths call this. */
+    private boolean ownedPath(File file, long cid, boolean allowMissing) {
+        return AudioCachePaths.ownedFile(applicationDataDirectory(appContext), cacheDir, file, cid, allowMissing);
+    }
+
     private void rebuildIndex() {
+        if (!AudioCachePaths.ownedDirectory(applicationDataDirectory(appContext), cacheDir)) return;
         File[] files = cacheDir.listFiles();
         if (files == null) return;
         for (File file : files) {
-            String name = file.getName();
-            if (!name.endsWith(".m4s")) continue;
+            long cid = ownedCid(file);
+            if (cid <= 0) continue;
+            AudioCacheOwnership.Lease use = OWNERSHIP.tryUse(cid);
+            if (use == null) continue;
             try {
-                long cid = Long.parseLong(name.substring(0, name.length() - 4));
-                Track track = new Track(cid, file);
-                track.lastAccess = file.lastModified();
-                tracks.put(cid, track);
-            } catch (Throwable ignored) {
+                if (!ownedPath(file, cid, false)) continue;
+                Track restored = new Track(cid, file);
+                restored.lastAccess = file.lastModified();
+                // Never replace a currently issued Track (its write lock belongs to it).
+                tracks.putIfAbsent(cid, restored);
+            } catch (RuntimeException ignored) {
+            } finally {
+                use.close();
             }
         }
     }
 
-    /** 超过上限时按"最久未访问"删除，正在播的那首不动 */
+    /** Existing best-effort 80MB LRU, now restricted to unpinned, unused files.
+     * Caller is a background cache user. Reservation and identity checks ensure
+     * another reader, prefetch or replacement proxy cannot own the deleted file. */
     private void enforceLimit() {
-        long totalSize = cachedBytes();
-        if (totalSize <= MAX_CACHE_BYTES) return;
-        List<Track> all = new ArrayList<>(tracks.values());
-        Collections.sort(all, (left, right) -> Long.compare(left.lastAccess, right.lastAccess));
-        for (Track track : all) {
-            if (totalSize <= MAX_CACHE_BYTES) break;
-            if (track.cid == playingCid) continue;
-            long length = track.file.length();
-            //noinspection ResultOfMethodCallIgnored
-            if (track.file.delete()) {
-                tracks.remove(track.cid);
-                totalSize -= length;
-                diag("LRU 淘汰 cid=" + track.cid + " 释放=" + length + "B");
+        if (closed || instance != this || OWNERSHIP.isQuarantined()) return;
+        try {
+            long totalSize = cachedBytes();
+            if (totalSize <= MAX_CACHE_BYTES) return;
+            List<Track> all = new ArrayList<>(tracks.values());
+            Collections.sort(all, (left, right) -> Long.compare(left.lastAccess, right.lastAccess));
+            for (Track track : all) {
+                if (totalSize <= MAX_CACHE_BYTES || closed || instance != this || OWNERSHIP.isQuarantined()) break;
+                AudioCacheOwnership.Reservation reservation = OWNERSHIP.tryReserve(track.cid);
+                if (reservation == null) continue;
+                try {
+                    if (closed || instance != this || OWNERSHIP.isQuarantined()
+                            || tracks.get(track.cid) != track || !ownedPath(track.file, track.cid, false)) continue;
+                    long length = track.file.length();
+                    if (track.file.delete()) {
+                        tracks.remove(track.cid, track);
+                        totalSize -= length;
+                        diag("LRU 淘汰 cid=" + track.cid + " 释放=" + length + "B");
+                    }
+                } catch (RuntimeException ignored) {
+                    // Maintenance failure must not fail the media response.
+                } finally {
+                    reservation.close();
+                }
             }
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            // Best-effort eviction only; retain an over-budget cache if uncertain.
         }
     }
 
@@ -555,10 +737,10 @@ public final class AudioCacheProxy {
     }
 
     /** 用 0-0 探测总长（只在缓存命中但 total 未知时发生，正常预取路径不会走到） */
-    private long probeTotal(Track track) {
+    private long probeTotal(String upstream) {
         Response response = null;
         try {
-            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(track.url, 0, 0)).execute();
+            response = NetWorkUtil.getOkHttpInstance().newCall(buildRequest(upstream, 0, 0)).execute();
             return parseTotal(response.header("Content-Range"));
         } catch (Throwable e) {
             return 0;
@@ -598,16 +780,21 @@ public final class AudioCacheProxy {
         }
     }
 
-    private static long parseCid(String path) {
-        int idx = path.indexOf("cid=");
-        if (idx < 0) return -1;
-        int end = path.indexOf('&', idx);
-        String value = end < 0 ? path.substring(idx + 4) : path.substring(idx + 4, end);
-        try {
-            return Long.parseLong(value);
-        } catch (Throwable t) {
-            return -1;
+    private static long parseQueryId(String path, String name) {
+        if (path == null || !path.startsWith("/a?")) return -1;
+        long result = -1;
+        for (String part : path.substring(3).split("&")) {
+            if (!part.startsWith(name + "=")) continue;
+            if (result != -1) return -1;
+            try {
+                String value = part.substring(name.length() + 1);
+                result = Long.parseLong(value);
+                if (result <= 0 || !Long.toString(result).equals(value)) return -1;
+            } catch (NumberFormatException invalid) {
+                return -1;
+            }
         }
+        return result;
     }
 
     private static String readLine(InputStream in) throws IOException {

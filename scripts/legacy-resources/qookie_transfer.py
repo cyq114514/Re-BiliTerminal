@@ -29,6 +29,12 @@ SHOTS = tuple(
 ) + tuple(f"qookie-240x240-288-{style}-113-default-10-on.png" for style in ("wheel", "fan"))
 PREFLIGHT = tuple(f"bytes-{n}.bin" for n in SIZES)
 MARKER = "LEGACY_QOOKIE_SOURCE"
+# KitKat am execs app_process via the old PTY shell (stdout and stderr share
+# the slave). AOSP 4.4.4_r2 bionic linker.cpp emits this exact loader warning;
+# the identical line was observed in this API19 job's preceding PM commands.
+# It may be a single pre-run prefix, never a runner receipt or a generic filter.
+KITKAT_LIBDVM_LINKER_PREFIX = ("WARNING: linker: libdvm.so has text relocations. "
+                               "This is wasting memory and is a security risk. Please fix.")
 ADB = ["adb", "-s", SERIAL]
 
 
@@ -75,6 +81,9 @@ def preflight_framing_diagnostic(lines, result, inventory):
     matched = [(i, match) for i, match in matched if match is not None]
     status = "INSTRUMENTATION_STATUS_CODE: 0"
     recognized = {i for i, _ in matched}
+    unknown = [i for i, line in enumerate(before)
+               if bool(line.strip()) and i not in recognized and line != status]
+    warning_indices = [i for i in unknown if before[i] == KITKAT_LIBDVM_LINKER_PREFIX]
     report = {
         "lineCount": len(lines),
         "resultIndex": result,
@@ -86,8 +95,12 @@ def preflight_framing_diagnostic(lines, result, inventory):
         "sourcePairsBefore": sum(i + 1 < result and lines[i + 1] == status for i, _ in matched),
         "sourceOrderMatches": tuple(match.group(1) for _, match in matched) == inventory,
         "statusZeroBefore": sum(line == status for line in before),
-        "unknownNonWhitespaceBefore": sum(bool(line.strip()) and i not in recognized and line != status
-                                          for i, line in enumerate(before)),
+        "unknownNonWhitespaceBefore": len(unknown),
+        "unknownNonWhitespaceAtFirst": 0 in unknown,
+        "unknownNonWhitespaceAfterFirst": sum(i > 0 for i in unknown),
+        "exactLibdvmLinkerWarningBefore": len(warning_indices),
+        "exactLibdvmLinkerWarningAtFirst": 0 in warning_indices,
+        "exactLibdvmLinkerWarningAfterFirst": sum(i > 0 for i in warning_indices),
         "controlLines": sum(any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in line) for line in lines),
         "emptyBetweenTerminal": sum(line == "" for line in lines[result + 1:code]),
         "nonemptyBetweenTerminal": sum(bool(line) for line in lines[result + 1:code]),
@@ -103,11 +116,16 @@ SOURCE_RECEIPT = re.compile(r"INSTRUMENTATION_STATUS: stream=LEGACY_QOOKIE_SOURC
 
 
 def source_receipts(raw, *, fixture=False):
-    lines = exact_lines(raw)
+    original = exact_lines(raw)
+    # Only the dedicated, fixed API19 receipt may have this optional exact
+    # first line. No trimming, generic warning filtering, or second removal.
+    prefix = int(bool(fixture and original and original[0] == KITKAT_LIBDVM_LINKER_PREFIX))
+    lines = original[prefix:]
     result = terminal(lines, "PASS qookie transfer preflight SDK 19" if fixture else "PASS legacy resources SDK 19")
     inventory = PREFLIGHT if fixture else SHOTS
     if fixture and (result != 2 * len(inventory) or len(lines) != result + 2):
-        preflight_framing_diagnostic(lines, result, inventory)
+        # Describe the complete original failure, not a filtered transcript.
+        preflight_framing_diagnostic(original, result + prefix, inventory)
         raise TransportFailure("preflight-framing")
     result_map = {}
     for i, line in enumerate(lines):
@@ -120,6 +138,8 @@ def source_receipts(raw, *, fixture=False):
         require(name in inventory and name not in result_map and length <= MAX_BYTES, "source-inventory")
         result_map[name] = (length, sha)
     require(tuple(result_map) == inventory, "source-inventory")
+    if fixture:
+        print(f"Legacy Qookie preflight platform prefix recognized={prefix}", file=os.sys.stderr)
     return result_map
 
 
