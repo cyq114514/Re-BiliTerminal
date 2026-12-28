@@ -28,18 +28,23 @@ def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncem
 
 class HiwearFailureSummaryTest(unittest.TestCase):
     def test_verify_pre_touch_requires_one_adjacent_fixed_category(self):
-        failure = b"4 tap-verify first-failure AssertionError\n"
         def summary(data):
             return account_summary(HEADER + data, "square-100")[1]
-        for reason in (b"owner-changed", b"snapshot-unavailable", b"snapshot-changed"):
-            row = b"3 tap-verify verify-pre-touch " + reason + b"\n"
-            self.assertEqual(summary(row + failure)[-1],
-                             "HiWear verify pre-touch square-100 reason=" + reason.decode("ascii"))
-            for invalid in (row + row, row.replace(reason, b"SECRET"), row.replace(b"tap-verify", b"tap-login"),
-                            row + b"other\n", row + failure, row[:-1]):
-                self.assertFalse(any("verify pre-touch" in line for line in summary(invalid + failure)))
-            self.assertFalse(any("verify pre-touch" in line for line in summary(row + failure.replace(
-                b"AssertionError", b"IllegalStateException"))))
+        def observed(data):
+            return any("verify pre-touch" in line for line in summary(data))
+        for phase, other in ((b"tap-login", b"tap-verify"), (b"tap-verify", b"tap-login")):
+            failure = b"4 " + phase + b" first-failure AssertionError\n"
+            for reason in (b"owner-changed", b"snapshot-unavailable", b"snapshot-changed"):
+                row = b"3 " + phase + b" verify-pre-touch " + reason + b"\n"
+                self.assertEqual(summary(row + failure)[-1],
+                                 "HiWear verify pre-touch square-100 phase=" + phase.decode("ascii") +
+                                 " reason=" + reason.decode("ascii"))
+                for invalid in (row + row, row.replace(reason, b"SECRET"), row.replace(phase, other),
+                                row + b"other\n", row + failure, row[:-1]):
+                    self.assertFalse(observed(invalid + failure))
+                self.assertFalse(observed(row + failure.replace(b"AssertionError", b"IllegalStateException")))
+                for rejected in (b"tap-otp", b"tap-login-name", b"tap-login-password", b"tap-resource-123"):
+                    self.assertFalse(observed(row.replace(phase, rejected) + failure.replace(phase, rejected)))
 
     def test_wear_hide_counts_require_one_matching_failure_and_monotonic_stages(self):
         row = b"3 tap-login-name ime-timeout 80,77,76,75,74,73,72,71,70,0\n"

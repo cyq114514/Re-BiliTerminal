@@ -967,7 +967,7 @@ public final class HiwearAccountVisualEvidence {
             boolean sameOwner=proof.window==awaitOwner(a);
             Snapshot beforeTouch=sameOwner?snapshot(a,view,scrollId,true):null;
             boolean sameProof=sameOwner&&proof.snapshot.same(beforeTouch);
-            if(!sameProof&&"tap-verify".equals(stage))
+            if(!sameProof&&("tap-login".equals(stage)||"tap-verify".equals(stage)))
                 note("verify-pre-touch "+(!sameOwner?"owner-changed":beforeTouch==null?"snapshot-unavailable":"snapshot-changed"));
             require(sameProof,"exact drawn label at real touch");
             Rect path=pointPath(proof.x,proof.y);
