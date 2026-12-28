@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
-                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS)
+                      verify_account_files, account_raw, ACCOUNT_STAGES, ACCOUNT_CHECKED, ACCOUNT_CONSENTS,
+                      WATCH_LATER_OPTIONS_SOURCE)
 
 
 class LegacyEvidence(unittest.TestCase):
@@ -32,6 +33,186 @@ class LegacyEvidence(unittest.TestCase):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
+
+    def test_watch_later_timeout_source_binding_matches_checked_out_java(self):
+        root = Path(__file__).resolve().parents[2] / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui"
+        source = (root / "WatchLaterMenuContract.java").read_text().splitlines()
+        runner = (root / "KitkatWatchUiDeviceTest.java").read_text().splitlines()
+        anchors = {
+            "await_throw": "throw new AssertionError(error);",
+            "require_throw": "private static void require(boolean ok,String message)",
+            "hold_wait": "await(() -> {", "snackbar_wait": "await(() -> {", "menu_wait": "await(() -> {",
+            "open_hold": "physicalLongPress(aid);", "open_menu": "return awaitDialog(null, true);",
+            "open_last": "View last = openRow(C);", "open_first": "View menu = openRow(A);",
+            "ordinary_open": "View ordinary = awaitDialog(null, true);",
+            "last_back_wait": "await(() -> active() == activity.getWindow().getDecorView()",
+            "cancel_wait": '4500, "actual menu cancel");',
+            "ordinary_action_wait": '3000, "generic action must keep its original dialog");',
+            "ordinary_back_wait": '4000, "generic menu Back");',
+            "hold_settled": "ScrollWitness witness=settledScroll(host,activity.recyclerView);",
+            "hold_scroll": "scroll(host,activity.recyclerView,forward[0],desired[0]);",
+            "settled_wait": "await(() -> {",
+            "scroll_snackbar_wait": "await(() -> {",
+            "scroll_before": "ScrollWitness before=settledScroll(root,list);",
+            "scroll_up_wait": '700,"scroll owner changed before UP");',
+            "scroll_after": "ScrollWitness after=settledScroll(root,list);",
+            "list_crown": "verifyListCrown();",
+            "list_initial": "ScrollWitness before = settledScroll(root, list);",
+            "list_second": "ScrollWitness second = settledScroll(root, list);",
+            "list_after": "ScrollWitness after = settledScroll(root, list);",
+            "run_options": "if (stateMode) removal(); else options();",
+            "options_begin": "private void options() throws Exception {",
+        }
+        numbers = WATCH_LATER_OPTIONS_SOURCE
+        for name, statement in anchors.items():
+            with self.subTest(name=name):
+                self.assertIn(statement, source[numbers[name] - 1])
+        self.assertIn("return mayReleaseCard(host,second,limit);", source[numbers["hold_wait"]])
+        self.assertIn("gone", source[numbers["snackbar_wait"]])
+        self.assertIn("View root = active();", source[numbers["menu_wait"]])
+        self.assertIn('"last card menu dismissed"', source[numbers["last_back_wait"]])
+        self.assertIn("actual scroll window did not settle", "\n".join(
+            source[numbers["settled_wait"]-1:numbers["settled_wait"]+10]))
+        self.assertIn("known status snackbar covers list scroll", "\n".join(
+            source[numbers["scroll_snackbar_wait"]-1:numbers["scroll_snackbar_wait"]+4]))
+        self.assertEqual("}", source[numbers["options_end"] - 2].strip())
+        self.assertIn('watchLaterSuite.contains("-removal-")).run();', runner[numbers["runner_options"] - 1])
+
+    def test_watch_later_current_pre_and_post_up_timeout_call_sites(self):
+        suite = "watch-later-options-round"
+        failure = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: fixture failure"
+        end = "INSTRUMENTATION_CODE: 0"
+        progress = self.watch_transcript(shape="round").splitlines()[:12]
+        def frame(method, line, owner="WatchLaterMenuContract"):
+            return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
+        final = [frame("options", 386), frame("run", 182),
+                 frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+        before = progress + [failure, frame("await", 1777), frame("physicalLongPress", 747),
+                             frame("openRow", 618)] + final
+        after = progress + [failure, frame("await", 1777), frame("awaitDialog", 781),
+                            frame("openRow", 619)] + final
+        for lines, chain in ((before, "await:1777,physicalLongPress:747,openRow:618,options:386"),
+                             (after, "await:1777,awaitDialog:781,openRow:619,options:386")):
+            expected = "runner-fail frames=" + chain + " last=frame:first-card"
+            self.assertEqual(expected, terminal_diagnostic(lines, suite, "180"))
+            with self.assertRaisesRegex(ValueError, "last=frame:first-card"):
+                verify_result("\n".join(lines), "19", suite, "180")
+            raw = "\n".join(lines)
+            for invalid in (raw.replace(":1777)", ":1729)"), raw.replace(":1777)", ":1770)"),
+                            raw.replace(":1777)", ":1780)"),
+                            raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
+                            raw.replace(":140)", ":138)"),
+                            raw.replace(":747)", ":740)").replace(":781)", ":733)"),
+                            raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
+                            "\n".join(lines[:9] + lines[12:])):
+                self.assertEqual("runner-fail frames=unavailable",
+                                 terminal_diagnostic(invalid.splitlines(), suite, "180"))
+                with self.assertRaises(ValueError):
+                    verify_result(invalid, "19", suite, "180")
+        # Preserve the first-card predecessor, the earlier real snackbar wait,
+        # and the generic scale-100 options route handled by the same parser.
+        last = progress[:6] + before[12:]
+        last = [line.replace(":386)", ":380)") for line in last]
+        self.assertIn("last=frame:last-card", terminal_diagnostic(last, suite, "180"))
+        snackbar = progress[:9] + [line.replace(":747)", ":681)") for line in before[12:]]
+        self.assertIn("last=stage:last-back", terminal_diagnostic(snackbar, suite, "180"))
+        ordinary = self.watch_transcript(shape="round", scale="100").splitlines()
+        cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
+        ordinary = ordinary[:cut] + [failure, frame("await", 1777), frame("awaitDialog", 781),
+                    frame("options", 409), frame("run", 182),
+                    frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
+        self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
+
+    def test_watch_later_opening_timeout_requires_actual_frames_and_preceding_receipt(self):
+        suite = "watch-later-options-round"
+        failure = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
+        end = "INSTRUMENTATION_CODE: 0"
+        def frame(method, number, owner="WatchLaterMenuContract"):
+            return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{number})"
+        def check_timeout(progress, calls, scale, accepted):
+            lines = progress + [failure, frame("await",1777)] + [
+                frame(method,line) for method,line in calls] + [
+                frame("run",182), frame("onStart",140,"KitkatWatchUiDeviceTest"), end]
+            actual = terminal_diagnostic(lines, suite, scale)
+            if accepted:
+                self.assertTrue(actual.startswith("runner-fail frames=await:1777,"), actual)
+                self.assertNotIn("SECRET", actual)
+            else:
+                self.assertEqual("runner-fail frames=unavailable", actual)
+            with self.assertRaises(ValueError):  # diagnostic cannot change an actual red
+                verify_result("\n".join(lines), "19", suite, scale)
+        for scale in ("100","150","180"):
+            transcript = self.watch_transcript(shape="round",scale=scale).splitlines()
+            def prefix(receipt):
+                i = next(i for i,line in enumerate(transcript) if receipt in line)
+                return transcript[:i+3]
+            for action, expected_pre, expected_card in ((380,"WATCH_LATER_LIST", "-last-card "),
+                                                       (386," last-back", "-first-card ")):
+                pre, card = prefix(expected_pre), prefix(expected_card)
+                for chain in (
+                    [("physicalLongPress",681)],
+                    [("settledScroll",1318),("physicalLongPress",686)],
+                    [("scroll",1344),("physicalLongPress",725)],
+                    [("scroll",1393),("physicalLongPress",725)],
+                    [("settledScroll",1318),("scroll",1349),("physicalLongPress",725)],
+                    [("settledScroll",1318),("scroll",1400),("physicalLongPress",725)]):
+                    calls = chain + [("openRow",618),("options",action)]
+                    check_timeout(pre,calls,scale,True)
+                    check_timeout(card,calls,scale,False)
+                    check_timeout(pre,calls[1:],scale,False)
+                for child, childline, openline in (("physicalLongPress",747,618),("awaitDialog",781,619)):
+                    calls = [(child,childline),("openRow",openline),("options",action)]
+                    check_timeout(card,calls,scale,True)
+                    check_timeout(pre,calls,scale,False)
+                    check_timeout(card,calls[1:],scale,False)  # omitted physical/menu frame
+                    check_timeout(card,[calls[0],calls[2]],scale,False)  # omitted openRow
+                for chain in ([("options",action)],
+                              [("openRow",618),("options",action)],
+                              [("openRow",619),("options",action)],
+                              [("readable",1037),("options",action)],
+                              [("settledScroll",1318),("physicalLongPress",725),("openRow",618),("options",action)],
+                              [("scroll",1344),("physicalLongPress",686),("openRow",618),("options",action)]):
+                    check_timeout(pre,chain,scale,False)
+            last_card = prefix("-last-card ")
+            cancel_frame = prefix(f"watch-later-round-{scale}-options-cancel ")
+            cancelled = prefix(f"watch-later-round-{scale}-options cancel")
+            for call, right, wrong in (([("options",382)],last_card,cancelled),
+                                        ([("options",401)],cancel_frame,last_card),
+                                        ([("options",412)],cancelled,cancel_frame),
+                                        ([("options",414)],cancelled,cancel_frame),
+                                        ([("awaitDialog",781),("options",409)],cancelled,cancel_frame)):
+                allowed = call[-1][1] in (382,401) or scale == "100"
+                check_timeout(right,call,scale,allowed)
+                check_timeout(wrong,call,scale,False)
+            for line in (379,380,381,383,384,385,386,389,391,400,409,413,416):
+                check_timeout(last_card,[("options",line)],scale,False)
+            for call, right in (([("options",382)],last_card),
+                               ([("options",401)],cancel_frame),
+                               ([("options",412)],cancelled),
+                               ([("options",414)],cancelled),
+                               ([("awaitDialog",781),("options",409)],cancelled)):
+                # Even the right receipt cannot authenticate an invented frame.
+                check_timeout(right,[("readable",1037)]+call,scale,False)
+                check_timeout(prefix("WATCH_LATER_LIST"),[("readable",1037)]+call,scale,False)
+            check_timeout(prefix(" last-back"),[("readable",1037),("options",382)],scale,False)
+            for crown_call in (333,335,365):
+                chain = [("settledScroll",1318),("verifyListCrown",crown_call),("options",379)]
+                check_timeout([],chain,scale,True)
+                check_timeout(prefix("WATCH_LATER_LIST"),chain,scale,False)
+                check_timeout([],chain[1:],scale,False)
+                check_timeout([],chain[:1]+chain[2:],scale,False)
+                check_timeout([], [("readable",1037)]+chain,scale,False)
+                check_timeout([], [("settledScroll",1318),("verifyListCrown",334),("options",379)],scale,False)
+                check_timeout([], [("settledScroll",1319),("verifyListCrown",crown_call),("options",379)],scale,False)
+            # Unknown call chains are still a failure, with the original artifact,
+            # but do not claim a precise diagnosed source/phase or last receipt.
+            for unknown in ([("readable",1037),("options",391)],
+                            [("proof",1709),("options",392)],
+                            [("tap",1641),("options",400)],
+                            [("settledScroll",1318),("crown",390),("options",389)],
+                            [("readable",1037),("options",410)],
+                            [("awaitDialog",781),("options",410)]):
+                check_timeout(cancelled,unknown,scale,False)
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
