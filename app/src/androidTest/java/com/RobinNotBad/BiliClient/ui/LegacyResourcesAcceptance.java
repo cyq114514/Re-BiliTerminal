@@ -591,6 +591,34 @@ final class LegacyResourcesAcceptance {
         return false;
     }
 
+    // BEGIN STORAGE CONFIRMATION VIEWPORT
+    private static void clipConfirmationBody(View scrolling, android.graphics.Rect viewport) {
+        // dialog_scroll uses the platform default clipping. Conservatively
+        // exclude all padding even on KitKat, which has no framework getter.
+        int[] origin = new int[2];
+        scrolling.getLocationOnScreen(origin);
+        int left = origin[0] + scrolling.getPaddingLeft();
+        int top = origin[1] + scrolling.getPaddingTop();
+        int right = origin[0] + scrolling.getWidth() - scrolling.getPaddingRight();
+        int bottom = origin[1] + scrolling.getHeight() - scrolling.getPaddingBottom();
+        if (left >= right || top >= bottom || !viewport.intersect(left, top, right, bottom))
+            viewport.setEmpty();
+    }
+    // END STORAGE CONFIRMATION VIEWPORT
+
+    // Instrumentation.runOnMainSync does not propagate an exception from
+    // its Runnable to the caller. Re-throw the very same test failure on
+    // the runner thread so its original stack survives in the result.
+    private void inspectConfirmation(Runnable probe) {
+        Throwable[] thrown = {null};
+        runner.runOnMainSync(() -> {
+            try { probe.run(); }
+            catch (RuntimeException | Error failure) { thrown[0] = failure; }
+        });
+        if (thrown[0] instanceof Error) throw (Error) thrown[0];
+        if (thrown[0] != null) throw (RuntimeException) thrown[0];
+    }
+
     private StorageConfirmTarget confirmationTarget(Activity page, android.app.Dialog dialog, String action) {
         return confirmationTarget(page, dialog, action, true);
     }
@@ -598,7 +626,7 @@ final class LegacyResourcesAcceptance {
     private StorageConfirmTarget confirmationTarget(Activity page, android.app.Dialog dialog, String action,
                                                      boolean withGlyph) {
         StorageConfirmTarget[] result = {null};
-        runner.runOnMainSync(() -> {
+        inspectConfirmation(() -> {
             if (cleanupDialog(page) != dialog || !confirmationFocused(dialog)) return;
             View root = dialog.getWindow().getDecorView();
             View found = cleanupButton(root, action);
@@ -626,14 +654,7 @@ final class LegacyResourcesAcceptance {
                 out.up = scrolling.canScrollVertically(-1);
                 out.down = scrolling.canScrollVertically(1);
                 if (OfflineFeedDeviceEvidence.screenBounds(scrolling, out.viewport)) {
-                    if (((ViewGroup) scrolling).getClipToPadding()) {
-                        int[] origin = new int[2]; scrolling.getLocationOnScreen(origin);
-                        if (!out.viewport.intersect(origin[0] + scrolling.getPaddingLeft(),
-                                origin[1] + scrolling.getPaddingTop(),
-                                origin[0] + scrolling.getWidth() - scrolling.getPaddingRight(),
-                                origin[1] + scrolling.getHeight() - scrolling.getPaddingBottom()))
-                            out.viewport.setEmpty();
-                    }
+                    clipConfirmationBody(scrolling, out.viewport);
                     if (!out.clip.intersect(out.viewport)) out.clip.setEmpty();
                 } else out.clip.setEmpty();
             }
