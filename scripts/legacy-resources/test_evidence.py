@@ -9,6 +9,30 @@ from evidence import (screenshot, subject, verify_result, verify_native_seek, ve
 
 
 class LegacyEvidence(unittest.TestCase):
+    def test_list_primary_frames_are_bound_to_suite_and_file(self):
+        suite = "watch-later-options-round"
+        fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
+        frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:140)"
+        chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
+        terminal = "INSTRUMENTATION_CODE: 0"
+        prefix = self.watch_transcript(shape="round").splitlines()[:6]
+        lines = prefix + [fail] + chain + [terminal]
+        self.assertEqual("runner-fail frames=options:381,run:182 last=frame:last-card",
+                         terminal_diagnostic(lines, suite, "180"))
+        with self.assertRaisesRegex(ValueError, "last=frame:last-card"):
+            verify_result("\n".join(lines), "19", suite, "180")
+        for bad in (lines[:-1], lines + [terminal], lines + [fail], prefix + lines,
+                    [fail, "Caused by: SECRET"] + chain + [terminal],
+                    [fail, frame.replace(".ui.", ".foreign.")] + lines[-3:],
+                    [fail, frame.replace(":381", ":100000")] + lines[-3:],
+                    [fail, frame + " SECRET"] + lines[-3:],
+                    [fail, frame.replace("options", "unknown")] + lines[-3:],
+                    lines[:-2] + [runner.replace(":140", ":138"), terminal]):
+            self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
+        self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
+        self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
+
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"
         for owner, name in (("hiwear", "HiwearAccountUiContract"), ("ui", "HiwearAccountVisualEvidence")):
@@ -191,6 +215,11 @@ class LegacyEvidence(unittest.TestCase):
         def stage(name):
             parts.append(f"WATCH_LATER_STAGE {prefix} {name}")
         if mode=="options":
+            sample="forward=0:50:0>0:30:20>0:49:1 padding=18,18 height=200" if overflow else "fits=0:50:0>0:50:0"
+            parts.append(f"WATCH_LATER_LIST {prefix} {sample}")
+            frame("last-card",True)
+            stage("last-back")
+            frame("first-card",True)
             frame("opened",True)
             if overflow:
                 parts.append(f"WATCH_LATER_CROWN {prefix} overflow=1 direction=forward before=0:50:0 after=0:37:13")
@@ -222,7 +251,12 @@ class LegacyEvidence(unittest.TestCase):
                         verify_result(good,api,suite,scale)
                         if mode=="options":
                             verify_result(self.watch_transcript(mode,shape,scale,api,overflow=False),api,suite,scale)
-                        for bad in (good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
+                        for bad in (good.replace("0:49:1","0:30:99",1),
+                                    good.replace("forward=","backward=",1),
+                                    good.replace("height=200","height=36",1),
+                                    good.replace("last-back","complete",1),
+                                    good.replace("WATCH_LATER_LIST","WATCH_LATER_OTHER",1),
+                                    good.replace("WATCH_LATER_FRAME ","WATCH_LATER_BOGUS ",1),
                                     good.replace("INSTRUMENTATION_STATUS_CODE: 2","INSTRUMENTATION_STATUS_CODE: 0",1),
                                     good.replace("INSTRUMENTATION_STATUS: stream=","",1),
                                     good.replace(" 240x240 "," 241x240 ",1),

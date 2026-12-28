@@ -553,10 +553,11 @@ public class BaseActivity extends AppCompatActivity {
 
     /** 仅补首尾项滚到圆弧内所需的行程。滚动时仍可画满列表，不改变行宽和窗口大小。 */
     protected void allowRoundEdgeScroll(ViewGroup list) {
-        if (!screenProfile.roundUi) return;
+        if (list == null || screenProfile == null || !screenProfile.roundUi) return;
+        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+        if (ScreenCenterScroll.applyRoundEdge(list, side)) return;
         int originalTop = list.getPaddingTop();
         int originalBottom = list.getPaddingBottom();
-        int side = getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
         list.setClipToPadding(false);
         list.addOnLayoutChangeListener((view, left, top, right, bottom, ol, ot, or, ob) -> {
             int[] location = new int[2];

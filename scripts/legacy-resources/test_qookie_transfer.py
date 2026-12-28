@@ -10,6 +10,7 @@ import struct
 import tempfile
 from pathlib import Path
 import subprocess
+import sys
 import socket
 import threading
 import time
@@ -577,7 +578,7 @@ class HostEvidenceBoundaryTest(unittest.TestCase):
     def invoke(self, mode, producer, out):
         output = io.StringIO()
         with mock.patch.dict(os.environ, self.ENV), \
-                mock.patch.object(q.sys, "argv", ["qookie_transfer.py", mode, str(producer), str(out)]), \
+                mock.patch.object(sys, "argv", ["qookie_transfer.py", mode, str(producer), str(out)]), \
                 contextlib.redirect_stderr(output), mock.patch.object(q, "receive_originals") as transfer:
             self.assertEqual(q.main(), 1)
             transfer.assert_not_called()

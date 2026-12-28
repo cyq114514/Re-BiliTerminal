@@ -701,6 +701,8 @@ for shape in square round; do
             run_suite "$suite" "$scale"
             out="legacy-evidence/$suite-$scale.txt"
             if [[ $mode == options ]]; then
+                copy_menu_shot "$watch_prefix-last-card.png" watch-later-menu
+                copy_menu_shot "$watch_prefix-first-card.png" watch-later-menu
                 copy_menu_shot "$watch_prefix-opened.png" watch-later-menu
                 if grep -Fq "WATCH_LATER_CROWN $watch_prefix overflow=1 " "$out"; then
                     copy_menu_shot "$watch_prefix-crown.png" watch-later-menu
