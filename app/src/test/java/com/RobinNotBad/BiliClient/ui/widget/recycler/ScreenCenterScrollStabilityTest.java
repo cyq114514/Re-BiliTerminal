@@ -252,6 +252,67 @@ public class ScreenCenterScrollStabilityTest {
         assertTrue(detail.getClipToPadding());
     }
 
+    @Test public void sameSizeOrientationAndManagerChangesRetireAndRestoreOnlyOurGap() {
+        RecyclerView list = new RecyclerView(activity);
+        LinearLayoutManager manager = new LinearLayoutManager(activity);
+        list.setLayoutManager(manager);
+        list.setPadding(2, 4, 6, 8);
+        activity.setContentView(list);
+        layout(list);
+        ScreenCenterScroll.apply(list);
+        int gap = ScreenCenterScroll.gapPixels(list.getResources());
+        assertEquals(4 + gap, list.getPaddingTop());
+        manager.setOrientation(RecyclerView.HORIZONTAL);
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(4, list.getPaddingTop());
+        assertTrue(list.getClipToPadding());
+        manager.setOrientation(RecyclerView.VERTICAL);
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(8 + gap, list.getPaddingBottom());
+        list.setLayoutManager(null);
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(8, list.getPaddingBottom());
+        list.setLayoutManager(manager);
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        for (int i = 0; i < 3; i++) {
+            // System rewrites bottom as an absolute baseline. Top still carries our gap.
+            list.setPadding(2, list.getPaddingTop(), 6, 112);
+            list.getViewTreeObserver().dispatchOnPreDraw();
+            assertEquals(112 + gap, list.getPaddingBottom());
+            assertEquals(4 + gap, list.getPaddingTop());
+        }
+        ScreenCenterScroll.restore(list);
+        assertEquals(112, list.getPaddingBottom());
+        assertEquals(4, list.getPaddingTop());
+    }
+
+    @Test public void initialBusyPassDefersExactlyUntilIdleEvenWithoutAppliedTag() {
+        class BusyList extends RecyclerView {
+            boolean computing;
+            BusyList(Context context) { super(context); }
+            @Override public boolean isComputingLayout() { return computing || super.isComputingLayout(); }
+        }
+        BusyList list = new BusyList(activity);
+        list.setLayoutManager(new LinearLayoutManager(activity));
+        activity.setContentView(list);
+        layout(list);
+        list.computing = true;
+        ScreenCenterScroll.apply(list);
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(0, list.getPaddingTop());
+        list.computing = false;
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(ScreenCenterScroll.gapPixels(list.getResources()), list.getPaddingTop());
+        ScreenCenterScroll.restore(list);
+        list.computing = true;
+        ScreenCenterScroll.apply(list);
+        ScreenCenterScroll.restore(list);
+        list.computing = false;
+        list.getViewTreeObserver().dispatchOnPreDraw();
+        assertEquals(0, list.getPaddingTop());
+        assertTrue(list.getClipToPadding());
+    }
+
     @Test public void detachedListCannotBeChangedByOldWindow() {
         FrameLayout parent = new FrameLayout(activity);
         activity.setContentView(parent);

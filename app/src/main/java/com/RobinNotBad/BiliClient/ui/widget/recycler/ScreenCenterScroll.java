@@ -271,7 +271,7 @@ public final class ScreenCenterScroll {
             ViewTreeObserver.OnPreDrawListener, View.OnLayoutChangeListener {
         final ViewGroup host;
         int side = -1;
-        boolean center, bottomOnly, watchingLayout;
+        boolean center, bottomOnly, watchingLayout, eligible, deferred;
         ViewTreeObserver observer;
 
         Insets(ViewGroup host) { this.host = host; }
@@ -318,22 +318,30 @@ public final class ScreenCenterScroll {
         @Override public boolean onPreDraw() {
             if (observer == null || !current()) return true;
             int[] applied = (int[]) host.getTag(R.id.screen_center_applied);
-            if (applied != null && (host.getPaddingLeft() != applied[0]
+            if (deferred || eligible != canInset() || (applied != null && (host.getPaddingLeft() != applied[0]
                     || host.getPaddingTop() != applied[1] || host.getPaddingRight() != applied[2]
-                    || host.getPaddingBottom() != applied[3] || clipToPadding(host))) update();
+                    || host.getPaddingBottom() != applied[3] || clipToPadding(host)))) update();
             return true;
         }
 
+        boolean canInset() {
+            return !(host instanceof RecyclerView) || isVerticalList((RecyclerView) host);
+        }
+
         void update() {
-            if (host.getWidth() <= 0 || host.getHeight() <= 0) return;
-            if (host instanceof RecyclerView && !isVerticalList((RecyclerView) host)) {
+            // Check orientation even when dimensions stay fixed. Do not modify decorations
+            // while RecyclerView is computing layout, including on the path back to horizontal.
+            deferred = host.getWidth() <= 0 || host.getHeight() <= 0
+                    || (host instanceof RecyclerView && ((RecyclerView) host).isComputingLayout());
+            if (deferred) return;
+            eligible = canInset();
+            if (!eligible) {
                 if (host.getTag(R.id.screen_center_applied) != null) {
                     restorePaddingOnly(host, originalPadding(host));
                     detachTips(host);
                 }
                 return;
             }
-            if (host instanceof RecyclerView && ((RecyclerView) host).isComputingLayout()) return;
             int[] original = originalPadding(host);
             int gap = center && shouldInset(host.getContext()) ? gapPixels(host.getResources()) : 0;
             int top = bottomOnly ? 0 : gap;
