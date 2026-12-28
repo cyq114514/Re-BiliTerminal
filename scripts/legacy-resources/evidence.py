@@ -907,7 +907,57 @@ def watch_failure_fields(lines, result, suite):
     return (" " + marker) if re.fullmatch(pattern, marker) else ""
 
 
-def options_failure(lines, suite, result, scale):
+
+def _watch_tail(progress, pattern):
+    """Remove only one exact status-2 receipt, in either existing runner form."""
+    if len(progress) >= 2 and progress[-1] == "INSTRUMENTATION_STATUS_CODE: 2":
+        prefix = "INSTRUMENTATION_STATUS: stream="
+        if progress[-2].startswith(prefix):
+            message = progress[-2][len(prefix):]
+            if re.fullmatch(pattern, message):
+                return progress[:-2], message
+        if len(progress) >= 3 and progress[-3] == prefix and re.fullmatch(pattern, progress[-2]):
+            return progress[:-3], progress[-2]
+    return progress, None
+
+
+def _second_menu_failure(progress, prefix, suite, scale, api, locations):
+    # Only the exact API19 1.8x second openRow(A) timeout can bind this
+    # extra passive receipt. It is not a completed action or a pass.
+    if (api, suite, scale) != ("19", "watch-later-options-round", "180") or locations != [
+            ("await", "1767"), ("awaitDialog", "767"), ("openRow", "634"),
+            ("options", "390"), ("run", "182")]:
+        return progress, None
+    n = r"(0|[1-9][0-9]?)"
+    sample = r"([0-3]):" + n
+    pattern = (r"WL_SECOND_MENU " + re.escape(prefix)
+               + r" old=([01]) install=([01]) restore=([01])"
+               + "".join(" " + name + "=" + sample
+                         for name in ("before", "down", "held", "up", "after", "end"))
+               + r" pressed=([012]),([012]) events=" + ",".join([n] * 6)
+               + r" polls=" + ",".join([n] * 4))
+    remaining, message = _watch_tail(progress, pattern)
+    if message is None:
+        return progress, None
+    values = tuple(map(int, re.fullmatch(pattern, message).groups()))
+    old, installed, restored = values[:3]
+    snapshots = tuple(zip(values[3:15:2], values[4:15:2]))
+    down_pressed, held_pressed = values[15:17]
+    downs, ups, cancels, wrong, handled_down, handled_up = values[17:23]
+    null_root, host_root, other_root, matched = values[23:27]
+    valid = (
+        all(flags <= 63 and (kind not in (0, 3) or flags == 0)
+            and (kind != 1 or old == 1) for kind, flags in snapshots)
+        and restored <= installed and handled_down <= downs and handled_up <= ups
+        and wrong <= downs + ups + cancels
+        and (installed or not (downs or ups or cancels or wrong or handled_down or handled_up))
+        and (downs > 0 or (down_pressed == 2 and snapshots[1] == (3, 0)))
+        and (ups > 0 or snapshots[3] == (3, 0))
+        and (down_pressed == 2 if not downs else down_pressed in (0, 1))
+        and 0 < null_root + host_root + other_root <= 99 and matched == 0)
+    return (remaining, message) if valid else (progress, None)
+
+def options_failure(lines, suite, result, scale, api=""):
     """Red only. Require the actual primary call chain into the KitKat runner."""
     unavailable = "runner-fail frames=unavailable"
     end = "INSTRUMENTATION_CODE: 0"
@@ -927,23 +977,22 @@ def options_failure(lines, suite, result, scale):
                              r"physicalLongPress|openRow|awaitDialog|settledScroll|readable|crown|back|tap|"
                              r"proof|capture|active|scroll|pointer|saveFrame)\(WatchLaterMenuContract\.java:([1-9]\d{0,3})\)",
                              line, re.ASCII)
-        if not frame or int(frame[2]) > 1731:
+        if not frame or int(frame[2]) > 1770:
             return unavailable
         locations.append(frame.groups())
     else:
         return unavailable
     if len(locations) < 2 or locations[-2][0] != "options" or locations[-1] != ("run", "182"):
         return unavailable
-    if not 378 <= int(locations[-2][1]) < 417:
+    if not 378 <= int(locations[-2][1]) < 433:
         return unavailable
     mode = re.fullmatch(r"watch-later-(options)-(round|square)", suite)
     prefix = f"watch-later-{mode[2]}-{scale}-options"
     progress = [line for line in lines[:index] if line.strip()]
-    # A post-failure diagnostic is never a completed action.
-    if (len(progress) >= 2 and progress[-1] == "INSTRUMENTATION_STATUS_CODE: 2" and
-            re.fullmatch(r"INSTRUMENTATION_STATUS: stream=WATCH_LATER_FRAME "+prefix+
-                         r"-failure [1-9][0-9]{0,3}x[1-9][0-9]{0,3} [0-9a-f]{64} diagnostic", progress[-2])):
-        progress = progress[:-2]
+    # Failure images and passive observations are never completed actions.
+    progress, _ = _watch_tail(progress, r"WATCH_LATER_FRAME " + re.escape(prefix)
+                              + r"-failure [1-9][0-9]{0,3}x[1-9][0-9]{0,3} [0-9a-f]{64} diagnostic")
+    progress, second = _second_menu_failure(progress, prefix, suite, scale, api, locations)
     try:
         _, _, found, overflow, _ = _watch_records(progress, len(progress), mode, scale)
     except (ValueError, OverflowError):
@@ -952,10 +1001,13 @@ def options_failure(lines, suite, result, scale):
     if found != expected[:len(found)]:
         return unavailable
     last = expected[len(found)-1] if found else "start"
-    return "runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4]) + " last=" + last
+    if second is not None and last != "frame:first-card":
+        return unavailable
+    return ("runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4])
+            + " last=" + last + (" " + second if second is not None else ""))
 
 
-def terminal_diagnostic(lines, suite="", scale=""):
+def terminal_diagnostic(lines, suite="", scale="", api=""):
     # The runner includes stack traces in stream=FAIL. Never echo its message,
     # arguments, window titles, package names outside the fixture, or arbitrary text.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -964,7 +1016,7 @@ def terminal_diagnostic(lines, suite="", scale=""):
     if not results[0].startswith("INSTRUMENTATION_RESULT: stream=FAIL: "):
         return "unexpected"
     if re.fullmatch(r"watch-later-options-(round|square)", suite):
-        return options_failure(lines, suite, results[0], scale)
+        return options_failure(lines, suite, results[0], scale, api)
     frames = []
     watch = re.fullmatch(r"watch-later-(?:options|removal)-(?:round|square)", suite)
     primary = False
@@ -1318,7 +1370,7 @@ def verify_result(text, api, suite, scale):
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
         diagnostic = (hiwear_auto_failure_diagnostic(text,suite,api) if suite in HIWEAR_AUTO_SUITES
-                      else terminal_diagnostic(lines, suite, scale))
+                      else terminal_diagnostic(lines, suite, scale, api))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
                          + diagnostic)
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and

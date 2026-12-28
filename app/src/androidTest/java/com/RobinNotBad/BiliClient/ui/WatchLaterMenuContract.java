@@ -378,11 +378,27 @@ public final class WatchLaterMenuContract {
     private void options() throws Exception {
         verifyListCrown();
         View last = openRow(C);
+        WatchLaterSecondMenuProbe probe = legacy && Build.VERSION.SDK_INT == 19 && round && scale == 180
+                ? new WatchLaterSecondMenuProbe(inst, activity, last) : null;
         back(last);
         await(() -> active() == activity.getWindow().getDecorView(), 4500, "last card menu dismissed");
         require(deletes.get() == 0 && listReady(3), "last card Back changed list");
         stage("last-back");
-        View menu = openRow(A);
+        View menu;
+        secondMenuProbe = probe;
+        try {
+            menu = openRow(A);
+        } catch (Exception | Error failure) {
+            if (probe != null) try {
+                String receipt = probe.failure(prefix);
+                if (receipt != null) status(receipt);
+            } catch (RuntimeException | Error unavailable) {
+                failure.addSuppressed(unavailable);
+            }
+            throw failure;
+        } finally {
+            secondMenuProbe = null;
+        }
         capture(menu, "opened"); // original entry frame, diagnostic only
         RecyclerView list = menu.findViewById(R.id.dialog_list);
         crown(menu, list); // exact observed overflow/non-overflow receipt
@@ -679,32 +695,48 @@ public final class WatchLaterMenuContract {
             require(rowOwnsPoint(host, aid, targetPosition, targetRow, x, y), "lost card before screenshot");
             capture(host, aid == C ? "last-card" : "first-card");
         }
-        require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
-                "long press exact adapter/holder/target changed before DOWN");
-        long down = SystemClock.uptimeMillis();
-        boolean pending=false;
+        WatchLaterSecondMenuProbe probe = aid == A ? secondMenuProbe : null;
+        Throwable primaryGesture = null;
         try {
-            pointer(down, MotionEvent.ACTION_DOWN, x, y);pending=true;
-            SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+180L);
-            // Long-press deliberately opens an owned app dialog while the
-            // original card's gesture is held. Android keeps its touch stream.
-            await(() -> {
-                View current=active();
-                if(current==host)return true;
-                if(current==null)return false;
-                final boolean[] menu={false};
-                inst.runOnMainSync(() -> {
-                    View list=current.findViewById(R.id.dialog_list);
-                    menu[0]=list!=null&&list.isShown()&&list.isAttachedToWindow();
-                });
-                return menu[0];
-            },1500,"long press left the actual host or its real menu before UP");
-            pointer(down, MotionEvent.ACTION_UP, x, y);pending=false;
-        } catch(Exception|Error failure) {
-            if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,y);}catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
+            if (probe != null) probe.begin(targetRow, x, y);
+            require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
+                    "long press exact adapter/holder/target changed before DOWN");
+            long down = SystemClock.uptimeMillis();
+            if (probe != null) probe.arm(down);
+            boolean pending=false;
+            try {
+                pointer(down, MotionEvent.ACTION_DOWN, x, y);pending=true;
+                SystemClock.sleep(ViewConfiguration.getLongPressTimeout()+180L);
+                if (probe != null) probe.held();
+                // Long-press deliberately opens an owned app dialog while the
+                // original card's gesture is held. Android keeps its touch stream.
+                await(() -> {
+                    View current=active();
+                    if(current==host)return true;
+                    if(current==null)return false;
+                    final boolean[] menu={false};
+                    inst.runOnMainSync(() -> {
+                        View list=current.findViewById(R.id.dialog_list);
+                        menu[0]=list!=null&&list.isShown()&&list.isAttachedToWindow();
+                    });
+                    return menu[0];
+                },1500,"long press left the actual host or its real menu before UP");
+                pointer(down, MotionEvent.ACTION_UP, x, y);pending=false;
+            } catch(Exception|Error failure) {
+                if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,y);}catch(RuntimeException|Error cancel){failure.addSuppressed(cancel);}
+                throw failure;
+            }
+            inst.waitForIdleSync();
+        } catch (Exception | Error failure) {
+            primaryGesture = failure;
             throw failure;
+        } finally {
+            if (probe != null) try { probe.finishGesture(); }
+            catch (RuntimeException | Error cleanup) {
+                if (primaryGesture == null) throw cleanup;
+                primaryGesture.addSuppressed(cleanup);
+            }
         }
-        inst.waitForIdleSync();
     }
 
     private boolean rowOwnsPoint(View host,long aid,int position,View row,int x,int y) throws Exception {
@@ -730,15 +762,21 @@ public final class WatchLaterMenuContract {
 
     private View awaitDialog(View previous, boolean list) throws Exception {
         final View[] found = new View[1];
+        WatchLaterSecondMenuProbe probe = secondMenuProbe;
+        if (probe != null) probe.awaiting();
         await(() -> {
             View root = active();
+            if (probe != null) probe.poll(root);
             if (root == null || root == previous || root == activity.getWindow().getDecorView()) return false;
             final boolean[] match = new boolean[1];
             inst.runOnMainSync(() -> {
                 View content = root.findViewById(list ? R.id.dialog_list : R.id.dialog_message);
                 match[0] = content != null && content.isShown() && content.getWindowToken() != null;
             });
-            if (match[0]) found[0] = root;
+            if (match[0]) {
+                found[0] = root;
+                if (probe != null) probe.matched();
+            }
             return match[0];
         }, 6500, "distinct actual " + (list ? "item menu" : "confirmation") + " window");
         return found[0];
@@ -1728,5 +1766,6 @@ public final class WatchLaterMenuContract {
         } while (SystemClock.uptimeMillis()<until);
         throw new AssertionError(error);
     }
+    private WatchLaterSecondMenuProbe secondMenuProbe;
     private static void require(boolean ok,String message) { if (!ok) throw new AssertionError(message); }
 }
