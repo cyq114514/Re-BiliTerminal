@@ -187,4 +187,73 @@ public class HiwearPublicFilesTest {
         assertNull(HiwearPublicFiles.avatar(fake,IMAGE,new HiwearCallSlot()));
         assertNull(HiwearPublicFiles.avatar(fake,IMAGE,new HiwearCallSlot()));
     }
+
+    @Test public void inlineImageIsExplicitAnonymousSingleUseBoundedAndCancellable() throws Exception {
+        String url = "https://files.example.org/photo.png";
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, bytes);
+        AtomicInteger calls = new AtomicInteger();
+        OkHttpClient fake = new OkHttpClient.Builder().addInterceptor(chain -> {
+            assertNull(chain.request().header("Cookie"));
+            assertNull(chain.request().header("Authorization"));
+            int n = calls.incrementAndGet();
+            return HiwearTransferTest.res(chain.request(), n == 2 ? 302 : 200,
+                    n == 3 ? "image/jpeg" : "image/png", n == 4 ? new byte[262145] : bytes.toByteArray(),
+                    n == 2 ? "https://other.example.org/photo.png" : null);
+        }).build();
+        assertTrue(HiwearPublicFiles.previewable(url));
+        for (String rejected : new String[]{FILE, IMAGE, "https://127.0.0.1/t.png", "http://files.example.org/t.jpg"})
+            assertNull(new HiwearPublicFiles.Preview().load(fake, rejected));
+        HiwearPublicFiles.Preview retired = new HiwearPublicFiles.Preview();
+        retired.cancel();
+        assertNull(retired.load(fake, url));
+        assertEquals(0, calls.get());
+        HiwearPublicFiles.Preview active = new HiwearPublicFiles.Preview();
+        Bitmap bitmap = active.load(fake, url);
+        assertEquals(400, bitmap.getWidth());
+        assertEquals(200, bitmap.getHeight());
+        assertNull(active.load(fake, url));
+        assertEquals(1, calls.get());
+        for (int i = 0; i < 3; i++) assertNull(new HiwearPublicFiles.Preview().load(fake, url));
+        assertNull(new HiwearPublicFiles.Preview().load(fake, url.replace(".png", ".jpg")));
+        assertEquals(5, calls.get());
+    }
+
+    @Test public void repeatedPreviewPoolsReleaseKeepAliveSocketsOnBodyClose() throws Exception {
+        java.lang.reflect.Field field = HiwearPublicFiles.Preview.class.getDeclaredField("pool");
+        field.setAccessible(true);
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(5000);
+            java.util.concurrent.FutureTask<Void> replies = new java.util.concurrent.FutureTask<>(() -> {
+                for (int i = 0; i < 3; i++) {
+                    try (java.net.Socket peer = server.accept()) {
+                        peer.setSoTimeout(5000);
+                        java.io.BufferedReader input = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(peer.getInputStream(), StandardCharsets.US_ASCII));
+                        String line;
+                        while ((line = input.readLine()) != null && !line.isEmpty()) { /* headers */ }
+                        peer.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n"
+                                + "Connection: keep-alive\r\n\r\nx").getBytes(StandardCharsets.US_ASCII));
+                        assertEquals("socket must retire without the server closing first", -1, input.read());
+                    }
+                }
+                return null;
+            });
+            Thread responder = new Thread(replies, "preview-local-fixture");
+            responder.setDaemon(true);
+            responder.start();
+            // Exercise the actual pool separately. The production URL guard must never admit loopback.
+            for (int i = 0; i < 3; i++) {
+                ConnectionPool pool = (ConnectionPool) field.get(new HiwearPublicFiles.Preview());
+                OkHttpClient local = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).connectionPool(pool).build();
+                try (Response r = local.newCall(new Request.Builder()
+                        .url("http://127.0.0.1:" + server.getLocalPort() + "/test").build()).execute()) {
+                    assertEquals("x", r.body().string());
+                }
+                assertEquals(0, pool.idleConnectionCount());
+                assertEquals(0, pool.connectionCount());
+            }
+            replies.get(6, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
 }
