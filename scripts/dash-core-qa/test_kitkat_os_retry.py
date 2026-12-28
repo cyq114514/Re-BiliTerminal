@@ -1,11 +1,14 @@
 """Offline contract: only the exact KitKat OS crash retries, once, on a fresh guest."""
 import importlib.util
+import io
+import stat
 import json
 import subprocess
 import socket
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 
@@ -356,7 +359,9 @@ class KitKatOsRetryTest(unittest.TestCase):
                     return "busy" if port == busy else "free"
 
                 launch = mock.Mock()
-                with self.assertRaises(RuntimeError) as caught:
+                with mock.patch.object(retry, "_observe_shutdown_start", return_value=("unobserved",None,{})), \
+                        mock.patch.object(retry, "_write_shutdown_observation"), \
+                        self.assertRaises(RuntimeError) as caught:
                     retry.restart_emulator(env, "au", case, run=run, popen=launch,
                                            sleep=sleep, monotonic=lambda: now[0], port_state=ports)
                 self.assertIn(expect, str(caught.exception))
@@ -412,16 +417,19 @@ class KitKatOsRetryTest(unittest.TestCase):
             launches.append((command, kwargs))
             return Process()
 
-        retry.restart_emulator(
-            env,
-            "core",
-            self.root,
-            run=run,
-            popen=popen,
-            sleep=lambda seconds: None,
-            monotonic=lambda: 0,
-            port_state=ports,
-        )
+        with mock.patch.object(retry, "_observe_shutdown_start", return_value=("unobserved",None,{})), \
+                mock.patch.object(retry, "_write_shutdown_observation") as write:
+            retry.restart_emulator(
+                env,
+                "core",
+                self.root,
+                run=run,
+                popen=popen,
+                sleep=lambda seconds: None,
+                monotonic=lambda: 0,
+                port_state=ports,
+            )
+            write.assert_not_called()
         self.assertEqual(port_samples, [5556, 5557] * 4)
         self.assertEqual(
             launches[0][0],
@@ -465,6 +473,37 @@ class KitKatOsRetryTest(unittest.TestCase):
                 calls,
             )
 
+
+    def test_real_lock_types_and_exclusive_sibling_never_read_or_replace_files(self):
+        home=self.root/"avdhome";avd=home/"dash_au19.avd";avd.mkdir(parents=True)
+        keep=self.root/"private-name";keep.write_bytes(b"do-not-read")
+        (avd/"hardware-qemu.ini.lock").touch()
+        (avd/"multiinstance.lock").mkdir()
+        (avd/"unknown-private-name.lock").symlink_to(keep)
+        env=dict(self.env,ANDROID_AVD_HOME=str(home))
+        snapshot=retry._observe_locks(env,"dash_au19")
+        self.assertEqual(snapshot,{"status":"complete","types":{"hardware-qemu.ini.lock":{"file":1},
+            "multiinstance.lock":{"directory":1},"other":{"symlink":1}}})
+        archive=self.root/"kitkat-os-retry";(archive/"au-attempt1").mkdir(parents=True)
+        marker=archive/"au-attempt1"/"kitkat-os-failed.txt";marker.write_bytes(retry.MARKER)
+        final=retry._shutdown_poll("absent",3,"free","free")
+        args=(env,"au",self.root,"dash_au19",("unobserved",None,snapshot),0,None,final)
+        retry._write_shutdown_observation(*args)
+        receipt=archive/"au-shutdown-v1.json";original=receipt.read_bytes()
+        self.assertNotIn(b"private-name",original)
+        self.assertNotIn(b"do-not-read",original)
+        self.assertEqual(json.loads(original)["final_poll"],final)
+        with self.assertRaises(FileExistsError):
+            retry._write_shutdown_observation(*args)
+        self.assertEqual(receipt.read_bytes(),original)
+        self.assertEqual(marker.read_bytes(),retry.MARKER)
+        self.assertTrue((avd/"unknown-private-name.lock").is_symlink())
+        self.assertEqual(keep.read_bytes(),b"do-not-read")
+        # An AVD root symlink is itself non-observable, never traversed.
+        alias=self.root/"alias";alias.symlink_to(home,target_is_directory=True)
+        self.assertEqual(retry._observe_locks(dict(env,ANDROID_AVD_HOME=str(alias)),"dash_au19"),
+                         {"status":"unknown","types":{}})
+
     def test_workflow_wires_both_kitkat_guests_through_bounded_retry(self):
         wf = WORKFLOW.read_text()
         self.assertNotIn("continue-on-error:", wf)
@@ -496,6 +535,264 @@ class KitKatOsRetryTest(unittest.TestCase):
                 + " dash-compat-apks/debug.apk dash-compat-apks/tests.apk " + shard + "\n",
                 wf,
             )
+
+
+
+class ShutdownObservationTest(unittest.TestCase):
+    """Diagnostic evidence is deliberately non-authorizing and bounded."""
+
+    @staticmethod
+    def _stat(pid, start=123, state=b"S"):
+        return str(pid).encode() + b" (qemu ) name) " + state + b" 0" * 18 + b" " + str(start).encode() + b" 0\n"
+
+    @staticmethod
+    def _entry(name, mode=stat.S_IFDIR, uid=1234):
+        entry = mock.Mock()
+        entry.name = name
+        entry.stat.return_value = SimpleNamespace(st_mode=mode, st_uid=uid)
+        return entry
+
+    def test_args_and_stat_are_exact_and_bounded(self):
+        valid = b"qemu\0-port\x005554\0-avd\0dash_au19\0-no-window\0"
+        self.assertTrue(retry._matches_emulator_args(valid, "5554", "dash_au19"))
+        for bad in (valid[:-1], valid + b"-avd\0dash_other19\0",
+                    valid + b"-ports\x005554,5555\0", valid + b"-port=5554\0",
+                    valid.replace(b"dash_au19", b"dash_core19"),
+                    valid.replace(b"5554", b"5556"), b"qemu\0@dash_au19\0"):
+            self.assertFalse(retry._matches_emulator_args(bad, "5554", "dash_au19"), bad)
+        with mock.patch.object(Path, "open", return_value=io.BytesIO(b"x" * 17)):
+            with self.assertRaises(ValueError):
+                retry._bounded_read(Path("synthetic"), 16)
+        with mock.patch.object(retry, "_bounded_read", return_value=self._stat(3899)):
+            self.assertEqual(retry._process_stat(Path("/synthetic"), 3899), (123, b"S"))
+            with self.assertRaises(ValueError):
+                retry._process_stat(Path("/synthetic"), 3900)
+        with mock.patch.object(retry, "_bounded_read", return_value=b"3899 (missing) S"):
+            with self.assertRaises(ValueError):
+                retry._process_stat(Path("/synthetic"), 3899)
+
+    def test_process_match_requires_exact_uid_sdk_args_and_stable_identity(self):
+        exe = "/sdk/emulator/qemu/linux-x86_64/qemu-system-i386-headless"
+        good_args = b"qemu\0-port\x005554\0-avd\0dash_au19\0"
+        for name, entries, exe_for, args_for, starts, expected in (
+                ("match", [self._entry("3899")], {3899: exe}, {3899:good_args}, [123,123], ("matched",(3899,123))),
+                ("wrong-uid", [self._entry("3899",uid=999)], {}, {}, [], ("unobserved",None)),
+                ("wrong-exe", [self._entry("3899")], {3899:exe + ".other"}, {}, [], ("unobserved",None)),
+                ("wrong-args", [self._entry("3899")], {3899:exe}, {3899:good_args.replace(b"5554",b"5556")}, [123], ("unobserved",None)),
+                ("reused", [self._entry("3899")], {3899:exe}, {3899:good_args}, [123,124], ("unknown",None)),
+                ("two", [self._entry("3899"), self._entry("3900")], {3899:exe,3900:exe},
+                 {3899:good_args,3900:good_args}, [123,123,124,124], ("ambiguous",None)),
+                ("bounded", [self._entry("status")] * 1025, {}, {}, [], ("scan-limited",None))):
+            with self.subTest(name=name):
+                start_iter = iter(starts)
+                def read(path, limit):
+                    self.assertEqual((path.name, limit), ("cmdline",16384))
+                    # An unmatched executable/uid must never read cmdline.
+                    return args_for[int(path.parent.name)]
+                with mock.patch.object(retry, "_known_emulator_executables", return_value={exe}), \
+                        mock.patch.object(retry.os, "getuid", return_value=1234), \
+                        mock.patch.object(retry.os, "scandir") as scan, \
+                        mock.patch.object(retry.os, "readlink", side_effect=lambda p: exe_for[int(p.parent.name)]), \
+                        mock.patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=1234)), \
+                        mock.patch.object(retry, "_bounded_read", side_effect=read), \
+                        mock.patch.object(retry, "_process_stat", side_effect=lambda *a:(next(start_iter),b"S")), \
+                        mock.patch.object(retry.time,"monotonic",return_value=0):
+                    scan.return_value.__enter__.return_value = iter(entries)
+                    self.assertEqual(retry._find_emulator(Path(exe), "5554", "dash_au19", Path("/synthetic")), expected)
+                    scan.assert_called_once_with(Path("/synthetic"))
+                    self.assertIsNone(next(start_iter,None))
+
+    def test_matched_pid_state_is_not_ownership_or_unobserved_absence(self):
+        identity = (3899,123)
+        for observed, expected in (((123,b"S"),"same-pid-live"), ((123,b"Z"),"same-pid-zombie"),
+                                   ((124,b"S"),"pid-reused"), ((123,b"?"),"unknown"),
+                                   (FileNotFoundError(),"pid-not-found"), (PermissionError(),"unknown")):
+            with self.subTest(expected=expected), mock.patch.object(retry,"_process_stat") as lookup, \
+                    mock.patch.object(Path,"lstat",return_value=SimpleNamespace(st_uid=1234)), \
+                    mock.patch.object(retry.os,"getuid",return_value=1234):
+                if isinstance(observed,Exception):
+                    lookup.side_effect=observed
+                else:
+                    lookup.return_value=observed
+                self.assertEqual(retry._emulator_state(identity,Path("/synthetic")),expected)
+                lookup.assert_called_once_with(Path("/synthetic/3899"),3899)
+        self.assertEqual(retry._emulator_state(None),"unobserved")
+
+    def _locks(self, entries):
+        with mock.patch.object(retry.os,"open",side_effect=[10,11]) as opens, \
+                mock.patch.object(retry.os,"close") as closes, \
+                mock.patch.object(retry.os,"scandir") as scan, \
+                mock.patch.object(retry.time,"monotonic",return_value=0):
+            scan.return_value.__enter__.return_value=iter(entries)
+            actual=retry._observe_locks({"ANDROID_AVD_HOME":"/synthetic"},"dash_au19")
+            flags=retry.os.O_RDONLY|retry.os.O_DIRECTORY|retry.os.O_NOFOLLOW
+            self.assertEqual(opens.call_args_list,[mock.call("/synthetic",flags),mock.call("dash_au19.avd",flags,dir_fd=10)])
+            self.assertEqual(closes.call_args_list,[mock.call(11),mock.call(10)])
+            scan.assert_called_once_with(11)
+            return actual
+
+    def test_lock_observer_records_only_bounded_known_name_type_counters(self):
+        ignored=self._entry("other-data")
+        unknown=self._entry("private-name.lock",stat.S_IFLNK)
+        known=self._entry("hardware-qemu.ini.lock",stat.S_IFREG)
+        directory=self._entry("multiinstance.lock",stat.S_IFDIR)
+        vanished=self._entry("snapshot.lock");vanished.stat.side_effect=FileNotFoundError()
+        result=self._locks([ignored,unknown,known,directory,vanished])
+        self.assertEqual(result,{"status":"partial","types":{
+            "other":{"symlink":1},"hardware-qemu.ini.lock":{"file":1},
+            "multiinstance.lock":{"directory":1},"snapshot.lock":{"unknown":1}}})
+        self.assertNotIn("private-name",json.dumps(result))
+        ignored.stat.assert_not_called()
+        for entry in (unknown,known,directory,vanished):
+            entry.stat.assert_called_once_with(follow_symlinks=False)
+        self.assertEqual(self._locks([self._entry("other.lock",stat.S_IFREG)]*17),
+                         {"status":"scan-limited","types":{"other":{"file":16}}})
+        self.assertEqual(self._locks([ignored]*129),{"status":"scan-limited","types":{}})
+        with mock.patch.object(retry.os,"open",side_effect=OSError()) as opens:
+            self.assertEqual(retry._observe_locks({"ANDROID_AVD_HOME":"/synthetic"},"dash_au19"),
+                             {"status":"unknown","types":{}})
+            opens.assert_called_once()
+
+    def test_receipt_is_only_a_fresh_sibling_and_has_no_raw_names_or_paths(self):
+        dest=io.StringIO()
+        context=mock.MagicMock()
+        context.__enter__.return_value=dest
+        snapshot={"status":"complete","types":{"hardware-qemu.ini.lock":{"file":1}}}
+        final=retry._shutdown_poll("absent",1,"free","free")
+        with mock.patch.object(retry.os,"open",side_effect=[10,11,12]) as opens, \
+                mock.patch.object(retry.os,"close") as closes, \
+                mock.patch.object(retry.os,"fdopen",return_value=context), \
+                mock.patch.object(retry,"_observe_locks",return_value=snapshot), \
+                mock.patch.object(retry,"_emulator_state",return_value="pid-not-found"):
+            retry._write_shutdown_observation({},"au",Path("/synthetic/artifacts"),"dash_au19",
+                                              ("matched",(3899,123),snapshot),0,None,final)
+        flags=retry.os.O_RDONLY|retry.os.O_DIRECTORY|retry.os.O_NOFOLLOW
+        self.assertEqual(opens.call_args_list,[mock.call(Path("/synthetic/artifacts"),flags),
+            mock.call("kitkat-os-retry",flags,dir_fd=10),
+            mock.call("au-shutdown-v1.json",retry.os.O_WRONLY|retry.os.O_CREAT|retry.os.O_EXCL|retry.os.O_NOFOLLOW,0o600,dir_fd=11)])
+        self.assertEqual(closes.call_args_list,[mock.call(11),mock.call(10)])
+        self.assertEqual(json.loads(dest.getvalue()),{"schema":1,"observation_only":True,
+            "process":{"match":"matched","final":"pid-not-found","pid":3899,"start_ticks":123},
+            "locks_before":snapshot,"locks_after":snapshot,"emu_kill":0,
+            "previous_poll":None,"final_poll":final})
+        self.assertNotIn("/synthetic",dest.getvalue())
+
+    def test_diagnostic_failures_do_not_change_original_shutdown_calls_or_errors(self):
+        # Compare the hosted observation with its disabled equivalent and
+        # independently assert the old 120s budget, call counts, raw error and
+        # no launch for *every* historical refusal. No real host scan/adb.
+        for name, state, locks, console, data, polls, sleeps, raw in (
+                ("lock","absent",1,"free","free",120,120,"adb=absent, avd-locks=1"),
+                ("live","device",0,"free","free",120,120,"adb=device, avd-locks=0"),
+                ("offline","offline",0,"free","free",120,120,"adb=offline, avd-locks=0"),
+                ("foreign","unexpected-inventory",0,"free","free",120,120,"adb=unexpected-inventory, avd-locks=0"),
+                ("adb-error","query-error",0,"free","free",120,120,"adb=query-error, avd-locks=0"),
+                ("malformed","unknown",0,"free","free",120,120,"adb=unknown, avd-locks=0"),
+                ("query-timeout","query-timeout",0,"free","free",20,20,"adb=query-timeout, avd-locks=0"),
+                ("kill-timeout","device",0,"free","free",100,100,"emu-kill=timeout, adb=device"),
+                ("late","absent",0,"free","free",1,0,"adb=absent, avd-locks=0"),
+                ("console","absent",0,"busy","free",120,120,"console-port=busy, adb-port=free"),
+                ("data","absent",0,"free","busy",120,120,"console-port=free, adb-port=busy"),
+                ("port-unknown","absent",0,"unknown","free",120,120,"console-port=unknown"),
+                ("missing-avd","absent",None,"free","free",120,120,"adb=absent, avd-locks=unknown")):
+            traces=[]
+            for mode in ("disabled","observed","diagnostic-error"):
+                with self.subTest(name=name,mode=mode):
+                    now=[0];calls=[];port_calls=[];sleeps_seen=[]
+                    env={"ANDROID_SERIAL":"emulator-5554","ANDROID_SDK_ROOT":"/sdk",
+                         "GITHUB_ACTIONS":"true" if mode!="disabled" else "false",
+                         "RUNNER_ENVIRONMENT":"github-hosted","KITKAT_RETRY_EMULATOR_OPTIONS":"-no-window"}
+                    def run(command,**kwargs):
+                        calls.append((command,kwargs["timeout"]))
+                        if command[-2:]==["emu","kill"]:
+                            if name=="kill-timeout":
+                                now[0]+=kwargs["timeout"]
+                                raise subprocess.TimeoutExpired(command,kwargs["timeout"])
+                            return subprocess.CompletedProcess(command,0)
+                        if name=="query-timeout":
+                            now[0]+=kwargs["timeout"]
+                            raise subprocess.TimeoutExpired(command,kwargs["timeout"])
+                        if name=="late":
+                            now[0]+=120
+                        line={"device":"emulator-5554\tdevice\n","offline":"emulator-5554\toffline\n",
+                              "unexpected-inventory":"emulator-5556\tdevice\n"}.get(state,"")
+                        return subprocess.CompletedProcess(command,1 if state=="query-error" else 0,
+                            "bad" if state=="unknown" else "List of devices attached\n"+line+"\n")
+                    def ports(port):
+                        port_calls.append(port);return console if port==5554 else data
+                    def sleep(seconds):
+                        sleeps_seen.append(seconds);now[0]+=seconds
+                    launch=mock.Mock()
+                    with mock.patch.object(Path,"is_file",return_value=True), \
+                            mock.patch.object(retry,"_avd_lock_count",return_value=locks) as lock_probe, \
+                            mock.patch.object(retry,"_observe_shutdown_start") as observe, \
+                            mock.patch.object(retry,"_write_shutdown_observation") as write:
+                        snapshot=("matched",(3899,123),{"status":"complete","types":{}})
+                        observe.return_value=snapshot
+                        if mode=="diagnostic-error":
+                            observe.side_effect=OSError("diagnostic-only")
+                            write.side_effect=OSError("artifact unavailable")
+                        with self.assertRaises(RuntimeError) as caught:
+                            retry.restart_emulator(env,"au",Path("/synthetic"),run=run,popen=launch,
+                                                   sleep=sleep,monotonic=lambda:now[0],port_state=ports)
+                        error=str(caught.exception)
+                        traces.append((calls,port_calls,sleeps_seen,now[0],error))
+                        self.assertIn(raw,error)
+                        self.assertEqual(now[0],120)
+                        self.assertEqual(len(calls),1+polls)
+                        self.assertEqual(port_calls,[5554,5555]*polls)
+                        self.assertEqual(sleeps_seen,[1]*sleeps)
+                        self.assertEqual(lock_probe.call_count,polls)
+                        launch.assert_not_called()
+                        if mode=="disabled":
+                            observe.assert_not_called();write.assert_not_called()
+                        else:
+                            observe.assert_called_once();write.assert_called_once()
+                            args=write.call_args.args
+                            self.assertEqual(args[6],retry._shutdown_poll(state,locks,console,data) if polls>1 else None)
+                            self.assertEqual(args[7],retry._shutdown_poll(state,locks,console,data))
+            self.assertEqual(traces[0],traces[1])
+            self.assertEqual(traces[0],traces[2])
+
+
+    def test_successful_shutdown_with_diagnostic_error_still_launches_once(self):
+        env={"ANDROID_SERIAL":"emulator-5554","ANDROID_SDK_ROOT":"/sdk",
+             "GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted",
+             "KITKAT_RETRY_EMULATOR_OPTIONS":"-no-window"}
+        traces=[]
+        for mode in ("disabled","observed","diagnostic-error"):
+            with self.subTest(mode=mode):
+                current_env=dict(env,GITHUB_ACTIONS="false" if mode=="disabled" else "true")
+                calls=[];ports=[];sleeps=[]
+                def run(command,**kwargs):
+                    calls.append(command)
+                    return subprocess.CompletedProcess(command,0,
+                        "List of devices attached\n\n" if command==["adb","devices"] else "1\n")
+                def port_state(port):
+                    ports.append(port);return "free"
+                process=mock.Mock();process.poll.return_value=None
+                popen=mock.Mock(return_value=process)
+                with mock.patch.object(Path,"is_file",return_value=True), \
+                        mock.patch.object(Path,"mkdir"), mock.patch("builtins.open",mock.mock_open()), \
+                        mock.patch.object(retry,"_avd_lock_count",return_value=0), \
+                        mock.patch.object(retry,"_observe_shutdown_start") as observe, \
+                        mock.patch.object(retry,"_write_shutdown_observation") as write:
+                    observe.return_value=("unobserved",None,{"status":"complete","types":{}})
+                    if mode=="diagnostic-error":
+                        observe.side_effect=OSError()
+                        write.side_effect=OSError()
+                    result=retry.restart_emulator(current_env,"au",Path("/synthetic"),run=run,popen=popen,
+                        sleep=sleeps.append,monotonic=lambda:0,port_state=port_state)
+                self.assertIsNone(result)
+                write.assert_not_called()
+                self.assertEqual(ports,[5554,5555])
+                self.assertEqual(sleeps,[2])
+                popen.assert_called_once()
+                command=popen.call_args.args[0]
+                self.assertEqual(command,["/sdk/emulator/emulator","-port","5554","-avd","dash_au19","-no-window","-wipe-data"])
+                traces.append((calls,ports,sleeps,command))
+        self.assertEqual(traces[0],traces[1])
+        self.assertEqual(traces[0],traces[2])
 
 
 if __name__ == "__main__":
