@@ -1178,16 +1178,26 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
                 unsafe=l<0 or t<0 or r>w or b>h or (shape=="round" and depth>0)
                 if unsafe and abs(int(badge[6])-math.ceil(depth))<=1:
                     return " " + marker
+    title_marker,sep,control=marker.partition(" menuControl=")
     title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
                        rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
                        rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number}) late=([01])"
-                       rf" state=({number}(?:,{number}){{11}}) warning=([01]),(0|[1-9][0-9]?)",marker)
+                       rf" state=({number}(?:,{number}){{11}}) warning=([01]),(0|[1-9][0-9]?)",title_marker)
     if title and "touch" in methods:
         w,h=map(int,title[1].split(","))
         counts=list(map(int,title[2].split(",")))
         window,area,coverage,contrast=map(int,title.groups()[2:6])
         late=int(title[7]); state=list(map(int,title[8].split(",")))
         ack,probes=map(int,title.groups()[8:10])
+        if sep:
+            ref=re.fullmatch(r"([1-9][0-9]{0,3}),([01]),(0|[1-9][0-9]{0,3}),(0|[1-9][0-9]{0,2})",control)
+            if (not ref or api!="21" or (w,h)!=(480,800) or late
+                    or not title_marker.startswith(f"HIWEAR_AUTO_TITLE {shape} recommend ")):
+                return ""
+            index,same,cov,delta=map(int,ref.groups())
+            if (index>counts[-1] or cov>1000 or delta>255
+                    or (same and (coverage,contrast)!=(cov,delta))):
+                return ""
         if (100<=w<=2000 and 100<=h<=2000 and counts[0]>0
                 and all(a>=b for a,b in zip(counts,counts[1:]))
                 and -1<=window<=2147483647 and 0<=area<=999999999
