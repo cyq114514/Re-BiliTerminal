@@ -45,6 +45,17 @@ class LegacyEvidence(unittest.TestCase):
             "open_hold": "physicalLongPress(aid);", "open_menu": "return awaitDialog(null, true);",
             "open_last": "View last = openRow(C);", "open_first": "View menu = openRow(A);",
             "ordinary_open": "View ordinary = awaitDialog(null, true);",
+            "last_back_wait": "await(() -> active() == activity.getWindow().getDecorView()",
+            "cancel_wait": '4500, "actual menu cancel");',
+            "ordinary_action_wait": '3000, "generic action must keep its original dialog");',
+            "ordinary_back_wait": '4000, "generic menu Back");',
+            "hold_settled": "ScrollWitness witness=settledScroll(host,activity.recyclerView);",
+            "hold_scroll": "scroll(host,activity.recyclerView,forward[0],desired[0]);",
+            "settled_wait": "await(() -> {",
+            "scroll_snackbar_wait": "await(() -> {",
+            "scroll_before": "ScrollWitness before=settledScroll(root,list);",
+            "scroll_up_wait": '700,"scroll owner changed before UP");',
+            "scroll_after": "ScrollWitness after=settledScroll(root,list);",
             "run_options": "if (stateMode) removal(); else options();",
             "options_begin": "private void options() throws Exception {",
         }
@@ -55,6 +66,11 @@ class LegacyEvidence(unittest.TestCase):
         self.assertIn("return mayReleaseCard(host,second,limit);", source[numbers["hold_wait"]])
         self.assertIn("gone", source[numbers["snackbar_wait"]])
         self.assertIn("View root = active();", source[numbers["menu_wait"]])
+        self.assertIn('"last card menu dismissed"', source[numbers["last_back_wait"]])
+        self.assertIn("actual scroll window did not settle", "\n".join(
+            source[numbers["settled_wait"]-1:numbers["settled_wait"]+10]))
+        self.assertIn("known status snackbar covers list scroll", "\n".join(
+            source[numbers["scroll_snackbar_wait"]-1:numbers["scroll_snackbar_wait"]+4]))
         self.assertEqual("}", source[numbers["options_end"] - 2].strip())
         self.assertIn('watchLaterSuite.contains("-removal-")).run();', runner[numbers["runner_options"] - 1])
 
@@ -102,6 +118,73 @@ class LegacyEvidence(unittest.TestCase):
                     frame("options", 409), frame("run", 182),
                     frame("onStart", 140, "KitkatWatchUiDeviceTest"), end]
         self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
+
+    def test_watch_later_opening_timeout_requires_actual_frames_and_preceding_receipt(self):
+        suite = "watch-later-options-round"
+        failure = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
+        end = "INSTRUMENTATION_CODE: 0"
+        def frame(method, number, owner="WatchLaterMenuContract"):
+            return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{number})"
+        def check_timeout(progress, calls, scale, accepted):
+            lines = progress + [failure, frame("await",1777)] + [
+                frame(method,line) for method,line in calls] + [
+                frame("run",182), frame("onStart",140,"KitkatWatchUiDeviceTest"), end]
+            actual = terminal_diagnostic(lines, suite, scale)
+            if accepted:
+                self.assertTrue(actual.startswith("runner-fail frames=await:1777,"), actual)
+                self.assertNotIn("SECRET", actual)
+            else:
+                self.assertEqual("runner-fail frames=unavailable", actual)
+            with self.assertRaises(ValueError):  # diagnostic cannot change an actual red
+                verify_result("\n".join(lines), "19", suite, scale)
+        for scale in ("100","150","180"):
+            transcript = self.watch_transcript(shape="round",scale=scale).splitlines()
+            def prefix(receipt):
+                i = next(i for i,line in enumerate(transcript) if receipt in line)
+                return transcript[:i+3]
+            for action, expected_pre, expected_card in ((380,"WATCH_LATER_LIST", "-last-card "),
+                                                       (386," last-back", "-first-card ")):
+                pre, card = prefix(expected_pre), prefix(expected_card)
+                for chain in (
+                    [("physicalLongPress",681)],
+                    [("settledScroll",1318),("physicalLongPress",686)],
+                    [("scroll",1344),("physicalLongPress",725)],
+                    [("scroll",1393),("physicalLongPress",725)],
+                    [("settledScroll",1318),("scroll",1349),("physicalLongPress",725)],
+                    [("settledScroll",1318),("scroll",1400),("physicalLongPress",725)]):
+                    calls = chain + [("openRow",618),("options",action)]
+                    check_timeout(pre,calls,scale,True)
+                    check_timeout(card,calls,scale,False)
+                    check_timeout(pre,calls[1:],scale,False)
+                for child, childline, openline in (("physicalLongPress",747,618),("awaitDialog",781,619)):
+                    calls = [(child,childline),("openRow",openline),("options",action)]
+                    check_timeout(card,calls,scale,True)
+                    check_timeout(pre,calls,scale,False)
+                    check_timeout(card,calls[1:],scale,False)  # omitted physical/menu frame
+                    check_timeout(card,[calls[0],calls[2]],scale,False)  # omitted openRow
+                for chain in ([("options",action)],
+                              [("openRow",618),("options",action)],
+                              [("openRow",619),("options",action)],
+                              [("readable",1037),("options",action)],
+                              [("settledScroll",1318),("physicalLongPress",725),("openRow",618),("options",action)],
+                              [("scroll",1344),("physicalLongPress",686),("openRow",618),("options",action)]):
+                    check_timeout(pre,chain,scale,False)
+            last_card = prefix("-last-card ")
+            cancel_frame = prefix(f"watch-later-round-{scale}-options-cancel ")
+            cancelled = prefix(f"watch-later-round-{scale}-options cancel")
+            for call, right, wrong in (([("options",382)],last_card,cancelled),
+                                        ([("options",401)],cancel_frame,last_card),
+                                        ([("options",412)],cancelled,cancel_frame),
+                                        ([("options",414)],cancelled,cancel_frame),
+                                        ([("awaitDialog",781),("options",409)],cancelled,cancel_frame)):
+                allowed = call[-1][1] in (382,401) or scale == "100"
+                check_timeout(right,call,scale,allowed)
+                check_timeout(wrong,call,scale,False)
+            for line in (379,380,381,383,384,385,386,389,391,400,409,413,416):
+                check_timeout(last_card,[("options",line)],scale,False)
+            # Preserve a real nested non-opening wait; this patch does not broaden
+            # or reclassify ordinary glyph/crown/gesture gate diagnostics.
+            check_timeout([], [("settledScroll",1318),("verifyListCrown",365),("options",379)],scale,True)
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: SECRET"

@@ -914,41 +914,94 @@ WATCH_LATER_OPTIONS_SOURCE = {
     "hold_wait": 747, "snackbar_wait": 681, "menu_wait": 781,
     "open_hold": 618, "open_menu": 619, "open_last": 380, "open_first": 386,
     "ordinary_open": 409, "run_options": 182, "runner_options": 140,
+    "last_back_wait": 382, "cancel_wait": 401,
+    "ordinary_action_wait": 412, "ordinary_back_wait": 414,
+    "hold_settled": 686, "hold_scroll": 725, "settled_wait": 1318,
+    "scroll_snackbar_wait": 1344, "scroll_before": 1349,
+    "scroll_up_wait": 1393, "scroll_after": 1400,
     "options_begin": 378, "options_end": 417,
 }
 
 
 def watch_later_timeout_locations(locations, scale):
-    """Exact primary timeout into either real opening call, never an old/wrong call site."""
+    """Bind an opening timeout to actual source calls, including nested scroll awaits."""
     source = WATCH_LATER_OPTIONS_SOURCE
     def at(method, name):
         return method, str(source[name])
     if not locations:
         return False
+    last = at("options", "open_last")
+    first = at("options", "open_first")
+    run = at("run", "run_options")
+    opening = [i for i, (method, _) in enumerate(locations) if method == "openRow"]
+    if opening:
+        # A real row opening can only be reached through either physicalLongPress
+        # or awaitDialog called by openRow from options; omitted frames are not proof.
+        if opening != [len(locations) - 3] or opening[0] == 0:
+            return False
+        i = opening[0]
+        if (locations[i+1] not in (last, first) or locations[i+2] != run
+                or (locations[i-1][0], locations[i]) not in (
+                    ("physicalLongPress", at("openRow", "open_hold")),
+                    ("awaitDialog", at("openRow", "open_menu")))):
+            return False
     if locations[0][0] == "require":
         return locations[0] == at("require", "require_throw")
     if locations[0][0] != "await":
         return True  # unchanged other known primary failure classifications
+    if locations[0] != at("await", "await_throw") or len(locations) < 2:
+        return False
+    if opening:
+        path = locations[1:-3]
+        return path in (
+            [at("physicalLongPress", "hold_wait")],
+            [at("physicalLongPress", "snackbar_wait")],
+            [at("awaitDialog", "menu_wait")],
+            [at("settledScroll", "settled_wait"), at("physicalLongPress", "hold_settled")],
+            [at("scroll", "scroll_snackbar_wait"), at("physicalLongPress", "hold_scroll")],
+            [at("scroll", "scroll_up_wait"), at("physicalLongPress", "hold_scroll")],
+            [at("settledScroll", "settled_wait"), at("scroll", "scroll_before"),
+             at("physicalLongPress", "hold_scroll")],
+            [at("settledScroll", "settled_wait"), at("scroll", "scroll_after"),
+             at("physicalLongPress", "hold_scroll")],
+        )
+    caller = locations[1]
+    if caller[0] == "options":
+        direct = [at("options", "last_back_wait"), at("options", "cancel_wait")]
+        if scale == "100":
+            direct += [at("options", "ordinary_action_wait"), at("options", "ordinary_back_wait")]
+        return len(locations) == 3 and caller in direct and locations[2] == run
+    if caller[0] == "awaitDialog":
+        return (scale == "100" and locations[1:] == [at("awaitDialog", "menu_wait"),
+                at("options", "ordinary_open"), run])
+    if any(method in ("physicalLongPress", "awaitDialog") for method, _ in locations[1:]):
+        return False  # the opening route lost its actual openRow/ordinary caller
+    if locations[-2] in (last, first, at("options", "ordinary_open")):
+        return False  # each opening site has only the actual chains above
+    return True  # preserve other original non-opening await callers and constraints
+
+
+def watch_later_timeout_progress(locations, last):
+    """Red-only receipt immediately preceding the actual bound timeout."""
+    source = WATCH_LATER_OPTIONS_SOURCE
+    def at(method, name):
+        return method, str(source[name])
     if locations[0] != at("await", "await_throw"):
-        return False
-    if len(locations) < 2:
-        return False
-    last = at("options", "open_last")
-    first = at("options", "open_first")
-    run = at("run", "run_options")
-    if locations[1][0] == "physicalLongPress":
-        return (len(locations) == 5
-                and locations[1] in (at("physicalLongPress", "hold_wait"), at("physicalLongPress", "snackbar_wait"))
-                and locations[2] == at("openRow", "open_hold")
-                and locations[3] in (last, first) and locations[4] == run)
-    if locations[1][0] == "awaitDialog":
-        if len(locations) == 4:
-            return (scale == "100" and locations[1:] == [at("awaitDialog", "menu_wait"),
-                    at("options", "ordinary_open"), run])
-        return (len(locations) == 5 and locations[1] == at("awaitDialog", "menu_wait")
-                and locations[2] == at("openRow", "open_menu")
-                and locations[3] in (last, first) and locations[4] == run)
-    return True  # preserve other original await callers and constraints
+        return True
+    if any(method == "openRow" for method, _ in locations):
+        first = locations[-2] == at("options", "open_first")
+        if locations[1] in (at("physicalLongPress", "hold_wait"), at("awaitDialog", "menu_wait")):
+            return last == ("frame:first-card" if first else "frame:last-card")
+        # Snackbar, settledScroll and scroll are all before the card screenshot.
+        return last == ("stage:last-back" if first else "list")
+    direct = {
+        at("options", "last_back_wait"): "frame:last-card",
+        at("options", "cancel_wait"): "frame:cancel",
+        at("options", "ordinary_action_wait"): "stage:cancel",
+        at("options", "ordinary_back_wait"): "stage:cancel",
+        at("awaitDialog", "menu_wait"): "stage:cancel",
+    }
+    return locations[1] not in direct or last == direct[locations[1]]
 
 
 def options_failure(lines, suite, result, scale):
@@ -999,14 +1052,8 @@ def options_failure(lines, suite, result, scale):
     if found != expected[:len(found)]:
         return unavailable
     last = expected[len(found)-1] if found else "start"
-    # An opening timeout is bound to the real pre-UP/UP and post-UP calls
-    # and to the corresponding card's already completed visual witness.
-    if locations[0] == ("await", str(source["await_throw"])) and len(locations) >= 4:
-        if locations[1] in (("physicalLongPress", str(source["hold_wait"])),
-                            ("awaitDialog", str(source["menu_wait"]))) and locations[2][0] == "openRow":
-            card = "first-card" if locations[3][1] == str(source["open_first"]) else "last-card"
-            if last != "frame:" + card:
-                return unavailable
+    if not watch_later_timeout_progress(locations, last):
+        return unavailable
     return "runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4]) + " last=" + last
 
 
