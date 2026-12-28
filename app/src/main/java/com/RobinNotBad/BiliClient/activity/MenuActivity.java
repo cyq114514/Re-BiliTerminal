@@ -302,7 +302,7 @@ public class MenuActivity extends BaseActivity {
                 if (btn.equals("dynamic") && dynamicUpdateNum > 0) badge = dynamicUpdateNum;
                 else if (btn.equals("message") && messageUpdateNum > 0) badge = messageUpdateNum;
                 else if (btn.equals("announcement")
-                        && HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
+                        && HiwearAnnouncementManager.hasUnreadNotice()) badge = 1;
                 String label = wheelLabel(btn);
                 entries.add(new MenuGridAdapter.MenuEntry(btn, label, menuIconRes(btn), badge));
             }
@@ -424,7 +424,7 @@ public class MenuActivity extends BaseActivity {
 
     /** 把最新的动态/消息未读数刷到菜单（新版徽章与旧版按钮共用）。 */
     private void updateLegacyNoticeBadge() {
-        announcementButton.setText(HiwearAnnouncementManager.hasUnreadMinorNotice() ? "公告 · 未读" : "公告");
+        announcementButton.setText(HiwearAnnouncementManager.hasUnreadNotice() ? "公告 · 未读" : "公告");
     }
 
     private void refreshBadges() {
@@ -432,7 +432,7 @@ public class MenuActivity extends BaseActivity {
 
         int dynamicNum = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         int messageNum = MessageApi.getMenuUnreadCount();
-        int announcementNum = HiwearAnnouncementManager.hasUnreadMinorNotice() ? 1 : 0;
+        int announcementNum = HiwearAnnouncementManager.hasUnreadNotice() ? 1 : 0;
 
         if (menuGridAdapter != null) {
             //新版菜单：更新数以徽章形式刷新
@@ -687,7 +687,7 @@ public class MenuActivity extends BaseActivity {
         if ("dynamic".equals(key)) badge = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
         else if ("message".equals(key)) badge = MessageApi.getMenuUnreadCount();
         else if ("announcement".equals(key)
-                && HiwearAnnouncementManager.hasUnreadMinorNotice()) badge = 1;
+                && HiwearAnnouncementManager.hasUnreadNotice()) badge = 1;
         return new WheelMenuView.WheelItem(key, wheelLabel(key), menuIconRes(key), badge);
     }
 

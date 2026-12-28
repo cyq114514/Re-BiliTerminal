@@ -221,4 +221,24 @@ public class HiwearAnnouncementManagerTest {
         prefs.edit().putBoolean(AUTO, false).commit();
         assertNull(pending());
     }
+
+    @Test public void manualCheckWhileOffKeepsImportantBadgeWithoutArmingPopup() throws Exception {
+        prefs.edit().putBoolean(AUTO, false).commit();
+        HiwearAnnouncement item = HiwearAnnouncementParser.parse(6087,"",
+                "【公告】离线\n【公告类型】重要公告\n正文\n公告编号：A", 1);
+        item.authorName = "qcumber100";
+        item.postId = item.floor = 1;
+        manualResult(java.util.Collections.singletonList(item));
+        assertTrue(hasUnreadNotice());
+        assertFalse(hasUnreadMinorNotice());
+        autoCheck(menu);
+        assertNull(pending());
+        assertTrue(io.isEmpty());
+        assertFalse(prefs.contains(OK) || prefs.contains(FAIL));
+        assertTrue(unread(item));
+        item.authorName = "Qcumber100";
+        read(item);
+        assertFalse(hasUnreadNotice());
+        assertFalse(unread(item));
+    }
 }
