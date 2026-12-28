@@ -29,6 +29,27 @@ class StandardFailureSummaryTest(unittest.TestCase):
     def setUp(self):
         self.selected = s.selected_methods(SMOKE + "," + PLAYER)
 
+    def test_switch_only_reports_exact_checked_in_primary_helper_frames(self):
+        name = "commentPreferenceSwitchesAreRealAndIndependent"
+        helper = "ReplyPreferencesDeviceContract"
+        frame = f" at {UI}{helper}.settings({helper}.java:117)\n"
+        entry = f" at {SMOKE}.{name}(UiSmokeTest.java:226)\n"
+        def report(trace, method=name):
+            xml = suite([row(SMOKE, method, "failure", "java.lang.AssertionError: SECRET\n" + trace)], failures=1)
+            return s.failure_ids(xml, self.selected)[0]
+        self.assertTrue(report(frame + entry).endswith("frames=" + helper + ".java:117,UiSmokeTest.java:226"))
+        for other in (frame.replace(UI, "wrong."), frame.replace(":117", ":99999"),
+                      frame.replace(".java", "Other.java"), frame.replace(":117", ":0"),
+                      frame.rstrip() + " SECRET\n", frame + entry + "Caused by: x\n" + frame.replace(":117", ":119")):
+            result = report(other + entry)
+            self.assertNotIn("SECRET", result)
+            self.assertNotIn(":119", result)
+            if "Caused by" not in other:
+                self.assertNotIn(helper, result)
+        self.assertNotIn(helper, report(frame + entry, KNOWN))
+        self.assertNotIn(helper, report(frame))
+        self.assertNotIn(helper, report(entry + frame))
+
     def test_actual_selected_source_names_cover_required_and_optional_methods(self):
         all_methods = s.selected_methods(",".join(sorted(s.CLASSES)))
         runner = (s.ROOT/"scripts/ui/run-on-device.sh").read_text()

@@ -534,7 +534,8 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
         seekBar = new HighEnergyProgressBar(getContext());
         seekBar.setMax(100000);
         seekBar.setPadding(dp(6f), dp(2f), dp(6f), dp(4f));
-        seekBar.setThumb(ContextCompat.getDrawable(getContext(), R.drawable.player_progress_thumb));
+        seekBar.setThumb(new com.RobinNotBad.BiliClient.ui.widget.CircleDrawable(
+                dp(14), ContextCompat.getColor(getContext(), R.color.textwhite)));
         seekBar.setThumbOffset(dp(7));
         if (Build.VERSION.SDK_INT >= 21) {
             seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(

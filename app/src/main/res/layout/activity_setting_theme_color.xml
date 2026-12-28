@@ -213,7 +213,7 @@
                         android:layout_height="180dp"
                         android:layout_marginTop="6dp" />
 
-                    <EditText
+                    <com.RobinNotBad.BiliClient.ui.widget.AccentEditText
                         android:id="@+id/hex_input"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
