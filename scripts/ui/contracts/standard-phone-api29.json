@@ -26,6 +26,7 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsCrownAdjustsOnlyFocusedSoftwareGain",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#switchingEpisodeNeverWritesToPreviousCommentTarget",
+    "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#clannadEntryRendersAndRespondsAcrossScaleAndNight",
     "com.RobinNotBad.BiliClient.ui.VersionCodenameDeviceTest#entryOpensPageAndBackReturnsToSameScroll",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#commentPreferenceSwitchesAreRealAndIndependent",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyCommentPagingUsesSelectedGenerationAndStopsOnDenial"
