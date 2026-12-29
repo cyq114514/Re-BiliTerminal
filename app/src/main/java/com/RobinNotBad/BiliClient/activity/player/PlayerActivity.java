@@ -3676,11 +3676,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // instead of ERROR. A bare start() then seeks to zero. Keep the last sampled
             // position for the ordinary paused-seek path, without auto-advancing or
             // reporting a finished episode. Only a user action will resume playback.
-            DashReadFailure demand = dashDemand();
             int observed = video_now;
-            if (demand != null && isPrepared && !playerError && !refreshingSource
-                    && !isAudioOnlyMode && !castStarted && !seekGuard.isSeeking()
-                    && pendingPausedSeekMs < 0 && demand.interrupted(observed, video_all, videoDurationMs)) {
+            if (interruptedDashAt(observed)) {
                 finishWatching = false;
                 playerPause(false);
                 pendingPausedSeekMs = observed;
@@ -6479,6 +6476,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private boolean interruptedDashAt(int observed) {
+        DashReadFailure demand = dashDemand();
+        return demand != null && isPrepared && !playerError && !refreshingSource
+                && !isAudioOnlyMode && !castStarted && !seekGuard.isSeeking()
+                && pendingPausedSeekMs < 0 && demand.interrupted(observed, video_all, videoDurationMs);
+    }
+
     private void playerResume() {
         if (isLiveMode) {
             if (!isPlaying && (isPrepared || playerError || liveReconnectDeferred)) {
@@ -6488,6 +6492,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
         finishPausedRepaint();
+        // A truncated single-file track can instead leave IJK stalled with no
+        // completion. When resuming a pause, seek to reopen that failed range.
+        // Never replace an explicit seek, tail replay or surface restore target.
+        int observed = video_now;
+        if (userPaused && !finishWatching && foregroundRepaintResumePosition < 0
+                && interruptedDashAt(observed)) pendingPausedSeekMs = observed;
         isPlaying = true;
         userPaused = false;
         //用户恢复播放：缓冲标记由新的 BUFFERING_START 重新置位
