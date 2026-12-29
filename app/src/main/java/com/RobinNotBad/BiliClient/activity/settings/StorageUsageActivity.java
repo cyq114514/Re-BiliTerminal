@@ -1,28 +1,36 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
+import android.app.Dialog;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
 import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
+import com.RobinNotBad.BiliClient.util.AdaptiveDialog;
 import com.RobinNotBad.BiliClient.util.AppStorageStats;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
+import com.RobinNotBad.BiliClient.util.GlideImageCacheCleaner;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
-/**
- * 存储空间（只读统计）。
- *
- * <p>老设备上「装不下新缓存」是最常见的反馈，此前用户只能靠系统设置里的总占用猜是本应用
- * 的视频、图片还是安装包占的。本页只统计、不删除：清理仍然走缓存页逐条删除，
- * 删除是破坏性操作，不在这里顺手做。
- */
+/** 有界只读存储统计，与需要明确确认的 Glide 图片磁盘缓存操作。 */
 public class StorageUsageActivity extends BaseActivity {
 
     private static final StorageScanQueue SCANS = new StorageScanQueue(CenterThreadPool::run);
     private LinearLayout rows;
     private java.util.concurrent.atomic.AtomicBoolean activeScan;
+    private MaterialButton imageClear;
+    private TextView imageStatus;
+    private Dialog confirmation;
+    private CleanupReceipt cleanup;
+    private boolean visible;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -30,12 +38,23 @@ public class StorageUsageActivity extends BaseActivity {
         setContentView(R.layout.activity_storage_usage);
         setPageName("存储空间");
         rows = findViewById(R.id.storage_rows);
+        imageClear = findViewById(R.id.storage_clear_image_cache);
+        imageStatus = findViewById(R.id.storage_image_cleanup_status);
+        imageClear.setOnClickListener(v -> confirmImageCleanup());
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        if (rows == null) return;
+        visible = true;
+        // Resume one existing owner scan. A confirmed cleanup may have finished
+        // while this page was covered; don't start a second scan for that receipt.
+        if (cleanup != null && cleanup.result != null) acceptImageCleanup(cleanup, false);
+        restartScan();
+    }
+
+    private void restartScan() {
+        if (!visible || rows == null || isFinishing() || isDestroyed()) return;
         cancelScan();
         rows.removeAllViews();
         addRow(rows, "正在统计…", "");
@@ -45,8 +64,128 @@ public class StorageUsageActivity extends BaseActivity {
 
     @Override
     protected void onStop() {
+        visible = false;
+        dismissPendingConfirmation();
         cancelScan();
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        visible = false;
+        dismissPendingConfirmation();
+        cleanup = null; // The confirmed worker keeps only app context and a weak receipt.
+        super.onDestroy();
+    }
+
+    private void dismissPendingConfirmation() {
+        Dialog dialog = confirmation;
+        confirmation = null;
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+    }
+
+    private void confirmImageCleanup() {
+        if (!visible || !hasWindowFocus() || cleanup != null || isFinishing() || isDestroyed()
+                || (confirmation != null && confirmation.isShowing())) return;
+        confirmation = new AdaptiveDialog.Builder(this)
+                .setTitle("清理图片缓存")
+                .setMessage("仅清理封面、头像等 Glide 图片磁盘缓存，浏览后可能重新生成。不会删除已下载图片或视频、音频缓存、安装包、账号和设置。")
+                .fitWatchConfirmation()
+                .setNegativeButton("取消", null)
+                .setOnDismissListener(dialog -> {
+                    if (dialog == confirmation) confirmation = null;
+                })
+                .setPositiveButton("清理", (dialog, which) -> {
+                    if (dialog == confirmation && visible && !isFinishing() && !isDestroyed()
+                            && focusedConfirmation(confirmation)) startImageCleanup();
+                })
+                .show();
+    }
+
+    private static boolean focusedConfirmation(Dialog dialog) {
+        Window window = dialog == null ? null : dialog.getWindow();
+        return dialog != null && dialog.isShowing() && window != null
+                && window.getDecorView() != null && window.getDecorView().isAttachedToWindow()
+                && window.getDecorView().isShown() && window.getDecorView().hasWindowFocus();
+    }
+
+    private void startImageCleanup() {
+        if (cleanup != null || !visible) return;
+        try {
+            CleanupReceipt receipt = new CleanupReceipt(this);
+            cleanup = receipt;
+            imageClear.setEnabled(false);
+            imageStatus.setVisibility(View.VISIBLE);
+            imageStatus.setText("正在清理图片磁盘缓存…");
+            GlideImageCacheCleaner.submit(getApplicationContext(), receipt);
+        } catch (RuntimeException | OutOfMemoryError failure) {
+            // Includes any failure before the worker/receiver was created.
+            if (cleanup != null) cleanup.done(GlideImageCacheCleaner.Result.FAILED);
+            else showImageCleanupResult(GlideImageCacheCleaner.Result.FAILED);
+        }
+    }
+
+    private static final class CleanupReceipt implements Runnable, GlideImageCacheCleaner.Completion {
+        final java.lang.ref.WeakReference<StorageUsageActivity> owner;
+        final Handler main;
+        final Message callback;
+        volatile GlideImageCacheCleaner.Result result;
+
+        CleanupReceipt(StorageUsageActivity page) {
+            owner = new java.lang.ref.WeakReference<>(page);
+            main = new Handler(Looper.getMainLooper());
+            // Preallocate delivery before the owner enters the low-memory operation.
+            callback = Message.obtain(main, this);
+        }
+
+        @Override public synchronized void done(GlideImageCacheCleaner.Result result) {
+            if (this.result != null) return;
+            this.result = result;
+            try {
+                main.sendMessage(callback);
+            } catch (RuntimeException | OutOfMemoryError deliveryFailed) {
+                // Keep the terminal result; the same page consumes it on next onStart.
+            }
+        }
+
+        @Override public void run() {
+            StorageUsageActivity page = owner.get();
+            if (page != null) page.acceptImageCleanup(this, true);
+        }
+    }
+
+    private void acceptImageCleanup(CleanupReceipt receipt, boolean refresh) {
+        if (cleanup != receipt || receipt.result == null || !visible || isFinishing() || isDestroyed()) return;
+        cleanup = null;
+        showImageCleanupResult(receipt.result);
+        if (refresh && receipt.result != GlideImageCacheCleaner.Result.REFUSED
+                && receipt.result != GlideImageCacheCleaner.Result.BUSY)
+            restartScan();
+    }
+
+    private void showImageCleanupResult(GlideImageCacheCleaner.Result result) {
+        imageClear.setEnabled(true);
+        imageStatus.setVisibility(View.VISIBLE);
+        switch (result) {
+            case EMPTY:
+                imageStatus.setText("清理完成，检查时图片磁盘缓存为空。");
+                break;
+            case REMAINING:
+                imageStatus.setText("已执行清理，仍检测到图片缓存（也可能已重新生成）。");
+                break;
+            case UNVERIFIED:
+                imageStatus.setText("清理请求已完成，但无法确认磁盘结果。");
+                break;
+            case REFUSED:
+                imageStatus.setText("无法安全确认图片缓存目录，本次未清理。");
+                break;
+            case BUSY:
+                imageStatus.setText("已有图片缓存清理正在进行，请稍后重试。");
+                break;
+            case FAILED:
+            default:
+                imageStatus.setText("图片缓存清理失败，请稍后重试。");
+                break;
+        }
     }
 
     private void cancelScan() {

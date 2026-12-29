@@ -419,7 +419,19 @@ run_suite() {
             head -n 256' >"legacy-evidence/$suite-$scale-phases.txt" &
         observer=$!
     fi
-    if [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) || ( $API == 19 && $suite == legacy-resources ) ]]; then
+    if [[ $suite == legacy-resources ]]; then
+        # One actual runner execution feeds both required evidence gates.
+        # API19 Qookie requires the original uploaded transcript verbatim;
+        # API21/28 retain the existing normalized legacy result. The additional
+        # unmodified copy is private to the storage verifier, not uploaded.
+        if [[ $API == 19 ]]; then
+            timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" \
+                | tee "$RUNNER_TEMP/legacy-storage-image-clear.raw" >"$out"
+        else
+            timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" \
+                | tee "$RUNNER_TEMP/legacy-storage-image-clear.raw" | tr -d '\r' >"$out"
+        fi
+    elif [[ $suite == hiwear-auto-square || $suite == hiwear-auto-round || $suite == image-budget-* || ( $API == 21 && $suite == menu-glyphs ) ]]; then
         # Preserve the new mandatory evidence verbatim: deleting embedded CR
         # could turn a malformed field into an apparently valid receipt.
         timeout -k 5 "$budget" adb shell am instrument -w -r -e suite "$suite" -e scale "$scale" "$runner" >"$out"
@@ -450,6 +462,11 @@ run_suite() {
         # diagnostic in evidence.py; never fall back to substring matching.
         grep -Eo '(WatchLaterMenuContract|QookieGeometryEvidence|HiwearManualAnnouncementContract|LegacyImageCacheBudgetAcceptance)\.java:[0-9]{1,6}\)' "$out" | sort -u | head -20 || :
     fi
+    if (( proof_rc != 0 )) && [[ $suite == legacy-resources ]]; then
+        # Only exact fixed storage diagnostics from a primary failure; never
+        # replace the original red or emit unknown window text.
+        python3 -B scripts/legacy-resources/storage_image_clear_evidence.py diagnostic "$out" "$API" || :
+    fi
     if (( proof_rc != 0 )); then return "$proof_rc"; fi
     last_suite=$current_suite
     current_suite=between-suites
@@ -469,6 +486,19 @@ if [[ $API == 19 ]]; then
     current_suite=between-suites
 fi
 run_suite legacy-resources 100
+# New independent storage evidence gate; original resource suite verifier above
+# must already have succeeded. Four original owner-scoped compositor frames, no
+# redraw, replacement, screenshot retry, or physical display reconfiguration.
+current_suite=storage-image-clear-evidence
+for stem in square-100 round-180; do
+    for stage in confirm result; do
+        copy_menu_shot "storage-image-clear-$stem-$stage.png" storage-image-clear
+    done
+done
+python3 -B scripts/legacy-resources/storage_image_clear_evidence.py \
+    "$RUNNER_TEMP/legacy-storage-image-clear.raw" "$API" legacy-evidence
+rm -f "$RUNNER_TEMP/legacy-storage-image-clear.raw"
+current_suite=between-suites
 hiwear_manual_started=1
 run_suite hiwear-manual 100
 run_suite hiwear-manual 180
