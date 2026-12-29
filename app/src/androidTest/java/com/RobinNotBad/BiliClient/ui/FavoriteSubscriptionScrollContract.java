@@ -163,12 +163,12 @@ final class FavoriteSubscriptionScrollContract {
                     reportWitness(inst, "FAVORITE_SUBSCRIPTION_WITNESS shape=" + round + " scale=" + scale
                             + " dy=" + (start.top0 - moved.top0));
 
-                    State away = moveUntil(scenario, inst, false);
+                    State away = moveUntil(scenario, inst, false, start.height);
                     assertTrue("scroll away from the subscription and create card", away.first >= 2);
                     assertFalse("subscription cannot remain pinned outside the list", away.titleAnywhere);
                     capture(ctx, device, prefix + "-away");
 
-                    State returned = moveUntil(scenario, inst, true);
+                    State returned = moveUntil(scenario, inst, true, start.height);
                     assertTrue("the whole real text line is readable on returning", returned.ready && returned.textFits);
                     scenario.onActivity(FavoriteSubscriptionScrollContract::assertCardPair);
                     reportWitness(inst, "FAVORITE_RETURN_READABLE scale=" + scale + " " + returned.describe());
@@ -492,8 +492,18 @@ final class FavoriteSubscriptionScrollContract {
                 + " top0/1=" + state.top0 + "/" + state.top1 + " title=" + state.titleAnywhere);
     }
 
+    // BEGIN FAVORITE RETURN TRAVEL
+    // The list starts with a measured subscription row. Once that row is
+    // detached above the viewport, at least its own height has scrolled away.
+    // Use that conservative step until position zero gives an exact offset.
+    static int returnTravel(int requested, int remainingUp, int firstHeight, int slop) {
+        if (remainingUp < 0 && firstHeight <= slop + 1) throw new AssertionError("no safe subscription drag");
+        return Math.min(requested, remainingUp < 0 ? firstHeight : remainingUp + slop + 1);
+    }
+    // END FAVORITE RETURN TRAVEL
+
     private static State moveUntil(ActivityScenario<FavoriteFolderListActivity> scenario, Instrumentation inst,
-                                   boolean back) {
+                                   boolean back, int firstHeight) {
         for (int i = 0; i < 40; i++) {
             State state = await(scenario, 5000, s -> s.idle && !s.viewport.isEmpty());
             if (back ? state.ready : state.first >= 2 && !state.titleAnywhere) return state;
@@ -505,8 +515,8 @@ final class FavoriteSubscriptionScrollContract {
                     : state.viewport.height() / 3;
             // Approach the readable band without converting a return swipe into
             // another pull-to-refresh: constrain finger travel to remaining scroll + slop.
-            if (downward && state.remainingUp >= 0)
-                distance = Math.min(distance, state.remainingUp + state.slop + 1);
+            if (downward)
+                distance = returnTravel(distance, state.remainingUp, firstHeight, state.slop);
             if (back && state.round && !state.text.isEmpty() && !state.textFits)
                 distance = Math.min(distance, Math.abs(state.text.centerY()-state.centerY) + state.slop + 2);
             distance = Math.max(state.slop + 2, distance);

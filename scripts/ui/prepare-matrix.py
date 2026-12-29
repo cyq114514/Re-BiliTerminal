@@ -97,6 +97,8 @@ EVIDENCE_FILES = {
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiReportListener.java",
     # Both native watch shapes have rejected the high-scale return to the notice.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
+    # Return travel also needs the tall API 29 viewport, absent from small/round PR lanes.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FavoriteSubscriptionScrollContract.java",
 }
 
 
