@@ -192,7 +192,7 @@ final class MidplayResumeCheck {
         } catch (IOException e) { if (!server.isClosed()) invalid.incrementAndGet(); }
     }
 
-    private static Field field(Class<?> type,String name) throws Exception {
+    private static Field field(Class<?> type,String name) throws NoSuchFieldException {
         Field f=type.getDeclaredField(name);
         f.setAccessible(true);
         return f;
