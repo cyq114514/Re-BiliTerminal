@@ -23,7 +23,8 @@ class OfflineBlockerOwnerProbeTest(unittest.TestCase):
     def test_scope(self):
         playback = PLAYBACK.read_text()
         self.assertEqual(playback.count("finishBlocker(inst, cover, playing, round && !highZoom);"), 1)
-        self.assertEqual(playback.count("finishBlocker(inst, blocker, a);"), 1)
+        self.assertEqual(playback.count("exercisePausedResume(inst,ctx,playing,round && !highZoom);"), 1)
+        self.assertEqual(playback.count("finishBlocker(inst, blocker, a, diagnoseRoundLowZoom)"), 1)
         finish = section(EVIDENCE.read_text(), "    static void finishBlocker(", "    // BEGIN OFFLINE BLOCKER REGISTRY")
         self.assertIn("finishBlocker(inst, blocker, feed, false);", finish)
         self.assertIn("if (Build.VERSION.SDK_INT != 30)", finish)
@@ -34,6 +35,43 @@ class OfflineBlockerOwnerProbeTest(unittest.TestCase):
         self.assertNotIn("getRootInActiveWindow", finish)
         self.assertNotIn("capture(", finish)
         self.assertIn('failure="offline feed did not recover its active application window"', finish)
+
+    def test_paused_cleanup_preserves_first_failure(self):
+        body = PLAYBACK.read_text().split('LocalListActivity blocker=openBackgroundBlocker(inst,a,"paused");')[1]
+        header = section(body, 'try (AutoCloseable cleanup=', 'assertTrue("actively paused')
+        program = """
+class OfflineFeedDeviceEvidence {
+    static int calls;
+    static AssertionError failure;
+    static void finishBlocker(int inst,int blocker,int a,boolean trace){
+        calls++;
+        if(!trace)throw new AssertionError("lost diagnostic scope");
+        if(failure!=null)throw failure;
+    }
+    static void exercise(AssertionError first) throws Exception {
+        int inst=1,blocker=2,a=3;
+        boolean diagnoseRoundLowZoom=true;
+""" + header + """
+            if(first!=null)throw first;
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        for(int i=0;i<4;i++){
+            calls=0;
+            AssertionError first=(i&1)==0?null:new AssertionError("retirement");
+            failure=(i&2)==0?null:new AssertionError("owner");
+            AssertionError actual=null;
+            try{exercise(first);}catch(AssertionError e){actual=e;}
+            if(calls!=1||actual!=(first!=null?first:failure))throw new AssertionError("primary");
+            if(i==3&&(actual.getSuppressed().length!=1||actual.getSuppressed()[0]!=failure))
+                throw new AssertionError("secondary");
+        }
+    }
+}"""
+        with tempfile.TemporaryDirectory() as temp:
+            filename = Path(temp) / "OfflineFeedDeviceEvidence.java"
+            filename.write_text(program)
+            subprocess.run(["java",str(filename)],check=True,timeout=30)
 
     def test_exact_java_predicates_and_call_order(self):
         sort = SORT.read_text()

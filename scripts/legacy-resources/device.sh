@@ -198,6 +198,11 @@ cleanup() {
                 copy_menu_shot "$shot" hiwear-auto || :
             fi
         done
+        # Red-only, after the existing original screenshots. Never issue a second capture.
+        if [[ ${API:-} == 21 ]]; then
+            timeout 5 adb exec-out run-as "$app" cat "files/hiwear-auto/hiwear-auto-$hiwear_auto_pending-180-rejected.bin" </dev/null 2>/dev/null |
+                python3 -B scripts/legacy-resources/rejected_title.py "$hiwear_auto_pending" || :
+        fi
         printf 'end %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
     fi
     if (( rc != 0 )) && [[ -n ${app:-} && ${hiwear_manual_started:-0} == 1 ]]; then

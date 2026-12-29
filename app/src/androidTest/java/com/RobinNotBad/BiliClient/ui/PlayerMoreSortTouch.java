@@ -730,6 +730,7 @@ public final class PlayerMoreSortTouch {
                             throw new AssertionError("authorized sort-return host replaced during final observer proof");
                         if(!stable[0]||verifiedWindow!=authorizedWindow[0]||SystemClock.uptimeMillis()>=deadline)return false;
                     }
+                    if(Build.VERSION.SDK_INT==30&&SystemClock.uptimeMillis()>=deadline)return false;
                     diagnostic(inst,"PLAYER_MORE_RETIRE "+detail+" reused="+reused+" rebound="+rebound[0]);
                     return true;
                 }
@@ -928,10 +929,20 @@ public final class PlayerMoreSortTouch {
                     Activity sorting = open(inst,pages,settings,target,untouched,capture,null);
                     List<String> order = swapFirstTwo(inst, sorting, target,capture);
                     int beforeRecreate=pages.createdCount(type(target));
-                    SortWindow beforeWindow=captureSortWindow(inst,sorting);
-                    inst.runOnMainSync(sorting::recreate);
-                    awaitSortRetired(inst,beforeWindow,null,pages);
-                    Activity recreated = pages.await(inst,type(target),sorting);
+                    Activity recreated;
+                    // On API 30, dropping the last interactive-window subscription
+                    // clears the system's records. Keep it through the transition,
+                    // including the gaps between retirement polls. It proves nothing
+                    // about the replacement window; all real owner checks still run.
+                    boolean watch30=Build.VERSION.SDK_INT==30&&ctx.getPackageManager()
+                            .hasSystemFeature("android.hardware.type.watch");
+                    try(HiwearWindowObserver observer=watch30
+                            ?HiwearWindowObserver.open(inst.getUiAutomation()):null){
+                        SortWindow beforeWindow=captureSortWindow(inst,sorting);
+                        inst.runOnMainSync(sorting::recreate);
+                        awaitSortRetired(inst,beforeWindow,null,pages);
+                        recreated=pages.await(inst,type(target),sorting);
+                    }
                     require(pages.createdCount(type(target))==beforeRecreate+1,"recreate did not create exactly one new sort page");
                     firstTwo(inst,recreated,target,order);
                     revealPair(inst,recreated,target,order);
@@ -1229,6 +1240,11 @@ public final class PlayerMoreSortTouch {
                         boolean visible=actual.isVisibleToUser();
                         proof+=" windowRoot="+actual.getWindowId()+" fresh="+fresh+" samePackage="+app+" rootVisible="+visible;
                         boolean exact=fresh&&app&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected;
+                        if(Build.VERSION.SDK_INT==30&&stale!=null){
+                            Rect bounds=new Rect();
+                            candidate.getBoundsInScreen(bounds);
+                            exact&=!bounds.isEmpty();
+                        }
                         if(exact&&visible&&!oldPresent&&!requireRecovered29)witnessed=expected;
                         if(exact&&visible&&knownNav!=null&&requireRecovered29&&!oldPresent){
                             SortRetirementPolicy.Navigation nav=currentNavigation(a,windows,expected,retiredId);

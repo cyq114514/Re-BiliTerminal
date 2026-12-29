@@ -235,7 +235,7 @@ public class OfflineFeedPlaybackDeviceTest {
             // Reuse the EXISTING real seek, then observe its natural visibility change.
             SeekWitness hiddenPrerequisite=seekActual(inst,playing,false,highZoom);
             if(highZoom)verifyHiddenControlHit(inst,ctx,playing,hiddenPrerequisite);
-            exercisePausedResume(inst,ctx,playing);
+            exercisePausedResume(inst,ctx,playing,round && !highZoom);
             awaitControlsHidden(inst, playing);
             swipe(inst, playing, R.id.recyclerView, initiallyBad.get());
             assertTrue("next/previous cache not selected", await(inst, 10000, () -> item(playing) != null && "good".equals(item(playing).title)));
@@ -1224,7 +1224,7 @@ public class OfflineFeedPlaybackDeviceTest {
         return witness;
     }
 
-    private static void exercisePausedResume(Instrumentation inst,Context ctx,OfflineFeedActivity a) throws Exception {
+    private static void exercisePausedResume(Instrumentation inst,Context ctx,OfflineFeedActivity a,boolean diagnoseRoundLowZoom) throws Exception {
         showControls(inst,a);
         tapActive(inst,a,R.id.btnPlayPause);
         assertTrue("genuine pause touch did not pause native playback",await(inst,4000,() ->
@@ -1239,13 +1239,15 @@ public class OfflineFeedPlaybackDeviceTest {
         });
         assertClockStationary(inst,a,pausedPosition.get(),700);
         LocalListActivity blocker=openBackgroundBlocker(inst,a,"paused");
-        try {
+        // Retain a failed retirement assertion if the returning window also
+        // fails. The same cleanup still runs once and fails on its own errors.
+        try (AutoCloseable cleanup=()->OfflineFeedDeviceEvidence.finishBlocker(inst, blocker, a, diagnoseRoundLowZoom)) {
             assertTrue("actively paused background clip did not retire",await(inst,6000,() ->
                     nativePlayer(a)==null && field(fragment(a),"activeLocalSource")==null
                     && !Boolean.TRUE.equals(field(fragment(a),"localForeground"))));
             drainRetirement();
             assertEquals("active retired source still open",-1,previousSource.get().readAt(0,new byte[1],0,1));
-        } finally { OfflineFeedDeviceEvidence.finishBlocker(inst, blocker, a); }
+        }
         assertTrue("restored prepared player has wrong pause intent or position",await(inst,16000,() ->
                 pausedReady(a) && Math.abs(nativePosition(a)-pausedPosition.get())<=1500));
         java.util.concurrent.atomic.AtomicLong restored=new java.util.concurrent.atomic.AtomicLong();

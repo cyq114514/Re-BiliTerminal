@@ -413,6 +413,9 @@ final class HiwearLegacyAutomaticContract {
      * Stages are ordered: polls, present, focus, windowId, message, layout,
      * matrix, viewport, size, ink, glyph, active, frameOwner, frame. */
     private static final class TitleProbe{
+        // One original API21 recommendation sample, never an acceptance input.
+        RejectedTitle rejected;
+        int[] geometry;
         final int[] count=new int[14];
         long area=0;
         final Rect shown=new Rect(),scroll=new Rect();
@@ -434,6 +437,11 @@ final class HiwearLegacyAutomaticContract {
             if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
                 bestCoverage=cov;bestContrast=contrast;
                 control="";
+                rejected=null;
+                if(reference!=null&&(s[0]<.45||s[1]<20)){
+                    try{rejected=RejectedTitle.capture(frame,current,count[13],lastWindow,cov,contrast,geometry);}
+                    catch(RuntimeException|OutOfMemoryError ignored){/* optional, no replacement sample */}
+                }
                 // Red-only paired control on the very same rejected compositor frame.
                 // Never relocate or search for ink. Keep only the previously accepted
                 // synthetic Menu mask, not a Bitmap or any text from the window.
@@ -526,7 +534,8 @@ final class HiwearLegacyAutomaticContract {
         for(View v=message;v!=null;v=v.getParent() instanceof View?(View)v.getParent():null)
             if(!v.getMatrix().isIdentity())return null;
         proof.hit(6);
-        Rect shown=viewport(message),scroll=viewport(o.root.findViewById(R.id.dialog_scroll));
+        View container=o.root.findViewById(R.id.dialog_scroll);
+        Rect shown=viewport(message),scroll=viewport(container);
         proof.shown.set(shown);proof.scroll.set(scroll);
         if(shown.isEmpty()||!shown.intersect(scroll))return null;
         proof.hit(7);
@@ -535,7 +544,8 @@ final class HiwearLegacyAutomaticContract {
         if(w<8||h<8||(long)w*h>200000)return null;
         proof.hit(8);
         int[] origin=new int[2];message.getLocationOnScreen(origin);origin[0]-=margin;origin[1]-=margin;
-        int topOffset=margin+message.getTotalPaddingTop()-message.getScrollY();
+        int padTop=message.getTotalPaddingTop(),scrollY=message.getScrollY();
+        int topOffset=margin+padTop-scrollY;
         // completeImeLineInk reads only [top,bottom). Preserve the original
         // full-layout limits, coordinates and guard rows. Do not allocate a
         // bitmap and int[] for unrelated body lines on every compositor poll.
@@ -545,7 +555,8 @@ final class HiwearLegacyAutomaticContract {
         Bitmap template=Bitmap.createBitmap(w,rows,Bitmap.Config.ARGB_8888);
         try{
             Canvas canvas=new Canvas(template);
-            canvas.translate(margin+message.getCompoundPaddingLeft()-message.getScrollX(),topOffset);
+            int padLeft=message.getCompoundPaddingLeft(),scrollX=message.getScrollX();
+            canvas.translate(margin+padLeft-scrollX,topOffset);
             layout.draw(canvas);
             int[] alpha=new int[w*rows];template.getPixels(alpha,0,w,0,0,w,rows);
             for(int i=0;i<alpha.length;i++)alpha[i]>>>=24;
@@ -561,6 +572,18 @@ final class HiwearLegacyAutomaticContract {
             for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
                 mask[y*crop.width()+x]=alpha[(crop.top-origin[1]+y)*w+crop.left-origin[0]+x];
             proof.hit(10);
+            if(acceptedMenu!=null){
+                proof.geometry=null;
+                try{
+                    // Same UI poll as this mask. Keep the original, unclipped
+                    // message viewport as well as the container's visible bounds.
+                    Rect v=proof.shown;
+                    proof.geometry=new int[]{origin[0]+margin,origin[1]+margin,padLeft,padTop,
+                            scrollX,scrollY,container.getScrollY(),origin[1]+top,origin[1]+bottom,
+                            ink.left,ink.top,ink.right,ink.bottom,v.left,v.top,v.right,v.bottom,
+                            scroll.left,scroll.top,scroll.right,scroll.bottom};
+                }catch(RuntimeException|OutOfMemoryError ignored){/* retain no partial geometry */}
+            }
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,mask);
         }finally{template.recycle();}
     }
@@ -570,6 +593,48 @@ final class HiwearLegacyAutomaticContract {
         OfflineFeedDeviceEvidence.EntryTarget glyph=OfflineFeedDeviceEvidence.completeOwnedTextGlyph(a,o.root,button,viewport(button));
         return glyph!=null&&safe(glyph.ink)?glyph:null;
     }
+    // BEGIN REJECTED TITLE PAIR
+    // Only the already-scored crop plus a fixed 16px context border. No new
+    // capture, owner query, displacement search or full-frame retention.
+    private static final class RejectedTitle {
+        private static final int BORDER=16;
+        final int[] metadata,mask,pixels;
+        private RejectedTitle(int[] metadata,int[] mask,int[] pixels){
+            this.metadata=metadata;this.mask=mask;this.pixels=pixels;
+        }
+        static RejectedTitle capture(Bitmap frame,OfflineFeedDeviceEvidence.EntryTarget target,
+                int sample,int window,int coverage,int contrast,int[] geometry){
+            if(geometry==null||geometry.length!=21)return null;
+            Rect r=target.crop;
+            int w=r.width(),h=r.height();
+            if(frame.getWidth()!=480||frame.getHeight()!=800||w<1||h<1||w>192||h>80
+                    ||r.left<BORDER||r.top<BORDER||r.right>480-BORDER||r.bottom>800-BORDER
+                    ||target.mask.length!=w*h||sample<1||window<0)return null;
+            int stride=w+2*BORDER,rows=h+2*BORDER;
+            int[] pixels=new int[stride*rows];
+            frame.getPixels(pixels,0,stride,r.left-BORDER,r.top-BORDER,stride,rows);
+            int[] meta=java.util.Arrays.copyOf(new int[]{sample,window,coverage,contrast,r.left,r.top,w,h},29);
+            System.arraycopy(geometry,0,meta,8,21);
+            return new RejectedTitle(meta,target.mask.clone(),pixels);
+        }
+        void save(File files,String shape)throws Exception{
+            File dir=new File(files,"hiwear-auto");
+            File out=new File(dir,"hiwear-auto-"+shape+"-180-rejected.bin");
+            if(!dir.isDirectory()||!out.createNewFile())return;
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            try(DigestOutputStream sink=new DigestOutputStream(new BufferedOutputStream(new FileOutputStream(out)),digest);
+                java.io.DataOutputStream data=new java.io.DataOutputStream(sink)){
+                data.writeInt(0x52454a31);
+                data.writeInt("square".equals(shape)?0:1);
+                for(int v:metadata)data.writeInt(v);
+                for(int v:mask)data.writeByte(v);
+                for(int v:pixels)data.writeInt(v);
+                sink.on(false);
+                data.write(digest.digest());
+            }
+        }
+    }
+    // END REJECTED TITLE PAIR
     private OfflineFeedDeviceEvidence.EntryTarget acceptedMenu;
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
         return realFrame(o,glyph,null);
@@ -653,9 +718,15 @@ final class HiwearLegacyAutomaticContract {
         }
         int warningAck=!beforeAck&&warningRecovery.acknowledged()?1:0;
         int warningProbes=warningRecovery.probes()-beforeProbes;
-        if(titleSha==null)throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
+        if(titleSha==null){
+            if(!titleProof.late&&titleProof.rejected!=null){
+                try{titleProof.rejected.save(context.getFilesDir(),shape);}
+                catch(Exception|OutOfMemoryError ignored){/* preserve original title failure */}
+            }
+            throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
                 +" warning="+warningAck+","+warningProbes+titleProof.control);
+        }
         step(phase+"-button");
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;
