@@ -266,6 +266,7 @@ final class MidplayResumeCheck {
     private String exercise(Instrumentation inst,PlayerActivity page,Object core) throws Exception {
         long deadline=SystemClock.elapsedRealtime()+30000;
         Sample middle=null,s;
+        long frozenAt=0, frozenClock=-1, pauseGesture=-1;
         do {
             SystemClock.sleep(80);
             s=new Sample(inst,page);
@@ -275,11 +276,35 @@ final class MidplayResumeCheck {
                 moving.countDown();
             }
             if (s.error || (s.ready && !s.playing && s.paused)) break;
+            // The single-file demuxer can keep the play intent set while its
+            // clock is frozen. Exercise the actual pause gesture in that state.
+            // Indexed must still reach its own stop, without any injected pause.
+            if (core==null && middle!=null && mask.get()==3 && s.playing && s.ready
+                    && s.focus && !s.finished && s.clock>=4500 && s.clock<9000 && pauseGesture<0) {
+                long now=SystemClock.elapsedRealtime();
+                if (frozenClock!=s.clock) {
+                    frozenClock=s.clock;
+                    frozenAt=now;
+                } else if (now-frozenAt>=2500) {
+                    check(s.player==middle.player && s.proxy==middle.proxy,"stall changed session");
+                    s.report(inst,"frozen");
+                    pauseGesture=s.gesture;
+                    tap(inst,s);
+                    SystemClock.sleep(75);
+                    tap(inst,s);
+                }
+            } else frozenClock=-1;
         } while (SystemClock.elapsedRealtime()<deadline);
         s.report(inst,"interrupted");
         check(middle!=null && s.player==middle.player && s.proxy!=null && s.proxy==middle.proxy && (core==null || s.proxy==core)
                 && s.ready && !s.error && s.paused && !s.playing && s.focus && cuts.get()>=2 && mask.get()==3
                 && s.clock>=4500 && s.clock<9000 && s.duration>=11000,"no middle stop cuts="+cuts.get()+" mask="+mask+" invalid="+invalid+" tracks="+requests);
+        if (pauseGesture>=0) {
+            check(s.gesture>pauseGesture && !s.finished,"missing pause gesture");
+            // PlayerActivity ignores further gestures inside its 400 ms debounce.
+            while (System.currentTimeMillis()-s.gesture<400 && SystemClock.elapsedRealtime()<deadline)
+                SystemClock.sleep(20);
+        }
         online=true;
         tap(inst,s);
         SystemClock.sleep(75);
