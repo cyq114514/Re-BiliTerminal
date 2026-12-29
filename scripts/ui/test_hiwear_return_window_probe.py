@@ -39,13 +39,21 @@ class ProbeHarness {
             "frame=[0,0][384,384], globalScale=1.000000, windowScale=(1.000000,1.000000), touchableRegion="+region+
             ", inputFeatures=0x00000000, ownerPid=123, ownerUid=456, dispatchingTimeout=5000ms\n";
     }
-    static HiwearReturnWindowFacts.Input[] parseInput(HiwearReturnWindowFacts.Wm a,HiwearReturnWindowFacts.Wm n,String rows){
+    static String indexed(String rows){
+        StringBuilder out=new StringBuilder();int i=0;
+        for(String row:rows.split("\n"))if(!row.isEmpty())out.append(row.replaceFirst("^      0:","      "+(i++)+":")).append('\n');
+        return out.toString();
+    }
+    static HiwearReturnWindowFacts.Input[] parseRaw(HiwearReturnWindowFacts.Wm a,HiwearReturnWindowFacts.Wm n,String rows,String end){
         HiwearReturnWindowFacts.InputParser p=new HiwearReturnWindowFacts.InputParser(a,n,100,100,200,200);
         String text="Input Dispatcher State:\n  TouchStatesByDisplay:\n    0: down=true\n      Windows:\n"+
                 "        0: name='"+title("abcdef",A)+"', pointerIds=0x1, targetFlags=0x1\n"+
-                "  Display: 0\n    Windows:\n"+rows+"  Connections:\n";
+                "  Display: 0\n    Windows:\n"+rows+end;
         for(String s:text.split("\n",-1))p.line(s);
         return p.finish();
+    }
+    static HiwearReturnWindowFacts.Input[] parseInput(HiwearReturnWindowFacts.Wm a,HiwearReturnWindowFacts.Wm n,String rows){
+        return parseRaw(a,n,indexed(rows),"  Monitors: <none>\n");
     }
     static String finding(boolean stable,HiwearReturnWindowFacts.Wm a,HiwearReturnWindowFacts.Wm n,
                           HiwearReturnWindowFacts.Wm old,HiwearReturnWindowFacts.Input[] i){
@@ -60,6 +68,8 @@ class ProbeHarness {
         need(i[0].membership==1&&i[0].overlap==1&&i[1].complete());
         need(finding(true,a,n,a,i).equals("old-interactive-window"));
         need(finding(false,a,n,a,i).equals("unknown"));
+        i=parseInput(a,n,active.replace("hasFocus=false","hasFocus=true")+notice);
+        need(i[0].focused==1&&i[1].focused==1&&finding(true,a,n,a,i).equals("unknown"));
         HiwearReturnWindowFacts.Wm exit=parseWm(A,wm(title("abc123",A).replace("}"," EXITING}"),
                 "NOT_TOUCHABLE","false","    mAnimatingExit=true mRemoveOnExit=true mDestroying=false mRemoved=false\n"));
         need(exit.relation(a)==1&&exit.anim==1&&exit.remove==1);
@@ -68,6 +78,21 @@ class ProbeHarness {
         HiwearReturnWindowFacts.Wm absent=parseWm(A,"Bad window command, or no windows match: "+A+"\nUse -h for help.\n");
         i=parseInput(a,n,notice);
         need(absent.membership==0&&i[0].membership==0&&finding(true,a,n,absent,i).equals("stale-registry-suspected"));
+        // A premature EOF, blank, malformed terminator or partially listed row
+        // can never fabricate an absent old window.
+        for(String ending:new String[]{"", "\n", " \n", "  Connections:\n", "  Monitors: unknown\n",
+                "  Display: 1\n", "  Display: 0\n    Windows: <none>\n  Monitors: <none>\n"}){
+            i=parseRaw(a,n,indexed(notice),ending);
+            need(i[0].membership<0&&finding(true,a,n,absent,i).equals("unknown"));
+        }
+        i=parseRaw(a,n,indexed(notice).replace("      0:","      2:"),"  Monitors: <none>\n");
+        need(i[0].membership<0);
+        i=parseRaw(a,n,indexed(notice)+ "      1: name='unknown', truncated\n","  Monitors: <none>\n");
+        need(i[0].membership<0);
+        i=parseRaw(a,n,indexed(notice),"  Global monitors in display 0:\n");
+        need(i[0].membership==0);
+        i=parseRaw(a,n,indexed(notice),"  Display: 1\n    Windows: <none>\n  Gesture monitors in display 1:\n");
+        need(i[0].membership==0);
         need(parseWm(A,"Bad window command, or no windows match: "+A+"\nUse -h for help.\nSECRET\n").membership<0);
         need(parseWm(A,ac+ac).membership==3);
         need(parseWm(A,ac.replace("NOT_FOCUSABLE","SECRET")).membership<0);

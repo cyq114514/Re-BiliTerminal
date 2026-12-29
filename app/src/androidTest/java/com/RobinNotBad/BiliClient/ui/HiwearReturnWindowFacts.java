@@ -28,10 +28,10 @@ final class HiwearReturnWindowFacts {
             "DRAWS_SYSTEM_BAR_BACKGROUNDS"));
     private static final Pattern DRAW=Pattern.compile("      (?: mAnimationIsEntrance=true +)?mDrawState=(NO_SURFACE|DRAW_PENDING|COMMIT_DRAW_PENDING|READY_TO_SHOW|HAS_DRAWN) +mLastHidden="+BOOL);
     private static final Pattern TAIL=Pattern.compile("    mForceSeamlesslyRotate="+BOOL+" seamlesslyRotate: pending=.*");
-    private static final Pattern INPUT_HEADER=Pattern.compile("      [0-9]{1,6}: name='([^']{1,300})', (.*)");
+    private static final Pattern INPUT_HEADER=Pattern.compile("      (0|[1-9][0-9]{0,5}): name='([^']{1,300})', (.*)");
     private static final String INT="-?[0-9]{1,9}", FLT="-?[0-9]{1,9}(?:\\.[0-9]{1,9})?";
     private static final String RECT="\\["+INT+","+INT+"\\]\\["+INT+","+INT+"\\]";
-    private static final Pattern INPUT=Pattern.compile("displayId=(0), portalToDisplayId="+INT+", paused="+BOOL+
+    private static final Pattern INPUT=Pattern.compile("displayId=("+INT+"), portalToDisplayId="+INT+", paused="+BOOL+
             ", hasFocus="+BOOL+", hasWallpaper="+BOOL+", visible="+BOOL+", canReceiveKeys="+BOOL+
             ", flags=0x([0-9a-f]{8}), type=0x([0-9a-f]{8}), frame="+RECT+
             ", globalScale="+FLT+", windowScale=\\("+FLT+","+FLT+"\\), touchableRegion=(<empty>|"+RECT+"(?:\\|"+RECT+"){0,63})"+
@@ -118,29 +118,55 @@ final class HiwearReturnWindowFacts {
         }
     }
     static final class InputParser implements Lines<Input[]> {
+        // Exact android-11.0.0_r1 transitions following the display Windows
+        // section. A blank/nonindented/partially read line is NOT an end witness.
+        private static final Pattern DISPLAY=Pattern.compile("  Display: (0|-?[1-9][0-9]{0,8})");
+        private static final Pattern MONITORS=Pattern.compile("  (?:Global|Gesture) monitors in display (?:0|-?[1-9][0-9]{0,8}):");
         final Wm account,notice;final int left,top,right,bottom;
         final Input[] result={new Input(),new Input()};
-        final int[] counts=new int[2];
-        boolean dispatcher,inDisplay,section,closed,bad; int sections;
+        final int[] counts=new int[2];final java.util.Set<Integer> displays=new java.util.HashSet<>();
+        boolean dispatcher,listing,windowHeader,emptyLane,closed,monitors,bad;
+        int display,rows;
         InputParser(Wm account,Wm notice,int l,int t,int r,int b){this.account=account;this.notice=notice;left=l;top=t;right=r;bottom=b;}
+        private void endDisplay(){
+            if(!listing||!windowHeader||(!emptyLane&&rows==0)||(emptyLane&&rows!=0)){bad=true;return;}
+            if(display==0)closed=true;
+        }
         public void line(String l){
             if(l.equals("Input Dispatcher State:")){if(dispatcher)bad=true;dispatcher=true;return;}
             if(!dispatcher)return;
-            if(l.matches("  Display: -?[0-9]{1,6}")){if(section){closed=true;section=false;}inDisplay=l.equals("  Display: 0");return;}
-            if(inDisplay&&(l.equals("    Windows:")||l.equals("    Windows: <none>"))){
-                sections++;section=l.equals("    Windows:");closed=!section;return;
+            Matcher next=DISPLAY.matcher(l);
+            if(next.matches()){
+                if(monitors){bad=true;return;}
+                if(listing)endDisplay();
+                display=Integer.parseInt(next.group(1));if(!displays.add(display)||displays.size()>16){bad=true;return;}
+                listing=true;windowHeader=false;emptyLane=false;rows=0;return;
             }
-            if(section&&!l.startsWith("      ")){section=false;closed=true;return;}
-            if(!section)return;
+            if(!listing||monitors)return;
+            if(l.equals("  Monitors: <none>")||MONITORS.matcher(l).matches()){
+                endDisplay();monitors=true;return;
+            }
+            if(!windowHeader){
+                if(l.equals("    Windows:")||l.equals("    Windows: <none>")){
+                    windowHeader=true;emptyLane=l.endsWith("<none>");return;
+                }
+                bad=true;return;
+            }
+            if(emptyLane){bad=true;return;}
             Matcher h=INPUT_HEADER.matcher(l);
-            if(!h.matches()){bad=true;return;}
-            Matcher w=WINDOW.matcher(h.group(1));
-            if(!w.matches()){if(h.group(1).contains(ACCOUNT)||h.group(1).contains(NOTICE))bad=true;return;}
+            if(!h.matches()||Integer.parseInt(h.group(1))!=rows++){bad=true;return;}
+            // Validate every row's fixed framing/index/display so a malformed or
+            // truncated row cannot be silently skipped as an absent old window.
+            // Inspect window facts/region only for our two exact names.
+            Matcher m=INPUT.matcher(h.group(3));
+            if(!m.matches()||Integer.parseInt(m.group(1))!=display){bad=true;return;}
+            if(display!=0)return;
+            Matcher w=WINDOW.matcher(h.group(2));
+            if(!w.matches()){if(h.group(2).contains(ACCOUNT)||h.group(2).contains(NOTICE))bad=true;return;}
             int index=ACCOUNT.equals(w.group(2))?0:1;counts[index]++;
             Wm expected=index==0?account:notice;Input v=result[index];
             if(expected==null||!expected.identityKnown())return;
             if(!expected.id.equals(w.group(1))){v.membership=DIFFERENT;return;}
-            Matcher m=INPUT.matcher(h.group(2));if(!m.matches()){bad=true;return;}
             v.membership=SAME;v.paused=bit(m.group(2));v.focused=bit(m.group(3));v.visible=bit(m.group(5));
             v.notTouchable=(Long.parseLong(m.group(7),16)&16)==0?0:1;
             long ty=Long.parseLong(m.group(8),16);v.type=ty==1?1:ty==2?2:3;
@@ -158,7 +184,7 @@ final class HiwearReturnWindowFacts {
             }
         }
         public Input[] finish(){
-            if(bad||!dispatcher||sections!=1||!closed)return new Input[]{new Input(),new Input()};
+            if(bad||!dispatcher||!monitors||!closed)return new Input[]{new Input(),new Input()};
             for(int i=0;i<2;i++){
                 Wm expected=i==0?account:notice;
                 if(counts[i]>1){result[i]=new Input();result[i].membership=AMBIGUOUS;}
@@ -176,7 +202,7 @@ final class HiwearReturnWindowFacts {
         if(rel==ABSENT&&ia.membership==ABSENT)return "stale-registry-suspected";
         if(rel!=SAME||!a.complete())return "unknown";
         if(ia.membership==ABSENT&&a.surface==0)return "retiring-or-registry";
-        if(ia.membership!=SAME||!ia.complete()||a.type>2||ia.type>2||a.type!=ia.type||a.notTouchable!=ia.notTouchable)return "unknown";
+        if(ia.membership!=SAME||!ia.complete()||a.type>2||ia.type>2||a.type!=ia.type||a.notTouchable!=ia.notTouchable||ia.focused!=0)return "unknown";
         if(a.surface==1&&ia.visible==1&&ia.paused==0&&ia.notTouchable==0&&ia.empty==0&&ia.overlap==1&&upperOverlap==1)
             return "old-interactive-window";
         if(a.surface==0||ia.visible==0||ia.notTouchable==1||ia.empty==1)return "retiring-or-registry";

@@ -205,6 +205,7 @@ class HiwearFailureSummaryTest(unittest.TestCase):
         for bad in (raw+raw, raw.replace(b"stable=1",b"stable=0"), raw.replace(b"finding=old-interactive-window",b"finding=stale-registry-suspected"),
                     raw.replace(b"baseline=1,1,1,1",b"baseline=1,1,0,1"),
                     raw.replace(b"a11y=1,0",b"a11y=u,0"),raw.replace(b"ia=1,1,0,0,0,0,1,1",b"ia=1,1,0,0,1,0,1,1"),
+                    raw.replace(b"ia=1,1,0,0,0,0,1,1",b"ia=1,1,1,0,0,0,1,1"),
                     raw.replace(b"wn=1,1,1,1",b"wn=1,1,SECRET,1"),raw[:-1],raw+b"131 other\n"):
             self.assertEqual(probe(prefix+bad),[])
         self.assertEqual(probe(prefix.replace(b"account-above",b"other-layout")+raw),[])

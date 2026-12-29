@@ -210,11 +210,11 @@ def manual_return_window_summary(line):
             valid = w[0] == i[0] == "0"
         elif kind == "old-interactive-window":
             valid = (w[0] == i[0] == "1" and "u" not in w+i and w[9] in ("1","2") and i[7] in ("1","2")
-                     and w[9] == i[7] and w[10] == i[4] and w[2] == i[1] == i[6] == a[3] == "1" and i[3:6] == ["0","0","0"])
+                     and w[9] == i[7] and w[10] == i[4] and i[2] == "0" and w[2] == i[1] == i[6] == a[3] == "1" and i[3:6] == ["0","0","0"])
         else:
             valid = w[0] == "1" and "u" not in w and (
                 (i[0] == "0" and w[2] == "0") or (i[0] == "1" and "u" not in i and
-                    w[9] in ("1","2") and i[7] in ("1","2") and w[9] == i[7] and w[10] == i[4] and
+                    w[9] in ("1","2") and i[7] in ("1","2") and w[9] == i[7] and w[10] == i[4] and i[2] == "0" and
                     (w[2] == "0" or i[1] == "0" or i[4] == "1" or i[5] == "1")))
         if not valid:
             return ""
