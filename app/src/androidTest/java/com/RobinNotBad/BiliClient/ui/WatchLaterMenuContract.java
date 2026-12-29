@@ -508,13 +508,13 @@ public final class WatchLaterMenuContract {
             SystemClock.sleep(100);
         }
         require(activity.triggerRefresh(), "existing refresh entry unavailable");
-        inst.waitForIdleSync();
+        beginDeferredProof(host,reread);
         final boolean[] queued = new boolean[1];
         inst.runOnMainSync(() -> queued[0] = activity.swipeRefreshLayout.isRefreshing());
         require(queued[0] && reads.get() == reread, "read raced ahead of pending deletion");
         readable(host,SECOND,true); proof(host,"deferred",SECOND);
         require(reads.get()==reread,"deferred response unexpectedly raced during proof");
-        stage("deferred");
+        stage("deferred"); deferred=null;
         release.countDown();
         await(() -> reads.get() == reread+1 && filter.equals(lastFilter) && listReady(1)
                 && active() == host && !rowExists(B), 7500,"second removal reconciled correct current list");
@@ -1314,15 +1314,15 @@ public final class WatchLaterMenuContract {
         String receipt(){return pos+":"+top+":"+offset;}
     }
     private ScrollWitness settledScroll(View root,RecyclerView list) throws Exception {
-        final ScrollWitness[] out=new ScrollWitness[1];
+        final ScrollWitness[] out=new ScrollWitness[1]; final Stationary stable=new Stationary();
         await(() -> {
-            if(active()!=root)return false;
+            if(active()!=root){stable.reset();return false;}
             inst.runOnMainSync(() -> {
                 out[0]=list.isAttachedToWindow() && list.isShown()
                         && list.getRootView()==root && list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE
                         && !list.isComputingLayout() && !list.hasPendingAdapterUpdates()
-                        && list.getLayoutManager() instanceof LinearLayoutManager
-                        ? new ScrollWitness(list):null;
+                        && list.getLayoutManager() instanceof LinearLayoutManager ? new ScrollWitness(list):null;
+                if(deferred!=null&&!deferred.ready(root,list,out[0],stable))out[0]=null;
             });
             return out[0]!=null;
         },3000,"actual scroll window did not settle");
@@ -1396,7 +1396,7 @@ public final class WatchLaterMenuContract {
                 if(pending)try{pointer(down,MotionEvent.ACTION_CANCEL,x,end);}catch(RuntimeException|Error cancel){failure1.addSuppressed(cancel);}
                 throw failure1;
             }
-            inst.waitForIdleSync();
+            if(deferred==null)inst.waitForIdleSync();
             ScrollWitness after=settledScroll(root,list);
             if(before.moved(after,forward)){
                 android.util.Log.i("WATCH-LATER","actual scroll "+before.receipt()+" -> "+after.receipt()+" slop="+slop[0]+" span="+distance);
@@ -1772,9 +1772,55 @@ public final class WatchLaterMenuContract {
         do {
             if (c.check()) return;
             if (!warning && Build.VERSION.SDK_INT == 28) warning = Api28DebugWarning.acknowledge(inst);
-            inst.waitForIdleSync(); SystemClock.sleep(100);
+            if(deferred==null)inst.waitForIdleSync(); SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis()<until);
         throw new AssertionError(error);
     }
     private static void require(boolean ok,String message) { if (!ok) throw new AssertionError(message); }
+
+    // Only the standard API30 round case, only while the fixture intentionally
+    // holds deletion and refresh together. Queue idle is unrelated to list idle:
+    // the spinner runs until the test itself releases the HTTP response.
+    private DeferredProof deferred;
+    private void beginDeferredProof(View host,int expectedReads) throws Exception {
+        if (legacy || !round || Build.VERSION.SDK_INT!=30) {
+            inst.waitForIdleSync();
+            return;
+        }
+        deferred=new DeferredProof(host,expectedReads);
+        settledScroll(host,activity.recyclerView);
+    }
+
+    // BEGIN STATIONARY LIST
+    private static final class Stationary {
+        private boolean seen;
+        private int position,top,offset;
+        void reset(){seen=false;}
+        boolean sample(int p,int y,int dy){
+            boolean same=seen && position==p && top==y && offset==dy;
+            position=p;top=y;offset=dy;seen=true;
+            return same;
+        }
+    }
+    // END STATIONARY LIST
+
+    private final class DeferredProof {
+        final View owner;
+        final int expectedReads;
+        android.os.IBinder token;
+        DeferredProof(View host,int expectedReads){owner=host;this.expectedReads=expectedReads;}
+        boolean ready(View root,RecyclerView list,ScrollWitness witness,Stationary stable){
+            if (root!=owner || list!=activity.recyclerView || root!=activity.getWindow().getDecorView()
+                    || root.getWindowToken()==null || !root.hasWindowFocus()
+                    || list.getWindowToken()!=root.getWindowToken() || witness==null || list.isLayoutRequested()
+                    || blocked.getCount()!=0 || release.getCount()!=1 || reads.get()!=expectedReads
+                    || !activity.swipeRefreshLayout.isRefreshing()){
+                stable.reset();
+                return false;
+            }
+            if(token==null)token=root.getWindowToken();
+            if(token!=root.getWindowToken()){stable.reset();return false;}
+            return stable.sample(witness.pos,witness.top,witness.offset);
+        }
+    }
 }
