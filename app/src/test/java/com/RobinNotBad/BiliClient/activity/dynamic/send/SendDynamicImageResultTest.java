@@ -60,7 +60,6 @@ public class SendDynamicImageResultTest {
     public static class DeferredActivity extends SendDynamicActivity {
         private int layoutId;
         private int refusedRequest = -1;
-        boolean refuseExternal;
         Uri grantedDocument;
         @Override public int checkUriPermission(Uri uri, int pid, int uid, int flags) {
             if (grantedDocument != null && grantedDocument.equals(uri) && flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -68,10 +67,8 @@ public class SendDynamicImageResultTest {
             return super.checkUriPermission(uri, pid, uid, flags);
         }
         @Override public void startActivityForResult(Intent outgoing, int code, Bundle options) {
-            if (refuseExternal && Intent.ACTION_GET_CONTENT.equals(outgoing.getAction())) {
-                refusedRequest = code;
-                throw new android.content.ActivityNotFoundException("test ROM has no image picker");
-            }
+            if (Intent.ACTION_GET_CONTENT.equals(outgoing.getAction()) || Intent.ACTION_OPEN_DOCUMENT.equals(outgoing.getAction()))
+                refusedRequest = code; // Observe only. Real BaseActivity/Instrumentation owns all launches.
             super.startActivityForResult(outgoing, code, options);
         }
         private InflateCallBack deferred;
@@ -287,15 +284,31 @@ public class SendDynamicImageResultTest {
         try (ActivityController<DeferredActivity> controller = Robolectric.buildActivity(DeferredActivity.class).setup()) {
             DeferredActivity page = controller.get();
             page.bindRealComposeLayout();
-            page.refuseExternal = true;
+            Shadows.shadowOf(page.getApplication()).checkActivities(true);
+            assertNull(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*").resolveActivity(page.getPackageManager()));
             ShadowActivity.IntentForResult builtin = launchPicker(page, 9);
-            assertTrue(page.refusedRequest >= 0);
+            assertTrue("framework rejected the actual external launch", page.refusedRequest >= 0);
             assertNotEquals(page.refusedRequest, builtin.requestCode);
             page.getActivityResultRegistry().dispatchResult(page.refusedRequest, Activity.RESULT_CANCELED, null);
             Uri image = image();
             deliver(page, builtin, Activity.RESULT_OK, result(image));
             assertPreviews(page, image);
             assertTrue(prefs.getBoolean(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER, false));
+            assertNull(Shadows.shadowOf(page).getNextStartedActivityForResult());
+        }
+    }
+
+    @Test public void unrelatedMissingHandlerStillShowsBaseErrorAndDoesNotOpenPicker() {
+        try (ActivityController<DeferredActivity> controller = Robolectric.buildActivity(DeferredActivity.class).setup()) {
+            DeferredActivity page = controller.get();
+            page.bindRealComposeLayout();
+            Shadows.shadowOf(page.getApplication()).checkActivities(true);
+            Intent missing = new Intent("dev.rebili.fixture.NONEXISTENT");
+            assertNull(missing.resolveActivity(page.getPackageManager()));
+            page.startActivityForResult(missing, 7);
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertEquals("这台设备没有可用的选择器/应用", org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
             assertNull(Shadows.shadowOf(page).getNextStartedActivityForResult());
         }
     }

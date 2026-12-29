@@ -43,7 +43,7 @@ public class PickImageUtilTest {
         assertEquals(4, multiple.getIntExtra("max_images", -1));
     }
 
-    @Test public void onlyPinnedPlatformCanUseAmbientReadAndOnlyForACanonicalSystemImage() {
+    @Test public void evenSystemMediastoreInForwardedResultRequiresARealGrant() {
         ProviderInfo provider = new ProviderInfo();
         provider.packageName = "dev.rebili.fixture.media"; provider.name = provider.packageName + ".Provider";
         provider.authority = "media"; provider.exported = true;
@@ -64,18 +64,15 @@ public class PickImageUtilTest {
             }
         };
         Uri valid = Uri.parse("content://media/external/images/media/7");
-        assertTrue(PickImageUtil.externallyReadable(permissions, valid, true));
-        assertFalse(PickImageUtil.externallyReadable(permissions, valid, false));
-        for (String path : Arrays.asList("internal/images/media/7", "external/video/media/7", "external/images/media",
-                "external/images/media/0", "external/images/media/7?query=x", "external/images/media/7#fragment")) {
-            assertFalse(path, PickImageUtil.externallyReadable(permissions, Uri.parse("content://media/" + path), true));
-        }
+        // Initial picker identity, a canonical row and ambient storage permission do not
+        // identify the ultimate sender of a forwarded result.
+        assertFalse(PickImageUtil.externallyReadable(permissions, valid));
         storage[0] = false;
-        assertFalse(PickImageUtil.externallyReadable(permissions, valid, true));
+        assertFalse(PickImageUtil.externallyReadable(permissions, valid));
         grant[0] = true;
-        assertTrue(PickImageUtil.externallyReadable(permissions, valid, false));
-        assertFalse(PickImageUtil.externallyReadable(permissions, Uri.parse("file:///sdcard/example.png"), true));
-        assertFalse(PickImageUtil.externallyReadable(permissions, Uri.parse("content://10@media/external/images/media/7"), true));
+        assertTrue(PickImageUtil.externallyReadable(permissions, valid));
+        assertFalse(PickImageUtil.externallyReadable(permissions, Uri.parse("file:///sdcard/example.png")));
+        assertFalse(PickImageUtil.externallyReadable(permissions, Uri.parse("content://10@media/external/images/media/7")));
     }
 
     @Test public void resultContractDeduplicatesOrderedClipsAndTreatsCancellationAsEmpty() {
