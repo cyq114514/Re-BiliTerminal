@@ -1807,4 +1807,14 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
             bitmap.recycle();
         }
     }
+
+    @Test(timeout = 60000)
+    public void commentEndHintFollowsViewport() throws Exception {
+        new EndHintDeviceContract(InstrumentationRegistry.getInstrumentation(), false).run();
+    }
+
+    @Test(timeout = 60000)
+    public void dynamicEndHintFollowsViewport() throws Exception {
+        new EndHintDeviceContract(InstrumentationRegistry.getInstrumentation(), true).run();
+    }
 }
