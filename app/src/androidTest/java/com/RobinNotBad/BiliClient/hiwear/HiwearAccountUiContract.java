@@ -67,6 +67,7 @@ public final class HiwearAccountUiContract {
     private int shotWidth,shotHeight;
     private final Rect entryViewport=new Rect();
     private int inputWindow=-1;
+    private InsetProbe insetProbe;
     private final AtomicReference<Boolean> keepSeen=new AtomicReference<>(),trustSeen=new AtomicReference<>();
     private HiwearSessions sessions;
     private ExecutorService worker;
@@ -166,6 +167,13 @@ public final class HiwearAccountUiContract {
                 openAccount();
             }
             waitFor(()->opens.get()==1 && text(page,R.id.hiwear_account_status).contains("未登录"));
+            if(Build.VERSION.SDK_INT==19&&"round-100".equals(tag)){
+                main(()->{
+                    android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+                    page.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                    if(dm.widthPixels==240&&dm.heightPixels==240){insetProbe=new InsetProbe(page);insetProbe.attach();}
+                });
+            }
             if(Build.VERSION.SDK_INT==30&&HiwearAccountVisualEvidence.wearEditorWitness(page)){
                 visual.stage("fixture-ime-select");
                 fixtureIme=Api30.prepare(runner,visual);fixtureIme.activate();
@@ -301,6 +309,9 @@ public final class HiwearAccountUiContract {
         finally{
             loginRelease.countDown();downloadRelease.countDown();
             Throwable cleanup=null;
+            // AFTER original success or red+original screenshot. Nothing observed/perturbed
+            // here is allowed to feed the existing acceptance, clicks, waits or retries.
+            if(insetProbe!=null)runInsetControl();
             cleanup=attempt(cleanup,()->{if(page!=null)finishPage(page);});
             cleanup=attempt(cleanup,()->{if(announcement!=null)finishPage(announcement);});
             cleanup=attempt(cleanup,()->{if(fixtureIme!=null)fixtureIme.restore();});
@@ -358,6 +369,88 @@ public final class HiwearAccountUiContract {
             if(cleanup!=null){if(primary!=null)primary.addSuppressed(cleanup);else {diagnose(null,null,cleanup);rethrow(cleanup);}}
         }
         receipt(); // only after real retirement, all fixture cleanup and density restoration
+    }
+
+    /** Numeric-only synthetic emulator diagnostics. No text, credentials, actions,
+     * window names or guessed owner; samples neither grant input nor mark a test pass. */
+    private static final class InsetProbe implements View.OnLayoutChangeListener,android.view.ViewTreeObserver.OnPreDrawListener {
+        final Activity a;final ScrollView scroll;final View child,button,parent,decor;
+        // Keep each of the first two inputs even if later account steps relayout often.
+        final java.util.List<java.util.ArrayDeque<String>> banks=Arrays.asList(
+                new java.util.ArrayDeque<>(),new java.util.ArrayDeque<>(),new java.util.ArrayDeque<>(),new java.util.ArrayDeque<>());
+        int stage,login,layouts;String prior="";
+        InsetProbe(Activity a){
+            this.a=a;scroll=a.findViewById(R.id.hiwear_account_scroll);child=scroll.getChildAt(0);
+            parent=(View)scroll.getParent();decor=a.getWindow().getDecorView();button=a.findViewById(R.id.hiwear_login);
+        }
+        void attach(){scroll.addOnLayoutChangeListener(this);scroll.getViewTreeObserver().addOnPreDrawListener(this);sample(0);}
+        void detach(){scroll.removeOnLayoutChangeListener(this);
+            if(scroll.getViewTreeObserver().isAlive())scroll.getViewTreeObserver().removeOnPreDrawListener(this);}
+        void phase(int next){stage=next;if(stage==3)login++;sample(1);}
+        public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){layouts++;sample(2);}
+        public boolean onPreDraw(){if(stage==1||stage==2||stage==3)sample(3);return true;}
+        void sample(int event){
+            int[] sc=new int[2],dc=new int[2],pc=new int[2],bc=new int[2];Rect win=new Rect();
+            scroll.getLocationOnScreen(sc);decor.getLocationOnScreen(dc);parent.getLocationOnScreen(pc);button.getLocationOnScreen(bc);
+            decor.getWindowVisibleDisplayFrame(win);
+            int ymax=Math.max(0,child.getHeight()-scroll.getHeight()+scroll.getPaddingTop()+scroll.getPaddingBottom());
+            String geom=stage+" "+login+" "+layouts+" "+(a.hasWindowFocus()?1:0)+" "+
+                    (scroll.isAttachedToWindow()?1:0)+" "+(a.getCurrentFocus() instanceof EditText?1:0)+" "+
+                    dc[1]+" "+pc[1]+" "+sc[1]+" "+scroll.getTop()+" "+scroll.getHeight()+" "+scroll.getScrollY()+" "+
+                    scroll.getPaddingTop()+" "+scroll.getPaddingBottom()+" "+child.getTop()+" "+child.getBottom()+" "+ymax+" "+
+                    bc[1]+" "+(scroll.canScrollVertically(1)?1:0)+" "+win.top+" "+win.bottom;
+            if(event==3&&geom.equals(prior))return;
+            prior=geom;java.util.ArrayDeque<String> rows=banks.get(stage==6?3:Math.min(2,login));
+            if(rows.size()>=48)rows.removeFirst();
+            rows.addLast(SystemClock.uptimeMillis()+" "+event+" "+geom);
+        }
+    }
+    private void probeFrames(InsetProbe probe)throws Exception {
+        // Bounded even if the activity has stopped drawing. Never wait for global idle.
+        CountDownLatch seen=new CountDownLatch(1);
+        main(()->probe.scroll.postOnAnimation(()->probe.scroll.postOnAnimation(seen::countDown)));
+        if(!seen.await(1,TimeUnit.SECONDS))throw new IOException("diagnostic frames absent");
+    }
+    private void runInsetControl(){
+        InsetProbe p=insetProbe;
+        // Preserve the original account's observed sequence (including first+second login).
+        // A green run may already have retired that page; operate on the currently attached
+        // account only, still after all existing assertions and before its ordinary cleanup.
+        final InsetProbe[] control={null};int[] layoutHeight={0};float[] translation={0};boolean[] changed={false};
+        try{
+            main(()->{p.detach();p.sample(4);
+                if(page!=null&&page.hasWindowFocus()&&!page.isDestroyed()){
+                    control[0]=page==p.a?p:new InsetProbe(page);InsetProbe q=control[0];
+                    if(!q.scroll.isAttachedToWindow()||q.scroll.getHeight()<3){control[0]=null;return;}
+                    q.attach();q.stage=6;q.sample(5);translation[0]=q.parent.getTranslationY();
+                    layoutHeight[0]=q.scroll.getLayoutParams().height;
+                    ViewGroup.LayoutParams lp=q.scroll.getLayoutParams();lp.height=q.scroll.getHeight()-1;
+                    changed[0]=true;q.parent.setTranslationY(translation[0]-141);q.scroll.setLayoutParams(lp);
+                }});
+            if(control[0]!=null){
+                InsetProbe q=control[0];probeFrames(q);
+                main(()->{q.sample(6);q.parent.setTranslationY(translation[0]);});
+                probeFrames(q);
+                main(()->{q.sample(7);ViewGroup.LayoutParams lp=q.scroll.getLayoutParams();lp.height=layoutHeight[0];
+                    q.scroll.setLayoutParams(lp);});
+                probeFrames(q);main(()->q.sample(8));
+            }
+        }catch(Exception diagnosticOnly){/* no substitute verdict */}
+        finally{
+            try{main(()->{if(control[0]!=null){
+                InsetProbe q=control[0];q.detach();
+                if(changed[0]){q.parent.setTranslationY(translation[0]);ViewGroup.LayoutParams lp=q.scroll.getLayoutParams();
+                    if(lp.height!=layoutHeight[0]){lp.height=layoutHeight[0];q.scroll.setLayoutParams(lp);}}
+            }});}catch(RuntimeException ignored){/* normal fixture retirement follows */}
+            try{
+                File dir=new File(context.getFilesDir(),"hiwear-account");
+                if(dir.isDirectory()||dir.mkdirs())try(PrintWriter out=new PrintWriter(new File(dir,"hiwear-account-round-100-inset.tsv"),"UTF-8")){
+                    for(java.util.ArrayDeque<String> rows:p.banks)for(String row:rows)out.println(row);
+                    if(control[0]!=null&&control[0]!=p)for(java.util.ArrayDeque<String> rows:control[0].banks)
+                        for(String row:rows)out.println(row);
+                }
+            }catch(IOException ignored){/* the host explicitly marks an absent diagnostic */}
+        }
     }
 
     interface Cleanup {void run()throws Exception;}
@@ -865,6 +958,11 @@ public final class HiwearAccountUiContract {
     private void tap(Activity a,String action,Find finder)throws Exception{
         // The diagnostic names the known fixture call site; never emit the
         // runtime resource ID or view text as a host-visible category.
+        if(insetProbe!=null&&a==insetProbe.a){
+            int event="login".equals(action)?3:"login-name".equals(action)?1:"login-password".equals(action)?2:
+                    "verify".equals(action)?4:"logout".equals(action)?5:0;
+            main(()->insetProbe.phase(event));
+        }
         visual.stage("tap-"+action);
         diagnosticTarget=null;TextView view=target(finder);diagnosticTarget=view;
         if(view instanceof EditText)inputWindow=visual.focusEditor(a,(EditText)view,scrollId(a));

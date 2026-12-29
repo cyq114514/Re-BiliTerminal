@@ -453,6 +453,17 @@ run_suite() {
             | tr -d '\r' | grep -Ex 'child=[0-9]+,[0-9]+ range=[0-9]+ y=-?[0-9]+ forward=(true|false) identity=(true|false) viewport=(-?[0-9]+ ){4}ink=(-?[0-9]+ ){4}drags=(-?[0-9]+,-?[0-9]+;){1,97}' \
             | tee legacy-evidence/bottom-square-100.txt || printf 'Bottom geometry unavailable.\n'
     fi
+    # Optional, test-only, fixed API19 240px, non-verdict numeric sidecar. Never
+    # export a raw guest file. Reject size, row count or non-numeric fields first.
+    if [[ $API == 19 && $suite == hiwear-account && $scale == 100 ]]; then
+        local sample="$RUNNER_TEMP/hiwear-inset.raw"
+        if timeout 5 adb exec-out run-as "$app" cat files/hiwear-account/hiwear-account-round-100-inset.tsv | head -c 65537 >"$sample" &&
+            python3 -B scripts/legacy-resources/hiwear_inset_probe.py "$sample" legacy-evidence/hiwear-inset-19.tsv; then
+            printf 'HiWear inset probe available (diagnostic only)\n'
+        else
+            printf 'HiWear inset probe unavailable; original verdict unchanged\n'
+        fi
+    fi
     local proof_rc=0
     python3 -B scripts/legacy-resources/evidence.py result "$out" "$API" "$suite" "$scale" || proof_rc=$?
     # Only the synthetic API21 AVD, after the original evidence gate failed.
