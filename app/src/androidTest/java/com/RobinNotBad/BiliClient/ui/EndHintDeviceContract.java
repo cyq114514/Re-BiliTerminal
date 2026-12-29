@@ -16,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.dynamic.DynamicActivity;
+import com.RobinNotBad.BiliClient.activity.dynamic.TopicDynamicActivity;
 import com.RobinNotBad.BiliClient.activity.reply.ReplyFragment;
 import com.RobinNotBad.BiliClient.activity.settings.SettingRepliesActivity;
 import com.RobinNotBad.BiliClient.helper.TutorialProgress;
@@ -44,6 +45,7 @@ final class EndHintDeviceContract {
     private final AtomicInteger pages = new AtomicInteger();
     private final CountDownLatch releaseAppend = new CountDownLatch(1);
     private boolean append;
+    private boolean emptyTopic;
     private Activity screen;
     private RecyclerView list;
     private ReplyFragment replies;
@@ -90,6 +92,11 @@ final class EndHintDeviceContract {
             return "{\"code\":0,\"data\":{\"wbi_img\":{\"img_url\":\"" + img + "\",\"sub_url\":\"" + img + "\"}}}";
         }
         if (path.equals("/x/polymer/web-dynamic/v1/portal")) return "{\"code\":0,\"data\":{\"up_list\":[]}}";
+        if (emptyTopic && path.equals("/x/polymer/web-dynamic/v1/feed/topic")
+                && "42".equals(r.url().queryParameter("topic_id"))) {
+            pages.incrementAndGet();
+            return "{\"code\":0,\"data\":{\"has_more\":false,\"topic_card_list\":[]}}";
+        }
         if (dynamic ? path.equals("/x/polymer/web-dynamic/v1/feed/all")
                 : (path.equals("/x/v2/reply/wbi/main") || path.equals("/x/v2/reply/main"))
                 && Long.toString(OID).equals(r.url().queryParameter("oid"))) {
@@ -114,6 +121,11 @@ final class EndHintDeviceContract {
             EndHintDeviceContract delayed = new EndHintDeviceContract(runner, dynamic);
             delayed.append = true;
             delayed.exercise();
+        }
+        if (dynamic) {
+            EndHintDeviceContract topic = new EndHintDeviceContract(runner, true);
+            topic.emptyTopic = true;
+            topic.exercise();
         }
     }
 
@@ -145,8 +157,10 @@ final class EndHintDeviceContract {
         OkHttpClient original = clients.getAndSet(fixture);
         try {
             assertTrue(prefs.edit().putInt(key, Integer.MAX_VALUE).commit());
-            screen = runner.startActivitySync(new Intent(context, dynamic ? DynamicActivity.class
-                    : SettingRepliesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Intent intent = new Intent(context, emptyTopic ? TopicDynamicActivity.class
+                    : dynamic ? DynamicActivity.class : SettingRepliesActivity.class);
+            if (emptyTopic) intent.putExtra("topicId", 42L).putExtra("name", "fixture");
+            screen = runner.startActivitySync(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             main(() -> {
                 if (dynamic) {
                     list = ((DynamicActivity) screen).recyclerView;
@@ -162,6 +176,15 @@ final class EndHintDeviceContract {
                     tip = replies.requireView().findViewById(R.id.loadMoreTip);
                 }
             });
+            if (emptyTopic) {
+                await("empty topic end", () -> screen.hasWindowFocus() && ((DynamicActivity) screen).bottom
+                        && list.getAdapter() != null && list.getAdapter().getItemCount() == 0
+                        && !list.hasPendingAdapterUpdates() && !list.canScrollVertically(1)
+                        && tip.isShown() && screen.getString(R.string.load_more_no_more).contentEquals(tip.getText()));
+                await("empty topic timeout", () -> tip.getVisibility() == View.GONE);
+                assertEquals(1, pages.get());
+                return;
+            }
             if (append) {
                 await("first page", () -> screen.hasWindowFocus() && list.getAdapter() != null
                         && list.getAdapter().getItemCount() >= 18 && !list.hasPendingAdapterUpdates()

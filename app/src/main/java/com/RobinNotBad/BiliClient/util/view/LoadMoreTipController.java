@@ -188,6 +188,7 @@ public final class LoadMoreTipController {
         private boolean terminal;
         // 单次到达只展示一次。定时器隐藏后，重复 render 和布局不能重新弹起。
         private boolean consumed;
+        private int shownCount, shownHeight, firstPosition, firstTop;
 
         EndViewport(RecyclerView list, Lifecycle lifecycle) {
             this.list = list;
@@ -251,8 +252,14 @@ public final class LoadMoreTipController {
                 if (!terminal || !list.isShown() || list.hasPendingAdapterUpdates()
                         || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
                 RecyclerView.LayoutManager layout = list.getLayoutManager();
-                if (layout == null || layout.getItemCount() == 0) return;
-                View last = layout.findViewByPosition(layout.getItemCount() - 1);
+                if (layout == null || list.getAdapter() == null) return;
+                int count = layout.getItemCount();
+                // 话题页没有固定表头。服务端确认的空末页沿用原提示；EMPTY/ERROR 不会走到此处。
+                if (count == 0) {
+                    if (!consumed) showOnce();
+                    return;
+                }
+                View last = layout.findViewByPosition(count - 1);
                 // 仅在已显示时补回提示条自己占用的高度，避免布局收缩被当作离开底部。
                 int edge = list.getHeight() - list.getPaddingBottom();
                 if (state == LoadMoreTipPolicy.State.END) {
@@ -261,6 +268,11 @@ public final class LoadMoreTipController {
                         ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) tip.getLayoutParams();
                         edge += lp.topMargin + lp.bottomMargin;
                     }
+                    // 矮末行可能因提示条本身缩小列表而完全被回收。仅保留同一锚点的原计时。
+                    View first = layout.getChildAt(0);
+                    if (last == null && first != null && count == shownCount
+                            && list.getHeight() < shownHeight && edge + list.getPaddingBottom() >= shownHeight
+                            && layout.getPosition(first) == firstPosition && first.getTop() == firstTop) return;
                 }
                 // 图片/长评论高度不一，不能只检查最后一项是否已经绑定或露头。
                 if (last != null) layout.getDecoratedBoundsWithMargins(last, bounds);
@@ -276,6 +288,12 @@ public final class LoadMoreTipController {
 
         private void showOnce() {
             consumed = true;
+            RecyclerView.LayoutManager layout = list.getLayoutManager();
+            View first = layout == null ? null : layout.getChildAt(0);
+            shownCount = first == null ? 0 : layout.getItemCount();
+            shownHeight = list.getHeight();
+            firstPosition = first == null ? RecyclerView.NO_POSITION : layout.getPosition(first);
+            firstTop = first == null ? 0 : first.getTop();
             draw(LoadMoreTipPolicy.State.END);
         }
 

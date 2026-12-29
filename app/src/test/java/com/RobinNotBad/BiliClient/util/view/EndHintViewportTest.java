@@ -32,10 +32,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class EndHintViewportTest {
     private static final class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         int count = 1;
+        int height = 160;
         @Override public int getItemCount() { return count; }
         @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
             View row = new View(parent.getContext());
-            row.setLayoutParams(new RecyclerView.LayoutParams(-1, 160));
+            row.setLayoutParams(new RecyclerView.LayoutParams(-1, height));
             return new RecyclerView.ViewHolder(row) {};
         }
         @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {}
@@ -99,6 +100,50 @@ public class EndHintViewportTest {
             page.list.scrollBy(0, 2000);
             page.frame();
             assertEquals(END, page.controller.getState());
+            page.controller.release();
+        }
+    }
+
+    @Test public void emptyTerminalTopicStillShowsUnlessEmptyViewTakesPriority() {
+        try (var host = Robolectric.buildActivity(FragmentActivity.class)) {
+            host.get().setTheme(R.style.Theme_BiliClient);
+            Page page = new Page(host.setup().get());
+            page.rows.count = 0;
+            page.rows.notifyItemRemoved(0);
+            page.controller.render(LoadMoreTipPolicy.stateOf(false, false, true, true));
+            page.frame();
+            assertEquals(View.GONE, page.tip.getVisibility());
+            page.controller.render(LoadMoreTipPolicy.stateOf(false, false, true, false));
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            shadowOf(Looper.getMainLooper()).idleFor(2001, TimeUnit.MILLISECONDS);
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
+            page.controller.release();
+        }
+    }
+
+    @Test public void tallFooterRecyclingTinyLastRowDoesNotRestartTheTimer() {
+        try (var host = Robolectric.buildActivity(FragmentActivity.class)) {
+            host.get().setTheme(R.style.Theme_BiliClient);
+            Page page = new Page(host.setup().get());
+            page.rows.height = 16;
+            page.rows.count = 60;
+            page.list.setAdapter(page.rows);
+            page.tip.setMinHeight(144);
+            page.frame();
+            page.controller.render(END);
+            page.list.scrollBy(0, 2000);
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            page.frame();
+            assertNull(page.list.getLayoutManager().findViewByPosition(59));
+            assertEquals(END, page.controller.getState());
+            page.frame();
+            shadowOf(Looper.getMainLooper()).idleFor(2001, TimeUnit.MILLISECONDS);
+            page.frame();
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
             page.controller.release();
         }
     }
