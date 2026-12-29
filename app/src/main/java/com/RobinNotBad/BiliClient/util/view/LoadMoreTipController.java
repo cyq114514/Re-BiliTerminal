@@ -1,12 +1,17 @@
 package com.RobinNotBad.BiliClient.util.view;
 
 import android.content.Context;
-import android.graphics.Paint;
+import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.view.OneShotPreDrawListener;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.ui.theme.ThemeManager;
@@ -48,8 +53,23 @@ public final class LoadMoreTipController {
         this.onRetry = onRetry;
     }
 
-    /** 按状态重画。任何一次重画都先撤掉上一次的自动收起定时器。 */
+    private EndViewport viewport;
+
+    /** 评论与动态会预取末页。游标到底不代表用户已经看完了新插入的行。 */
+    public void followEnd(RecyclerView list, LifecycleOwner owner) {
+        if (viewport != null) viewport.release();
+        viewport = new EndViewport(list, owner.getLifecycle());
+    }
+
     public void render(LoadMoreTipPolicy.State newState) {
+        if (viewport != null) {
+            viewport.setTerminal(newState == LoadMoreTipPolicy.State.END);
+            if (newState == LoadMoreTipPolicy.State.END) return;
+        }
+        draw(newState);
+    }
+
+    private void draw(LoadMoreTipPolicy.State newState) {
         if (tip == null) return;
         if (newState == null) newState = LoadMoreTipPolicy.State.HIDDEN;
         if (newState == state) return; // 幂等：同一状态重复绘制不重启定时器
@@ -159,8 +179,147 @@ public final class LoadMoreTipController {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
+    private final class EndViewport extends RecyclerView.OnScrollListener implements LifecycleEventObserver,
+            View.OnAttachStateChangeListener, View.OnLayoutChangeListener {
+        private final RecyclerView list;
+        private final Lifecycle lifecycle;
+        private final Rect bounds = new Rect();
+        private OneShotPreDrawListener pending;
+        private boolean terminal;
+        // 单次到达只展示一次。定时器隐藏后，重复 render 和布局不能重新弹起。
+        private boolean consumed;
+        private int shownCount, shownHeight, firstPosition, firstTop;
+
+        EndViewport(RecyclerView list, Lifecycle lifecycle) {
+            this.list = list;
+            this.lifecycle = lifecycle;
+            list.addOnScrollListener(this);
+            list.addOnAttachStateChangeListener(this);
+            list.addOnLayoutChangeListener(this);
+            lifecycle.addObserver(this);
+        }
+
+        void setTerminal(boolean end) {
+            if (terminal == end) return;
+            terminal = end;
+            consumed = false;
+            cancelPending();
+            if (end) {
+                draw(LoadMoreTipPolicy.State.HIDDEN);
+                // 尚未设置适配器的静态列表没有可滚动内容。
+                if (list.getAdapter() == null && lifecycle.getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                        && list.isShown()) showOnce();
+                else schedule();
+            }
+        }
+
+        @Override public void onStateChanged(LifecycleOwner owner, Lifecycle.Event event) {
+            if (event == Lifecycle.Event.ON_RESUME) schedule();
+            if (event == Lifecycle.Event.ON_PAUSE) hide();
+        }
+
+        @Override public void onViewAttachedToWindow(View v) { schedule(); }
+        @Override public void onViewDetachedFromWindow(View v) { hide(); }
+        @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                              int oldL, int oldT, int oldR, int oldB) {
+            schedule();
+        }
+
+        private void hide() {
+            cancelPending();
+            if (state == LoadMoreTipPolicy.State.END) draw(LoadMoreTipPolicy.State.HIDDEN);
+        }
+
+        @Override public void onScrolled(RecyclerView view, int dx, int dy) {
+            if (!terminal) return;
+            if (dy < 0) {
+                // 隐藏底栏会把空间还给列表，不能把紧接着的重排误当作重新到底。
+                consumed = true;
+                hide();
+            } else {
+                if (dy > 0 && state != LoadMoreTipPolicy.State.END) consumed = false;
+                schedule();
+            }
+        }
+
+        @Override public void onScrollStateChanged(RecyclerView view, int next) {
+            if (next == RecyclerView.SCROLL_STATE_IDLE) schedule();
+        }
+
+        private void schedule() {
+            if (!terminal || pending != null || !lifecycle.getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                    || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
+            pending = OneShotPreDrawListener.add(list, () -> {
+                pending = null;
+                if (!terminal || !list.isShown() || list.hasPendingAdapterUpdates()
+                        || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
+                RecyclerView.LayoutManager layout = list.getLayoutManager();
+                if (layout == null || list.getAdapter() == null) return;
+                int count = layout.getItemCount();
+                // 话题页没有固定表头。服务端确认的空末页沿用原提示；EMPTY/ERROR 不会走到此处。
+                if (count == 0) {
+                    if (!consumed) showOnce();
+                    return;
+                }
+                View last = layout.findViewByPosition(count - 1);
+                // 仅在已显示时补回提示条自己占用的高度，避免布局收缩被当作离开底部。
+                int edge = list.getHeight() - list.getPaddingBottom();
+                if (state == LoadMoreTipPolicy.State.END) {
+                    edge += tip.getHeight();
+                    if (tip.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) tip.getLayoutParams();
+                        edge += lp.topMargin + lp.bottomMargin;
+                    }
+                    // 矮末行可能因提示条本身缩小列表而完全被回收。仅保留同一锚点的原计时。
+                    View first = layout.getChildAt(0);
+                    if (last == null && first != null && count == shownCount
+                            && list.getHeight() < shownHeight && edge + list.getPaddingBottom() >= shownHeight
+                            && layout.getPosition(first) == firstPosition && first.getTop() == firstTop) return;
+                }
+                // 图片/长评论高度不一，不能只检查最后一项是否已经绑定或露头。
+                if (last != null) layout.getDecoratedBoundsWithMargins(last, bounds);
+                if (last == null || bounds.bottom > edge) {
+                    // 几何变化可以收起提示，但只有实际向末尾滚动才能重新触发。
+                    hide();
+                } else if (!consumed) {
+                    showOnce();
+                }
+            });
+            list.invalidate();
+        }
+
+        private void showOnce() {
+            consumed = true;
+            RecyclerView.LayoutManager layout = list.getLayoutManager();
+            View first = layout == null ? null : layout.getChildAt(0);
+            shownCount = first == null ? 0 : layout.getItemCount();
+            shownHeight = list.getHeight();
+            firstPosition = first == null ? RecyclerView.NO_POSITION : layout.getPosition(first);
+            firstTop = first == null ? 0 : first.getTop();
+            draw(LoadMoreTipPolicy.State.END);
+        }
+
+        private void cancelPending() {
+            if (pending != null) pending.removeListener();
+            pending = null;
+        }
+
+        void release() {
+            cancelPending();
+            list.removeOnScrollListener(this);
+            list.removeOnAttachStateChangeListener(this);
+            list.removeOnLayoutChangeListener(this);
+            lifecycle.removeObserver(this);
+            if (state == LoadMoreTipPolicy.State.END) draw(LoadMoreTipPolicy.State.HIDDEN);
+        }
+    }
+
     /** 页面销毁时撤掉还没到点的自动收起与点击引用。 */
     public void release() {
+        if (viewport != null) {
+            viewport.release();
+            viewport = null;
+        }
         if (tip == null) return;
         tip.removeCallbacks(hideTask);
         tip.setOnClickListener(null);

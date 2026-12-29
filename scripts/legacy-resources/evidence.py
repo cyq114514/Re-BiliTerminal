@@ -1539,7 +1539,8 @@ def verify_result(text, api, suite, scale):
                 check(after < lines.index(results[0]) and lines[after] == "INSTRUMENTATION_STATUS_CODE: 0",
                       "unpaired comment paging stage")
                 stages.append(line[len(marker):])
-        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
+        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback",
+                  "comment-end-viewport", "dynamic-end-viewport"],
               "missing, repeated or out-of-order comment pagination stages")
     if suite=="hiwear-account":
         grouped=account_raw(text,"legacy",scale,expected_native="0")  # pinned Nexus One / wearos_square legacy lanes

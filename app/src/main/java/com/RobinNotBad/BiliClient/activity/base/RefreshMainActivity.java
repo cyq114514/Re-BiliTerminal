@@ -37,6 +37,11 @@ public class RefreshMainActivity extends InstanceActivity {
 
     /** 底部加载状态条（与 RefreshListActivity 共用同一套策略/控制器）。 */
     private LoadMoreTipController loadMoreTip;
+
+    protected final void followListEnd() {
+        loadMoreTip.followEnd(recyclerView, this);
+    }
+
     private final Object loadStateLock = new Object();
     private volatile boolean loadingMore = false;
     private volatile boolean loadFailed = false;
@@ -385,6 +390,7 @@ public class RefreshMainActivity extends InstanceActivity {
     @Override
     protected void onDestroy() {
         if (loadMoreTip != null) loadMoreTip.release();
+        loadMoreTip = null;
         super.onDestroy();
     }
 }
