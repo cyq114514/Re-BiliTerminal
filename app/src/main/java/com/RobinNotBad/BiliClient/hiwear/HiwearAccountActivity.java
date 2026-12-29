@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.text.InputFilter;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -95,13 +96,16 @@ public final class HiwearAccountActivity extends BaseActivity {
             scroll.setClipToPadding(false);
             Runnable update=()->{
                 if(scroll.getHeight()<=0||scroll.getWidth()<=0)return;
+                Integer layoutTop=unpannedScreenTop(scroll,getWindow().getDecorView());
+                if(layoutTop==null)return; // keep the last valid padding
                 android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
                 getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                if(dm.widthPixels<=0||dm.heightPixels<=0)return;
                 int side=getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
                 int inset=com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(dm.widthPixels,dm.heightPixels,
                         Math.max(0,scroll.getWidth()-scroll.getPaddingLeft()-scroll.getPaddingRight()-2*side));
-                int[] pos=new int[2];scroll.getLocationOnScreen(pos);int height=scroll.getHeight();
-                int top=Math.max(oldTop,inset-pos[1]),bottom=Math.max(oldBottom,pos[1]+height+inset-dm.heightPixels);
+                int height=scroll.getHeight();
+                int top=Math.max(oldTop,inset-layoutTop),bottom=Math.max(oldBottom,layoutTop+height+inset-dm.heightPixels);
                 if(top+bottom>=height){top=oldTop;bottom=oldBottom;}
                 if(scroll.getPaddingTop()!=top||scroll.getPaddingBottom()!=bottom)
                     scroll.setPadding(scroll.getPaddingLeft(),top,scroll.getPaddingRight(),bottom);
@@ -137,6 +141,33 @@ public final class HiwearAccountActivity extends BaseActivity {
         query.setOnClickListener(v->queryAttachments());
         refresh.setOnClickListener(v->refreshHistory());
         updateControls();
+    }
+
+    /**
+     * Round padding is persistent layout geometry, not the current animated screen
+     * position. Legacy Android can pan the entire window to reveal an editor; on
+     * restoration only the drawing coordinates change (no layout callback).
+     * Both location APIs include that pan and ancestor translations; their
+     * difference is the actual window origin. Add the untransformed layout chain
+     * up to DecorView, subtracting real ancestor scroll exactly once. Do not
+     * subtract this ScrollView's own content position or assume the window starts
+     * at physical screen Y=0.
+     */
+    private static Integer unpannedScreenTop(View view,View decor) {
+        if(!view.isAttachedToWindow()||!decor.isAttachedToWindow()||view.getRootView()!=decor)return null;
+        int[] screen=new int[2],window=new int[2];
+        view.getLocationOnScreen(screen);view.getLocationInWindow(window);
+        long top=(long)screen[1]-window[1];
+        View current=view;
+        while(current!=decor){
+            top+=current.getTop();
+            ViewParent parent=current.getParent();
+            if(!(parent instanceof View))return null;
+            current=(View)parent;
+            top-=current.getScrollY();
+        }
+        top+=decor.getTop();
+        return top<Integer.MIN_VALUE||top>Integer.MAX_VALUE?null:(int)top;
     }
 
     /** Announcements/local history should open without an automatically focused

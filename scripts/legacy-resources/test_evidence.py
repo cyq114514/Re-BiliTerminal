@@ -504,8 +504,9 @@ class LegacyEvidence(unittest.TestCase):
             out.append(f"ACCOUNT_UI_FRAME account-{shape}-{scale} {stage} sha={first},{second} px=240x240 "
                        f"owner={owner} window={window} native={native} logical={logical} "
                        f"viewport=0,20,240,240 point=120,110 ink=90,90,150,130 q=700,720 contrast=50,45 checked={state} consentMask={consents} scroll={10*i}")
+        inset_geometry="0,38,-103,1,202,33,"+("0,33,0,32,0,31,0,28" if native=="1" or logical else "0,0,0,0,0,0,0,0")
         out.append(f"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
-                   "backup=true history=true exported=true sharedChooser=true restored=true width=240 height=240")
+                   f"backup=true history=true exported=true sharedChooser=true restored=true stableInsets=true insetGeometry={inset_geometry} width=240 height=240")
         return out
 
     @staticmethod
@@ -547,6 +548,7 @@ class LegacyEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):account_raw(inline_standard,"standard",expected_native="0")
         for bad in (good.replace(self.account_envelope(self.account_records("round","180"),"legacy"),""),
                     good.replace("account-round","account-square"),good.replace("restored=true","restored=false",1),
+                    good.replace("stableInsets=true","stableInsets=false",1),good.replace(" stableInsets=true","",1),good.replace("202,33,0,33,0,32","202,33,0,33,136,0",1),
                     good.replace("px=240x240","px=320x240",1),good.replace("q=700,720","q=44,720",1),
                     good.replace("contrast=50,45","contrast=0,45",1),good.replace("checked=0","checked=1",1),
                     good.replace("consentMask=0","consentMask=1",1),
