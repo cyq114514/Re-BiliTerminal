@@ -60,7 +60,8 @@ class Api30ManualOwnerTest(unittest.TestCase):
         }""".replace("POLICY",policy)
         self.run_java(program)
         self.assertIn("root.refresh()&&root.getWindowId()==id",s)
-        self.assertIn("w.isActive()&&w.isFocused()&&root.isVisibleToUser()",s)
+        self.assertIn("exactRoot=ownFreshRoot&&w.isActive()&&w.isFocused()",s)
+        self.assertIn("&&(rootVisibility=(root.isVisibleToUser()?1:0))==1",s)
         self.assertIn("ownFreshRoot,foreignApplicationActive",s)
         self.assertIn("if(manualInvisible)return manualVisibleRegistryOwner(a,local,before)",s)
         self.assertIn("before!=null&&sameManualOwner(before,manualPin)&&currentManualOwner(a,local)",s)
@@ -87,6 +88,7 @@ class Api30ManualOwnerTest(unittest.TestCase):
         enum OwnerProbe {EXACT,REGISTRY}
         OwnerProbe outcome;Object runner=new Object();
         String manualRejection;
+        PointerWindow manualFirstFocus,manualSecondFocus;
         int manualRegistryAttempts,manualRegistryAccepted,manualRegistryFailed;
         Object stable=new Object(),changed=new Object();Object manualPin=stable;
         boolean changeFirst,changeSecond;
@@ -104,6 +106,9 @@ class Api30ManualOwnerTest(unittest.TestCase):
           need(m.manualVisibleRegistryOwner(new Activity(),7,m.stable)==(accepted?7:-1));
           need(Api21.calls==2&&m.manualRegistryAttempts==1&&m.manualRegistryAccepted==(accepted?1:0)&&m.manualRegistryFailed==(accepted?0:1));
           need(m.outcome==(accepted?OwnerProbe.EXACT:OwnerProbe.REGISTRY));
+          if("root-or-focus".equals(m.manualRejection)){
+            need(!accepted&&m.manualFirstFocus==first&&m.manualSecondFocus==second);
+          }else need(m.manualFirstFocus==null&&m.manualSecondFocus==null);
         }
         public static void main(String[] args){
           run(yes(),yes(),false,false,true);
@@ -121,6 +126,37 @@ class Api30ManualOwnerTest(unittest.TestCase):
         }
         }""".replace("POLICY",policy).replace("FALLBACK",fallback.replace("ManualOwner initial","Object initial"))
         self.run_java(program)
+
+    def test_retained_focus_metadata_does_not_infer_unobserved_root(self):
+        s=SRC.read_text()
+        source=s[s.index("    static final class PointerWindow {"):s.index("    // BEGIN HIWEAR WINDOW PATH")]
+        program=r"""class ManualOwner{
+        METADATA
+        static void check(String got,String expected){
+          if(!java.util.Objects.equals(got,expected))throw new AssertionError(got);
+        }
+        static PointerWindow sample(boolean exact,int a,int f,boolean oa,boolean of,int v){
+          return new PointerWindow(true,exact,false,false,true,"not diagnostic","not diagnostic",a,f,oa,of,v);
+        }
+        public static void main(String[] args){
+          check(manualFocusFields(sample(true,1,1,true,true,1)),"1,1,true,true,true");
+          check(manualFocusFields(sample(false,1,1,true,true,0)),"1,1,true,true,false");
+          check(manualFocusFields(sample(false,0,1,false,true,-1)),"0,1,false,true,u");
+          check(manualFocusFields(sample(false,2,1,true,true,1)),"2,1,true,true,true");
+          check(manualFocusFields(sample(false,1,1,true,true,-1)),null);
+          check(manualFocusFields(sample(false,1,1,false,true,0)),null);
+          check(manualFocusFields(sample(false,0,1,true,true,0)),null);
+          check(manualFocusFields(sample(false,100,1,true,true,0)),null);
+          check(manualFocusFields(sample(false,1,1,true,true,1)),null);
+          check(manualFocusFields(null),null);
+        }
+        }""".replace("METADATA",source)
+        self.run_java(program)
+        # The original pointer queries stay the only calls in the fallback.
+        fallback=s[s.index("    private int manualVisibleRegistryOwner("):s.index("    private int ownedWindow(")]
+        self.assertEqual(fallback.count("Api21.pointer("),2)
+        failure=s[s.index("    public void failure("):s.index('note("manual-root-focus first=')]
+        self.assertIn('manualFocusFields(manualFirstFocus)',failure)
 
     def test_original_timeout_cannot_be_accepted_late(self):
         s=SRC.read_text()

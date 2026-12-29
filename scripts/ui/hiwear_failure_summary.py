@@ -94,6 +94,7 @@ def account_summary(data, tag):
     # Sidecar contract-line numbers alone do not prove a class/file identity:
     # derive location from the exact runner's legacy stack or JUnit below.
     summary = [f"HiWear diagnostic {tag} phase={phase} exception={exc}"]
+    registry_timeout = 0
     # Only a unique, complete categorical owner-timeout immediately before the
     # first failure in the same fixed phase. Never log registry/owner IDs,
     # package strings, text or input. These are observations, not verdicts.
@@ -109,6 +110,8 @@ def account_summary(data, tag):
             if values[0] <= 80 and sum(values[1:]) == values[0]:
                 counts = " ".join(f"{name}={count}" for name, count in zip(OWNER_PROBES, values[1:]))
                 summary.append(f"HiWear owner timeout {tag} phase={phase} samples={values[0]} {counts}")
+                if values[0] == values[1 + OWNER_PROBES.index("registry")]:
+                    registry_timeout = values[0]
     if exc == "AssertionError" and phase == "tap-login-name":
         position = lines.index(failure[0])
         markers = [line for line in lines if b" ime-timeout " in line]
@@ -150,7 +153,41 @@ def account_summary(data, tag):
                                           rb"(initial|return) (unknown|ime|route|root-or-focus|geometry|token)", reasons[0])
                     if reason:
                         summary.append(f"HiWear last registry rejection {tag} {reason[1].decode('ascii')} {reason[2].decode('ascii')}")
+                        # Bind to this exact failed owner wait, not a prior success,
+                        # a later diagnostic query or arbitrary window metadata.
+                        if (exc == "AssertionError" and registry_timeout
+                                and attempted >= registry_timeout and failed >= registry_timeout
+                                and reason[2] == b"root-or-focus"):
+                            samples = [line for line in lines[1:] if b" manual-root-focus " in line]
+                            if len(samples) == 1 and lines[position+3:position+4] == samples:
+                                pair = manual_focus_summary(samples[0])
+                                if pair:
+                                    summary.append(f"HiWear rejected registry pair {tag} {pair}")
     return True, summary
+
+
+def manual_focus_summary(line):
+    count = rb"(0|[1-9][0-9]?)"
+    flag = rb"(true|false)"
+    sample = b",".join((count, count, flag, flag, rb"(true|false|u)"))
+    both = re.fullmatch(rb"[0-9]{1,12} tap-notice-attachment manual-root-focus first="
+                        + sample + rb" second=" + sample, line)
+    if both is None:
+        return ""
+    parsed = []
+    for groups in (both.groups()[:5], both.groups()[5:]):
+        active, focused = int(groups[0]), int(groups[1])
+        own_active, own_focused = groups[2:4]
+        visible = groups[4]
+        if ((own_active == b"true" and active == 0)
+                or (own_focused == b"true" and focused == 0)
+                or ((visible != b"u") != (own_active == own_focused == b"true"))):
+            return ""
+        exact = active == focused == 1 and own_active == own_focused == visible == b"true"
+        parsed.append((exact, ",".join(part.decode("ascii") for part in groups)))
+    if parsed[0][0] and parsed[1][0]:
+        return ""  # The root-or-focus rejection cannot contain two exact roots.
+    return "first=" + parsed[0][1] + " second=" + parsed[1][1]
 
 
 def original_suite(xml_bytes, exact_outer=False):
