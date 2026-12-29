@@ -315,6 +315,7 @@ if [[ "$api" == 19 || "$api" == 21 ]]; then
     done
 fi
 # Diagnostic separate route, not mixed into paired direct measurements. No preexisting account needed.
+short_spec=("${spec[@]}")
 lanes=(default old indexed indexed302 p2)
 if [[ "$api" != 19 ]]; then
     # Two independent repetitions: source and IJK are recreated; the fixture requires
@@ -398,8 +399,14 @@ for mode in "${modes[@]}"; do
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
-timeout 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane midplay -e fixtureCa "$ca" \
-    "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/midplay.txt"
-grep -F "PASS DASH-MIDPLAY api=$api " "$out/midplay.txt"
-if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$out/midplay.txt"; then exit 1; fi
+midplay_failed=0
+for lane in midplay midplay-indexed; do
+    evidence="$out/$lane.txt"
+    if ! timeout 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+        -e vi "${short_spec[0]}" -e vx "${short_spec[1]}" -e ai "${short_spec[2]}" -e ax "${short_spec[3]}" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then midplay_failed=1; fi
+    if ! grep -F "PASS DASH-MIDPLAY api=$api " "$evidence"; then midplay_failed=1; fi
+    if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then midplay_failed=1; fi
+done
+test "$midplay_failed" = 0
 if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" core-end "$out"; else native_geometry end; fi

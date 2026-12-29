@@ -1,5 +1,7 @@
 package com.RobinNotBad.BiliClient.service.dashqa;
 
+import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -25,12 +27,19 @@ import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okhttp3.MediaType;
-import okhttp3.mockwebserver.*;
-import okio.Buffer;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
 /** Disposable guest, real player and gestures. No synthetic completion or seek callbacks. */
-final class MidplayResumeCheck extends Dispatcher {
+final class MidplayResumeCheck {
     private static void check(boolean value,String message) {
         if (!value) throw new AssertionError(message);
     }
@@ -39,7 +48,7 @@ final class MidplayResumeCheck extends Dispatcher {
     private final AtomicInteger cuts = new AtomicInteger(), restored = new AtomicInteger(), invalid = new AtomicInteger();
     private volatile boolean online;
 
-    private MidplayResumeCheck(OkHttpClient client,String prefix) throws Exception {
+    MidplayResumeCheck(OkHttpClient client,String prefix) throws Exception {
         for (int i=0;i<2;i++) {
             try (Response r=client.newCall(new Request.Builder().url(prefix+(i==0?"video":"audio")+".mp4").build()).execute()) {
                 check(r.code()==200 && r.body().contentLength()>0 && r.body().contentLength()<2097152,"fixture response");
@@ -56,32 +65,131 @@ final class MidplayResumeCheck extends Dispatcher {
         }
     }
 
-    @Override public MockResponse dispatch(RecordedRequest request) {
-        int i="/video.mp4".equals(request.getPath())?0:"/audio.mp4".equals(request.getPath())?1:-1;
-        String range=request.getHeader("Range");
-        if (i<0 || request.getHeader("Cookie")!=null || request.getHeader("Authorization")!=null
-                || (range!=null && !range.matches("bytes=[0-9]{1,8}-[0-9]{0,8}"))) {
+    // Only the isolated indexed fixture client. Init/SIDX and earlier segments still use
+    // the pinned local HTTPS origin. Fail subsequent Range starts, including fallback attempts.
+    Response intercept(okhttp3.Interceptor.Chain chain) throws java.io.IOException {
+        Request q=chain.request();
+        String path=q.url().encodedPath();
+        int i="/cdn/video.mp4".equals(path)?0:"/cdn/audio.mp4".equals(path)?1:-1;
+        String range=q.header("Range");
+        if (i<0 || !q.url().isHttps() || !"10.0.2.2".equals(q.url().host()) || q.url().port()!=18726
+                || q.header("Cookie")!=null || q.header("Authorization")!=null
+                || range==null || !range.matches("bytes=[0-9]{1,8}-[0-9]{0,8}")) {
             invalid.incrementAndGet();
-            return new MockResponse().setResponseCode(400);
+            throw new java.io.IOException("unexpected indexed fixture request");
         }
-        int size=data[i].length, from=0, end=size;
-        MockResponse r=new MockResponse().setHeader("Accept-Ranges","bytes")
-                .setHeader("Content-Type",i==0?"video/mp4":"audio/mp4");
-        if (range!=null) {
-            int dash=range.indexOf('-');
-            from=Integer.parseInt(range.substring(6,dash));
-            if (dash+1<range.length()) end=Math.min(size,1+Integer.parseInt(range.substring(dash+1)));
-            if (from>=end) return new MockResponse().setResponseCode(416);
-            r.setResponseCode(206).setHeader("Content-Range","bytes "+from+"-"+(end-1)+"/"+size);
+        int from=Integer.parseInt(range.substring(6,range.indexOf('-')));
+        record(i,from);
+        if (from>=limit[i] && !online) {
+            awaitPlayback();
+            cut(i);
+            return new Response.Builder().request(q).protocol(Protocol.HTTP_1_1).code(503).message("synthetic outage")
+                    .body(ResponseBody.create(null,new byte[0])).build();
         }
-        int stop=online?end:Math.min(limit[i],end);
-        if (from>=stop) return new MockResponse().setResponseCode(503);
-        r.setBody(new Buffer().write(data[i],from,stop-from));
-        if (stop<end) {
-            cuts.incrementAndGet();
-            r.setHeader("Content-Length",end-from).setSocketPolicy(SocketPolicy.DISCONNECT_AT_END);
-        } else if (stop>limit[i]) restored.incrementAndGet();
+        Response r=chain.proceed(q);
+        if (online && r.code()==206 && from>0) restored.incrementAndGet();
         return r;
+    }
+
+    // Supply just the per-page core built by FixtureDecoder with its test-only CA. No
+    // global trust/client replacement, callback injection, or production URL exception.
+    private static final class CoreOwner implements Application.ActivityLifecycleCallbacks {
+        final Object core;
+        Activity owner;
+        CoreOwner(Object core) { this.core=core; }
+        @Override public void onActivityCreated(Activity page,Bundle state) {
+            if (!(page instanceof PlayerActivity)) return;
+            try {
+                Field f=field(PlayerActivity.class,"indexedDashCore");
+                check(owner==null && f.get(page)==null,"unexpected prior core");
+                f.set(page,core);
+                owner=page;
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        }
+        @Override public void onActivityStarted(Activity a) {}
+        @Override public void onActivityResumed(Activity a) {}
+        @Override public void onActivityPaused(Activity a) {}
+        @Override public void onActivityStopped(Activity a) {}
+        @Override public void onActivitySaveInstanceState(Activity a,Bundle b) {}
+        @Override public void onActivityDestroyed(Activity a) {}
+    }
+
+    private final CountDownLatch moving=new CountDownLatch(1);
+    private final StringBuffer requests=new StringBuffer();
+    private final AtomicInteger mask=new AtomicInteger();
+
+    private void record(int i,int from) {
+        if (requests.length()<256) requests.append(" "+i+"@"+from+(online?"+":moving.getCount()==0?"-":"p"));
+    }
+    private void cut(int i) {
+        cuts.incrementAndGet();
+        int old;
+        do { old=mask.get(); } while (!mask.compareAndSet(old,old|(1<<i)));
+    }
+
+    private void awaitPlayback() throws IOException {
+        try {
+            if (moving.await(15,TimeUnit.SECONDS)) return;
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        invalid.incrementAndGet();
+        throw new IOException("missing playback gate");
+    }
+
+    // Keep the response OPEN after the seven complete fragments until the real player
+    // has rendered and advanced. Initial MP4 probes may also request the tail index.
+    private void serve(Socket peer) {
+        try (Socket socket=peer) {
+            socket.setSoTimeout(5000);
+            BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));
+            String line=input.readLine();
+            int i="GET /video.mp4 HTTP/1.1".equals(line)?0:"GET /audio.mp4 HTTP/1.1".equals(line)?1:-1;
+            String range=null;
+            for (int n=0;n<48;n++) {
+                line=input.readLine();
+                if (line==null) return;
+                if (line.isEmpty()) break;
+                if (line.regionMatches(true,0,"Range:",0,6)) range=line.substring(6).trim();
+                if (line.regionMatches(true,0,"Cookie:",0,7) || line.regionMatches(true,0,"Authorization:",0,14)
+                        || n==47) i=-1;
+            }
+            if (i<0 || (range!=null && !range.matches("bytes=[0-9]{1,8}-[0-9]{0,8}"))) {
+                invalid.incrementAndGet();
+                return;
+            }
+            int size=data[i].length,from=0,end=size;
+            if (range!=null) {
+                int dash=range.indexOf('-');
+                from=Integer.parseInt(range.substring(6,dash));
+                if (dash+1<range.length()) end=Math.min(size,1+Integer.parseInt(range.substring(dash+1)));
+            }
+            record(i,from);
+            OutputStream out=socket.getOutputStream();
+            if (from>=end || (!online && from>=limit[i] && moving.getCount()==0)) {
+                String status=from>=end?"416 Range Not Satisfiable":"503 Service Unavailable";
+                out.write(("HTTP/1.1 "+status+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                return;
+            }
+            String status=range==null?"200 OK":"206 Partial Content\r\nContent-Range: bytes "+from+"-"+(end-1)+"/"+size;
+            out.write(("HTTP/1.1 "+status+"\r\nConnection: close\r\nAccept-Ranges: bytes\r\nContent-Type: "+
+                    (i==0?"video":"audio")+"/mp4\r\nContent-Length: "+(end-from)+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            int stop=online || from>=limit[i]?end:Math.min(limit[i],end);
+            out.write(data[i],from,stop-from);
+            out.flush();
+            if (stop<end) {
+                awaitPlayback();
+                cut(i);
+            } else if (online && stop>limit[i]) restored.incrementAndGet();
+        } catch (IOException ignored) { /* Native probes can abandon a response. */ }
+    }
+
+    private void accept(ServerSocket server) {
+        try {
+            for (int n=0;n<48;n++) {
+                Socket peer=server.accept();
+                new Thread(()->serve(peer),"synthetic-track").start();
+            }
+            invalid.incrementAndGet();
+        } catch (IOException e) { if (!server.isClosed()) invalid.incrementAndGet(); }
     }
 
     private static Field field(Class<?> type,String name) throws Exception {
@@ -103,6 +211,11 @@ final class MidplayResumeCheck extends Dispatcher {
                     Class<?> c=PlayerActivity.class;
                     player=(IjkMediaPlayer)field(c,"ijkPlayer").get(page);
                     proxy=field(c,"dashProxy").get(page);
+                    Object core=field(c,"indexedDashCore").get(page);
+                    if (core!=null) {
+                        check(proxy==null,"ambiguous DASH owner");
+                        proxy=core;
+                    }
                     playing=field(c,"isPlaying").getBoolean(page);
                     paused=field(c,"userPaused").getBoolean(page);
                     finished=field(c,"finishWatching").getBoolean(page);
@@ -142,7 +255,7 @@ final class MidplayResumeCheck extends Dispatcher {
         }
     }
 
-    private String exercise(Instrumentation inst,PlayerActivity page) throws Exception {
+    private String exercise(Instrumentation inst,PlayerActivity page,Object core) throws Exception {
         long deadline=SystemClock.elapsedRealtime()+30000;
         Sample middle=null,s;
         do {
@@ -151,13 +264,14 @@ final class MidplayResumeCheck extends Dispatcher {
             if (middle==null && s.playing && s.rendered && s.clock>=1500 && s.clock<5000) {
                 middle=s;
                 s.report(inst,"moving");
+                moving.countDown();
             }
             if (s.error || (s.ready && !s.playing && s.paused)) break;
         } while (SystemClock.elapsedRealtime()<deadline);
         s.report(inst,"interrupted");
-        check(middle!=null && s.player==middle.player && s.proxy!=null && s.proxy==middle.proxy
-                && s.ready && !s.error && s.paused && !s.playing && s.focus && cuts.get()>=2
-                && s.clock>=4500 && s.clock<9000 && s.duration>=11000,"no middle stop cuts="+cuts.get());
+        check(middle!=null && s.player==middle.player && s.proxy!=null && s.proxy==middle.proxy && (core==null || s.proxy==core)
+                && s.ready && !s.error && s.paused && !s.playing && s.focus && cuts.get()>=2 && mask.get()==3
+                && s.clock>=4500 && s.clock<9000 && s.duration>=11000,"no middle stop cuts="+cuts.get()+" mask="+mask+" invalid="+invalid+" tracks="+requests);
         online=true;
         tap(inst,s);
         SystemClock.sleep(75);
@@ -177,7 +291,7 @@ final class MidplayResumeCheck extends Dispatcher {
                 if (after.clock>s.clock+600 && restored.get()>0 && invalid.get()==0) {
                     after.report(inst,"continued");
                     return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" before="+s.clock+" after="+after.clock
-                            +" cuts="+cuts.get()+" restored="+restored.get()+" samePlayer=true sameProxy=true";
+                            +" indexed="+(core!=null)+" cuts="+cuts.get()+" restored="+restored.get()+" samePlayer=true sameProxy=true";
                 }
             }
             SystemClock.sleep(60);
@@ -185,22 +299,24 @@ final class MidplayResumeCheck extends Dispatcher {
         throw new AssertionError("no continued clock gesture="+seen+" restored="+restored.get()+" invalid="+invalid.get());
     }
 
-    static String run(Instrumentation inst,OkHttpClient client,String prefix) throws Exception {
+    String run(Instrumentation inst,Object core) throws Exception {
         Context ctx=inst.getTargetContext();
         SharedPreferences prefs=ctx.getSharedPreferences("default",Context.MODE_PRIVATE);
         check("com.RobinNotBad.BiliClient.re.test".equals(ctx.getPackageName())
                 && ("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))
                 && prefs.getLong("mid",0)==0 && prefs.getString(SharedPreferencesUtil.cookies,"").isEmpty(),"fixture only");
-        MidplayResumeCheck origin=new MidplayResumeCheck(client,prefix);
-        MockWebServer server=new MockWebServer();
-        server.setDispatcher(origin);
+        Application app=(Application)ctx.getApplicationContext();
+        CoreOwner binding=new CoreOwner(core);
         @SuppressWarnings("unchecked")
         AtomicReference<OkHttpClient> api=(AtomicReference<OkHttpClient>)field(NetWorkUtil.class,"INSTANCE").get(null);
         OkHttpClient old=api.get();
         Map<String,?> previous=prefs.getAll();
         String[] keys={"player_display","player_codec","privacy_mode","player_autolandscape","player_scale","player_loop","player_doubletap_seek"};
         PlayerActivity page=null;
-        server.start(InetAddress.getByName("127.0.0.1"),0);
+        ServerSocket server=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        String base="http://127.0.0.1:"+server.getLocalPort();
+        Thread listener=new Thread(()->accept(server),"synthetic-origin");
+        listener.start();
         try {
             api.set(new OkHttpClient.Builder().addInterceptor(chain->new Response.Builder().request(chain.request())
                     .protocol(Protocol.HTTP_1_1).code(200).message("offline")
@@ -209,11 +325,14 @@ final class MidplayResumeCheck extends Dispatcher {
             for (int i=0;i<keys.length;i++) edit.putBoolean(keys[i],i==0 || i==2 || i==4);
             check(edit.commit(),"preferences");
             Intent intent=new Intent(ctx,PlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("title","Synthetic DASH").putExtra("url",server.url("/video.mp4").toString())
-                    .putExtra("dashAudio",server.url("/audio.mp4").toString()).putExtra("durationMs",12000L);
+                    .putExtra("title","Synthetic DASH").putExtra("url",base+"/video.mp4")
+                    .putExtra("dashAudio",base+"/audio.mp4").putExtra("durationMs",12000L);
+            if (core!=null) app.registerActivityLifecycleCallbacks(binding);
             page=(PlayerActivity)inst.startActivitySync(intent);
-            return origin.exercise(inst,page);
+            check(core==null || binding.owner==page,"wrong core owner");
+            return exercise(inst,page,core);
         } finally {
+            if (core!=null) app.unregisterActivityLifecycleCallbacks(binding);
             if (page!=null) inst.runOnMainSync(page::finish);
             api.set(old);
             SharedPreferences.Editor restore=prefs.edit();
@@ -223,7 +342,9 @@ final class MidplayResumeCheck extends Dispatcher {
                 else restore.remove(key);
             }
             restore.commit();
-            server.shutdown();
+            moving.countDown();
+            server.close();
+            listener.join(1000);
         }
     }
 }

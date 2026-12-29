@@ -127,13 +127,14 @@ public final class FixtureDecoder {
         boolean p2Requested = "p2".equals(lane) || "p2rapid".equals(lane);
         boolean p2Active = p2Requested && api >= 21;
         boolean supply="supply".equals(lane);
+        boolean interrupted="midplay-indexed".equals(lane);
         SupplyObservation observation=supply?new SupplyObservation():null;
         boolean rapid = "p2rapid".equals(lane);
         require(!rapid || p2Active, "rapidNeedsSupportedP2");
         boolean fresh="default".equals(lane);
         boolean settingsRoundTrip=fresh||"indexed".equals(lane);
         boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
-        boolean indexed=fresh ? optedInIndexed : supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
+        boolean indexed=fresh ? optedInIndexed : interrupted||supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"midplay".equals(lane)||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
@@ -143,9 +144,11 @@ public final class FixtureDecoder {
         if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
         String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         if ("midplay".equals(lane)) {
-            try { return MidplayResumeCheck.run(inst,client,prefix); }
+            try { return new MidplayResumeCheck(client,prefix).run(inst,null); }
             finally { client.connectionPool().evictAll(); }
         }
+        MidplayResumeCheck cut=interrupted?new MidplayResumeCheck(client,prefix):null;
+        if (cut!=null) client=client.newBuilder().addInterceptor(cut::intercept).build();
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
         AtomicInteger nativeError=new AtomicInteger(),drop=new AtomicInteger();
@@ -156,7 +159,7 @@ public final class FixtureDecoder {
         CountDownLatch firstVideoPrefetch = new CountDownLatch(1), firstAudioPrefetch = new CountDownLatch(1);
         List<String> events=Collections.synchronizedList(new ArrayList<String>());
         long start,cpu0,mem0,preparedAt,seek,clock0,clock1,aBuf,vBuf;
-        Closeable proxy=null;IjkMediaPlayer p=null; NativeSeek route=null; PixelProbe px=new PixelProbe();
+        Closeable proxy=null;IjkMediaPlayer p=null; NativeSeek route=null; PixelProbe px=interrupted?null:new PixelProbe();
         try {
             start=SystemClock.elapsedRealtime();cpu0=android.os.Process.getElapsedCpuTime();mem0=rss();
             if(indexed){
@@ -209,6 +212,11 @@ public final class FixtureDecoder {
             }
             String loop=(String)proxy.getClass().getMethod("url").invoke(proxy);
             require(loop.startsWith("http://127.0.0.1:"),"notLocalManifest");
+            if (cut!=null) {
+                String result=cut.run(inst,proxy);
+                require(manifest.get(),"missing indexed manifest");
+                return result;
+            }
             p=(IjkMediaPlayer)loader.loadClass("com.RobinNotBad.BiliClient.util.IjkBackend").getMethod("createPlayer").invoke(null);p.setSurface(px.surface);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"mediacodec",0L);
             p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"start-on-prepared",0L);
@@ -313,7 +321,7 @@ public final class FixtureDecoder {
         }finally{
             if (route != null) inst.runOnMainSync(route::close);
             if(p!=null)try{p.release();}catch(RuntimeException ignored){}
-            if(proxy!=null)try{proxy.close();}catch(IOException ignored){}px.close();client.connectionPool().evictAll();
+            if(proxy!=null)try{proxy.close();}catch(IOException ignored){}if (px!=null) px.close();client.connectionPool().evictAll();
         }
     }
     private FixtureDecoder(){}
