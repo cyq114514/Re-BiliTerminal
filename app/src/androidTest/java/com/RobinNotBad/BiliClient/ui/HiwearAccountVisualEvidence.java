@@ -58,6 +58,8 @@ public final class HiwearAccountVisualEvidence {
     // Last rejected same-owner registry pair; retain only existing samples.
     private PointerWindow manualFirstFocus,manualSecondFocus;
     private boolean enteredAccount;
+    private int outgoingWindow=-1;
+    public void rememberOutgoingWindow(int id){outgoingWindow=id;}
     public void stage(String stage){
         if("account-entry-ready".equals(stage))enteredAccount=true;
         if(!this.stage.equals(stage)){
@@ -128,6 +130,16 @@ public final class HiwearAccountVisualEvidence {
                 String first=manualFocusFields(manualFirstFocus),second=manualFocusFields(manualSecondFocus);
                 if(first!=null&&second!=null&&(!manualFirstFocus.exact||!manualSecondFocus.exact))
                     note("manual-root-focus first="+first+" second="+second);
+                // Compare only the retained rejected pair, before any later diagnostic
+                // window lookups. This is not proof of opacity or a missing root.
+                if(enteredAccount&&manualPin!=null&&manualNoticeStage(a)&&
+                        "1,1,true,true,false".equals(first)&&first.equals(second)){
+                    android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+                    a.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                    String witness=returnIdentity(outgoingWindow,manualPin.window,dm.widthPixels,dm.heightPixels,
+                            manualFirstFocus.geometry,manualSecondFocus.geometry);
+                    if(witness!=null)note("manual-return-identity "+witness);
+                }
             }catch(Throwable unavailable){/* leave the original failure intact */}
         }
         for (StackTraceElement frame : error.getStackTrace()) {
@@ -372,6 +384,18 @@ public final class HiwearAccountVisualEvidence {
             this.ownActive=ownActive;this.ownFocused=ownFocused;this.rootVisibility=rootVisibility;
         }
     }
+    // BEGIN RETAINED RETURN IDENTITY
+    static String returnIdentity(int outgoing,int current,int width,int height,String first,String second){
+        if(outgoing<0||current<0||outgoing==Integer.MAX_VALUE||current==Integer.MAX_VALUE||
+                current==outgoing||width<=0||height<=0||first==null||!first.equals(second)||
+                first.length()>=1800)return null;
+        // Api21.pointer serializes the registry with Rect.toShortString().
+        String bounds="[0,0]["+width+","+height+"];";
+        String host=current+":1:0:true:true:"+bounds;
+        String upper=outgoing+":1:1:false:false:"+bounds;
+        return first.equals(upper+host)||first.equals(host+upper)?"account-above":"other-layout";
+    }
+    // END RETAINED RETURN IDENTITY
     // BEGIN SCOPED MANUAL ROOT FOCUS DIAGNOSTIC
     private static String manualFocusFields(PointerWindow p){
         if(p==null||!p.known||p.ime||!p.ownImeRoute||p.activeCount<0||p.activeCount>99
