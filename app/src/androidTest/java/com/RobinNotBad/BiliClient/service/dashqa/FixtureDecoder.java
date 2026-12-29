@@ -134,7 +134,7 @@ public final class FixtureDecoder {
         boolean settingsRoundTrip=fresh||"indexed".equals(lane);
         boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
         boolean indexed=fresh ? optedInIndexed : supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
-        require(indexed||"old".equals(lane),"invalidLane");
+        require(indexed||"midplay".equals(lane)||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
         SSLSocketFactory fixtureTLS=new TestTls12(tls.getSocketFactory());
@@ -142,6 +142,10 @@ public final class FixtureDecoder {
             .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).build();
         if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
         String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
+        if ("midplay".equals(lane)) {
+            try { return MidplayResumeCheck.run(inst,client,prefix); }
+            finally { client.connectionPool().evictAll(); }
+        }
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
         AtomicInteger nativeError=new AtomicInteger(),drop=new AtomicInteger();
