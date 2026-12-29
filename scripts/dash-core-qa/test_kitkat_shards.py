@@ -138,6 +138,12 @@ class Test(unittest.TestCase):
                     good+"FAIL: interrupted\n",good+good):
             p.write_text(bad)
             with self.assertRaisesRegex(ValueError,"missing/contradicted midplay-indexed"):s.export(self.root)
+    def test_single_file_resume_requires_retirement_and_same_tracks(self):
+        p=self.root/"core"/"midplay.txt"
+        good=p.read_text()
+        for flag in ("retired","sameTracks","replay"):
+            p.write_text(good.replace(flag+"=true",flag+"=false"))
+            with self.assertRaisesRegex(ValueError,"missing/contradicted midplay"):s.export(self.root)
     def test_each_omitted_case_rejected(self):
         for shard,f,_ in s.cases():
             p=self.root/shard/f;orig=p.read_text();p.unlink()

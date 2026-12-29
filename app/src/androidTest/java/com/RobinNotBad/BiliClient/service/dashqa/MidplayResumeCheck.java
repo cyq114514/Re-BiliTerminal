@@ -353,9 +353,31 @@ final class MidplayResumeCheck {
         tap(inst,s);
         deadline=SystemClock.elapsedRealtime()+10000;
         boolean seen=false;
+        IjkMediaPlayer replacement=null;
+        Object nextProxy=null;
         while (SystemClock.elapsedRealtime()<deadline) {
             Sample after=new Sample(inst,page);
-            check(after.player==s.player && after.proxy==s.proxy && !after.error,"session changed");
+            check(!after.error,"error on resume");
+            if (core!=null) {
+                check(after.player==s.player && after.proxy==s.proxy,"indexed session changed");
+            } else if (after.gesture>s.gesture) {
+                // Single-file recovery must retire exactly the stalled session
+                // and reopen the same isolated tracks before the clock advances.
+                check(after.player!=s.player && after.proxy!=s.proxy,"old single-file owner retained");
+                if (replacement==null) replacement=after.player;
+                if (nextProxy==null) nextProxy=after.proxy;
+                check(replacement==after.player && nextProxy==after.proxy,"repeated recovery");
+                if (after.playing) {
+                    check(replacement!=null && nextProxy!=null && after.ready,"incomplete handoff");
+                    Class<?> proxy=s.proxy.getClass();
+                    check(proxy==nextProxy.getClass() && ((ServerSocket)field(proxy,"server").get(s.proxy)).isClosed(),
+                            "old proxy still accepting");
+                    for (String name:new String[]{"video","audio"}) {
+                        Field urls=field(proxy,name);
+                        check(urls.get(s.proxy).equals(urls.get(nextProxy)),"source changed");
+                    }
+                }
+            }
             if (after.gesture>s.gesture && after.playing) {
                 if (!seen) after.report(inst,"double-tap");
                 seen=true;
@@ -370,7 +392,8 @@ final class MidplayResumeCheck {
                     naturalEndAndReplay(inst,page,after);
                     check(resumedTracks.get()==3 && invalid.get()==0,"missing track or unexpected replay request");
                     return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" indexed="+(core!=null)
-                            +" replay=true samePlayer=true sameProxy=true before="+s.clock+" after="+after.clock
+                            +" replay=true "+(core!=null?"samePlayer=true sameProxy=true":"retired=true sameTracks=true")
+                            +" before="+s.clock+" after="+after.clock
                             +" cuts="+cuts.get()+" restored="+restored.get();
                 }
             }

@@ -420,6 +420,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private volatile boolean inBackground = false;
     /** 暂停态跳转的目标位置：部分 ijk 版本对"暂停中 seek"只记住不落地，恢复播放前再补一次 */
     private long pendingPausedSeekMs = -1;
+    private long retirementGeneration;
     private long progress_history;
     /**
      * 「从指定时刻起播」的目标（毫秒，0 = 没有）。来自评论区时间戳、章节这类用户明确点的时间点，
@@ -2917,6 +2918,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
+        retirementGeneration++;
         seekGuard.reset();
         hideBatteryAudioOffer();
         batteryAudioSeekPlayer = null;
@@ -5939,12 +5941,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         isPrepared = false;
         isPlaying = false;
         retirePlayer();
+        final long retirement = retirementGeneration;
 
         loading_info.setVisibility(View.VISIBLE);
         anim_loading.start();
         loading_text0.setText("重新载入");
         runAfterPlayerReleased(() -> {
-            if (destroyed || isFinishing()) return;
+            if (destroyed || isFinishing() || retirement != retirementGeneration || ijkPlayer != null) return;
             ijkPlayer = IjkBackend.createPlayer();
             progress_history = resumePosition;
             setDisplay();
@@ -6492,12 +6495,18 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
         finishPausedRepaint();
-        // A truncated single-file track can instead leave IJK stalled with no
-        // completion. When resuming a pause, seek to reopen that failed range.
-        // Never replace an explicit seek, tail replay or surface restore target.
+        // Seeking the drained single-file demuxer can leave its failed input
+        // open without another Range. Reopen the same source once on resume,
+        // after retiring its proxy and native owner via the normal retry path.
         int observed = video_now;
         if (userPaused && !finishWatching && foregroundRepaintResumePosition < 0
-                && interruptedDashAt(observed)) pendingPausedSeekMs = observed;
+                && interruptedDashAt(observed)) {
+            if (indexedDashCore == null) {
+                retryAfterPlayerError();
+                return;
+            }
+            pendingPausedSeekMs = observed;
+        }
         isPlaying = true;
         userPaused = false;
         //用户恢复播放：缓冲标记由新的 BUFFERING_START 重新置位

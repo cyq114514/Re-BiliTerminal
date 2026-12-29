@@ -43,7 +43,8 @@ def cases(api=19):
     if api!=19:
         for i in (6,7):yield "core",f"p2rapid-{i}.txt",f"PASS DASH-PIXELS lane=p2rapid api={api} "
     for suffix,indexed in (("","false"),("-indexed","true")):
-        yield "core","midplay"+suffix+".txt",f"PASS DASH-MIDPLAY api={api} indexed={indexed} replay=true samePlayer=true sameProxy=true "
+        owner="samePlayer=true sameProxy=true" if suffix else "retired=true sameTracks=true"
+        yield "core","midplay"+suffix+".txt",f"PASS DASH-MIDPLAY api={api} indexed={indexed} replay=true {owner} "
     for mode in (("transport","native-soft") if api in (19,21) else ("relay-refresh",)):
         yield "core","short-"+mode+".txt",f"PASS SHORT-TRANSPORT api={api} pixels+clock credentials=0 mode={mode}"
 
