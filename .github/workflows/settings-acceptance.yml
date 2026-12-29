@@ -3,6 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/settings-reglass]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/settings-acceptance.yml'
+      - 'scripts/ui/settings-acceptance.sh'
+      - 'scripts/ui/test_settings_native_square.py'
 permissions:
   contents: read
 concurrency:
@@ -98,7 +104,10 @@ jobs:
           arch: x86
           emulator-boot-timeout: 900
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          # The runner creates the AVD before this hook and boots it afterward.
+          # Modern emulators ignore -dpi-device; use the proven native AVD hardware keys.
+          pre-emulator-launch-script: ${{ matrix.api == 19 && 'bash scripts/ui/settings-acceptance.sh prepare-api19-native-square' || '' }}
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none -camera-front none${{ matrix.api == 19 && ' -skin 240x240' || '' }}
           script: bash scripts/ui/settings-acceptance.sh ${{ matrix.api }} ${{ matrix.shape }}
       - name: Compare matching screenshots (review the original PNGs for clipping)
         run: |
