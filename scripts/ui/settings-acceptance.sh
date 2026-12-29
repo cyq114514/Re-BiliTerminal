@@ -2,6 +2,26 @@
 # Ephemeral GitHub-hosted emulator only. The package must be absent before we begin.
 set -Eeuo pipefail
 trap 'echo "::error::settings harness failed at line $LINENO (API ${api:-unset}, ${shape:-unset})"' ERR
+# BEGIN SETTINGS NATIVE SQUARE AVD
+prepare_native_square() {
+    # android-emulator-runner@v2 creates its fresh default test AVD before
+    # running this hook. Only change the same five native geometry keys
+    # used by scripts/legacy-resources/device.sh, not memory, image or other AVDs.
+    [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+    [[ -n "${ANDROID_AVD_HOME:-}" && -d "$ANDROID_AVD_HOME" && ! -L "$ANDROID_AVD_HOME" ]]
+    local avd="$ANDROID_AVD_HOME/test.avd"
+    local config="$avd/config.ini"
+    [[ -d "$avd" && ! -L "$avd" && -f "$config" && ! -L "$config" ]]
+    sed -Ei '/^(hw\.lcd\.(width|height|density)|skin\.(name|path))[[:space:]]*=/d' "$config"
+    printf '%s\n' 'hw.lcd.width=240' 'hw.lcd.height=240' 'hw.lcd.density=160' 'skin.name=240x240' 'skin.path=_no_skin' >>"$config"
+    echo "Configured disposable API19 AVD native 240x240 dpi160 before boot"
+}
+if [[ "${1:-}" == prepare-api19-native-square ]]; then
+    [[ $# == 1 ]]
+    prepare_native_square
+    exit 0
+fi
+# END SETTINGS NATIVE SQUARE AVD
 api=${1:?API}; shape=${2:?shape}
 case "$api/$shape" in 19/legacy-square|21/phone|28/round|30/square) ;; *) exit 2;; esac
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]

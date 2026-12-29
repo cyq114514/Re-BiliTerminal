@@ -1,6 +1,8 @@
 """The API19 Settings upgrade must use native pixels, not a size override."""
 from pathlib import Path
+import os
 import subprocess
+import tempfile
 import unittest
 
 
@@ -57,7 +59,10 @@ class SettingsNativeSquareTest(unittest.TestCase):
 
     def test_native_boot_and_pre_install_gate_remain_scoped(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn("none" + "${{ matrix.api == 19 && ' -skin 240x240 -dpi-device 160' || '' }}", workflow)
+        self.assertIn("none" + "${{ matrix.api == 19 && ' -skin 240x240' || '' }}", workflow)
+        self.assertIn("pre-emulator-launch-script: ${{ matrix.api == 19 && "
+                      "'bash scripts/ui/settings-acceptance.sh prepare-api19-native-square' || '' }}", workflow)
+        self.assertNotIn("-skin 240x240 -dpi-device 160", workflow)
         script = SCRIPT.read_text()
         setup = script.split("# END SETTINGS NATIVE SQUARE GEOMETRY", 1)[1].split("install_apk() {", 1)[0]
         self.assertIn('if [[ "$api/$shape" != 19/legacy-square ]]; then\n'
@@ -77,6 +82,52 @@ class SettingsNativeSquareTest(unittest.TestCase):
                       "      - '.github/workflows/settings-acceptance.yml'\n"
                       "      - 'scripts/ui/settings-acceptance.sh'\n"
                       "      - 'scripts/ui/test_settings_native_square.py'\n", workflow)
+
+    def test_prelaunch_rewrites_only_native_geometry_keys_on_fresh_avd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            avd = home / "test.avd"
+            avd.mkdir()
+            config = avd / "config.ini"
+            preserved = ("image.sysdir.1=system-images/android-19/default/x86/\n"
+                         "hw.cpu.ncore=2\nhw.ramSize=512M\nhw.sdCard=yes\n")
+            config.write_text(preserved + "hw.lcd.width=480\nhw.lcd.height=800\n"
+                              "hw.lcd.density=240\nhw.lcd.density = 320\n"
+                              "skin.name=480x800\nskin.path=old\n")
+            other = home / "other.avd"
+            other.mkdir()
+            (other / "config.ini").write_text("hw.lcd.density=240\n")
+            env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                       ANDROID_AVD_HOME=str(home))
+            result = subprocess.run(["bash", str(SCRIPT), "prepare-api19-native-square"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(config.read_text(), preserved + "hw.lcd.width=240\nhw.lcd.height=240\n"
+                             "hw.lcd.density=160\nskin.name=240x240\nskin.path=_no_skin\n")
+            self.assertEqual((other / "config.ini").read_text(), "hw.lcd.density=240\n")
+
+    def test_prelaunch_refuses_missing_or_linked_config_and_non_hosted_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            avd = home / "test.avd"
+            avd.mkdir()
+            config = avd / "config.ini"
+            env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                       ANDROID_AVD_HOME=str(home))
+            def run(current_env):
+                return subprocess.run(["bash", str(SCRIPT), "prepare-api19-native-square"],
+                                      env=current_env, capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(run(env).returncode, 0)
+            other = home / "other.ini"
+            original = "hw.lcd.density=240\n"
+            other.write_text(original)
+            config.symlink_to(other)
+            self.assertNotEqual(run(env).returncode, 0)
+            self.assertEqual(other.read_text(), original)
+            config.unlink()
+            config.write_text(original)
+            self.assertNotEqual(run(dict(env, RUNNER_ENVIRONMENT="self-hosted")).returncode, 0)
+            self.assertEqual(config.read_text(), original)
 
 
 if __name__ == "__main__":
