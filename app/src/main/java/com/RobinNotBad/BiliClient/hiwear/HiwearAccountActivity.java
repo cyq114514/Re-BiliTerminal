@@ -243,14 +243,14 @@ public final class HiwearAccountActivity extends BaseActivity {
             ((android.view.inputmethod.InputMethodManager)service).hideSoftInputFromWindow(editor.getWindowToken(),0);
     }
     private void startLogin(){
-        if(!available())return;
+        if(!available()||foreground.signedIn())return;
         String identity=name.getText().toString().trim(), secret=password.getText().toString();
         if(identity.isEmpty() || secret.isEmpty()){message="请输入用户名或邮箱和密码。";updateControls();return;}
         hideKeyboard();
         startLogin(identity,secret,remember.isChecked(),trust.isChecked());
     }
     private void startLogin(String identity,String secret,boolean keep,boolean trusted){
-        if(!available())return;
+        if(!available()||foreground.signedIn())return;
         pendingPassword=secret;password.setText("");attachments.removeAllViews();
         long token=begin("正在请求登录…");
         foreground.login(identity,secret,keep,trusted,(ok,msg,tfa,file)->accountReceipt(token,ok,msg,tfa));
@@ -632,21 +632,34 @@ public final class HiwearAccountActivity extends BaseActivity {
         boolean ready=foreground!=null && !busy;
         boolean mfa=profileMode?pendingPassword!=null:challenge.getVisibility()==View.VISIBLE;
         boolean ordinary=ready && !mfa;
-        name.setEnabled(ordinary);password.setEnabled(ordinary);remember.setEnabled(ordinary);trust.setEnabled(ordinary);
-        login.setEnabled(ordinary);logout.setVisibility(foreground!=null?View.VISIBLE:View.GONE);
-        logout.setEnabled(ordinary);
         boolean signed=foreground!=null && foreground.signedIn();
+        boolean canLogin=ordinary && !signed;
+        name.setEnabled(canLogin);password.setEnabled(canLogin);remember.setEnabled(canLogin);trust.setEnabled(canLogin);
+        login.setEnabled(canLogin);logout.setVisibility(foreground!=null?View.VISIBLE:View.GONE);
+        logout.setEnabled(ordinary);
+        // The ordinary account/attachment route has the same signed-in state
+        // as "我的". Re-enter credentials only after logout; do not disturb a
+        // still-pending code challenge or the independent attachment controls.
+        int fields=profileMode||signed?View.GONE:View.VISIBLE;
+        name.setVisibility(fields);password.setVisibility(fields);
+        remember.setVisibility(fields);trust.setVisibility(fields);
+        login.setVisibility(signed?View.GONE:View.VISIBLE);
+        if(signed && pendingPassword==null && !mfa){
+            // Covers an accepted login whose final UI receipt was detached.
+            if(name.length()!=0)name.setText("");
+            if(password.length()!=0)password.setText("");
+            if(remember.isChecked())remember.setChecked(false);
+            if(trust.isChecked())trust.setChecked(false);
+        }
         findViewById(R.id.hiwear_profile).setVisibility(ordinary && signed && profileMode?View.VISIBLE:View.GONE);
         if(profileMode){
-            name.setVisibility(View.GONE);password.setVisibility(View.GONE);
-            remember.setVisibility(View.GONE);trust.setVisibility(View.GONE);challenge.setVisibility(View.GONE);
-            login.setVisibility(signed?View.GONE:View.VISIBLE);
+            challenge.setVisibility(View.GONE);
             logout.setVisibility(signed?View.VISIBLE:View.GONE);
         }
         otp.setEnabled(ready && mfa);verify.setEnabled(ready && mfa);
         setChildrenEnabled(providers,ready && mfa);
         cancel.setVisibility(busy || mfa?View.VISIBLE:View.GONE);
-        query.setText(foreground!=null && foreground.signedIn()?"使用 HiWear 账号查询公告附件":"匿名查询该公告附件");
+        query.setText(signed?"使用 HiWear 账号查询公告附件":"匿名查询该公告附件");
         query.setEnabled(ordinary && notice!=null);refresh.setEnabled(ordinary);
         setChildrenEnabled(attachments,ordinary);setChildrenEnabled(history,ordinary);
         updateStatus();
