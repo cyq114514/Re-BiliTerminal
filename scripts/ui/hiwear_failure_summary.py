@@ -18,7 +18,7 @@ PHASES = {
     "shot-history-file", "shot-history",
     "tap-announcement-load", "tap-notice-attachment", "tap-remember", "tap-trust",
     "tap-login", "tap-login-name", "tap-login-password", "tap-provider", "tap-otp", "tap-verify",
-    "tap-logout", "tap-query", "tap-cancel", "tap-save-cancel-fixture", "tap-save-fixture",
+    "tap-logout", "logout-consent", "tap-query", "tap-cancel", "tap-save-cancel-fixture", "tap-save-fixture",
     "tap-export-fixture", "tap-share-fixture", "tap-editor-other",
 }
 OWNER_PROBES = ("decor", "foreign", "mismatch", "hidden", "changed", "root", "legacy", "registry", "exact")

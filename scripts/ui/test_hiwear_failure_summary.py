@@ -27,6 +27,16 @@ def report(trace, method="automaticMenuAndRecommendation", test="HiwearAnnouncem
 
 
 class HiwearFailureSummaryTest(unittest.TestCase):
+    def test_logout_consent_is_one_fixed_phase_only(self):
+        row = b"4 logout-consent first-failure AssertionError\n"
+        def summary(data):
+            return account_summary(HEADER + data, "square-100")[1]
+        self.assertEqual(summary(row), [
+            "HiWear diagnostic square-100 phase=logout-consent exception=AssertionError"])
+        for bad in (row + row, row.replace(b"consent", b"consent-other"),
+                    row.replace(b"AssertionError", b"UnsafeText"), row[:-1]):
+            self.assertEqual(summary(bad), [])
+
     def test_verify_pre_touch_requires_one_adjacent_fixed_category(self):
         def summary(data):
             return account_summary(HEADER + data, "square-100")[1]

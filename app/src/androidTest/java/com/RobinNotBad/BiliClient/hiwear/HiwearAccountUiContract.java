@@ -221,6 +221,18 @@ public final class HiwearAccountUiContract {
             waitFor(()->!state.exists() && text(page,R.id.hiwear_account_status).contains("已退出本机"));
             require(!sessions.active().signedIn(),"actual logout clears disk");
             main(()->requireInlineEditor(true,true));
+            // On physical round Wear with square layout, a tappable editor can
+            // coexist with no fully visible non-secret label. Verify the reset
+            // consent row through real scrolling, just as for initial entry.
+            if(fixtureIme!=null && "square".equals(shape) && ScreenProfile.current(page).deviceRound){
+                visual.stage("logout-consent");
+                TextView row=target(()->page.findViewById(R.id.hiwear_remember));
+                diagnosticTarget=row;
+                try(HiwearAccountVisualEvidence.Proof proof=visual.reveal(page,row,scrollId(page),false)){
+                    require(proof.checked==0 && proof.consents==0 && proof.window==visual.awaitOwner(page),
+                            "logout restored unchecked consent on the same visible owner");
+                }
+            }
             // Capture late request cancellation with real UI cancel touch.
             holdLogin.set(true);loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             require(loginStarted.await(8,TimeUnit.SECONDS),"held login reached fake transport");
