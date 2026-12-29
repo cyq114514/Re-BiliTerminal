@@ -95,6 +95,8 @@ EVIDENCE_FILES = {
     "scripts/junit_evidence.py", "scripts/ci_scope/plan.py",
     "scripts/ci-isolate-emulator.sh",
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiReportListener.java",
+    # Both native watch shapes have rejected the high-scale return to the notice.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
 }
 
 

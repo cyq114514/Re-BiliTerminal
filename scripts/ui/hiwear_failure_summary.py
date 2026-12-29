@@ -163,6 +163,14 @@ def account_summary(data, tag):
                                 pair = manual_focus_summary(samples[0])
                                 if pair:
                                     summary.append(f"HiWear rejected registry pair {tag} {pair}")
+                                    if (reason[1] == b"return" and failed == attempted == registry_timeout
+                                            and pair == "first=1,1,true,true,false second=1,1,true,true,false"):
+                                        ids = [x for x in lines if b" manual-return-identity " in x]
+                                        if len(ids) == 1 and lines[position+4:position+5] == ids:
+                                            kind = re.fullmatch(rb"[0-9]{1,12} tap-notice-attachment "
+                                                                rb"manual-return-identity (account-above|other-layout)", ids[0])
+                                            if kind:
+                                                summary.append(f"HiWear return registry {tag} {kind[1].decode('ascii')}")
     return True, summary
 
 

@@ -283,7 +283,8 @@ public final class HiwearAccountUiContract {
                 if(fixtureIme!=null){
                     fixtureIme.restore();
                     require(fixtureIme.complete(),"eight commits and original IME before leaving account");
-                    visual.awaitOwner(retired);
+                    int outgoingWindow=visual.awaitOwner(retired);
+                    visual.rememberOutgoingWindow(outgoingWindow);
                 }
                 runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
