@@ -233,9 +233,11 @@ public final class LoadMoreTipController {
         @Override public void onScrolled(RecyclerView view, int dx, int dy) {
             if (!terminal) return;
             if (dy < 0) {
-                consumed = false;
+                // 隐藏底栏会把空间还给列表，不能把紧接着的重排误当作重新到底。
+                consumed = true;
                 hide();
             } else {
+                if (dy > 0 && state != LoadMoreTipPolicy.State.END) consumed = false;
                 schedule();
             }
         }
@@ -277,7 +279,7 @@ public final class LoadMoreTipController {
                 // 图片/长评论高度不一，不能只检查最后一项是否已经绑定或露头。
                 if (last != null) layout.getDecoratedBoundsWithMargins(last, bounds);
                 if (last == null || bounds.bottom > edge) {
-                    consumed = false;
+                    // 几何变化可以收起提示，但只有实际向末尾滚动才能重新触发。
                     hide();
                 } else if (!consumed) {
                     showOnce();

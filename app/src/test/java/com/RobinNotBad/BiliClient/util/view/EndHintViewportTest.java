@@ -64,10 +64,12 @@ public class EndHintViewportTest {
             frame();
         }
 
-        void frame() {
+        void frame() { frame(480); }
+
+        void frame(int height) {
             root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, 360, 480);
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 360, height);
             root.getViewTreeObserver().dispatchOnPreDraw();
         }
     }
@@ -144,6 +146,31 @@ public class EndHintViewportTest {
             page.frame();
             page.frame();
             assertEquals(HIDDEN, page.controller.getState());
+            page.controller.release();
+        }
+    }
+
+    @Test public void resizingAloneCannotCountAsASecondArrival() {
+        try (var host = Robolectric.buildActivity(FragmentActivity.class)) {
+            host.get().setTheme(R.style.Theme_BiliClient);
+            Page page = new Page(host.setup().get());
+            page.rows.count = 9;
+            page.rows.notifyItemRangeInserted(1, 8);
+            page.frame();
+            page.controller.render(END);
+            page.list.scrollBy(0, 2000);
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            page.frame(368);
+            assertEquals(HIDDEN, page.controller.getState());
+            page.frame();
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
+            page.list.scrollBy(0, -120);
+            page.frame();
+            page.list.scrollBy(0, 120);
+            page.frame();
+            assertEquals(END, page.controller.getState());
             page.controller.release();
         }
     }
