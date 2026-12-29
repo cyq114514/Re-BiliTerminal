@@ -1,0 +1,159 @@
+name: Clannad private overwrite QA APK
+on:
+  push:
+    branches: ['qa/clannad-preview-20261229-251bd30c']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: 251bd30c19f0d6d74cb30894352f67fe1003201b
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Build unsigned Release from pinned main
+        shell: bash
+        env:
+          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = 251bd30c19f0d6d74cb30894352f67fe1003201b
+          test ! -e local.properties
+          ./scripts/ci-prepare-sdk.sh
+          test ! -e local.properties
+          trap 'rm -f -- local.properties' EXIT
+          {
+            printf 'sdk.dir=%s\n' "$ANDROID_HOME"
+            if [ -n "$BGM_PROXY_AUTH" ]; then printf 'BGM_PROXY_AUTH=%s\n' "$BGM_PROXY_AUTH"; fi
+            if [ -n "$BGM_RB_SECRET" ]; then printf 'BGM_RB_SECRET=%s\n' "$BGM_RB_SECRET"; fi
+            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
+              printf 'DANDAN_APP_ID=%s\nDANDAN_APP_SECRET=%s\n' "$DANDAN_APP_ID" "$DANDAN_APP_SECRET"
+            fi
+          } > local.properties
+          unset BGM_PROXY_AUTH BGM_RB_SECRET DANDAN_APP_ID DANDAN_APP_SECRET
+          # QA-only opt-in: existing developer mode may preview Clannad on this signed Release.
+          # Never apply this to main or a public release. The version and ordinary default stay unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          def once(path, old, new):
+              text = path.read_text(encoding="utf-8")
+              assert text.count(old) == 1, f"unexpected source at {path}"
+              path.write_text(text.replace(old, new), encoding="utf-8")
+          root = Path("app/src/main/java/com/RobinNotBad/BiliClient/util/VersionCodenames.java")
+          once(root,
+               "return developer && debugBuild && cycle != null && cycle[0] == 1 && cycle[1] == 6;",
+               "return developer && cycle != null && cycle[0] == 1 && cycle[1] == 6;")
+          tests = Path("app/src/test/java/com/RobinNotBad/BiliClient/util/VersionCodenamesTest.java")
+          once(tests, "clannadBindsOnlyToItsCycleOrExplicitDebugPreview", "clannadBindsOnlyToItsCycleOrExplicitQaDeveloperPreview")
+          once(tests, 'assertEquals("Vinland", VersionCodenames.forEntry(version, true, false).name);',
+               'assertEquals("Clannad", VersionCodenames.forEntry(version, true, false).name);\n            assertEquals("Vinland", VersionCodenames.forEntry(version, false, false).name);\n            assertEquals(true, VersionCodenames.isClannadPreview(version, true, false));')
+          once(tests, 'assertEquals(false, VersionCodenames.canOpen(2, version, true, false));',
+               'assertEquals(true, VersionCodenames.canOpen(2, version, true, false));\n            assertEquals(false, VersionCodenames.canOpen(2, version, false, false));')
+          PY
+          git diff --check
+          git diff --stat
+          ./gradlew :app:testReleaseUnitTest --tests 'com.RobinNotBad.BiliClient.util.VersionCodenamesTest' --tests 'com.RobinNotBad.BiliClient.activity.settings.VersionCodenameActivityTest' :app:assembleRelease --no-daemon
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = Path("app/build/test-results/testReleaseUnitTest")
+          for cls in ("com.RobinNotBad.BiliClient.util.VersionCodenamesTest", "com.RobinNotBad.BiliClient.activity.settings.VersionCodenameActivityTest"):
+              path = root / ("TEST-" + cls + ".xml")
+              assert path.is_file(), f"missing actual tests: {cls}"
+              suite = ET.parse(path).getroot()
+              count = int(suite.get("tests", "0"))
+              assert count > 0 and all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), cls
+              print(f"Clannad QA {cls}: {count} passed")
+          PY
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/release/app-release-unsigned.apk armeabi-v7a
+      - name: Sign, verify against official v1.6.1 and encrypt
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_B64" && test -n "$KEY_PASSWORD" && test -n "$ALIAS_NAME" && test -n "$ALIAS_PASSWORD"
+          tmp="$(mktemp -d "$RUNNER_TEMP/interim-private.XXXXXX")"
+          trap 'rm -rf -- "$tmp"; rm -f -- app/build/outputs/apk/release/app-release-unsigned.apk' EXIT
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          printf "%s" "$KEYSTORE_B64" | base64 -d > "$tmp/release.jks"
+          unset KEYSTORE_B64
+          apk="$tmp/Re-BiliTerminal-1.6.1-251bd30c-clannad-preview-release.apk"
+          "$bt/apksigner" sign --min-sdk-version 19 --v1-signing-enabled true --v2-signing-enabled true --ks "$tmp/release.jks" --ks-key-alias "$ALIAS_NAME" --ks-pass env:KEY_PASSWORD --key-pass env:ALIAS_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          unset KEY_PASSWORD ALIAS_NAME ALIAS_PASSWORD
+          rm -f "$tmp/release.jks"
+          curl --fail --silent --show-error --location --retry 2 --proto "=https" --proto-redir "=https" -o "$tmp/official.apk" https://github.com/cyq114514/Re-BiliTerminal/releases/download/v1.6.1/Re-BiliTerminal-v1.6.1-release.apk
+          printf "%s  %s\n" 6d67b3b6bf392c866e842826693f3d787f501a9215b19ea5f028e5a2d8b265ad "$tmp/official.apk" | sha256sum -c -
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$tmp/official.apk" > "$tmp/official-certs" || { cat "$tmp/official-certs"; exit 1; }
+          "$bt/apksigner" verify --min-sdk-version 19 --print-certs "$apk" > "$tmp/test-certs" || { cat "$tmp/test-certs"; exit 1; }
+          digest() {
+            sed -nE 's/^(Signer #[0-9]+ certificate SHA-256 digest:|V[0-9]+(\.[0-9]+)? Signer: certificate SHA-256 digest:)[[:space:]]+([0-9a-fA-F]{64})[[:space:]]*$/\3/p' "$1" | tr 'A-F' 'a-f' | sort -u
+          }
+          digest "$tmp/official-certs" > "$tmp/official-signer"
+          digest "$tmp/test-certs" > "$tmp/test-signer"
+          expected=8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75
+          test "$(cat "$tmp/official-signer")" = "$expected" || { echo "::error::Official signer verification did not yield the pinned release certificate"; cat "$tmp/official-certs"; exit 1; }
+          test "$(cat "$tmp/test-signer")" = "$expected" || { echo "::error::Interim APK signer differs from pinned official release certificate"; cat "$tmp/test-certs"; exit 1; }
+          cmp "$tmp/official-signer" "$tmp/test-signer"
+          echo "Verified matching official signer: $expected"
+          "$bt/aapt" dump badging "$apk" > "$tmp/badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re' versionCode='20261221' versionName='1.6.1'" "$tmp/badging"
+          grep -E "^sdkVersion:'19'[[:space:]]*$" "$tmp/badging"
+          grep -E "^native-code: 'armeabi-v7a'[[:space:]]*$" "$tmp/badging"
+          cat > "$tmp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIETTCCArWgAwIBAgIUD91qaSb6VqPD87K34PPeAP1XcYswDQYJKoZIhvcNAQEL
+          BQAwNjE0MDIGA1UEAwwrUmUtQmlsaVRlcm1pbmFsIENsYW5uYWQgcHJldmlldyBR
+          QSAyNTFiZDMwYzAeFw0yNjEyMjkxNDU3MjhaFw0yNzAxMDExNDU3MjhaMDYxNDAy
+          BgNVBAMMK1JlLUJpbGlUZXJtaW5hbCBDbGFubmFkIHByZXZpZXcgUUEgMjUxYmQz
+          MGMwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQCkyFhjBOT0ix8A687U
+          4TVjBzfbpVx0N8vCaP34Jiw6668u5TfYPYW1P6vYv+EbBJ37QiUs11LoXsZhP/vj
+          j8l1jT2FEyOgqdtp7y0dkfGlFTpFOPHSLn8CuMMiaGAI5ErA3AUagIuNaUjR4SJ8
+          6OlqVUL7BW2sMZUM7gP/mIppIHOHlRGPtyY6Wwiln4WLS3b2sdrF9Os9MWkgmkBP
+          mfxVKJE7X7VdAg2PW8o4hEEcwrryM0zcRBtUec43V+7jQgE2ZYT1Hty1xLeiL8KI
+          wOqo8CJOUWl87sqYmeq3HxB9nKrBDixzDM5MEJqFE0M1SEERJTWfuiLDEwQ+R4YS
+          OVnL3Y92XaQXdQzXM8pctac5ewo7jIVh0KTy/gisfwOI+BrxrnZODaUxjw9S2bes
+          nq6ywVnCVxVmapfm9Y/aW9+CsC1e7sLGBZHmFPbtQeeoHfSnNdKklTksdJ3JKPpT
+          +Wa2Qm/cG5+cFbTzG+KLo5+QZGS0tXOnHiHpun4/6ZDnzgkCAwEAAaNTMFEwHQYD
+          VR0OBBYEFMYiE1bPMgc//Pfxq71Z3OvVL9SMMB8GA1UdIwQYMBaAFMYiE1bPMgc/
+          /Pfxq71Z3OvVL9SMMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGB
+          ACLAesheUmylT1EQfCFBU2HzTDZyT7HA3PuOE2YBQpjRTWCTASj40AK32MAO4RVH
+          +wFVKieppym5iEWV8pbBeGUa6+2/3iS59uE3u9V9PTge0Gse0VNRiKAc3XWiKU7V
+          Ex9TtHLBfmBawGyUhGzFhxSYe4PYIdZPaMo25VAAdJlGvknE3X/5PyUWiJqSoPXY
+          HguL+BcM3s7h3kkWQCtnrlW3oQ6y8bl+hJhn2i/LUc5t4TEj9EoYNHFE2+HI7+Rw
+          xXWrr5IKMluP4Rpcru4ZkWyMoakgs6OQN696GMJaFU8Nwuk+vKVuDQaEcoiVtcIN
+          HGnY+DS/OS3hKWXYCXyaiUMD1mrz/qjaAhnhhiFHzE36bpLwoOjGh04qcjxtLJwd
+          9WZlAEkk7yBZYia8ThPBvllZnPMDfrNbiPc4sNs/j37lgDdRLsYKuEZYd684pOeJ
+          AM3TXNjNexBG8UumtpZpebIxQa/tftKuobq92WS8yUXibQP355DwWzbcQc6h8ByC
+          sg==
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -m 700 "$RUNNER_TEMP/interim-qa-encrypted"
+          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -out "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-251bd30c-clannad-preview-release.apk.cms" -outform DER "$tmp/recipient.pem"
+          test -s "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-251bd30c-clannad-preview-release.apk.cms"
+          printf "APK_SHA256="; sha256sum "$apk" | cut -d" " -f1
+          printf "APK_BYTES="; wc -c < "$apk"
+          printf "CIPHER_SHA256="; sha256sum "$RUNNER_TEMP/interim-qa-encrypted/Re-BiliTerminal-1.6.1-251bd30c-clannad-preview-release.apk.cms" | cut -d" " -f1
+      - name: Upload encrypted APK only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: clannad-preview-251bd30c-encrypted
+          path: ${{ runner.temp }}/interim-qa-encrypted/Re-BiliTerminal-1.6.1-251bd30c-clannad-preview-release.apk.cms
+          if-no-files-found: error
+          retention-days: 1
