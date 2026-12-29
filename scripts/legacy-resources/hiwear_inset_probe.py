@@ -13,6 +13,9 @@ from pathlib import Path
 def safe(raw):
     if not 0 < len(raw) <= 65536 or not raw.endswith(b"\n"):
         raise ValueError("size")
+    # The old ADB shell may use a PTY with ONLCR. Normalize only an exact
+    # line terminator; never delete embedded CR, repeated CR or other bytes.
+    raw = raw.replace(b"\r\n", b"\n")
     rows = raw[:-1].split(b"\n")
     if not 1 <= len(rows) <= 384:
         raise ValueError("count")

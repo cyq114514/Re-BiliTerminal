@@ -457,7 +457,9 @@ run_suite() {
     # export a raw guest file. Reject size, row count or non-numeric fields first.
     if [[ $API == 19 && $suite == hiwear-account && $scale == 100 ]]; then
         local sample="$RUNNER_TEMP/hiwear-inset.raw"
-        if timeout 5 adb exec-out run-as "$app" cat files/hiwear-account/hiwear-account-round-100-inset.tsv | head -c 65537 >"$sample" &&
+        # API19 adbd does not support the exec-out service. Old shell may append
+        # a CR at each LF; validate canonical decimal rows, never strip embedded CR.
+        if timeout 5 adb shell run-as "$app" cat files/hiwear-account/hiwear-account-round-100-inset.tsv </dev/null | head -c 65537 >"$sample" &&
             python3 -B scripts/legacy-resources/hiwear_inset_probe.py "$sample" legacy-evidence/hiwear-inset-19.tsv; then
             printf 'HiWear inset probe available (diagnostic only)\n'
         else
