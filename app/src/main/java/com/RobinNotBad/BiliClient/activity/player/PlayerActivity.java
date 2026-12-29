@@ -3676,13 +3676,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             }
             // IJK can drain both queues after a failed DASH range and emit COMPLETED
             // instead of ERROR. A bare start() then seeks to zero. Keep the last sampled
-            // position for the ordinary paused-seek path, without auto-advancing or
+            // position on this proxy, without auto-advancing or
             // reporting a finished episode. Only a user action will resume playback.
             int observed = video_now;
-            if (interruptedDashAt(observed)) {
+            DashReadFailure failed = recoverableDash();
+            if (failed != null && pendingPausedSeekMs < 0
+                    && failed.stopIfInterrupted(observed, video_all, videoDurationMs)) {
                 finishWatching = false;
                 playerPause(false);
-                pendingPausedSeekMs = observed;
                 dashCoreEvent("interrupted", observed, video_all, 0);
                 return;
             }
@@ -5934,10 +5935,13 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void retryAfterPlayerError() {
+        retryAfterPlayerError(isPrepared ? video_now : progress_history);
+    }
+
+    private void retryAfterPlayerError(long resumePosition) {
         playerError = false;
         syncPlaybackButtonVisibility();
-        final long resumePosition = isPrepared ? video_now : progress_history;
-        if (isPrepared && video_now > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
+        if (isPrepared && resumePosition > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
         isPrepared = false;
         isPlaying = false;
         retirePlayer();
@@ -6479,11 +6483,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
-    private boolean interruptedDashAt(int observed) {
-        DashReadFailure demand = dashDemand();
-        return demand != null && isPrepared && !playerError && !refreshingSource
-                && !isAudioOnlyMode && !castStarted && !seekGuard.isSeeking()
-                && pendingPausedSeekMs < 0 && demand.interrupted(observed, video_all, videoDurationMs);
+    private DashReadFailure recoverableDash() {
+        return isPrepared && !playerError && !refreshingSource && !isAudioOnlyMode
+                && !castStarted && !seekGuard.isSeeking() ? dashDemand() : null;
     }
 
     private void playerResume() {
@@ -6498,14 +6500,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         // Seeking the drained single-file demuxer can leave its failed input
         // open without another Range. Reopen the same source once on resume,
         // after retiring its proxy and native owner via the normal retry path.
-        int observed = video_now;
-        if (userPaused && !finishWatching && foregroundRepaintResumePosition < 0
-                && interruptedDashAt(observed)) {
+        DashReadFailure failed = userPaused && !finishWatching ? recoverableDash() : null;
+        int recovery = failed == null ? -1 : failed.resumeTarget(video_now, video_all, videoDurationMs,
+                pendingPausedSeekMs, foregroundRepaintResumePosition);
+        if (recovery >= 0) {
             if (indexedDashCore == null) {
-                retryAfterPlayerError();
+                retryAfterPlayerError(recovery);
                 return;
             }
-            pendingPausedSeekMs = observed;
+            if (destroyed || ijkPlayer == null) return;
+            IndexedDashSeekQueue queue = indexedDashSeekQueue;
+            try {
+                if (queue == null) submitNativeSeek(ijkPlayer, recovery);
+                else if (indexedDashSeekPlayer != ijkPlayer || !queue.submitRecovery(recovery, failed::reset)) {
+                    return; // Still paused. An outstanding explicit seek owns the queue.
+                }
+            } catch (RuntimeException rejected) {
+                failed.seekRejected(recovery);
+                return;
+            }
         }
         isPlaying = true;
         userPaused = false;
@@ -6519,11 +6532,6 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 try {
                     submitNativeSeek(ijkPlayer, resumePosition);
                 } catch (Throwable ignored) {
-                    if (pendingPausedSeekMs >= 0 && dashDemand() != null) {
-                        // Never fall through to IJK's implicit replay after a rejected seek.
-                        playerPause(false);
-                        return;
-                    }
                 }
             }
             pendingPausedSeekMs = -1;
