@@ -38,19 +38,60 @@ if [[ "$shape" == round || "$shape" == square ]]; then
     device shell settings put system ambient_enabled 0
 fi
 device shell input keyevent 82
-# The API 19 square is a 240 px legacy phone framebuffer, not a Wear round-screen API.
-if [[ "$shape" != phone ]]; then
-    device shell wm size 240x240
+# BEGIN SETTINGS NATIVE SQUARE GEOMETRY
+verify_native_square() {
+    # Command substitution removes trailing LF. Restore it so old adb shell-v1
+    # LF, CRLF and CRCRLF are normalized only at the actual line boundaries.
+    # The known KitKat linker notice is the sole optional line per probe.
+    python3 -B - "$1" "$2" <<'PY'
+import re
+import sys
+
+warning = "WARNING: linker: libdvm.so has text relocations. This is wasting memory and is a security risk. Please fix."
+
+
+def exact(raw, expected):
+    normalized = re.sub(r"\r{1,2}\n", "\n", raw + "\n")
+    return normalized in (expected + "\n", warning + "\n" + expected + "\n")
+
+
+if not (exact(sys.argv[1], "Physical size: 240x240")
+        and exact(sys.argv[2], "Physical density: 160")):
+    sys.exit("Settings API19 requires native Physical size: 240x240 and Physical density: 160, without overrides")
+print("Verified native API19 240x240 dpi160 (no overrides)")
+PY
+}
+# END SETTINGS NATIVE SQUARE GEOMETRY
+
+# API19 must boot a real 240x240 framebuffer at 160 dpi. A 480x800
+# physical screen overridden to 240x240 gives letterboxed compositor pixels
+# whose coordinates no longer match the real palette/physical-touch checks.
+# Keep the existing size/density setup for every other shape unchanged.
+if [[ "$api/$shape" != 19/legacy-square ]]; then
+    if [[ "$shape" != phone ]]; then
+        device shell wm size 240x240
+    fi
+    device shell wm density 160
 fi
-device shell wm density 160
 sleep 4
+if [[ "$api/$shape" == 19/legacy-square ]]; then
+    native_size=$(device shell wm size)
+    native_density=$(device shell wm density)
+fi
 {
     echo "before=$(git -C settings-baseline rev-parse HEAD) after=$(git rev-parse HEAD)"
     echo "api=$api shape=$shape"
-    device shell wm size
-    device shell wm density
+    if [[ "$api/$shape" == 19/legacy-square ]]; then
+        printf '%s\n' "$native_size" "$native_density"
+    else
+        device shell wm size
+        device shell wm density
+    fi
     device shell cat /proc/meminfo | grep MemTotal
 } | tee "$dest/results.txt"
+if [[ "$api/$shape" == 19/legacy-square ]]; then
+    verify_native_square "$native_size" "$native_density" | tee -a "$dest/results.txt"
+fi
 
 install_apk() {
     device install -t "$@" | grep -F Success
