@@ -48,7 +48,7 @@ final class MidplayResumeCheck {
     private final AtomicInteger cuts = new AtomicInteger(), restored = new AtomicInteger(), invalid = new AtomicInteger();
     private volatile boolean online;
 
-    MidplayResumeCheck(OkHttpClient client,String prefix) throws Exception {
+    MidplayResumeCheck(OkHttpClient client,String prefix,boolean singleFileTracks) throws Exception {
         for (int i=0;i<2;i++) {
             try (Response r=client.newCall(new Request.Builder().url(prefix+(i==0?"video":"audio")+".mp4").build()).execute()) {
                 check(r.code()==200 && r.body().contentLength()>0 && r.body().contentLength()<2097152,"fixture response");
@@ -58,7 +58,15 @@ final class MidplayResumeCheck {
             for (int p=0,n=0;p+8<=b.limit();) {
                 int size=b.getInt(p);
                 check(size>=8 && size<=b.limit()-p,"box size");
-                if (b.getInt(p+4)==0x6d6f6f66 && ++n==8) { limit[i]=p; break; }
+                if (b.getInt(p+4)==0x6d6f6f66 && ++n==8) limit[i]=p;
+                // mov_read_sidx probes the last four bytes when the index does not
+                // cover the entire object. On a small single-file track this can
+                // wait for the very bytes gated on first playback. Leave every
+                // indexed byte intact and omit only the optional trailing mfra.
+                if (singleFileTracks && b.getInt(p+4)==0x6d667261) {
+                    check(p+size==b.limit() && b.getInt(b.limit()-4)==size && limit[i]>0,"unexpected mfra");
+                    data[i]=java.util.Arrays.copyOf(data[i],p);
+                }
                 p+=size;
             }
             check(limit[i]>0,"missing eighth fragment");

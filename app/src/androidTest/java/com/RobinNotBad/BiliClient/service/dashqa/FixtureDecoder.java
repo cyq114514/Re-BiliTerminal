@@ -144,10 +144,10 @@ public final class FixtureDecoder {
         if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
         String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         if ("midplay".equals(lane)) {
-            try { return new MidplayResumeCheck(client,prefix).run(inst,null); }
+            try { return new MidplayResumeCheck(client,prefix,true).run(inst,null); }
             finally { client.connectionPool().evictAll(); }
         }
-        MidplayResumeCheck cut=interrupted?new MidplayResumeCheck(client,prefix):null;
+        MidplayResumeCheck cut=interrupted?new MidplayResumeCheck(client,prefix,false):null;
         if (cut!=null) client=client.newBuilder().addInterceptor(cut::intercept).build();
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
