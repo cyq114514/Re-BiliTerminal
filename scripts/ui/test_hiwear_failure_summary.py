@@ -186,6 +186,30 @@ class HiwearFailureSummaryTest(unittest.TestCase):
             self.assertEqual(identities(bad),[])
         self.assertTrue(expected)  # The original failure and owner counts remain.
 
+
+    def test_return_window_diagnostic_only_after_exact_old_rejection_and_closed_topology(self):
+        timeout = (b"123 tap-notice-attachment owner-timeout samples=3 decor=0 foreign=0 "
+                   b"mismatch=0 hidden=0 changed=0 root=0 legacy=0 registry=3 exact=0\n")
+        failure = b"124 tap-notice-attachment first-failure AssertionError\n"
+        registry = b"125 tap-notice-attachment manual-registry attempts=3 accepted=0 failed=3\n"
+        rejection = b"126 tap-notice-attachment manual-last-rejection return root-or-focus\n"
+        pair = b"127 tap-notice-attachment manual-root-focus first=1,1,true,true,false second=1,1,true,true,false\n"
+        identity = b"128 tap-notice-attachment manual-return-identity account-above\n"
+        prefix = HEADER+timeout+failure+registry+rejection+pair+identity
+        raw = (b"130 tap-notice-attachment manual-return-window-probe stable=1 baseline=1,1,1,1 "
+               b"a11y=1,0,0,1,1,1 wa=1,1,1,1,0,0,0,0,5,1,0 wn=1,1,1,1,0,0,0,0,5,1,0 "
+               b"ia=1,1,0,0,0,0,1,1 in=1,1,1,0,0,0,1,1 finding=old-interactive-window\n")
+        def probe(data):
+            return [x for x in account_summary(data, "square-100")[1] if x.startswith("HiWear return window diagnostic")]
+        self.assertTrue(probe(prefix+raw)[0].endswith("finding=old-interactive-window"))
+        for bad in (raw+raw, raw.replace(b"stable=1",b"stable=0"), raw.replace(b"finding=old-interactive-window",b"finding=stale-registry-suspected"),
+                    raw.replace(b"baseline=1,1,1,1",b"baseline=1,1,0,1"),
+                    raw.replace(b"a11y=1,0",b"a11y=u,0"),raw.replace(b"ia=1,1,0,0,0,0,1,1",b"ia=1,1,0,0,1,0,1,1"),
+                    raw.replace(b"wn=1,1,1,1",b"wn=1,1,SECRET,1"),raw[:-1],raw+b"131 other\n"):
+            self.assertEqual(probe(prefix+bad),[])
+        self.assertEqual(probe(prefix.replace(b"account-above",b"other-layout")+raw),[])
+        self.assertEqual(probe(prefix.replace(b"return root-or-focus",b"initial root-or-focus")+raw),[])
+
     def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
         failure=b"124 tap-notice-attachment first-failure AssertionError\n"
         receipt=b"125 tap-notice-attachment manual-registry attempts=6 accepted=2 failed=4\n"

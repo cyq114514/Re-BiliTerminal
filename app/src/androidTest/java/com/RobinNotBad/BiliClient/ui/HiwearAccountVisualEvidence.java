@@ -59,9 +59,68 @@ public final class HiwearAccountVisualEvidence {
     private PointerWindow manualFirstFocus,manualSecondFocus;
     private boolean enteredAccount;
     private int outgoingWindow=-1;
+    private Object returnBaseline; // API30-only diagnostic, never an acceptance token
+    private boolean returnBaselineTried;
     public void rememberOutgoingWindow(int id){outgoingWindow=id;}
+    // One early, already verified account glyph stage, before any credentials.
+    // Do not insert a query, sleep or change between the original BACK witness
+    // and BACK. The existing exact outgoing window ID later must match this one.
+    public void captureReturnBaseline(Activity account,int owner,String tag){
+        try{
+            if(returnBaselineTried||!returnProbeScope(account,tag)||!"shot-remember".equals(stage)||
+                    !"com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity".equals(account.getClass().getName()))return;
+            returnBaselineTried=true;
+            ManualOwner before=manualDecor(account,owner);
+            if(before==null)return;
+            Object data=Api30Return.baseline(runner.getUiAutomation(),owner);
+            if(sameManualOwner(before,manualDecor(account,owner)))returnBaseline=data;
+        }catch(Throwable ignored){/* diagnostics must not change acceptance */}
+    }
+    private boolean returnProbeScope(Activity a,String tag){
+        return Build.VERSION.SDK_INT==30&&"square-100".equals(tag)&&a!=null&&
+                com.RobinNotBad.BiliClient.BuildConfig.DEBUG&&
+                "com.RobinNotBad.BiliClient.re.test".equals(a.getPackageName())&&
+                ("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))&&
+                a.getPackageManager().hasSystemFeature("android.hardware.type.watch");
+    }
+    @androidx.annotation.RequiresApi(30)
+    private static final class Api30Return {
+        static Object baseline(UiAutomation u,int owner){return HiwearReturnWindowProbe.baseline(u,owner);}
+        static Object observe(UiAutomation u,Object data,int outgoing,int current,int w,int h,Rect target){
+            return HiwearReturnWindowProbe.observe(u,(HiwearReturnWindowProbe.Baseline)data,outgoing,current,w,h,target);
+        }
+        static String receipt(Object observation,Rect button,boolean stable){
+            return ((HiwearReturnWindowProbe.Observation)observation).receipt(button,stable);
+        }
+        static String unknown(Object data){
+            return HiwearReturnWindowProbe.unavailable((HiwearReturnWindowProbe.Baseline)data).receipt(new Rect(),false);
+        }
+    }
+    private Rect returnTarget(Activity a,View target,ManualOwner expected,int width,int height){
+        if(!sameManualOwner(expected,manualDecor(a,expected.window)))return null;
+        Rect[] box={null};
+        main(()->{
+            Rect r=new Rect();
+            if(target!=null&&target.isAttachedToWindow()&&target.getRootView()==expected.decor&&
+                    OfflineFeedDeviceEvidence.screenBounds(target,r)&&!r.isEmpty()&&new Rect(0,0,width,height).contains(r))box[0]=r;
+        });
+        return box[0];
+    }
+    private void returnWindowProbe(Activity a,View target,ManualOwner expected,int outgoing,int width,int height){
+        String receipt;
+        try{
+            Rect before=returnTarget(a,target,expected,width,height);
+            if(before==null)receipt=Api30Return.unknown(returnBaseline);
+            else{
+                Object o=Api30Return.observe(runner.getUiAutomation(),returnBaseline,outgoing,expected.window,width,height,before);
+                Rect after=returnTarget(a,target,expected,width,height);
+                receipt=Api30Return.receipt(o,before,before.equals(after));
+            }
+        }catch(Throwable unavailable){receipt=Api30Return.unknown(returnBaseline);}
+        note("manual-return-window-probe "+receipt);
+    }
     public void stage(String stage){
-        if("account-entry-ready".equals(stage))enteredAccount=true;
+        if("account-entry-ready".equals(stage)){if(enteredAccount)returnBaseline=null;enteredAccount=true;}
         if(!this.stage.equals(stage)){
             manualPin=null;manualRejection=null;
             manualFirstFocus=manualSecondFocus=null;
@@ -118,6 +177,7 @@ public final class HiwearAccountVisualEvidence {
         // signed-out emulator fixture with fake inputs, never a real account or document.
         if(failedCaptured)return;failedCaptured=true;
         note("first-failure "+error.getClass().getSimpleName());
+        ManualOwner rejectedOwner=null;int rejectedOutgoing=-1,rejectedWidth=0,rejectedHeight=0;
         if("tap-notice-attachment".equals(stage)&&manualRegistryAttempts>0)
             note("manual-registry attempts="+manualRegistryAttempts+
                     " accepted="+manualRegistryAccepted+" failed="+manualRegistryFailed);
@@ -139,6 +199,10 @@ public final class HiwearAccountVisualEvidence {
                     String witness=returnIdentity(outgoingWindow,manualPin.window,dm.widthPixels,dm.heightPixels,
                             manualFirstFocus.geometry,manualSecondFocus.geometry);
                     if(witness!=null)note("manual-return-identity "+witness);
+                    if("account-above".equals(witness)&&manualRegistryAttempts>0&&manualRegistryAccepted==0&&
+                            manualRegistryFailed==manualRegistryAttempts&&returnProbeScope(a,tag)&&error instanceof AssertionError){
+                        rejectedOwner=manualPin;rejectedOutgoing=outgoingWindow;rejectedWidth=dm.widthPixels;rejectedHeight=dm.heightPixels;
+                    }
                 }
             }catch(Throwable unavailable){/* leave the original failure intact */}
         }
@@ -180,6 +244,12 @@ public final class HiwearAccountVisualEvidence {
             }else note("no activity reference");
         }catch(Throwable unavailable){error.addSuppressed(unavailable);}
         finally{
+            // Original failure trace and compositor attempt already happened. No
+            // new click, waitOwner retry, recapture, dismissal or gate result.
+            if(rejectedOwner!=null)try{
+                returnWindowProbe(a,target,rejectedOwner,rejectedOutgoing,rejectedWidth,rejectedHeight);
+            }catch(Throwable ignored){/* never replace original red */}
+            finally{returnBaseline=null;}
             try(java.io.FileOutputStream f=new java.io.FileOutputStream(new java.io.File(out,"hiwear-account-"+tag+"-diagnostics.txt"))){
                 f.write(("HIWEAR_DIAGNOSTIC_ONLY schema=1 tag="+tag+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 for(String line:trace)f.write((line+"\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));

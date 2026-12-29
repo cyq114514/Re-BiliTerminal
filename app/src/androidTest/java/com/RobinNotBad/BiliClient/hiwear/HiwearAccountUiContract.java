@@ -907,6 +907,7 @@ public final class HiwearAccountUiContract {
                     " q="+(int)Math.round(proof.firstScore[0]*1000)+","+(int)Math.round(proof.secondScore[0]*1000)+
                     " contrast="+(int)Math.round(proof.firstScore[1])+","+(int)Math.round(proof.secondScore[1])+
                     " checked="+proof.checked+" consentMask="+proof.consents+" scroll="+proof.scroll);
+            if("remember".equals(stage))visual.captureReturnBaseline(page,proof.window,tag);
         }
     }
     private void receipt()throws Exception{

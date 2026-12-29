@@ -171,7 +171,55 @@ def account_summary(data, tag):
                                                                 rb"manual-return-identity (account-above|other-layout)", ids[0])
                                             if kind:
                                                 summary.append(f"HiWear return registry {tag} {kind[1].decode('ascii')}")
+                                                if kind[1] == b"account-above" and tag == "square-100":
+                                                    probes = [x for x in lines if b" manual-return-window-probe " in x]
+                                                    if len(probes) == 1 and probes[0] == lines[-1] and lines.index(probes[0]) > position+4:
+                                                        result = manual_return_window_summary(probes[0])
+                                                        if result:
+                                                            summary.append(result)
     return True, summary
+
+
+
+def manual_return_window_summary(line):
+    """Only fixed enums/booleans; a changed topology cannot disclose later state."""
+    tri = rb"[u01]"
+    rel = rb"[u0123]"
+    # WM: relation, view-visible, has-surface, ready, anim, remove-exit,
+    # destroying, removed, draw-state (1..5), app-type (1..3), not-touchable.
+    wm = b",".join([rel] + [tri] * 7 + [rb"[u12345]", rb"[u123]", tri])
+    # Input: relation, visible, focus, paused, not-touchable, empty,
+    # overlaps the actual target rect, application type.
+    inp = b",".join([rel] + [tri] * 6 + [rb"[u123]"])
+    m = re.fullmatch(rb"[0-9]{1,12} tap-notice-attachment manual-return-window-probe stable=([01]) "
+                     rb"baseline=(" + rel + b"," + rel + rb",[01],[01]) a11y=(" + b",".join([tri]*6) +
+                     rb") wa=(" + wm + rb") wn=(" + wm + rb") ia=(" + inp + rb") in=(" + inp +
+                     rb") finding=(unknown|old-interactive-window|retiring-or-registry|stale-registry-suspected)", line)
+    if not m:
+        return ""
+    stable,base,regions,wa,wn,ia,inn,kind = (v.decode("ascii") for v in m.groups())
+    b,a,w,n,i,j = (v.split(",") for v in (base,regions,wa,wn,ia,inn))
+    if stable == "0" and (any(x != "u" for xs in (a,w,n,i,j) for x in xs) or kind != "unknown"):
+        return ""
+    if kind != "unknown":
+        if not (stable == "1" and b == ["1","1","1","1"] and a[0] == "1"
+                and n[0] == j[0] == "1" and "u" not in n+j and n[9] in ("1","2") and j[7] in ("1","2")
+                and n[9] == j[7] and n[10] == j[4] and j[1] == j[2] == "1"):
+            return ""
+        if kind == "stale-registry-suspected":
+            valid = w[0] == i[0] == "0"
+        elif kind == "old-interactive-window":
+            valid = (w[0] == i[0] == "1" and "u" not in w+i and w[9] in ("1","2") and i[7] in ("1","2")
+                     and w[9] == i[7] and w[10] == i[4] and w[2] == i[1] == i[6] == a[3] == "1" and i[3:6] == ["0","0","0"])
+        else:
+            valid = w[0] == "1" and "u" not in w and (
+                (i[0] == "0" and w[2] == "0") or (i[0] == "1" and "u" not in i and
+                    w[9] in ("1","2") and i[7] in ("1","2") and w[9] == i[7] and w[10] == i[4] and
+                    (w[2] == "0" or i[1] == "0" or i[4] == "1" or i[5] == "1")))
+        if not valid:
+            return ""
+    return ("HiWear return window diagnostic square-100 stable=" + stable + " baseline=" + base +
+            " a11y=" + regions + " wa=" + wa + " wn=" + wn + " ia=" + ia + " in=" + inn + " finding=" + kind)
 
 
 def manual_focus_summary(line):
