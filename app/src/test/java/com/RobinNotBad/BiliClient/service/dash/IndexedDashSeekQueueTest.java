@@ -67,4 +67,42 @@ public final class IndexedDashSeekQueueTest {
             assertTrue(notes.contains("queue_seek_dispatch_failed"));
         }
     }
+    @Test public void recoveryCannotStartUntilSeekIsActuallySentAndNeverReplacesPendingUserInput() {
+        List<String> events=new ArrayList<>();
+        FakeTimer t=new FakeTimer();
+        IndexedDashSeekQueue q=new IndexedDashSeekQueue(p->events.add("seek"+p),t,null);
+        Runnable resume=()->{
+            if(q.submitRecovery(7750,()->events.add("reset"))) events.add("start");
+        };
+        q.request(10);q.request(20);
+        resume.run();
+        assertEquals(Collections.singletonList("seek10"),events);
+        assertTrue(q.onNativeComplete());
+        resume.run();
+        assertEquals(Arrays.asList("seek10","seek20"),events);
+        assertFalse(q.onNativeComplete());
+        resume.run();
+        assertEquals(Arrays.asList("seek10","seek20","reset","seek7750","start"),events);
+        q.close();
+        resume.run();
+        assertEquals(5,events.size());
+    }
+    @Test public void rejectedRecoveryStaysPausedAndDoesNotBecomeAUserSeek() {
+        DashReadFailure state=new DashReadFailure();
+        state.missing(state.generation(),true,105);
+        assertTrue(state.stopIfInterrupted(7750,12000,12000));
+        try(IndexedDashSeekQueue q=new IndexedDashSeekQueue(ms->{throw new IllegalStateException();},
+                new FakeTimer(),null)){
+            int target=state.resumeTarget(0,12000,12000,-1,-1);
+            try {
+                q.submitRecovery(target,state::reset);
+                fail("rejected seek returned");
+            } catch(IllegalStateException rejected) {
+                state.seekRejected(target);
+            }
+            assertFalse(q.isAwaitingNative());
+            assertEquals(7750,state.resumeTarget(0,12000,12000,-1,-1));
+            assertEquals(-1,state.resumeTarget(0,12000,12000,0,-1));
+        }
+    }
 }

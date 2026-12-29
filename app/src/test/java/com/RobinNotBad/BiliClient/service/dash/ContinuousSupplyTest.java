@@ -39,6 +39,7 @@ public class ContinuousSupplyTest {
         final ServerSocket server;
         final IndexedDashCore core;
         final boolean paced,truncate;
+        volatile int unavailable = -1;
         Origin(boolean paced)throws Exception{this(paced,false);}
         Origin(boolean paced,boolean truncate)throws Exception{
             this.paced=paced;this.truncate=truncate;
@@ -89,6 +90,11 @@ public class ContinuousSupplyTest {
                 boolean media=first>=START;
                 if(media){gets.incrementAndGet();if(paced)Thread.sleep(105);}
                 OutputStream out=peer.getOutputStream();
+                if(buf==video && first==unavailable) {
+                    out.write("HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                            .getBytes("US-ASCII"));
+                    return;
+                }
                 out.write(("HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes "+
                         first+"-"+last+"/"+buf.length+"\r\nContent-Length: "+(last-first+1)+"\r\n\r\n")
                         .getBytes("US-ASCII"));
@@ -137,12 +143,31 @@ public class ContinuousSupplyTest {
             assertEquals("one GET per track while later video bytes are held",2,o.gets.get());
         }
     }
+    @Test public void failedDemandIsClearedOnlyByAnActualReplacement()throws Exception{
+        try(Origin o=new Origin(false)){
+            DashReadFailure state=o.core.demand();
+            o.unavailable=START+8*SIZE;
+            try {
+                o.read(true,8);
+                fail("missing video segment");
+            } catch(IOException expected) {
+                assertTrue(state.interrupted(7700,12000,12000));
+            }
+            o.read(false,8);
+            assertTrue(state.interrupted(7700,12000,12000));
+            o.unavailable=-1;
+            o.read(true,8);
+            assertFalse(state.interrupted(7700,12000,12000));
+        }
+    }
     @Test public void earlyEofNeverPublishesAnIncompleteRequest()throws Exception{
         try(Origin o=new Origin(false,true)){
             o.read(true,0);o.read(false,0);
             assertTrue(o.sent.await(2,TimeUnit.SECONDS));
             o.read(true,1);
             assertEquals("whole successor fetched independently",3,o.gets.get());
+            assertFalse("losing unused speculative bytes is not a playback failure",
+                    o.core.demand().interrupted(7700,12000,12000));
         }
     }
     @Test public void seekPastHeldTailLeavesOtherTrackUsable()throws Exception{

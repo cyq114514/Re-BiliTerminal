@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.service;
 
 import com.RobinNotBad.BiliClient.api.PlayerApi;
+import com.RobinNotBad.BiliClient.service.dash.DashReadFailure;
 import com.RobinNotBad.BiliClient.util.HttpTrace;
 import com.RobinNotBad.BiliClient.util.HttpTraceInterceptor;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
@@ -38,6 +39,9 @@ import okhttp3.Response;
  */
 public final class DashPlaybackProxy implements Closeable {
     private final ServerSocket server;
+    private final DashReadFailure demand = new DashReadFailure();
+    public DashReadFailure demand() { return demand; }
+
     private final AtomicBoolean videoConnected = new AtomicBoolean();
     private final AtomicBoolean audioConnected = new AtomicBoolean();
     private final String path = "/" + UUID.randomUUID() + "/";
@@ -153,6 +157,7 @@ public final class DashPlaybackProxy implements Closeable {
     // response body is closed: Dispatcher no longer tracks it after execute() returns.
     private final class Peer implements Runnable {
         final Socket socket;
+        final long ticket = demand.generation();
         volatile Call upstream;
 
         Peer(Socket socket) { this.socket = socket; }
@@ -292,8 +297,17 @@ public final class DashPlaybackProxy implements Closeable {
     }
 
     private void forward(Peer peer, List<HttpUrl> urls, String range, OutputStream out) throws IOException {
+        long first = 0;
+        if (audio != null && range != null) {
+            try {
+                first = Long.parseLong(range.substring(6, range.indexOf('-')));
+            } catch (IndexOutOfBoundsException | NumberFormatException invalid) {
+                first = -1;
+            }
+        }
         try (Response response = open(peer, urls, range)) {
             if (response == null) {
+                if (audio != null && !closing.get()) demand.missing(peer.ticket, urls == video, first);
                 write(out, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
                 return;
             }
@@ -304,8 +318,23 @@ public final class DashPlaybackProxy implements Closeable {
             write(out, "\r\n");
             InputStream body = response.body().byteStream();
             byte[] buffer = new byte[32768];
-            int n;
-            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+            if (response.code() == 200) first = 0;
+            long written = 0;
+            while (true) {
+                int n;
+                try {
+                    n = body.read(buffer);
+                } catch (IOException failure) {
+                    if (audio != null && !closing.get() && first >= 0)
+                        demand.missing(peer.ticket, urls == video, first + written);
+                    throw failure;
+                }
+                if (n < 0) break;
+                if (audio != null && first >= 0)
+                    demand.delivered(peer.ticket, urls == video, first + written, first + written + n - 1);
+                out.write(buffer, 0, n);
+                written += n;
+            }
         }
     }
 
@@ -331,6 +360,7 @@ public final class DashPlaybackProxy implements Closeable {
     /** May run on the UI thread. Only wake the existing listener; never close TLS here. */
     @Override public void close() {
         if (!closing.compareAndSet(false, true)) return;
+        demand.reset();
         try { server.close(); } catch (IOException ignored) {}
     }
 
