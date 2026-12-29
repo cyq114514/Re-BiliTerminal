@@ -143,6 +143,126 @@ public class HiwearProfileLoginFlowTest {
         remember.performClick();assertTrue(remember.isChecked());assertFalse(trust.isChecked());
     }
 
+    private static void assertInlineEditor(HiwearAccountActivity page,boolean visible,boolean enabled){
+        for(int id:new int[]{R.id.hiwear_login_name,R.id.hiwear_login_password,
+                R.id.hiwear_remember,R.id.hiwear_trust,R.id.hiwear_login}){
+            View view=page.findViewById(id);
+            assertEquals(visible?View.VISIBLE:View.GONE,view.getVisibility());
+            assertEquals(enabled,view.isEnabled());
+        }
+    }
+    private static void fillInline(HiwearAccountActivity page){
+        assertInlineEditor(page,true,true);
+        ((EditText)page.findViewById(R.id.hiwear_login_name)).setText("fixture@example.invalid");
+        ((EditText)page.findViewById(R.id.hiwear_login_password)).setText("synthetic-password");
+        CheckBox remember=page.findViewById(R.id.hiwear_remember),trust=page.findViewById(R.id.hiwear_trust);
+        assertFalse(remember.isChecked());assertFalse(trust.isChecked());
+        remember.performClick();assertTrue(remember.isChecked());assertFalse(trust.isChecked());
+        assertTrue(page.findViewById(R.id.hiwear_login).performClick());
+    }
+    private static void finishInlineChallenge(HiwearAccountActivity page){
+        assertInlineEditor(page,true,false);
+        assertEquals(View.VISIBLE,page.findViewById(R.id.hiwear_challenge).getVisibility());
+        assertEquals(View.VISIBLE,page.findViewById(R.id.hiwear_cancel).getVisibility());
+        assertTrue(page.findViewById(R.id.hiwear_cancel).isEnabled());
+        assertTrue(page.findViewById(R.id.hiwear_verify).isEnabled());
+        RadioGroup methods=page.findViewById(R.id.hiwear_providers);
+        assertEquals(2,methods.getChildCount());
+        View totp=null;
+        for(int i=0;i<methods.getChildCount();i++){
+            View method=methods.getChildAt(i);
+            if(((TextView)method).getText().toString().endsWith("totp"))totp=method;
+        }
+        assertNotNull(totp);assertTrue(totp.isEnabled());
+        totp.performClick();
+        assertEquals(totp.getId(),methods.getCheckedRadioButtonId());
+        ((EditText)page.findViewById(R.id.hiwear_otp)).setText("123456");
+        assertTrue(page.findViewById(R.id.hiwear_verify).performClick());
+    }
+
+    @Test public void inlineNoticeHidesSignedInCredentialsAndRestoresLoginAfterLogout(){
+        Context app=ApplicationProvider.getApplicationContext();Fixture fixture=new Fixture();
+        Intent intent=HiwearAccountActivity.open(app)
+                .putExtra("notice_topic",com.RobinNotBad.BiliClient.api.HiwearAnnouncementApi.ANNOUNCEMENT_TOPIC_ID)
+                .putExtra("notice_post",42L).putExtra("notice_floor",1)
+                .putExtra("notice_author","Qcumber100").putExtra("notice_number","fixture");
+        try(var controller=Robolectric.buildActivity(HiwearAccountActivity.class,intent).create()){
+            HiwearAccountActivity page=controller.get();
+            ReflectionHelpers.setField(page,"foreground",fixture.screen);
+            controller.start().resume().visible();fixture.drain();
+            assertTrue(fixture.seen.isEmpty());assertInlineEditor(page,true,true);
+            TextView query=page.findViewById(R.id.hiwear_query);
+            assertEquals(View.VISIBLE,query.getVisibility());assertTrue(query.isEnabled());
+            assertEquals("匿名查询该公告附件",query.getText().toString());
+
+            fillInline(page);fixture.drain();
+            finishInlineChallenge(page);fixture.drain();
+            HiwearSessions.Handle owner=fixture.sessions.active();
+            assertTrue(owner.signedIn());assertInlineEditor(page,false,false);
+            assertEquals(java.util.Arrays.asList("initial","verify"),fixture.seen);
+            assertEquals(View.GONE,page.findViewById(R.id.hiwear_challenge).getVisibility());
+            assertEquals("",((EditText)page.findViewById(R.id.hiwear_login_name)).getText().toString());
+            assertEquals("",((EditText)page.findViewById(R.id.hiwear_login_password)).getText().toString());
+            assertFalse(((CheckBox)page.findViewById(R.id.hiwear_remember)).isChecked());
+            assertFalse(((CheckBox)page.findViewById(R.id.hiwear_trust)).isChecked());
+            assertTrue(query.isEnabled());assertEquals("使用 HiWear 账号查询公告附件",query.getText().toString());
+            assertTrue(page.findViewById(R.id.hiwear_refresh_files).isEnabled());
+            assertEquals(View.VISIBLE,page.findViewById(R.id.hiwear_logout).getVisibility());
+
+            // A stale semantic click may bypass View's disabled touch dispatch;
+            // even deliberately supplied hidden fixture text cannot replace a live owner.
+            ((EditText)page.findViewById(R.id.hiwear_login_name)).setText("fixture@example.invalid");
+            ((EditText)page.findViewById(R.id.hiwear_login_password)).setText("synthetic-password");
+            page.findViewById(R.id.hiwear_login).performClick();fixture.drain();
+            assertEquals(java.util.Arrays.asList("initial","verify"),fixture.seen);
+            assertSame(owner,fixture.sessions.active());assertTrue(owner.signedIn());
+
+            controller.pause().stop().restart().resume().visible();fixture.drain();
+            assertInlineEditor(page,false,false);assertSame(owner,fixture.sessions.active());
+            assertEquals(2,fixture.seen.size());assertTrue(query.isEnabled());
+            assertTrue(page.findViewById(R.id.hiwear_logout).performClick());fixture.drain();
+            assertFalse(owner.isCurrent());assertFalse(fixture.sessions.active().signedIn());
+            assertEquals("",fixture.mem.raw);assertInlineEditor(page,true,true);
+            assertEquals("匿名查询该公告附件",query.getText().toString());assertTrue(query.isEnabled());
+
+            // Deliberately deliver the next synthetic HTTP challenge to its old
+            // queued UI callback only after cancel and a replacement login.
+            fillInline(page);
+            HiwearSessions.Handle retired=fixture.sessions.active();
+            fixture.io.run();
+            assertTrue(page.findViewById(R.id.hiwear_cancel).performClick());
+            assertFalse(retired.isCurrent());assertInlineEditor(page,true,true);
+            assertEquals(View.GONE,page.findViewById(R.id.hiwear_challenge).getVisibility());
+            assertEquals("",((EditText)page.findViewById(R.id.hiwear_login_password)).getText().toString());
+            fillInline(page);fixture.drain();
+            HiwearSessions.Handle replacement=fixture.sessions.active();
+            assertNotSame(retired,replacement);assertFalse(retired.isCurrent());assertFalse(replacement.signedIn());
+            assertEquals(java.util.Arrays.asList("initial","verify","logout","initial","initial"),fixture.seen);
+            finishInlineChallenge(page);fixture.drain();
+            assertSame(replacement,fixture.sessions.active());assertTrue(replacement.signedIn());
+            assertInlineEditor(page,false,false);assertTrue(query.isEnabled());
+            assertEquals(java.util.Arrays.asList("initial","verify","logout","initial","initial","verify"),fixture.seen);
+        }
+
+        // Reopen the ordinary "HiWear" page with an already authenticated local
+        // owner, without notice or profile mode. This is the reported entry state.
+        HiwearSessions.Handle reopenedOwner=fixture.sessions.active();
+        assertTrue(reopenedOwner.signedIn());
+        try(var controller=Robolectric.buildActivity(HiwearAccountActivity.class,
+                HiwearAccountActivity.open(app)).create()){
+            HiwearAccountActivity page=controller.get();
+            ReflectionHelpers.setField(page,"foreground",fixture.screen);
+            controller.start().resume().visible();fixture.drain();
+            assertInlineEditor(page,false,false);assertSame(reopenedOwner,fixture.sessions.active());
+            assertEquals(6,fixture.seen.size());
+            assertEquals(View.GONE,page.findViewById(R.id.hiwear_query).getVisibility());
+            assertTrue(page.findViewById(R.id.hiwear_refresh_files).isEnabled());
+            assertTrue(page.findViewById(R.id.hiwear_logout).performClick());fixture.drain();
+            assertInlineEditor(page,true,true);assertFalse(reopenedOwner.isCurrent());
+            assertEquals("",fixture.mem.raw);assertEquals(7,fixture.seen.size());
+        }
+    }
+
     @Test public void profileUsesExplicitDialogsPreferredCodeAutomaticOwnProfileAndConfirmedLogout(){
         Context app=ApplicationProvider.getApplicationContext();
         Fixture fixture=new Fixture();

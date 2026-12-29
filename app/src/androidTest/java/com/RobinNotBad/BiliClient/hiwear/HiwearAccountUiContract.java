@@ -179,6 +179,7 @@ public final class HiwearAccountUiContract {
                 require((page.getWindow().getAttributes().softInputMode&android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE)
                         ==android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,"initial IME policy still explicit after async readiness");
                 require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"separate defaults off");
+                requireInlineEditor(true,true);
             });
             shot("remember",()->page.findViewById(R.id.hiwear_remember),0);
             shot("trust",()->page.findViewById(R.id.hiwear_trust),0);
@@ -197,7 +198,13 @@ public final class HiwearAccountUiContract {
                     "consent tap alone did not activate editor"));
             loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             waitFor(()->shown(page,R.id.hiwear_challenge) && writes.get()==1);
-            main(()->require(((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildCount()==1,"unsupported push/passkey not offered"));
+            main(()->{
+                require(((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildCount()==1,"unsupported push/passkey not offered");
+                requireInlineEditor(true,false);
+                require(page.findViewById(R.id.hiwear_verify).isEnabled()&&page.findViewById(R.id.hiwear_cancel).isEnabled()
+                                &&page.findViewById(R.id.hiwear_cancel).getVisibility()==View.VISIBLE,
+                        "inline MFA remains active while login fields are disabled");
+            });
             require(Boolean.TRUE.equals(keepSeen.get()) && trustSeen.get()==null,"first step remembers, no implicit trust/MFA");
             shot("provider",()->((RadioGroup)page.findViewById(R.id.hiwear_providers)).getChildAt(0),1);
             shot("challenge",()->page.findViewById(R.id.hiwear_verify),-1);
@@ -206,17 +213,20 @@ public final class HiwearAccountUiContract {
             require(Boolean.FALSE.equals(trustSeen.get()),"2FA did not implicitly trust");
             File state=new File(privateRoot,"hiwear/session-v1");
             require(state.isFile() && sessions.active().signedIn(),"real durable remembered login");
+            main(()->requireSignedInControls());
             String persistent=read(state);
             require(persistent.contains("fixtureAccount")&&!persistent.contains("fixtureTrust")&&!persistent.contains("fixtureSession"),"remember only persisted");
             checkBackup();
             tap(page,"logout",()->page.findViewById(R.id.hiwear_logout));
             waitFor(()->!state.exists() && text(page,R.id.hiwear_account_status).contains("已退出本机"));
             require(!sessions.active().signedIn(),"actual logout clears disk");
+            main(()->requireInlineEditor(true,true));
             // Capture late request cancellation with real UI cancel touch.
             holdLogin.set(true);loginFields();tap(page,"login",()->page.findViewById(R.id.hiwear_login));
             require(loginStarted.await(8,TimeUnit.SECONDS),"held login reached fake transport");
             tap(page,"cancel",()->page.findViewById(R.id.hiwear_cancel));
             require(!state.exists()&&!sessions.active().signedIn()&&!shown(page,R.id.hiwear_challenge),"canceled owner immediately anonymous");
+            main(()->requireInlineEditor(true,true));
             // Queue a replacement before the retired HTTP reply is released. Trust alone is
             // an independent explicit choice; the new provider challenge still needs a real tap.
             main(()->require(!checked(R.id.hiwear_remember)&&!checked(R.id.hiwear_trust),"consents reset for new attempt"));
@@ -227,10 +237,12 @@ public final class HiwearAccountUiContract {
             loginRelease.countDown();
             waitFor(()->shown(page,R.id.hiwear_challenge));
             require(heldLoginReturned.get()&&!state.exists()&&!sessions.active().signedIn(),"actual released retired response cannot persist or replace active MFA");
+            main(()->requireInlineEditor(true,false));
             selectCode();tap(page,"verify",()->page.findViewById(R.id.hiwear_verify));
             waitFor(()->text(page,R.id.hiwear_account_status).contains("登录成功"));
             require(Boolean.FALSE.equals(keepSeen.get()) && Boolean.TRUE.equals(trustSeen.get()),"independent trust choice sent only with code");
             require(state.isFile() && read(state).contains("fixtureTrust")&&!read(state).contains("fixtureAccount"),"trust only persisted");
+            main(()->requireSignedInControls());
             tap(page,"logout",()->page.findViewById(R.id.hiwear_logout));waitFor(()->!state.exists() && !sessions.active().signedIn());
             // Only the exact per-notice query offers files, no foreign/native-link content.
             tap(page,"query",()->page.findViewById(R.id.hiwear_query));waitFor(()->queries.get()==1 && findText(page,"保存附件 · good.bin")!=null);
@@ -791,6 +803,27 @@ public final class HiwearAccountUiContract {
         if(a==null)return;
         main(()->{if(!a.isDestroyed()&&!a.isFinishing())a.finish();});
         waitFor(()->{boolean[] retired={false};main(()->retired[0]=a.isDestroyed()&&!a.getWindow().getDecorView().isAttachedToWindow());return retired[0];});
+    }
+    // Existing physical login/logout actions remain the only interactions.
+    // Observe actual visibility on their completed UI receipts (no new capture,
+    // additional waits, input, or acceptance threshold).
+    private void requireInlineEditor(boolean visible,boolean enabled){
+        for(int id:new int[]{R.id.hiwear_login_name,R.id.hiwear_login_password,
+                R.id.hiwear_remember,R.id.hiwear_trust,R.id.hiwear_login}){
+            View v=page.findViewById(id);
+            require(v!=null&&v.getVisibility()==(visible?View.VISIBLE:View.GONE)
+                    &&v.isEnabled()==enabled,"inline credential visibility/enabled state");
+        }
+    }
+    private void requireSignedInControls(){
+        requireInlineEditor(false,false);
+        require(page.findViewById(R.id.hiwear_challenge).getVisibility()==View.GONE,"completed inline MFA hidden");
+        View query=page.findViewById(R.id.hiwear_query),refresh=page.findViewById(R.id.hiwear_refresh_files),
+                logout=page.findViewById(R.id.hiwear_logout);
+        require(query.getVisibility()==View.VISIBLE&&query.isEnabled()
+                &&refresh.getVisibility()==View.VISIBLE&&refresh.isEnabled()
+                &&logout.getVisibility()==View.VISIBLE&&logout.isEnabled(),
+                "signed-in attachment query, history refresh and logout remain available");
     }
     private boolean checked(int id){return ((CheckBox)page.findViewById(id)).isChecked();}
     private void main(Runnable r){if(Looper.myLooper()==Looper.getMainLooper())r.run();else runner.runOnMainSync(r);}
