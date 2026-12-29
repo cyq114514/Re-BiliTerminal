@@ -37,6 +37,13 @@ public final class IndexedDashSeekQueue implements java.io.Closeable {
             pending=destination;event("queue_waiting_latest",destination);
         }
     }
+    /** Never queue an automatic recovery behind a user seek and then start at zero. */
+    public synchronized boolean submitRecovery(long positionMs, Runnable beforeSeek) {
+        if (closed || isAwaitingNative()) return false;
+        beforeSeek.run();
+        request(positionMs);
+        return true;
+    }
     public synchronized boolean isAwaitingNative(){return !closed && !degraded && active!=NONE;}
 
     /** True only when a newer queued target was actually submitted. */

@@ -118,10 +118,41 @@ public class DashPlaybackProxyTest {
                 connection.setRequestProperty("Range", "bytes=2-2");
                 try {
                     assertEquals(502, connection.getResponseCode());
+                    org.junit.Assert.assertTrue(proxy.demand().interrupted(5000, 10000, 10000));
                 } finally {
                     connection.disconnect();
                 }
                 replies.get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test public void bodyTruncationRecordsOnlyTheUnreceivedTrackByte() throws Exception {
+        try (ServerSocket cdn = new ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1"))) {
+            cdn.setSoTimeout(5000);
+            FutureTask<Void> origin = new FutureTask<>(() -> {
+                respond(cdn, "/audio", "206 Partial Content\r\nContent-Range: bytes 2-3/4\r\nContent-Length: 2", 7, "bytes=2-");
+                return null;
+            });
+            new Thread(origin, "test-cut").start();
+            String base = "http://127.0.0.1:" + cdn.getLocalPort();
+            try (DashPlaybackProxy proxy = new DashPlaybackProxy(base + "/video", base + "/audio", 10000);
+                 Socket peer = new Socket("127.0.0.1", new URL(proxy.url()).getPort())) {
+                String path = new URL(proxy.url()).getPath().replace("manifest.mpd", "audio.m4a");
+                peer.setSoTimeout(5000);
+                peer.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nRange: bytes=2-\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                BufferedReader in = new BufferedReader(new InputStreamReader(peer.getInputStream(), StandardCharsets.US_ASCII));
+                org.junit.Assert.assertTrue(in.readLine().startsWith("HTTP/1.1 206"));
+                while (!in.readLine().isEmpty()) { }
+                assertEquals(7, in.read());
+                assertEquals(-1, in.read());
+                origin.get(5, TimeUnit.SECONDS);
+                long ticket = proxy.demand().generation();
+                proxy.demand().delivered(ticket, false, 2, 2);
+                org.junit.Assert.assertTrue(proxy.demand().interrupted(6128, 10000, 10000));
+                proxy.demand().delivered(ticket, false, 3, 3);
+                org.junit.Assert.assertFalse(proxy.demand().interrupted(6128, 10000, 10000));
             }
         }
     }
@@ -157,6 +188,7 @@ public class DashPlaybackProxyTest {
                     assertEquals('x', loop.getInputStream().read());
                     proxy.close();
                     proxy.close();
+                    org.junit.Assert.assertFalse(proxy.demand().interrupted(5000, 10000, 10000));
                     origin.get(5, TimeUnit.SECONDS);
                 } finally { loop.disconnect(); }
             }
@@ -170,6 +202,10 @@ public class DashPlaybackProxyTest {
     }
 
     private static void respond(ServerSocket server, String path, String status, int value) throws Exception {
+        respond(server, path, status, value, "bytes=2-2");
+    }
+
+    private static void respond(ServerSocket server, String path, String status, int value, String expectedRange) throws Exception {
         try (Socket socket = server.accept()) {
             socket.setSoTimeout(5000);
             BufferedReader input = new BufferedReader(new InputStreamReader(
@@ -179,7 +215,7 @@ public class DashPlaybackProxyTest {
             for (String line; (line = input.readLine()) != null && !line.isEmpty();) {
                 if (line.startsWith("Range: ")) range = line.substring(7);
             }
-            assertEquals("bytes=2-2", range);
+            assertEquals(expectedRange, range);
             socket.getOutputStream().write(("HTTP/1.1 " + status + "\r\nConnection: close\r\n\r\n")
                     .getBytes(StandardCharsets.US_ASCII));
             if (value >= 0) socket.getOutputStream().write(value);
