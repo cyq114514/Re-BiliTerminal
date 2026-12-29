@@ -206,6 +206,7 @@ public class DynamicActivity extends RefreshMainActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        followListEnd();
 
         if (isTopicMode()) {
             setTopbarExit();
@@ -285,8 +286,6 @@ public class DynamicActivity extends RefreshMainActivity {
                     offset = newOffset;
                     bottom = (offset == -1);
                 }
-                setRefreshing(false);
-
                 runOnUiThread(() -> {
                     if (myGeneration != loadGeneration) return;
                     dynamicList.addAll(list);
@@ -301,6 +300,8 @@ public class DynamicActivity extends RefreshMainActivity {
                             dynamicAdapter.notifyItemRangeInserted(dynamicList.size() - list.size() + headerCount(), list.size());
                         }
                     }
+                    // 先提交本代条目，再用真实末行判断是否展示到底提示。
+                    setRefreshing(false);
                     if (refresh) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.DYNAMIC_UPDATE_NUM, 0);
                     }

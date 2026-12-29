@@ -68,6 +68,7 @@ scripts/                     只读自检脚本与 CI 辅助脚本（改动前�
 - **禁止擅自改动**：`applicationId`/namespace、versionCode/versionName、签名配置、`local.properties` 注入方式、Release 资产命名、`update.json` 机制、tag 触发规则。
 - 第三方边界：`ijkplayer-java`、`brotlij` 原样；`DanmakuFlameMaster` 已 fork（改前查 git 历史与上游语义）；`app/libs/*.so` 不可重建，不要"顺手清理"。
 - 用户数据兼容：SP key 的类型与含义、`download.db` 版本/列语义不可随意变更。
+- **实验性设置归类**：实验性设置可暂放在「实验室」。功能稳定可用后，必须将设置项迁入对应的正式设置分类，并移除「实验室」中的旧入口。迁移时保留原设置键、类型、默认值、用户已选值及导入导出语义。
 - 不得通过删除检查、测试或日志来掩盖错误。
 - **不覆盖或丢弃用户尚未提交的修改**：不以 `checkout -- .`、`restore .`、`clean -fd` 等方式清理工作区；确实需要时先征得用户同意。
 

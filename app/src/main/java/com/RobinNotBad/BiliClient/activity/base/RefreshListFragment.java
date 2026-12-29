@@ -42,6 +42,11 @@ public class RefreshListFragment extends BaseFragment {
 
     /** 底部加载状态条（与三个列表基类共用同一套策略/控制器）。 */
     private LoadMoreTipController loadMoreTip;
+
+    protected final void followListEnd() {
+        loadMoreTip.followEnd(recyclerView, getViewLifecycleOwner());
+    }
+
     private final Object loadStateLock = new Object();
     private volatile boolean loadingMore = false;
     private volatile boolean loadFailed = false;
