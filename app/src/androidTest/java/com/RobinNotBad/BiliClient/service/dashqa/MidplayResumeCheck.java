@@ -21,6 +21,9 @@ import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import okio.Buffer;
+import okio.ForwardingSource;
+import okio.Okio;
 import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
@@ -98,8 +101,36 @@ final class MidplayResumeCheck {
                     .body(ResponseBody.create(null,new byte[0])).build();
         }
         Response r=chain.proceed(q);
+        // A loopback burst can put the demux thread inside awaitPlayback()
+        // before IJK's packet-driven buffering check has started rendering.
+        // Bound only pre-roll throughput. No hold on first frame, seek or replay.
+        if (r.code()==206 && from>0 && moving.getCount()!=0 && !online)
+            return paced(r,i==0?32768:20480);
         if (online && r.code()==206 && from>0) resumed(i);
         return r;
+    }
+
+    private static Response paced(Response response,int bytesPerSecond) {
+        ResponseBody body=response.body();
+        ForwardingSource source=new ForwardingSource(body.source()) {
+            final long start=System.nanoTime();
+            long sent;
+            @Override public long read(Buffer sink,long count) throws IOException {
+                long n=super.read(sink,Math.min(count,4096L));
+                if (n<=0) return n;
+                sent+=n;
+                long remaining=sent*1000000000L/bytesPerSecond-(System.nanoTime()-start);
+                if (remaining>0) try {
+                    TimeUnit.NANOSECONDS.sleep(remaining);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted synthetic prefix",interrupted);
+                }
+                return n;
+            }
+        };
+        return response.newBuilder().body(ResponseBody.create(body.contentType(),body.contentLength(),
+                Okio.buffer(source))).build();
     }
 
     // Supply just the per-page core built by FixtureDecoder with its test-only CA. No
