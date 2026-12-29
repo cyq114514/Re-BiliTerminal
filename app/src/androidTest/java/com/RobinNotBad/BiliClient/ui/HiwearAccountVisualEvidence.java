@@ -55,11 +55,14 @@ public final class HiwearAccountVisualEvidence {
     private ManualOwner manualPin;
     private int manualRegistryAttempts,manualRegistryAccepted,manualRegistryFailed;
     private String manualRejection;
+    // Last rejected same-owner registry pair; retain only existing samples.
+    private PointerWindow manualFirstFocus,manualSecondFocus;
     private boolean enteredAccount;
     public void stage(String stage){
         if("account-entry-ready".equals(stage))enteredAccount=true;
         if(!this.stage.equals(stage)){
             manualPin=null;manualRejection=null;
+            manualFirstFocus=manualSecondFocus=null;
             manualRegistryAttempts=manualRegistryAccepted=manualRegistryFailed=0;
         }
         this.stage=stage;
@@ -118,6 +121,15 @@ public final class HiwearAccountVisualEvidence {
                     " accepted="+manualRegistryAccepted+" failed="+manualRegistryFailed);
         if("tap-notice-attachment".equals(stage)&&manualRejection!=null)
             note("manual-last-rejection "+(enteredAccount?"return":"initial")+" "+manualRejection);
+        if("tap-notice-attachment".equals(stage)&&"root-or-focus".equals(manualRejection)){
+            // Red-only retained samples. No new owner query or screenshot, and
+            // a diagnostic failure cannot replace the original assertion.
+            try{
+                String first=manualFocusFields(manualFirstFocus),second=manualFocusFields(manualSecondFocus);
+                if(first!=null&&second!=null&&(!manualFirstFocus.exact||!manualSecondFocus.exact))
+                    note("manual-root-focus first="+first+" second="+second);
+            }catch(Throwable unavailable){/* leave the original failure intact */}
+        }
         for (StackTraceElement frame : error.getStackTrace()) {
             if (frame.getClassName().endsWith(".HiwearAccountUiContract") && frame.getLineNumber() > 0)
                 note("contract-line " + frame.getLineNumber());
@@ -245,6 +257,10 @@ public final class HiwearAccountVisualEvidence {
                     first.ime||second.ime?"ime":!first.ownImeRoute||!second.ownImeRoute?"route":
                     !first.exact||!second.exact?"root-or-focus":
                     !stableManualGeometry(first.geometry,second.geometry)?"geometry":"token";
+            if(!exact){
+                manualFirstFocus="root-or-focus".equals(manualRejection)?first:null;
+                manualSecondFocus="root-or-focus".equals(manualRejection)?second:null;
+            }
             ownerNote("API30 manual registry pair exact="+exact+" first="+first.geometry+" second="+second.geometry);
             return exact?ownerResult(window,OwnerProbe.EXACT):ownerResult(-1,OwnerProbe.REGISTRY);
         }finally{
@@ -344,11 +360,30 @@ public final class HiwearAccountVisualEvidence {
     }
     static final class PointerWindow {
         final boolean known,exact,ime,clear,ownImeRoute;final String geometry,imeIds;
+        final int activeCount,focusedCount,rootVisibility;
+        final boolean ownActive,ownFocused;
         PointerWindow(boolean known,boolean exact,boolean ime,boolean clear,boolean ownImeRoute,String geometry,String imeIds){
+            this(known,exact,ime,clear,ownImeRoute,geometry,imeIds,-1,-1,false,false,-1);
+        }
+        PointerWindow(boolean known,boolean exact,boolean ime,boolean clear,boolean ownImeRoute,String geometry,String imeIds,
+                      int activeCount,int focusedCount,boolean ownActive,boolean ownFocused,int rootVisibility){
             this.known=known;this.exact=exact;this.ime=ime;this.clear=clear;this.ownImeRoute=ownImeRoute;
-            this.geometry=geometry;this.imeIds=imeIds;
+            this.geometry=geometry;this.imeIds=imeIds;this.activeCount=activeCount;this.focusedCount=focusedCount;
+            this.ownActive=ownActive;this.ownFocused=ownFocused;this.rootVisibility=rootVisibility;
         }
     }
+    // BEGIN SCOPED MANUAL ROOT FOCUS DIAGNOSTIC
+    private static String manualFocusFields(PointerWindow p){
+        if(p==null||!p.known||p.ime||!p.ownImeRoute||p.activeCount<0||p.activeCount>99
+                ||p.focusedCount<0||p.focusedCount>99||p.rootVisibility< -1||p.rootVisibility>1
+                ||(p.ownActive&&p.activeCount==0)||(p.ownFocused&&p.focusedCount==0)
+                ||((p.rootVisibility>=0)!=(p.ownActive&&p.ownFocused)))return null;
+        boolean exact=p.activeCount==1&&p.focusedCount==1&&p.ownActive&&p.ownFocused&&p.rootVisibility==1;
+        if(p.exact!=exact)return null;
+        return p.activeCount+","+p.focusedCount+","+p.ownActive+","+p.ownFocused+","
+                +(p.rootVisibility<0?"u":Boolean.toString(p.rootVisibility==1));
+    }
+    // END SCOPED MANUAL ROOT FOCUS DIAGNOSTIC
     // BEGIN HIWEAR WINDOW PATH (host-tested exact source)
     static boolean windowPathClear(int ownerLayer,int otherLayer,boolean sameOwner,boolean ime,
             boolean knownBounds,boolean overlaps){
@@ -475,12 +510,14 @@ public final class HiwearAccountVisualEvidence {
                 windows=automation.getWindows();
                 if(windows==null||windows.isEmpty())return new PointerWindow(false,false,false,false,false,"registry empty","");
                 int active=0,focused=0,owners=0,ownerLayer=Integer.MIN_VALUE;boolean exactRoot=false,ime=false;
+                int rootVisibility=-1; boolean ownActive=false,ownFocused=false;
                 boolean ownApplication=false,ownFreshRoot=false,foreignApplicationActive=false;
                 Rect ownerBounds=new Rect();StringBuilder geometry=new StringBuilder();
                 java.util.HashSet<Integer> ids=new java.util.HashSet<>();boolean unique=true;
                 java.util.TreeSet<Integer> imeIds=new java.util.TreeSet<>();boolean imeIdentityKnown=true;
                 for(android.view.accessibility.AccessibilityWindowInfo w:windows){
-                    int type=w.getType();if(w.isActive())active++;if(w.isFocused())focused++;
+                    int type=w.getType();boolean windowActive=w.isActive(),windowFocused=w.isFocused();
+                    if(windowActive)active++;if(windowFocused)focused++;
                     ime|=type==android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD;
                     unique&=w.getId()>=0&&w.getId()<Integer.MAX_VALUE&&ids.add(w.getId());
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
@@ -497,13 +534,17 @@ public final class HiwearAccountVisualEvidence {
                         continue;
                     }
                     owners++;ownerLayer=w.getLayer();ownerBounds.set(bounds);
+                    ownActive=windowActive;ownFocused=windowFocused;
                     ownApplication=type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION;
                     if(!ownApplication)continue;
                     AccessibilityNodeInfo root=w.getRoot();
                     if(root!=null)try{
                         ownFreshRoot=root.refresh()&&root.getWindowId()==id&&
                             a.getPackageName().contentEquals(root.getPackageName()==null?"":root.getPackageName());
-                        exactRoot=ownFreshRoot&&w.isActive()&&w.isFocused()&&root.isVisibleToUser();
+                        // Same short-circuited visibility read as the original
+                        // proof. -1 means it was not evaluated in this sample.
+                        exactRoot=ownFreshRoot&&w.isActive()&&w.isFocused()
+                                &&(rootVisibility=(root.isVisibleToUser()?1:0))==1;
                     }finally{root.recycle();}
                 }
                 boolean exact=unique&&owners==1&&active==1&&focused==1&&exactRoot&&!ownerBounds.isEmpty();
@@ -521,7 +562,8 @@ public final class HiwearAccountVisualEvidence {
                 }
                 boolean ownImeRoute=ownImeRouteWitness(unique,owners,ownApplication,!ownerBounds.isEmpty(),
                         ownFreshRoot,foreignApplicationActive);
-                return new PointerWindow(unique,exact,ime,clear,ownImeRoute,geometry.toString(),imeIdentity.toString());
+                return new PointerWindow(unique,exact,ime,clear,ownImeRoute,geometry.toString(),imeIdentity.toString(),
+                        active,focused,ownActive,ownFocused,rootVisibility);
             }finally{
                 if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();
                 if((prior&flag)==0){info.flags=prior;automation.setServiceInfo(info);}
@@ -881,14 +923,60 @@ public final class HiwearAccountVisualEvidence {
         @Override public void close(){first.recycle();second.recycle();}
     }
 
+    // BEGIN KITKAT ACTION SETTLE
+    private static boolean needsActionSettle(int sdk,boolean clickable,int scrollId,int action){
+        return sdk==19&&clickable&&scrollId==R.id.hiwear_account_scroll
+                &&(action==R.id.hiwear_login||action==R.id.hiwear_cancel||action==R.id.hiwear_logout);
+    }
+
+    private static final class ActionSettle {
+        private Object token;
+        private int window,scroll;
+        private long since;
+        private Snapshot previous;
+
+        boolean ready(long now,int id,Object current,int y,Snapshot next){
+            if(id<0||current==null||next==null){
+                token=null;previous=null;return false;
+            }
+            // Same continuous stability requirement as the KitKat editor. Every
+            // poll still observes the real owner and full glyph, without input.
+            if(now<since){token=null;previous=null;return false;}
+            if(current!=token||id!=window||y!=scroll||previous==null||!previous.same(next)){
+                token=current;window=id;scroll=y;previous=next;since=now;return false;
+            }
+            return now-since>=500;
+        }
+    }
+    // END KITKAT ACTION SETTLE
+
+    private boolean settledAction(ActionSettle gate,Activity a,TextView view,int scrollId,int owner,Snapshot now){
+        boolean[] ready={false};
+        main(()->{
+            View scroll=a.findViewById(scrollId),decor=a.getWindow().getDecorView();
+            IBinder token=view.getWindowToken();
+            boolean current=scroll!=null&&a.hasWindowFocus()&&token!=null&&scroll.getWindowToken()==token
+                    &&decor.getWindowToken()==token&&!view.isLayoutRequested()
+                    &&!scroll.isLayoutRequested()&&!decor.isLayoutRequested();
+            ready[0]=gate.ready(SystemClock.uptimeMillis(),owner,current?token:null,
+                    current?scroll.getScrollY():0,now);
+        });
+        return ready[0];
+    }
+
     private Proof painted(Activity a,TextView view,int scrollId,boolean clickable,int expectedConsents){
         long end=SystemClock.uptimeMillis()+6500;
+        ActionSettle settle=needsActionSettle(Build.VERSION.SDK_INT,clickable,scrollId,view.getId())
+                ?new ActionSettle():null;
         Snapshot prior=null;Bitmap oldFrame=null;double[] oldScore=null;int oldWindow=-1;
         try {
             while(SystemClock.uptimeMillis()<end){
                 require(consents(a)==expectedConsents,"both consents unchanged before each real frame");
                 int owner=ownedWindow(a);Snapshot now=owner<0?null:snapshot(a,view,scrollId,clickable);
-                if(now!=null){
+                // A moving or relaid-out label also invalidates any retained frame.
+                // This consumes the original deadline, never a second reveal.
+                boolean settled=settle==null||settledAction(settle,a,view,scrollId,owner,now);
+                if(now!=null&&settled){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
                     if(frame!=null){
                         boolean retain=false;
@@ -904,7 +992,7 @@ public final class HiwearAccountVisualEvidence {
                                     " checked="+now.indicator.checked+" compositor="+icon+iconDiagnostic);
                             if(!good)note("painted score="+score[0]+","+score[1]+" stable="+now.same(after)+" owner="+owner+" indicator="+icon);
                             if(good&&oldWindow==owner&&prior!=null&&now.same(prior)&&oldScore!=null&&oldFrame!=null&&
-                                     beforeManualDeadline(a,end)){
+                                     beforeManualDeadline(a,end)&&(settle==null||SystemClock.uptimeMillis()<end)){
                                 int[] scroll={0};main(()->scroll[0]=((ScrollView)a.findViewById(scrollId)).getScrollY());
                                 Proof proof=new Proof(a,owner,scroll[0],now,oldFrame,frame,oldScore,score);
                                 oldFrame=null;retain=true;return proof;
@@ -962,13 +1050,21 @@ public final class HiwearAccountVisualEvidence {
     public void tap(Activity a,TextView view,int scrollId){tap(a,view,scrollId,null);}
     public void tap(Activity a,TextView view,int scrollId,Runnable immediatelyBeforeDown){
         try(Proof proof=reveal(a,view,scrollId,true)){
-            // Fail closed on the very same owner/snapshot check, before any DOWN.
-            // The failure-only category uses these already observed values; no new queries.
+            // One already-required owner/snapshot read; preserve the ordered
+            // fail-closed checks and the fixed login/verify pre-touch category.
             boolean sameOwner=proof.window==awaitOwner(a);
-            Snapshot beforeTouch=sameOwner?snapshot(a,view,scrollId,true):null;
-            boolean sameProof=sameOwner&&proof.snapshot.same(beforeTouch);
-            if(!sameProof&&("tap-login".equals(stage)||"tap-verify".equals(stage)))
-                note("verify-pre-touch "+(!sameOwner?"owner-changed":beforeTouch==null?"snapshot-unavailable":"snapshot-changed"));
+            Snapshot actual=sameOwner?snapshot(a,view,scrollId,true):null;
+            boolean sameSurface=actual!=null&&proof.snapshot.surface.same(actual.surface);
+            boolean sameTarget=sameSurface&&proof.snapshot.target.same(actual.target);
+            boolean sameProof=sameTarget&&proof.snapshot.same(actual);
+            if(!sameProof&&("tap-login".equals(stage)||"tap-verify".equals(stage))){
+                try{note("verify-pre-touch "+(!sameOwner?"owner-changed":actual==null?"snapshot-unavailable":"snapshot-changed"));}
+                catch(Throwable unavailable){/* preserve the original first failed proof */}
+            }
+            require(sameOwner,"same window after painted label");
+            require(actual!=null,"complete label still present before touch");
+            require(sameSurface,"same viewport before touch");
+            require(sameTarget,"same drawn glyph before touch");
             require(sameProof,"exact drawn label at real touch");
             Rect path=pointPath(proof.x,proof.y);
             awaitClearPointer(a,proof.window,path);

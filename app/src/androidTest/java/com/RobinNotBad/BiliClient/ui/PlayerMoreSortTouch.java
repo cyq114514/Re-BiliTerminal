@@ -1029,7 +1029,35 @@ public final class PlayerMoreSortTouch {
         return id[0];
     }
 
+    // BEGIN OFFLINE BLOCKER OWNER PROBE (optional scalar observations only)
+    enum BlockerOwnerResult {
+        UNOBSERVED, ROOT_MISSING, ROOT_STALE, DECOR_UNDEFINED, WINDOW_MISMATCH,
+        FOREIGN_ROOT, ROOT_HIDDEN, DECOR_CHANGED, PROVED
+    }
+    static final class BlockerOwnerProbe {
+        BlockerOwnerResult result=BlockerOwnerResult.UNOBSERVED;
+
+        void observe(boolean missing, boolean fresh, boolean decorDefined, boolean sameWindow,
+                     boolean app, boolean visible, boolean stable) {
+            // The original stable predicate was already evaluated, including its
+            // conditional final decor read. No additional accessibility query.
+            result=stable?BlockerOwnerResult.PROVED
+                    :missing?BlockerOwnerResult.ROOT_MISSING
+                    :!fresh?BlockerOwnerResult.ROOT_STALE
+                    :!decorDefined?BlockerOwnerResult.DECOR_UNDEFINED
+                    :!sameWindow?BlockerOwnerResult.WINDOW_MISMATCH
+                    :!app?BlockerOwnerResult.FOREIGN_ROOT
+                    :!visible?BlockerOwnerResult.ROOT_HIDDEN
+                    :BlockerOwnerResult.DECOR_CHANGED;
+        }
+    }
+    // END OFFLINE BLOCKER OWNER PROBE
+
     private static int observeWindow(Instrumentation inst,Activity a,StringBuilder detail) {
+        return observeWindow(inst,a,detail,null);
+    }
+
+    private static int observeWindow(Instrumentation inst,Activity a,StringBuilder detail,BlockerOwnerProbe blockerProbe) {
         int decor=decorWindow(inst,a);
         StringBuilder local=new StringBuilder();
         if(decor<0&&detail!=null)inst.runOnMainSync(()->{
@@ -1061,6 +1089,7 @@ public final class PlayerMoreSortTouch {
             boolean app=node!=null&&a.getPackageName().contentEquals(node.getPackageName()==null?"":node.getPackageName());
             boolean visible=node!=null&&node.isVisibleToUser();
             boolean stable=fresh&&decor>=0&&active==decor&&app&&visible&&decorWindow(inst,a)==decor;
+            if(blockerProbe!=null)blockerProbe.observe(node==null,fresh,decor>=0,active==decor,app,visible,stable);
             if(detail!=null){
                 detail.setLength(0);
                 detail.append("expected=").append(a.getClass().getSimpleName()).append(" decor=").append(decor)
@@ -1266,6 +1295,10 @@ public final class PlayerMoreSortTouch {
     }
 
     public static int currentWindow(Instrumentation inst,Activity a) { return observeWindow(inst,a,null); }
+
+    static int currentWindow(Instrumentation inst,Activity a,BlockerOwnerProbe blockerProbe) {
+        return observeWindow(inst,a,null,blockerProbe);
+    }
 
     public static int ownedWindow(Instrumentation inst,Activity a) throws Exception {
         int[] previous={-1};StringBuilder detail=new StringBuilder();
