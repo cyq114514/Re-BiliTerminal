@@ -16,6 +16,28 @@ class Api30ManualOwnerTest(unittest.TestCase):
             path=Path(td)/"ManualOwner.java";path.write_text(source)
             subprocess.run(["java",str(path)],check=True,timeout=30)
 
+    def test_retained_identity_requires_exact_returned_pair(self):
+        code=SRC.read_text().split("// BEGIN RETAINED RETURN IDENTITY")[1].split("// END RETAINED RETURN IDENTITY")[0]
+        self.run_java("""class ManualOwner{
+          METHOD
+          static void need(boolean b){if(!b)throw new AssertionError();}
+          public static void main(String[] args){
+            String a="470:1:1:false:false:[0,0][360,360];",h="469:1:0:true:true:[0,0][360,360];";
+            for(String g:new String[]{a+h,h+a}){
+              need("account-above".equals(returnIdentity(470,469,360,360,g,g)));
+              need("other-layout".equals(returnIdentity(471,469,360,360,g,g)));
+              need(returnIdentity(469,469,360,360,g,g)==null);
+              need(returnIdentity(-1,469,360,360,g,g)==null);
+              need(returnIdentity(470,Integer.MAX_VALUE,360,360,g,g)==null);
+              for(String b:new String[]{g+a,g.replace("false","true"),g.replace("360","359"),
+                      g.replace(":1:1:",":2:1:"),g.replace("470","471"),g.replace("469","468")}){
+                need(returnIdentity(470,469,360,360,g,b)==null);
+                need("other-layout".equals(returnIdentity(470,469,360,360,b,b)));
+              }
+            }
+          }
+        }""".replace("METHOD",code))
+
     def test_exact_scope_token_and_visibility_policies(self):
         s=SRC.read_text()
         policy=s[s.index("    static boolean legacyVisibleRegistryPair("):s.index("    static boolean hiddenResultAccepted(")]

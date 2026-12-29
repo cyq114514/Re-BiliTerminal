@@ -174,6 +174,16 @@ class HiwearFailureSummaryTest(unittest.TestCase):
                            prefix.replace(b"root-or-focus",b"geometry"),
                            prefix.replace(b"AssertionError",b"IllegalStateException")):
             verify(focus,before=bad_prefix)
+        hidden=focus.replace(b"second=1,1,true,true,true",b"second=1,1,true,true,false")
+        identity=b"128 tap-notice-attachment manual-return-identity account-above\n"
+        def identities(raw):
+            return [line for line in account_summary(raw,"square-100")[1] if "return registry" in line]
+        self.assertEqual(identities(prefix+hidden+identity),["HiWear return registry square-100 account-above"])
+        for bad in (prefix+hidden+identity+identity, prefix+focus+identity,
+                    prefix.replace(b"return",b"initial")+hidden+identity,
+                    prefix+hidden+b"other\n"+identity, prefix+hidden+identity[:-1],
+                    prefix+hidden+identity.replace(b"account-above",b"account-above SECRET")):
+            self.assertEqual(identities(bad),[])
         self.assertTrue(expected)  # The original failure and owner counts remain.
 
     def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
