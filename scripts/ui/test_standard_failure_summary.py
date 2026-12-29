@@ -29,6 +29,60 @@ class StandardFailureSummaryTest(unittest.TestCase):
     def setUp(self):
         self.selected = s.selected_methods(SMOKE + "," + PLAYER)
 
+    def test_sort_primary_recreation_receipt_never_emits_window_ids_or_text(self):
+        def site(name, statements):
+            p=s.SOURCE/"com/RobinNotBad/BiliClient/ui"/(name+".java")
+            hits=[i for i,line in enumerate(p.read_text(encoding="utf-8").splitlines(),1)
+                  if line.strip() in statements]
+            self.assertEqual(len(hits),1)
+            return hits[0]
+        catch=site("PlayerMoreSortTouch",{
+            '}catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}',
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'})
+        recreate=site("PlayerMoreSortTouch",{"awaitSortRetired(inst,beforeWindow,null,pages);"})
+        call=site("UiSmokeTest",{"PlayerMoreSortTouch.runSettings(inst,1.0f,false);"})
+        primary=(f" at {UI}PlayerMoreSortTouch.awaitSortRetired(PlayerMoreSortTouch.java:{catch})\n"
+                 f" at {UI}PlayerMoreSortTouch.runSettings(PlayerMoreSortTouch.java:{recreate})\n"
+                 f" at {SMOKE}.{KNOWN}(UiSmokeTest.java:{call})\n")
+        header=("java.lang.AssertionError: known previous sort Activity/window did not fully retire "
+                "old=17 destroyed=true detached=true sameActualDecor=false "
+                "oldActivity=-103923 nextActivity=998223 correctOwner=true nextId=18")
+        registry=(" expected=AudioPlayerMoreSortActivity decor=18 retired=17 count=2 active=1 focused=1 exact=1 oldPresent=true"
+                  " [17/1 layer=2 active=false focus=false bounds=Rect(0, 0 - 384, 384)]"
+                  " [18/1 layer=1 active=true focus=true bounds=Rect(0, 0 - 384, 384)]"
+                  " windowRoot=18 fresh=true samePackage=true rootVisible=false retiredRootAbsent=true")
+        key=(SMOKE,KNOWN)
+        trace=header+registry+"\n"+primary
+        expected=("sort recreation scale=100 destroyed=true detached=true sameDecor=false correctOwner=true"
+                  " nextDefined=true reusedId=false registrySample=true count=2 active=1 focused=1 exact=1"
+                  " oldPresent=true rootSample=true fresh=true samePackage=true visible=false retiredRootAbsent=true")
+        self.assertEqual(s.sort_recreate_primary(key,trace),expected)
+        short=header.replace("destroyed=true","destroyed=false").replace("correctOwner=true nextId=18","correctOwner=false nextId=-1")
+        self.assertIn("registrySample=false",s.sort_recreate_primary(key,short+"\n"+primary))
+        result=s.failure_ids(suite([row(*key,"failure",trace)],failures=1),self.selected)
+        self.assertEqual(len(result),1)
+        self.assertTrue(result[0].endswith(expected))
+        for private in ("998223","-103923","17/1","windowRoot","bounds=Rect","SYNTHETIC_PRIVATE"):
+            self.assertNotIn(private,result[0])
+        for bad in (trace.replace(f".java:{recreate})", ".java:1)",1),
+                    trace.replace(f".java:{catch})", ".java:99999)",1),trace[:-1],
+                    trace.replace("old=17 ","old=17 SECRET "),trace.replace("count=2","count=3"),
+                    trace.replace("focused=1","focused=2"),trace.replace("retired=17","retired=-1"),
+                    trace.replace("oldPresent=true","oldPresent=false"),
+                    trace.replace("rootVisible=false","rootVisible=false SECRET"),
+                    trace.replace("fresh=true","fresh=unknown"),
+                    trace.replace("bounds=Rect","bounds=SECRET"),
+                    trace.replace("java.lang.AssertionError: ","java.lang.RuntimeException: "),
+                    header+registry+"\nCaused by: irrelevant\n"+primary):
+            self.assertEqual(s.sort_recreate_primary(key,bad),"")
+            rejected=s.failure_ids(suite([row(*key,"failure",bad)],failures=1),self.selected)
+            self.assertEqual(len(rejected),1)
+            self.assertIn("kind=FAIL",rejected[0])
+            self.assertNotIn("sort recreation scale=",rejected[0])
+        self.assertEqual(s.sort_recreate_primary((SMOKE,"unrelated"),trace),"")
+        encoded=suite([row(*key,"failure",trace)],failures=1).replace(b"\n",b"&#10;",1)
+        self.assertNotIn("sort recreation scale=",s.failure_ids(encoded,self.selected)[0])
+
     def test_switch_only_reports_exact_checked_in_primary_helper_frames(self):
         name = "commentPreferenceSwitchesAreRealAndIndependent"
         helper = "ReplyPreferencesDeviceContract"

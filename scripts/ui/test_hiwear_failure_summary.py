@@ -125,6 +125,47 @@ class HiwearFailureSummaryTest(unittest.TestCase):
         self.assertEqual(account_summary(HEADER+observed+generic,"square-100"),
                          (True,["HiWear diagnostic square-100 phase=tap-resource exception=AssertionError"]))
 
+    def test_rejected_manual_focus_pair_is_bound_to_actual_timeout_and_fixed_fields(self):
+        timeout=(b"123 tap-notice-attachment owner-timeout samples=3 decor=0 foreign=0 "
+                 b"mismatch=0 hidden=0 changed=0 root=0 legacy=0 registry=3 exact=0\n")
+        failure=b"124 tap-notice-attachment first-failure AssertionError\n"
+        receipt=b"125 tap-notice-attachment manual-registry attempts=3 accepted=0 failed=3\n"
+        rejection=b"126 tap-notice-attachment manual-last-rejection return root-or-focus\n"
+        focus=b"127 tap-notice-attachment manual-root-focus first=1,1,true,true,false second=1,1,true,true,true\n"
+        prefix=HEADER+timeout+failure+receipt+rejection
+        expected=account_summary(prefix,"square-100")[1]
+
+        def verify(extra, accepted=False, before=prefix):
+            valid, observed=account_summary(before+extra,"square-100")
+            if accepted:
+                self.assertTrue(valid)
+            details=[line for line in observed if line.startswith("HiWear rejected registry pair ")]
+            self.assertEqual(bool(details),accepted)
+            self.assertTrue(all("SECRET" not in line for line in observed))
+            return details
+
+        self.assertEqual(verify(focus,True),[
+            "HiWear rejected registry pair square-100 first=1,1,true,true,false second=1,1,true,true,true"])
+        verify(focus.replace(b"1,1,true,true,false",b"0,1,false,true,u"),True)
+        verify(focus.replace(b"1,1,true,true,false",b"2,1,true,true,true"),True)
+        for bad in (focus+focus,focus[:-1],b"127 unrelated\n"+focus,
+                    focus.replace(b"first=",b"first=SECRET"),
+                    focus.replace(b"1,1,true,true,false",b"01,1,true,true,false"),
+                    focus.replace(b"1,1,true,true,false",b"100,1,true,true,false"),
+                    focus.replace(b"1,1,true,true,false",b"1,1,true,true,true"),
+                    focus.replace(b"1,1,true,true,false",b"0,1,true,true,false"),
+                    focus.replace(b"1,1,true,true,false",b"1,1,false,true,false"),
+                    focus.replace(b"1,1,true,true,false",b"1,1,true,true,u"),
+                    focus.replace(b"tap-notice-attachment",b"tap-login"),focus[:-1]+b" SECRET\n"):
+            verify(bad)
+        for bad_prefix in (prefix.replace(timeout,b""),
+                           prefix.replace(b"registry=3 exact=0",b"registry=2 exact=1"),
+                           prefix.replace(b"attempts=3",b"attempts=2").replace(b"failed=3",b"failed=2"),
+                           prefix.replace(b"root-or-focus",b"geometry"),
+                           prefix.replace(b"AssertionError",b"IllegalStateException")):
+            verify(focus,before=bad_prefix)
+        self.assertTrue(expected)  # The original failure and owner counts remain.
+
     def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
         failure=b"124 tap-notice-attachment first-failure AssertionError\n"
         receipt=b"125 tap-notice-attachment manual-registry attempts=6 accepted=2 failed=4\n"
