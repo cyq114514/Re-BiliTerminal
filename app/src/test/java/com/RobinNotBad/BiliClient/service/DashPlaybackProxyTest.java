@@ -118,6 +118,7 @@ public class DashPlaybackProxyTest {
                 connection.setRequestProperty("Range", "bytes=2-2");
                 try {
                     assertEquals(502, connection.getResponseCode());
+                    org.junit.Assert.assertTrue(proxy.demand().interrupted(5000, 10000, 10000));
                 } finally {
                     connection.disconnect();
                 }
@@ -157,6 +158,7 @@ public class DashPlaybackProxyTest {
                     assertEquals('x', loop.getInputStream().read());
                     proxy.close();
                     proxy.close();
+                    org.junit.Assert.assertFalse(proxy.demand().interrupted(5000, 10000, 10000));
                     origin.get(5, TimeUnit.SECONDS);
                 } finally { loop.disconnect(); }
             }

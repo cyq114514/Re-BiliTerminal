@@ -35,6 +35,9 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
@@ -95,7 +98,7 @@ final class MidplayResumeCheck {
                     .body(ResponseBody.create(null,new byte[0])).build();
         }
         Response r=chain.proceed(q);
-        if (online && r.code()==206 && from>0) restored.incrementAndGet();
+        if (online && r.code()==206 && from>0) resumed(i);
         return r;
     }
 
@@ -124,13 +127,22 @@ final class MidplayResumeCheck {
 
     private final CountDownLatch moving=new CountDownLatch(1);
     private final StringBuffer requests=new StringBuffer();
-    private final AtomicInteger mask=new AtomicInteger();
+    private final AtomicInteger mask=new AtomicInteger(), resumedTracks=new AtomicInteger();
+    private final ExecutorService workers=Executors.newFixedThreadPool(4);
+    private final ConcurrentHashMap<Socket,Boolean> live=new ConcurrentHashMap<>();
 
     private void record(int i,int from) {
         if (requests.length()<256) requests.append(" "+i+"@"+from+(online?"+":moving.getCount()==0?"-":"p"));
     }
+    private void resumed(int i) {
+        restored.incrementAndGet();
+        mark(resumedTracks,i);
+    }
     private void cut(int i) {
         cuts.incrementAndGet();
+        mark(mask,i);
+    }
+    private static void mark(AtomicInteger mask,int i) {
         int old;
         do { old=mask.get(); } while (!mask.compareAndSet(old,old|(1<<i)));
     }
@@ -186,15 +198,17 @@ final class MidplayResumeCheck {
             if (stop<end) {
                 awaitPlayback();
                 cut(i);
-            } else if (online && stop>limit[i]) restored.incrementAndGet();
+            } else if (online && stop>limit[i]) resumed(i);
         } catch (IOException ignored) { /* Native probes can abandon a response. */ }
+        finally { live.remove(peer); }
     }
 
     private void accept(ServerSocket server) {
         try {
             for (int n=0;n<48;n++) {
                 Socket peer=server.accept();
-                new Thread(()->serve(peer),"synthetic-track").start();
+                live.put(peer,Boolean.TRUE);
+                workers.execute(()->serve(peer));
             }
             invalid.incrementAndGet();
         } catch (IOException e) { if (!server.isClosed()) invalid.incrementAndGet(); }
@@ -263,6 +277,34 @@ final class MidplayResumeCheck {
         }
     }
 
+    private static void naturalEndAndReplay(Instrumentation inst,PlayerActivity page,Sample resumed) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+12000;
+        Sample end;
+        do {
+            SystemClock.sleep(80);
+            end=new Sample(inst,page);
+            check(end.player==resumed.player && end.proxy==resumed.proxy && !end.error,"lost session on way to tail");
+            if (end.paused && !end.playing) break;
+        } while (SystemClock.elapsedRealtime()<deadline);
+        end.report(inst,"natural-end");
+        check(end.ready && end.finished && end.paused && !end.playing && end.focus
+                && end.clock>=end.duration-1000,"no true completion");
+        tap(inst,end);
+        SystemClock.sleep(75);
+        tap(inst,end);
+        deadline=SystemClock.elapsedRealtime()+8000;
+        while (SystemClock.elapsedRealtime()<deadline) {
+            Sample replay=new Sample(inst,page);
+            check(replay.player==end.player && replay.proxy==end.proxy && !replay.error,"lost session on replay");
+            if (replay.gesture>end.gesture && replay.playing && replay.clock>=500 && replay.clock<3000) {
+                replay.report(inst,"intentional-replay");
+                return;
+            }
+            SystemClock.sleep(60);
+        }
+        throw new AssertionError("true tail did not replay");
+    }
+
     private String exercise(Instrumentation inst,PlayerActivity page,Object core) throws Exception {
         long deadline=SystemClock.elapsedRealtime()+30000;
         Sample middle=null,s;
@@ -298,8 +340,13 @@ final class MidplayResumeCheck {
                 }
                 if (after.clock>s.clock+600 && restored.get()>0 && invalid.get()==0) {
                     after.report(inst,"continued");
-                    return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" before="+s.clock+" after="+after.clock
-                            +" indexed="+(core!=null)+" cuts="+cuts.get()+" restored="+restored.get()+" samePlayer=true sameProxy=true";
+                    check(!s.finished && !after.finished,"interruption counted as watched");
+                    check(Math.abs(s.position-s.clock)<1000 && after.clock<s.clock+2000,"resume skipped content");
+                    naturalEndAndReplay(inst,page,after);
+                    check(resumedTracks.get()==3 && invalid.get()==0,"missing track or unexpected replay request");
+                    return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" indexed="+(core!=null)
+                            +" replay=true samePlayer=true sameProxy=true before="+s.clock+" after="+after.clock
+                            +" cuts="+cuts.get()+" restored="+restored.get();
                 }
             }
             SystemClock.sleep(60);
@@ -353,6 +400,9 @@ final class MidplayResumeCheck {
             moving.countDown();
             server.close();
             listener.join(1000);
+            for (Socket peer:live.keySet()) peer.close();
+            workers.shutdownNow();
+            check(!listener.isAlive() && workers.awaitTermination(2,TimeUnit.SECONDS),"synthetic origin retained");
         }
     }
 }

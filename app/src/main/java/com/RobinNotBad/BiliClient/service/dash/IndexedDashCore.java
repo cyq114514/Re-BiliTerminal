@@ -138,6 +138,9 @@ public final class IndexedDashCore implements Closeable {
     final ExecutorService prep=Executors.newFixedThreadPool(2);
     final ThreadPoolExecutor workers=new ThreadPoolExecutor(4,4,0,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(4));
     final Future<Ready> vf,af;
+    private final DashReadFailure demand = new DashReadFailure();
+    public DashReadFailure demand() { return demand; }
+
     final long prepareStarted;
     volatile State published;
     final ParallelPrefetch parallel;
@@ -311,7 +314,8 @@ public final class IndexedDashCore implements Closeable {
             while(!closing.get()) {
                 Socket socket=server.accept();
                 synchronized(peers) { if(closing.get()){socket.close();break;} peers.add(socket); }
-                try {workers.execute(() -> serve(socket));}
+                long ticket=demand.generation();
+                try {workers.execute(() -> serve(socket,ticket));}
                 catch(RejectedExecutionException busy){peers.remove(socket);socket.close();media.event("worker_busy",false,0,0,0,0);}
                 catch(OutOfMemoryError failure) {
                     // ART reports native worker startup EAGAIN as an Error, not a pool rejection.
@@ -368,7 +372,7 @@ public final class IndexedDashCore implements Closeable {
     private static void error(OutputStream o,int status,String label) throws IOException {
         write(o,"HTTP/1.1 "+status+" "+label+"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");status(o,status);
     }
-    private void serve(Socket socket) {
+    private void serve(Socket socket,long ticket) {
         try(Socket s=socket) {
             s.setSoTimeout(5000);
             InputStream in=new BufferedInputStream(s.getInputStream()); OutputStream out=s.getOutputStream();
@@ -407,8 +411,8 @@ public final class IndexedDashCore implements Closeable {
             }
             if(parallel!=null && media.listener!=null){
                 LocalResponse trace=new LocalResponse(out,r.video,part,bound);
-                try{serveMedia(trace,r,ready,bound,part,range);}finally{trace.finish();}
-            }else serveMedia(out,r,ready,bound,part,range);
+                try{serveMedia(trace,r,ready,bound,part,range,ticket);}finally{trace.finish();}
+            }else serveMedia(out,r,ready,bound,part,range,ticket);
         } catch(IOException ignored) {
             // Closing a peer on a normal seek aborts only that HTTP response. Never append another response to it.
         } finally {peers.remove(socket);}
@@ -453,7 +457,7 @@ public final class IndexedDashCore implements Closeable {
         return expanded;
     }
 
-    private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,int part,String range) throws IOException {
+    private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,int part,String range,long ticket) throws IOException {
         long size=bound!=null?bound.last-bound.first+1:-1;
         long[] limits=bounds(range,size);
         if(limits==null){error(out,416,"Bad Range");return;}
@@ -462,6 +466,7 @@ public final class IndexedDashCore implements Closeable {
         String type=r.video?"video/mp4":"audio/mp4";
         if(ready!=null && first>=ready.offset && last>=first && last-ready.offset<ready.seed.length) {
             headers(out,range!=null,limits[0],limits[1],size,type);
+            demand.delivered(ticket,r.video,first,last);
             out.write(ready.seed,(int)(first-ready.offset),(int)(last-first+1));
             media.event("index_seed_hit",r.video,0,first,last,0);return;
         }
@@ -477,6 +482,7 @@ public final class IndexedDashCore implements Closeable {
                     int n=lane.copy(f,pos,buf,(int)Math.min(stop-pos+1,buf.length));
                     if(n<0 || (!sent && stop<last && f.strong==null))break;
                     if(!sent){headers(out,range!=null,limits[0],limits[1],size,type);sent=true;}
+                    if(pos+n>last)demand.delivered(ticket,r.video,first,last);
                     out.write(buf,0,n);pos+=n;
                 }
                 }finally{lane.releaseReader(f);}
@@ -496,6 +502,7 @@ public final class IndexedDashCore implements Closeable {
                         while(pos<=last){
                             int n=in.read(buf,0,(int)Math.min(last-pos+1,buf.length));
                             if(n<=0)throw new IOException("short suffix");
+                            if(pos+n>last)demand.delivered(ticket,r.video,first,last);
                             out.write(buf,0,n);pos+=n;
                         }
                         media.event("media_written",r.video,tail.id,pos-origin,last-origin+1,IndexedTransport.ms(at));
@@ -520,6 +527,7 @@ public final class IndexedDashCore implements Closeable {
                 int n=pending.copy(pos,buf,(int)Math.min(last-pos+1,buf.length));
                 if(n<0)break;
                 if(pos==first)headers(out,range!=null,limits[0],limits[1],size,type);
+                if(pos+n>last)demand.delivered(ticket,r.video,first,last);
                 out.write(buf,0,n);pos+=n;
             }
             if(pos>last){media.event("segment_cache_hit",r.video,0,first,last,0);return;}
@@ -530,6 +538,7 @@ public final class IndexedDashCore implements Closeable {
                 byte[] data=pending.ready(last);
                 if(data!=null) {
                     headers(out,range!=null,limits[0],limits[1],size,type);
+                    demand.delivered(ticket,r.video,first,last);
                     out.write(data,(int)(first-pending.first),(int)(last-first+1));
                     media.event("segment_cache_hit",r.video,0,first,last,0);return;
                 }
@@ -539,11 +548,11 @@ public final class IndexedDashCore implements Closeable {
             r.discardUnrelated(first,last); // preempt only the speculative tail, before taking a network slot
             lane.enterDemand();
         }
-        try {serveOrigin(out,r,ready,bound,part,range,limits,size,first,last,type,lane);}
+        try {serveOrigin(out,r,ready,bound,part,range,limits,size,first,last,type,lane,ticket);}
         finally {if(lane!=null)lane.leaveDemand();}
     }
     private void serveOrigin(OutputStream out, Resource r,Ready ready,DashIndex.Range bound,int part,String range,
-                             long[] limits,long size,long first,long last,String type,ParallelPrefetch.Lane lane)throws IOException {
+                             long[] limits,long size,long first,long last,String type,ParallelPrefetch.Lane lane,long ticket)throws IOException {
         r.discardUnrelated(first,last);
         StartupSegment startup=r.video?videoStart:audioStart;
         long expanded=last;
@@ -561,7 +570,10 @@ public final class IndexedDashCore implements Closeable {
                 else if (lane == null) reply = media.openBaseline(r.source, first, expanded);
                 else reply = media.open(r.source, first, expanded);
             }
-            catch(IOException unreachable){error(out,502,"Media unavailable");return;}
+            catch(IOException unreachable){
+                if (!closing.get()) demand.missing(ticket,r.video,first);
+                error(out,502,"Media unavailable");return;
+            }
             try(IndexedTransport.Reply body=reply) {
                 long actual=(tail==null?body.last:last)-body.first+1;
                 if(bound!=null && body.last!=expanded){error(out,502,"Media extent changed");return;}
@@ -569,8 +581,17 @@ public final class IndexedDashCore implements Closeable {
                 InputStream in=body.response.body().byteStream();byte[] buf=new byte[32768];long written=0,started=System.nanoTime();
                 try {
                     while(written<actual) {
-                        int n=in.read(buf,0,(int)Math.min(buf.length,actual-written));
-                        if(n<=0)throw new IOException("incomplete media");
+                        int n;
+                        try {
+                            n=in.read(buf,0,(int)Math.min(buf.length,actual-written));
+                            if(n<=0)throw new IOException("incomplete media");
+                        } catch(IOException failure) {
+                            if (!closing.get()) demand.missing(ticket,r.video,first+written);
+                            throw failure;
+                        }
+                        // Publish satisfaction of the demand before IJK can consume
+                        // its last byte and synchronously report completion.
+                        if (written+n==actual) demand.delivered(ticket,r.video,first,first+actual-1);
                         out.write(buf,0,n);written+=n;
                     }
                 } finally {media.event("media_written",r.video,body.id,written,actual,IndexedTransport.ms(started));}
@@ -591,6 +612,7 @@ public final class IndexedDashCore implements Closeable {
     /** Wake the existing acceptor to clean up I/O; no new thread is needed during an OOM. */
     @Override public void close() {
         if(!closing.compareAndSet(false,true))return;
+        demand.reset();
         try{server.close();}catch(IOException ignored){}
     }
 

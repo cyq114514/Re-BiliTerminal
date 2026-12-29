@@ -69,6 +69,7 @@ import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
+import com.RobinNotBad.BiliClient.service.dash.DashReadFailure;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue;
 import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
 import com.RobinNotBad.BiliClient.util.DashCoreTrace;
@@ -316,7 +317,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (q != null) q.close();
     }
 
+    private DashReadFailure dashDemand() {
+        if (dashAudio == null) return null;
+        return indexedDashCore != null ? indexedDashCore.demand() : dashProxy != null ? dashProxy.demand() : null;
+    }
+
     private void submitNativeSeek(IjkMediaPlayer player,long position) {
+        DashReadFailure demand = dashDemand();
+        if (demand != null && player == ijkPlayer) demand.reset();
         IndexedDashSeekQueue q = indexedDashSeekQueue;
         if (q != null && indexedDashSeekPlayer == player) q.request(position);
         else player.seekTo(position);
@@ -3664,6 +3672,21 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 showcon();
                 return;
             }
+            // IJK can drain both queues after a failed DASH range and emit COMPLETED
+            // instead of ERROR. A bare start() then seeks to zero. Keep the last sampled
+            // position for the ordinary paused-seek path, without auto-advancing or
+            // reporting a finished episode. Only a user action will resume playback.
+            DashReadFailure demand = dashDemand();
+            int observed = video_now;
+            if (demand != null && isPrepared && !playerError && !refreshingSource
+                    && !isAudioOnlyMode && !castStarted && !seekGuard.isSeeking()
+                    && pendingPausedSeekMs < 0 && demand.interrupted(observed, video_all, videoDurationMs)) {
+                finishWatching = false;
+                playerPause(false);
+                pendingPausedSeekMs = observed;
+                dashCoreEvent("interrupted", observed, video_all, 0);
+                return;
+            }
             finishWatching = true;
             
             if (interactionData != null && interactionData.edges != null && 
@@ -6477,6 +6500,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 try {
                     submitNativeSeek(ijkPlayer, resumePosition);
                 } catch (Throwable ignored) {
+                    if (pendingPausedSeekMs >= 0 && dashDemand() != null) {
+                        // Never fall through to IJK's implicit replay after a rejected seek.
+                        playerPause(false);
+                        return;
+                    }
                 }
             }
             pendingPausedSeekMs = -1;
