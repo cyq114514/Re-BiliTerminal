@@ -119,7 +119,7 @@ public class SettingUIActivity extends BaseActivity {
 
     //相册选图：minSdk 19 下 GetContent 契约内部走 ACTION_GET_CONTENT，
     //不做 Uri 持久化授权（老设备上不可靠），拿到后立刻复制并压缩进私有目录
-    private final ActivityResultLauncher<Intent> bgImagePicker =
+    private final PickImageUtil.Request bgImagePicker =
             PickImageUtil.registerSingle(this, uri -> {
                 if (uri == null) return;
                 MsgUtil.showMsg("正在处理图片…");
@@ -503,7 +503,7 @@ public class SettingUIActivity extends BaseActivity {
                     MsgUtil.showMsg(getString(R.string.wallpaper_library_original_inactive));
                     return;
                 }
-                PickImageUtil.launchImage(this, bgImagePicker, 1);
+                bgImagePicker.launch(1);
             });
             findViewById(R.id.btn_bg_clear).setOnClickListener(view -> {
                 if (com.RobinNotBad.BiliClient.util.WallpaperLibrary.getActiveSlot() != 0) {

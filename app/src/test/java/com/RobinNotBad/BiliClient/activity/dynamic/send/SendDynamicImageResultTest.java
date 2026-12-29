@@ -59,6 +59,21 @@ public class SendDynamicImageResultTest {
 
     public static class DeferredActivity extends SendDynamicActivity {
         private int layoutId;
+        private int refusedRequest = -1;
+        boolean refuseExternal;
+        Uri grantedDocument;
+        @Override public int checkUriPermission(Uri uri, int pid, int uid, int flags) {
+            if (grantedDocument != null && grantedDocument.equals(uri) && flags == Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return super.checkUriPermission(uri, pid, uid, flags);
+        }
+        @Override public void startActivityForResult(Intent outgoing, int code, Bundle options) {
+            if (refuseExternal && Intent.ACTION_GET_CONTENT.equals(outgoing.getAction())) {
+                refusedRequest = code;
+                throw new android.content.ActivityNotFoundException("test ROM has no image picker");
+            }
+            super.startActivityForResult(outgoing, code, options);
+        }
         private InflateCallBack deferred;
 
         @Override protected void onCreate(Bundle state) {
@@ -223,6 +238,66 @@ public class SendDynamicImageResultTest {
                     android.util.Base64.DEFAULT));
         }
         return Uri.fromFile(fixture);
+    }
+
+    @Test public void optInDispatchesMultipleAndCancelNeverOpensBuiltinEvenAfterRecreation() throws Exception {
+        try (ActivityController<DeferredActivity> controller = Robolectric.buildActivity(DeferredActivity.class).setup()) {
+            DeferredActivity page = controller.get();
+            page.bindRealComposeLayout();
+            assertFalse(prefs.contains(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER));
+            deliver(page, launchPicker(page, 9), Activity.RESULT_CANCELED, null);
+            assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER, true).commit());
+            assertTrue(page.findViewById(R.id.addPic).performClick());
+            ShadowActivity.IntentForResult external = Shadows.shadowOf(page).getNextStartedActivityForResult();
+            assertNotNull(external);
+            assertEquals(Intent.ACTION_GET_CONTENT, external.intent.getAction());
+            assertTrue(external.intent.hasCategory(Intent.CATEGORY_OPENABLE));
+            assertEquals("image/*", external.intent.getType());
+            assertTrue(external.intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
+            controller.recreate();
+            DeferredActivity replacement = controller.get();
+            replacement.bindRealComposeLayout();
+            deliver(replacement, external, Activity.RESULT_CANCELED, result(image()));
+            assertPreviews(replacement);
+            assertNull(Shadows.shadowOf(replacement).getNextStartedActivityForResult());
+            assertTrue(replacement.findViewById(R.id.addPic).performClick());
+            ShadowActivity.IntentForResult again = Shadows.shadowOf(replacement).getNextStartedActivityForResult();
+            assertEquals(Intent.ACTION_GET_CONTENT, again.intent.getAction());
+            // Stand-in grant and provider metadata; exercise the real returned ClipData and
+            // compose callback (not a claim about an OEM picker or Binder grant transfer).
+            android.content.pm.ProviderInfo provider = new android.content.pm.ProviderInfo();
+            provider.packageName = "dev.rebili.fixture.picker"; provider.name = provider.packageName + ".Provider";
+            provider.authority = "fixture-rebili-images"; provider.exported = true;
+            provider.applicationInfo = new android.content.pm.ApplicationInfo();
+            provider.applicationInfo.packageName = provider.packageName;
+            provider.applicationInfo.uid = android.os.Process.myUid() + 100;
+            Shadows.shadowOf(replacement.getPackageManager()).addOrUpdateProvider(provider);
+            Uri allowed = Uri.parse("content://fixture-rebili-images/document/7");
+            replacement.grantedDocument = allowed;
+            deliver(replacement, again, Activity.RESULT_OK, result(image(), allowed, allowed));
+            assertPreviews(replacement, allowed);
+            assertTrue(previews(replacement).getChildAt(0).performClick());
+            assertTrue(prefs.edit().remove(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER).commit());
+            deliver(replacement, launchPicker(replacement, 9), Activity.RESULT_CANCELED, null);
+        }
+    }
+
+    @Test public void missingExternalFallsBackOnceAndLateCancelCannotEatRealSelection() throws Exception {
+        assertTrue(prefs.edit().putBoolean(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER, true).commit());
+        try (ActivityController<DeferredActivity> controller = Robolectric.buildActivity(DeferredActivity.class).setup()) {
+            DeferredActivity page = controller.get();
+            page.bindRealComposeLayout();
+            page.refuseExternal = true;
+            ShadowActivity.IntentForResult builtin = launchPicker(page, 9);
+            assertTrue(page.refusedRequest >= 0);
+            assertNotEquals(page.refusedRequest, builtin.requestCode);
+            page.getActivityResultRegistry().dispatchResult(page.refusedRequest, Activity.RESULT_CANCELED, null);
+            Uri image = image();
+            deliver(page, builtin, Activity.RESULT_OK, result(image));
+            assertPreviews(page, image);
+            assertTrue(prefs.getBoolean(SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER, false));
+            assertNull(Shadows.shadowOf(page).getNextStartedActivityForResult());
+        }
     }
 
     private static Bundle parcelRoundTrip(Bundle source) {

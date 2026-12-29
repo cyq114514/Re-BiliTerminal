@@ -325,7 +325,7 @@ public final class SettingsBackupUtil {
             "dynamic_update_num", "egg_seen_count", "episode_progress_cleared_v6", "fav_notice",
             "fav_single", "first_play", "first_videoinfo", "follow_group_mode",
             "force_high_quality_options", "home_long_press_menu", "image_no_load_onscroll",
-            "image_request_jpg", "last_wbi_time", "launch_page", "like_one_triple", "link_enable",
+            SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER, "image_request_jpg", "last_wbi_time", "launch_page", "like_one_triple", "link_enable",
             "live_by_guest", "list_edge_fade", "list_edge_motion", "list_edge_scale",
             "load_transition", "marquee_enable", "menu_bangumi", "menu_movie", "menu_follow_videos", "menu_music",
             "menu_dynamic", "menu_myspace", "menu_message", "menu_show_hidden_entries",

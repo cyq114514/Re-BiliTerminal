@@ -110,7 +110,7 @@ public class SendDynamicActivity extends BaseActivity {
         }
     });
 
-    private final ActivityResultLauncher<Intent> pickImageLauncher =
+    private final PickImageUtil.Request pickImageLauncher =
             PickImageUtil.registerMultiple(this, this::acceptPickedImages);
 
     /**
@@ -356,7 +356,7 @@ public class SendDynamicActivity extends BaseActivity {
 
             //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
             addPic.setOnClickListener(view ->
-                    PickImageUtil.launchImage(this, pickImageLauncher, MAX_IMAGE_COUNT - imageUris.size()));
+                    pickImageLauncher.launch(MAX_IMAGE_COUNT - imageUris.size()));
 
             findViewById(R.id.emote).setOnClickListener(view ->
                     emoteLauncher.launch(new Intent(this, EmoteActivity.class).putExtra("from", EmoteApi.BUSINESS_DYNAMIC)));
