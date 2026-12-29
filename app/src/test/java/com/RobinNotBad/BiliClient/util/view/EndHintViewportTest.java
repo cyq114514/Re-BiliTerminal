@@ -1,0 +1,140 @@
+package com.RobinNotBad.BiliClient.util.view;
+
+import static com.RobinNotBad.BiliClient.util.view.LoadMoreTipPolicy.State.*;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Application;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.fragment.app.FragmentActivity;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.RobinNotBad.BiliClient.R;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, application = Application.class)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class EndHintViewportTest {
+    private static final class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        int count = 1;
+        @Override public int getItemCount() { return count; }
+        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+            View row = new View(parent.getContext());
+            row.setLayoutParams(new RecyclerView.LayoutParams(-1, 160));
+            return new RecyclerView.ViewHolder(row) {};
+        }
+        @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {}
+    }
+
+    private static final class Page {
+        final View root;
+        final RecyclerView list;
+        final Rows rows = new Rows();
+        final TextView tip;
+        final AtomicInteger retries = new AtomicInteger();
+        final LoadMoreTipController controller;
+
+        Page(FragmentActivity host) {
+            root = host.getLayoutInflater().inflate(R.layout.fragment_simple_refresh, null);
+            host.setContentView(root);
+            list = root.findViewById(R.id.recyclerView);
+            list.setItemAnimator(null);
+            list.setLayoutManager(new LinearLayoutManager(host));
+            list.setPadding(0, 24, 0, 72);
+            list.setAdapter(rows);
+            tip = root.findViewById(R.id.loadMoreTip);
+            controller = new LoadMoreTipController(tip, retries::incrementAndGet);
+            controller.followEnd(list, host);
+            frame();
+        }
+
+        void frame() {
+            root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 360, 480);
+            root.getViewTreeObserver().dispatchOnPreDraw();
+        }
+    }
+
+    @Test public void finalAppendDoesNotUseOldBottomOrPartlyVisibleLastRow() {
+        try (var host = Robolectric.buildActivity(FragmentActivity.class)) {
+            host.get().setTheme(R.style.Theme_BiliClient);
+            Page page = new Page(host.setup().get());
+            assertFalse(page.list.canScrollVertically(1));
+            page.controller.render(LOADING);
+            page.rows.count = 9;
+            page.rows.notifyItemRangeInserted(1, 8);
+            page.controller.render(END);
+            assertEquals(View.GONE, page.tip.getVisibility());
+            page.frame();
+            assertTrue(page.list.canScrollVertically(1));
+            assertEquals(View.GONE, page.tip.getVisibility());
+            page.list.scrollBy(0, 9 * 160 - (480 - 24 - 72) - 1);
+            page.frame();
+            assertNotNull(page.list.getLayoutManager().findViewByPosition(8));
+            assertEquals(View.GONE, page.tip.getVisibility());
+            page.list.scrollBy(0, 1);
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            page.frame(); // the bar itself consumes list height
+            assertEquals(END, page.controller.getState());
+            page.list.scrollBy(0, -180);
+            assertEquals(View.GONE, page.tip.getVisibility());
+            page.frame();
+            page.list.scrollBy(0, 2000);
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            page.controller.release();
+        }
+    }
+
+    @Test public void shortPageTimesOutOnceAndPendingWorkCannotReplaceRetry() {
+        try (var host = Robolectric.buildActivity(FragmentActivity.class)) {
+            host.get().setTheme(R.style.Theme_BiliClient);
+            Page page = new Page(host.setup().get());
+            page.controller.render(END);
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            shadowOf(Looper.getMainLooper()).idleFor(1500, TimeUnit.MILLISECONDS);
+            page.controller.render(END);
+            shadowOf(Looper.getMainLooper()).idleFor(501, TimeUnit.MILLISECONDS);
+            page.controller.render(END);
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
+            page.controller.render(LOADING);
+            page.controller.render(END);
+            page.controller.render(ERROR);
+            page.frame();
+            assertEquals(ERROR, page.controller.getState());
+            assertTrue(page.tip.performClick());
+            assertEquals(1, page.retries.get());
+            page.controller.render(END);
+            host.pause();
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
+            host.resume();
+            page.frame();
+            assertEquals(END, page.controller.getState());
+            page.controller.render(HIDDEN);
+            page.controller.render(END);
+            page.controller.release();
+            page.frame();
+            assertEquals(HIDDEN, page.controller.getState());
+        }
+    }
+}

@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
@@ -22,6 +23,8 @@ import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.lang.reflect.Field;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import okhttp3.MediaType;
@@ -39,6 +42,8 @@ final class EndHintDeviceContract {
     private final Instrumentation runner;
     private final boolean dynamic;
     private final AtomicInteger pages = new AtomicInteger();
+    private final CountDownLatch releaseAppend = new CountDownLatch(1);
+    private boolean append;
     private Activity screen;
     private RecyclerView list;
     private ReplyFragment replies;
@@ -49,22 +54,31 @@ final class EndHintDeviceContract {
         this.dynamic = dynamic;
     }
 
-    private String terminalPage() {
+    private String page(int number) {
         StringBuilder rows = new StringBuilder();
         for (int i = 1; i <= 18; i++) {
             if (i > 1) rows.append(',');
+            int id = (number - 1) * 18 + i;
             String text = "fixture " + i + "\\nsecond line\\nthird line";
             if (dynamic) {
-                rows.append("{\"id_str\":\"").append(i).append("\",\"type\":\"DYNAMIC_TYPE_WORD\",")
+                rows.append("{\"id_str\":\"").append(id).append("\",\"type\":\"DYNAMIC_TYPE_WORD\",")
                         .append("\"modules\":{\"module_author\":{\"name\":\"fixture\"},")
-                        .append("\"module_dynamic\":{\"desc\":{\"text\":\"").append(text).append("\"}}}}");
+                        .append("\"module_dynamic\":{\"desc\":{\"rich_text_nodes\":[")
+                        .append("{\"type\":\"RICH_TEXT_NODE_TYPE_TEXT\",\"text\":\"")
+                        .append(text).append("\"}]}}}}");
             } else {
-                rows.append("{\"rpid\":").append(i).append(",\"content\":{\"message\":\"")
+                rows.append("{\"rpid\":").append(id).append(",\"content\":{\"message\":\"")
                         .append(text).append("\"}}");
             }
         }
+        if (append && number == 1) {
+            return "{\"code\":0,\"data\":{" + (dynamic
+                    ? "\"has_more\":true,\"offset\":\"18\",\"update_baseline\":0,\"items\":["
+                    : "\"cursor\":{\"is_begin\":true,\"is_end\":false,\"all_count\":36,"
+                    + "\"pagination_reply\":{\"next_offset\":\"18\"}},\"replies\":[") + rows + "]}}";
+        }
         return "{\"code\":0,\"data\":{" + (dynamic ? "\"has_more\":false,\"update_baseline\":-1,\"items\":["
-                : "\"cursor\":{\"is_begin\":true,\"is_end\":true,\"all_count\":18},\"replies\":[") + rows + "]}}";
+                : "\"cursor\":{\"is_begin\":" + !append + ",\"is_end\":true,\"all_count\":" + (18 * number) + "},\"replies\":[") + rows + "]}}";
     }
 
     private String respond(Request r) {
@@ -79,14 +93,32 @@ final class EndHintDeviceContract {
         if (dynamic ? path.equals("/x/polymer/web-dynamic/v1/feed/all")
                 : (path.equals("/x/v2/reply/wbi/main") || path.equals("/x/v2/reply/main"))
                 && Long.toString(OID).equals(r.url().queryParameter("oid"))) {
-            pages.incrementAndGet();
-            return terminalPage();
+            int number = pages.incrementAndGet();
+            if (append && number == 2) {
+                try {
+                    if (!releaseAppend.await(10, TimeUnit.SECONDS)) throw new AssertionError("append not released");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }
+            return page(number);
         }
         return "{\"code\":-404}";
     }
 
-    @SuppressWarnings("unchecked")
     void run() throws Exception {
+        exercise();
+        // The phone also has space for completely visible dynamic rows (the real prefetch gate).
+        if (Build.VERSION.SDK_INT == 29) {
+            EndHintDeviceContract delayed = new EndHintDeviceContract(runner, dynamic);
+            delayed.append = true;
+            delayed.exercise();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void exercise() throws Exception {
         Context context = runner.getTargetContext();
         assertTrue("emulator", "goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE));
         assertEquals("com.RobinNotBad.BiliClient.re.test", context.getPackageName());
@@ -96,6 +128,12 @@ final class EndHintDeviceContract {
         String key = TutorialProgress.guideKey(context.getResources().getStringArray(R.array.tutorial_list)[6]);
         boolean hadGuide = prefs.contains(key);
         int previous = prefs.getInt(key, 0);
+        String baseline = "dynamic_update_baseline";
+        boolean hadBaseline = prefs.contains(baseline);
+        long previousBaseline = prefs.getLong(baseline, 0);
+        String updates = SharedPreferencesUtil.DYNAMIC_UPDATE_NUM;
+        boolean hadUpdates = prefs.contains(updates);
+        int previousUpdates = prefs.getInt(updates, 0);
         Field field = NetWorkUtil.class.getDeclaredField("INSTANCE");
         field.setAccessible(true);
         AtomicReference<OkHttpClient> clients = (AtomicReference<OkHttpClient>) field.get(null);
@@ -124,47 +162,93 @@ final class EndHintDeviceContract {
                     tip = replies.requireView().findViewById(R.id.loadMoreTip);
                 }
             });
+            if (append) {
+                await("first page", () -> screen.hasWindowFocus() && list.getAdapter() != null
+                        && list.getAdapter().getItemCount() >= 18 && !list.hasPendingAdapterUpdates()
+                        && list.canScrollVertically(1));
+                main(() -> list.scrollBy(0, 100000));
+                await("second request", () -> pages.get() == 2);
+                main(() -> list.scrollBy(0, -list.getHeight()));
+                await("reading earlier rows", () -> list.canScrollVertically(-1) && list.canScrollVertically(1));
+                releaseAppend.countDown();
+            }
             await("terminal response with scrollable rows", () -> screen.hasWindowFocus()
                     && (dynamic ? ((DynamicActivity) screen).bottom : replies.bottom)
-                    && list.getAdapter() != null && list.getAdapter().getItemCount() >= 18
+                    && list.getAdapter() != null && list.getAdapter().getItemCount() >= (append ? 36 : 18)
                     && !list.hasPendingAdapterUpdates() && list.canScrollVertically(1));
+            FlingProbe probe = new FlingProbe();
             main(() -> {
                 assertEquals("more rows remain below the viewport", View.GONE, tip.getVisibility());
+                list.addOnScrollListener(probe);
                 assertTrue("fast list fling", list.fling(0, 2400));
             });
-            await("fling advanced", () -> list.canScrollVertically(-1));
-            main(() -> {
-                list.stopScroll();
-                list.scrollBy(0, 100000);
-            });
-            await("real end", this::atEnd);
+            try {
+                await("fast fling advanced with more content below", () -> probe.samples > 0);
+                main(() -> {
+                    list.stopScroll();
+                    assertTrue(list.canScrollVertically(-1));
+                    assertFalse("premature hint during fling", probe.premature);
+                });
+            } finally {
+                main(() -> list.removeOnScrollListener(probe));
+            }
+            reachEnd("real end");
             main(() -> {
                 list.scrollBy(0, -list.getHeight());
                 assertTrue(list.canScrollVertically(1));
                 assertEquals("leave end before timer", View.GONE, tip.getVisibility());
             });
             await("layout after retreat", () -> !list.isLayoutRequested() && list.canScrollVertically(1));
-            main(() -> list.scrollBy(0, 100000));
-            await("return to end", this::atEnd);
+            reachEnd("return to end");
             await("end timeout", () -> tip.getVisibility() == View.GONE);
-            assertEquals("scroll must not request more after terminal response", 1, pages.get());
-            System.out.println("END_HINT_VERIFIED " + (dynamic ? "dynamic" : "comments") + " pages=1");
+            assertEquals("scroll must not request more after terminal response", append ? 2 : 1, pages.get());
+            System.out.println("END_HINT_VERIFIED " + (dynamic ? "dynamic" : "comments") + " pages=" + pages.get());
         } finally {
+            releaseAppend.countDown();
             try {
                 if (screen != null) main(screen::finish);
                 runner.waitForIdleSync();
             } finally {
-                clients.compareAndSet(fixture, original);
+                boolean restored = clients.compareAndSet(fixture, original);
                 SharedPreferences.Editor edit = prefs.edit();
                 if (hadGuide) edit.putInt(key, previous); else edit.remove(key);
+                if (dynamic) {
+                    if (hadBaseline) edit.putLong(baseline, previousBaseline); else edit.remove(baseline);
+                    if (hadUpdates) edit.putInt(updates, previousUpdates); else edit.remove(updates);
+                }
                 assertTrue(edit.commit());
+                assertTrue("fixture still owned the client", restored);
             }
         }
     }
 
-    private boolean atEnd() {
-        return tip.isShown() && screen.hasWindowFocus() && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
-                && screen.getString(R.string.load_more_no_more).contentEquals(tip.getText());
+    private final class FlingProbe extends RecyclerView.OnScrollListener {
+        int samples;
+        boolean premature;
+        @Override public void onScrolled(RecyclerView view, int dx, int dy) {
+            if (dy > 0 && view.getScrollState() == RecyclerView.SCROLL_STATE_SETTLING
+                    && view.canScrollVertically(1)) {
+                samples++;
+                premature |= tip.getVisibility() != View.GONE;
+            }
+        }
+    }
+
+    private void reachEnd(String name) {
+        // Measure the original viewport before showing the sibling label shrinks the list.
+        main(() -> {
+            list.scrollBy(0, 100000);
+            assertFalse("must exhaust actual scroll travel", list.canScrollVertically(1));
+            RecyclerView.LayoutManager layout = list.getLayoutManager();
+            View last = layout.findViewByPosition(list.getAdapter().getItemCount() - 1);
+            assertNotNull(last);
+            Rect bounds = new Rect();
+            layout.getDecoratedBoundsWithMargins(last, bounds);
+            assertTrue("last row reaches safe edge", bounds.bottom <= list.getHeight() - list.getPaddingBottom());
+        });
+        await(name, () -> tip.isShown() && screen.hasWindowFocus()
+                && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+                && screen.getString(R.string.load_more_no_more).contentEquals(tip.getText()));
     }
 
     private interface Check { boolean get(); }

@@ -226,9 +226,13 @@ def failure_ids(xml_bytes, selected):
         fixed = []
         if not re.search(rb"&#(?:0*10|[xX]0*[aA]);", xml_bytes):
             fixed = primary_frames(trace, classname, selected[key])
-            # These settings tests delegate touch and persistence checks to
+            # These UI tests delegate touch and persistence checks to
             # exact checked-in helpers. Report only their primary stack locations.
             helper = {
+                (BASE + "ui.UiSmokeTest", "commentEndHintFollowsViewport"):
+                    BASE + "ui.EndHintDeviceContract",
+                (BASE + "ui.UiSmokeTest", "dynamicEndHintFollowsViewport"):
+                    BASE + "ui.EndHintDeviceContract",
                 (BASE + "ui.UiSmokeTest", "commentPreferenceSwitchesAreRealAndIndependent"):
                     BASE + "ui.ReplyPreferencesDeviceContract",
                 (BASE + "ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag"):
