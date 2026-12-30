@@ -180,6 +180,13 @@ final class ParallelPrefetch implements Closeable {
             }
             f.readers++;return f;
         }
+        // A failed splice must not feed the same prefix to the next decoder request.
+        // Existing readers own their bytes until release, including across a new plan.
+        synchronized void discardFailed(Flight f) {
+            if (current!=f) return;
+            if (f.readers!=0) f.retiring=true;
+            else invalidate();
+        }
         synchronized void releaseReader(Flight f){
             f.readers--;
             if(current!=f || f.readers!=0)return;
