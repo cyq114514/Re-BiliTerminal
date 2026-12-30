@@ -1725,9 +1725,18 @@ final class AudioGainDeviceChecks {
     }
 
     private static long coverNativeClock(Instrumentation inst,IjkMediaPlayer expected,boolean playing,String stage) throws Exception {
+        return coverNativeClock(inst,expected,playing,stage,null,null);
+    }
+
+    private static long coverNativeClock(Instrumentation inst,IjkMediaPlayer expected,boolean playing,String stage,
+                                         Object expectedItem,String transitionStage) throws Exception {
         long[] clock={-1};
         ui(inst,()->{
             IjkMediaPlayer current=coverNative();
+            // Record the exact transition-state sample, including a replacement,
+            // before the original strict same-native/clock assertion can throw.
+            if(transitionStage!=null)
+                coverTransitionReceipt(expected,expectedItem,transitionStage,current,true);
             require(current==expected&&expected!=null,"actual native audio owner changed: "+stage
                     +" expected="+System.identityHashCode(expected)+" actual="+System.identityHashCode(current));
             boolean nativePlaying=expected.isPlaying(),servicePlaying=AudioPlayerService.isPlaying();
@@ -1786,6 +1795,25 @@ final class AudioGainDeviceChecks {
             // its real identity and explicit unreadable clocks; do not pass it.
         }
         return snapshot;
+    }
+
+    /** Diagnostic only. These separate fixed-stage receipts are not the
+     * original touch-lifecycle gate; never change a player, request focus, or
+     * wait for a replacement. A missing/stale snapshot stays explicitly unknown. */
+    private static void coverTransitionReceipt(IjkMediaPlayer expected,Object expectedItem,String stage,
+                                               IjkMediaPlayer observed,boolean bindObserved) {
+        try {
+            // No page is required: song(null) reads the actual queue service.
+            CoverOwnerState state=coverOwnerState(null);
+            if(!bindObserved || state.current==observed) {
+                android.util.Log.i("AU-QA",state.receipt(stage,expected,expectedItem)
+                        .replace("COVER_NATIVE_STATE ","AU_COVER_TRANSITION "));
+                return;
+            }
+        } catch(Exception | LinkageError unavailable) {
+            // Do not let diagnostic reflection/JNI availability mask the gate.
+        }
+        android.util.Log.i("AU-QA","AU_COVER_TRANSITION stage="+stage+" unavailable=true");
     }
 
     private static void requireCoverOwnerForTouch(CoverOwnerState state,IjkMediaPlayer expected,
@@ -2267,7 +2295,7 @@ final class AudioGainDeviceChecks {
      * opened with motion explicitly enabled. Old square breathing must be live,
      * but no spin animator may be allocated or change the angle. */
     private static void verifySquareCoverMotion(Instrumentation inst, SharedPreferences prefs,Context ctx,
-                                                 IjkMediaPlayer expected) throws Exception {
+                                                 IjkMediaPlayer expected,Object expectedItem) throws Exception {
         String roundKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_ROUND_ENABLED;
         String modeKey=com.RobinNotBad.BiliClient.util.ScreenProfile.KEY_MODE;
         boolean hadRound=prefs.contains(roundKey),oldRound=prefs.getBoolean(roundKey,true);
@@ -2277,7 +2305,9 @@ final class AudioGainDeviceChecks {
         try{
             page=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            AudioPlayerActivity square=page;requireWatchViewport(square);
+            AudioPlayerActivity square=page;
+            ui(inst,()->coverTransitionReceipt(expected,expectedItem,"square-opened",null,false));
+            requireWatchViewport(square);
             View cover=square.findViewById(R.id.coverCard);
             awaitTargetFocus(inst,cover);reveal(inst,cover);
             Field spin=AudioPlayerActivity.class.getDeclaredField("coverSpin");spin.setAccessible(true);
@@ -2297,7 +2327,7 @@ final class AudioGainDeviceChecks {
                 SystemClock.sleep(60);
             }while(SystemClock.elapsedRealtime()<until);
             require(breathing[0],"square proof never observed active original breathing");
-            long before=coverNativeClock(inst,expected,true,"square motion start");
+            long before=coverNativeClock(inst,expected,true,"square motion start",expectedItem,"square-start");
             SystemClock.sleep(1350); // cross the ordinary player refresh with motion enabled
             ui(inst,()->{
                 android.animation.ObjectAnimator animator=(android.animation.ObjectAnimator)breathe.get(square);
@@ -2305,7 +2335,7 @@ final class AudioGainDeviceChecks {
                         &&spin.get(square)==null&&cover.getRotation()==0f&&animator!=null&&animator.isStarted(),
                         "square motion refresh unexpectedly started rotation or lost its real visible window");
             });
-            long after=coverNativeClock(inst,expected,true,"square motion after refresh");
+            long after=coverNativeClock(inst,expected,true,"square motion after refresh",expectedItem,"square-after-refresh");
             require(after>before+150,"square view transition did not preserve native clock");
             android.util.Log.i("AU-QA","SQUARE_COVER motionEnabled=true focused=true breathing=true sameNative=true noRotationAnimator=true deltaMs="+(after-before));
         }finally{
@@ -2357,12 +2387,16 @@ final class AudioGainDeviceChecks {
             requireWatchViewport(player);
             verifyRoundCoverMotion(inst,player,prefs,ctx);
             IjkMediaPlayer expected=coverNative();
+            Object expectedItem=AudioPlayerService.getCurrentItem();
             AudioPlayerActivity roundPlayer=player;
-            ui(inst,roundPlayer::finish);
+            ui(inst,()->{
+                coverTransitionReceipt(expected,expectedItem,"round-closing",null,false);
+                roundPlayer.finish();
+            });
             awaitCoverDisposed(inst,roundPlayer);
             player=null;
-            coverNativeClock(inst,expected,true,"round page closed");
-            verifySquareCoverMotion(inst,prefs,ctx,expected);
+            coverNativeClock(inst,expected,true,"round page closed",expectedItem,"round-closed");
+            verifySquareCoverMotion(inst,prefs,ctx,expected,expectedItem);
         }finally{
             try{
                 if(player!=null)ui(inst,player::finish);
