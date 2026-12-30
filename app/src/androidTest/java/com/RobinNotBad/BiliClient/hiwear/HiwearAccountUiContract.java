@@ -86,6 +86,19 @@ public final class HiwearAccountUiContract {
         static TestImeRoute prepare(Instrumentation runner,HiwearAccountVisualEvidence visual)throws Exception{
             return HiwearFixtureImeRoute.prepare(runner,visual);
         }
+        static boolean eligibleReturn(Activity notice,Activity retired){
+            return com.RobinNotBad.BiliClient.ui.HiwearReturnRegistryEpoch.eligible(notice,retired);
+        }
+        static AutoCloseable returnObserver(android.app.UiAutomation ui,Activity notice){
+            return com.RobinNotBad.BiliClient.ui.HiwearReturnRegistryEpoch.open(ui,notice);
+        }
+        static void captureReturn(AutoCloseable observer,Instrumentation runner,android.app.UiAutomation ui,
+                                  Activity notice,Activity retired,int outgoing){
+            ((com.RobinNotBad.BiliClient.ui.HiwearReturnRegistryEpoch)observer).capture(runner,ui,notice,retired,outgoing);
+        }
+        static void renewReturn(AutoCloseable observer,Instrumentation runner,android.app.UiAutomation ui){
+            ((com.RobinNotBad.BiliClient.ui.HiwearReturnRegistryEpoch)observer).renew(runner,ui);
+        }
     }
     // Register before either transition, including BACK from the account.
     // Per-poll registration starts too late to observe the old window leaving.
@@ -97,6 +110,12 @@ public final class HiwearAccountUiContract {
             return null;
         noticeUi=runner.getUiAutomation();
         return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(noticeUi);
+    }
+    private AutoCloseable observeReturnNotice(Activity notice){
+        // Same default automation service as observeNotice(), with an explicit
+        // ownership receipt for the one scoped returned-window epoch.
+        noticeUi=runner.getUiAutomation();
+        return Api30.returnObserver(noticeUi,notice);
     }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}
@@ -284,17 +303,23 @@ public final class HiwearAccountUiContract {
             // Keep one interactive registry subscription across both the IME
             // restoration and BACK. The two hidden samples alone can refer
             // to any application. Prove the outgoing account still owns focus.
-            try(AutoCloseable observer=observeNotice()){
+            final boolean returnEpoch=fixtureIme!=null&&scale==1f&&"square".equals(shape)
+                    &&Build.VERSION.SDK_INT==30&&Api30.eligibleReturn(announcement,retired);
+            try(AutoCloseable observer=returnEpoch?observeReturnNotice(announcement):observeNotice()){
                 if(fixtureIme!=null){
                     fixtureIme.restore();
                     require(fixtureIme.complete(),"eight commits and original IME before leaving account");
                     int outgoingWindow=visual.awaitOwner(retired);
                     visual.rememberOutgoingWindow(outgoingWindow);
+                    if(returnEpoch)Api30.captureReturn(observer,runner,noticeUi,announcement,retired,outgoingWindow);
                 }
                 runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
                 page=null;runner.waitForIdleSync();
                 waitFor(()->announcement.hasWindowFocus());
+                // Only the actual fixture-owned subscription may begin a fresh
+                // returned-window epoch. Original owner/touch gates follow in full.
+                if(returnEpoch)Api30.renewReturn(observer,runner,noticeUi);
                 try{openAccount();}
                 catch(AssertionError original){
                     // Still inside the original Windows observer. Never replace the failure.

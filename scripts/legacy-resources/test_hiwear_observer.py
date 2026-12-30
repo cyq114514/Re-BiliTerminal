@@ -74,11 +74,16 @@ class ObserverTest(unittest.TestCase):
         self.assertIn("missing.addSuppressed(diagnostic);", legacy)
         account = (BASE / "hiwear/HiwearAccountUiContract.java").read_text()
         self.assertIn('Build.VERSION.SDK_INT!=30||!context.getPackageManager().hasSystemFeature("android.hardware.type.watch")',account)
-        self.assertEqual(2,account.count("try(AutoCloseable observer=observeNotice())"))
+        self.assertEqual(1,account.count("try(AutoCloseable observer=observeNotice())"))
+        self.assertEqual(1,account.count("try(AutoCloseable observer=returnEpoch?observeReturnNotice(announcement):observeNotice())"))
+        self.assertIn("fixtureIme!=null&&scale==1f&&\"square\".equals(shape)",account)
+        self.assertIn("Build.VERSION.SDK_INT==30&&Api30.eligibleReturn(announcement,retired)",account)
 
     def test_outgoing_account_witness_before_back(self):
         source=(BASE / "hiwear/HiwearAccountUiContract.java").read_text()
-        scope=source.split("try(AutoCloseable observer=observeNotice())")[2]
+        scope=source.split("try(AutoCloseable observer=returnEpoch?observeReturnNotice(announcement):observeNotice())")[1]
         order=["fixtureIme.restore();","fixtureIme.complete()","visual.awaitOwner(retired);",
-               "runner.sendKeyDownUpSync","retired.isDestroyed()","announcement.hasWindowFocus()","openAccount();"]
+               "Api30.captureReturn(observer,runner,noticeUi,announcement,retired,outgoingWindow)",
+               "runner.sendKeyDownUpSync","retired.isDestroyed()","announcement.hasWindowFocus()",
+               "Api30.renewReturn(observer,runner,noticeUi)","openAccount();"]
         self.assertEqual([scope.index(x) for x in order],sorted(scope.index(x) for x in order))

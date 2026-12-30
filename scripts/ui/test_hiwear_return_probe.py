@@ -11,7 +11,8 @@ class ReturnProbeTest(unittest.TestCase):
     def test_scope_and_original_failure(self):
         s = (SRC / "hiwear/HiwearAccountUiContract.java").read_text()
         self.assertEqual(s.count("visual.returnFailure("), 1)
-        hook = s.split("waitFor(()->announcement.hasWindowFocus());\n                try{openAccount();}")[1]
+        hook = s.split("waitFor(()->announcement.hasWindowFocus());")[1].split("try{openAccount();}")[1]
+        self.assertIn("if(returnEpoch)Api30.renewReturn(observer,runner,noticeUi);",s)
         self.assertTrue(hook.strip().startswith("catch(AssertionError original){"))
         self.assertIn('if(fixtureIme!=null&&scale==1f&&"square".equals(shape))', hook)
         self.assertIn("}catch(Throwable ignored){}\n                    throw original;", hook)
@@ -90,6 +91,12 @@ class Driver {
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0)
             throw new AssertionError("sort "+scenario+" "+got);
     }
+    static void precondition(String scenario,boolean expected){
+        count=0;released=0;mode=scenario;sorting=false;
+        boolean got=HiwearReturnProbe.matchesRetiredRegistry(new UiAutomation(),new HiwearAnnouncementActivity(),
+                decor,token,1,2,new HiwearAccountActivity());
+        if(got!=expected||count>2)throw new AssertionError("precondition "+scenario+" "+got);
+    }
     public static void main(String[] args){
         String overlap=" refreshed=false registryOverlap=true registryRemainder=";
         String retired=" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
@@ -109,6 +116,12 @@ class Driver {
         for(String s:new String[]{"token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
                 "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
                 "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra"})run(s,"unknown");
+        precondition("cross",true);
+        for(String s:new String[]{"both","partial","outside","retiredNotDestroyed","retiredAttached","oldDecorGone",
+                "unstableRetirement","token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
+                "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
+                "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra","wrongApp","size"})
+            precondition(s,false);
     }
 }
 class BuildConfig {static boolean DEBUG=true;}

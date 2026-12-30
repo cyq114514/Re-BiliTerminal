@@ -25,7 +25,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Red-only fixture observations; registry regions are never pixel evidence. */
+/** Bounded fixture registry observations; registry regions are never pixel evidence. */
 @androidx.annotation.RequiresApi(30)
 final class HiwearReturnProbe {
     private static final String PKG="com.RobinNotBad.BiliClient.re.test";
@@ -55,6 +55,37 @@ final class HiwearReturnProbe {
         if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=HiwearAnnouncementActivity.class
                 ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null)return null;
         return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null).observe(ui,first,second);
+    }
+
+    /** Read-only precondition for a single returned-owner observer epoch. This
+     * never accepts an owner or replaces the actual subsequent test assertions. */
+    static boolean matchesRetiredRegistry(UiAutomation ui,Activity a,View d,IBinder t,int id,int outgoing,Activity retired){
+        if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=HiwearAnnouncementActivity.class
+                ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null)return false;
+        return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null).matchesRetiredRegistry(ui);
+    }
+    private boolean matchesRetiredRegistry(UiAutomation ui){
+        FutureTask<Boolean> job=new FutureTask<>(()->{
+            android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+            host.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            if(dm.widthPixels!=384||dm.heightPixels!=384)return false;
+            Sample one=sample(ui),two=sample(ui);
+            check();
+            return ("local=true refreshed=false registryOverlap=true registryRemainder=false"
+                    +" retiredLifecycle=true retiredDetached=true retiredTokenNull=true").equals(one.compare(two,false));
+        });
+        Thread thread=new Thread(job,"ReturnEpochPrecondition");
+        thread.setDaemon(true);
+        try{
+            thread.start();
+            boolean exact=job.get(remaining(),TimeUnit.MILLISECONDS);
+            check();
+            return exact;
+        }catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();
+            return false;
+        }catch(Exception unavailable){return false;}
+        finally{job.cancel(true);}
     }
 
     // Only the retained unique invisible-root recreation failure supplies this
