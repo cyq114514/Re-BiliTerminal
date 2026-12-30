@@ -86,17 +86,75 @@ public final class HiwearAccountUiContract {
         static TestImeRoute prepare(Instrumentation runner,HiwearAccountVisualEvidence visual)throws Exception{
             return HiwearFixtureImeRoute.prepare(runner,visual);
         }
+        static boolean isolatedGroup(){
+            return "hiwear-account".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("hiwearObserverGroup",""));
+        }
+        static boolean hostedFixtureIme(){
+            return "hosted-wear-30".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("hiwearFixtureIme",""));
+        }
     }
     // Register before either transition, including BACK from the account.
     // Per-poll registration starts too late to observe the old window leaving.
     // This only subscribes to changes. All owner and touch proofs still run.
     private android.app.UiAutomation noticeUi;
-    private AutoCloseable observeNotice(){
+    private boolean isolatedGroup(){
+        // Legacy KitkatWatchUiDeviceTest is framework Instrumentation; it does
+        // not register AndroidX arguments. Never touch that registry off lane.
+        return Build.VERSION.SDK_INT==30&&context.getPackageManager().hasSystemFeature("android.hardware.type.watch")
+                &&"androidx.test.runner.AndroidJUnitRunner".equals(runner.getClass().getName())&&Api30.isolatedGroup();
+    }
+    private boolean exclusiveObserver(){
+        String configured=android.provider.Settings.Secure.getString(context.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)
+                context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+        java.util.List<android.accessibilityservice.AccessibilityServiceInfo> enabled=manager==null?null:
+                manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+        return (configured==null||configured.trim().isEmpty())&&enabled!=null&&enabled.isEmpty();
+    }
+    private void observerReceipt(String phase){
+        android.os.Bundle receipt=new android.os.Bundle();
+        receipt.putString("stream","\nHIWEAR_GROUP_OWNER "+tag+" "+phase+"\n");
+        runner.sendStatus(2,receipt);
+    }
+    private void requireIsolatedBaseline(){
+        require(Build.VERSION.SDK_INT==30&&context.getPackageManager().hasSystemFeature("android.hardware.type.watch")
+                &&Api30.hostedFixtureIme(),
+                "not the isolated hosted account fixture");
+        android.accessibilityservice.AccessibilityServiceInfo current=runner.getUiAutomation().getServiceInfo();
+        boolean off=current!=null&&(current.flags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)==0;
+        boolean exclusive=exclusiveObserver();
+        require(off&&exclusive,"isolated account observer baseline not exclusive");
+        observerReceipt("baseline off=true exclusive=true");
+    }
+    private AutoCloseable observeNotice()throws Exception{
         noticeUi=null;
         if(Build.VERSION.SDK_INT!=30||!context.getPackageManager().hasSystemFeature("android.hardware.type.watch"))
             return null;
         noticeUi=runner.getUiAutomation();
-        return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(noticeUi);
+        if(!isolatedGroup())return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(noticeUi);
+        android.app.UiAutomation captured=noticeUi;
+        android.accessibilityservice.AccessibilityServiceInfo before=captured.getServiceInfo();
+        final int bit=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        require(before!=null&&(before.flags&bit)==0&&exclusiveObserver(),"isolated observer subscription already borrowed");
+        final int prior=before.flags;
+        com.RobinNotBad.BiliClient.ui.HiwearWindowObserver owned=com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(captured);
+        try{
+            android.accessibilityservice.AccessibilityServiceInfo after=captured.getServiceInfo();
+            require(owned!=null&&runner.getUiAutomation()==captured&&after!=null&&after.flags==(prior|bit)&&exclusiveObserver(),
+                    "exclusive fixture-owned observer subscription not proved");
+            observerReceipt("acquired owned=true exact=true");
+            return ()->{
+                owned.close();
+                android.accessibilityservice.AccessibilityServiceInfo restored=captured.getServiceInfo();
+                require(runner.getUiAutomation()==captured&&restored!=null&&restored.flags==prior&&exclusiveObserver(),
+                        "fixture-owned observer flags not restored exactly");
+                observerReceipt("released exact=true");
+            };
+        }catch(RuntimeException|Error failed){
+            if(owned!=null)try{owned.close();}catch(Throwable cleanup){if(cleanup!=failed)failed.addSuppressed(cleanup);}
+            throw failed;
+        }
     }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}
@@ -116,6 +174,7 @@ public final class HiwearAccountUiContract {
         final float beforeScale=prior[0] instanceof Float?(Float)prior[0]:1f;
         final HiwearAccountActivity.TestFactory oldFactory=HiwearAccountActivity.testFactory;
         tag=shape+"-"+Math.round(scale*100);
+        if(isolatedGroup())requireIsolatedBaseline();
         // Remove only this fixture profile's named artifacts. A failed rerun must
         // not upload another run's successful PNGs/summary as partial diagnostics.
         File evidence=new File(context.getFilesDir(),"hiwear-account");

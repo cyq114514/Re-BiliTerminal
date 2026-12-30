@@ -390,10 +390,45 @@ INSTRUMENT_EXIT=0
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
-timeout 1650 adb shell am instrument -w -r \
-    -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
-    -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
-    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+ISOLATED_HIWEAR_GROUP=false
+HIWEAR_ACCOUNT_TRANSCRIPT="$REPORT/instrumentation.txt"
+if [[ -n "${METHOD_CONTRACT:-}" && "$UI_API" == 30 && "$HIWEAR_WEAR_IME" == hosted-wear-30 &&
+      ( "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch ) ]]; then
+    # Preplanned disjoint whole-class group, not a replay after failure.
+    # The original remainder still contains UiSmokeTest and OfflineFeed.
+    ISOLATED_HIWEAR_GROUP=true
+    HIWEAR_ACCOUNT_TRANSCRIPT="$REPORT/instrumentation-groups/hiwear-account/instrumentation.txt"
+    if [[ -e "$REPORT/instrumentation-groups" || -L "$REPORT/instrumentation-groups" ]]; then
+        # The parent must prove a fresh report directory before accepting a
+        # first actual rc receipt. Never remove/consume a prior group.
+        INSTRUMENT_EXIT=2
+        stage "isolated instrumentation group report not fresh; no execution" || :
+    else
+        GROUP_WATCHDOG_EXIT=0
+        # Original total 1650s, not 1650s plus termination grace. GNU timeout
+        # supervises plan setup, all subprocesses, reads, parse and composition.
+        timeout -k 2 1648 python3 -B scripts/ui/run-hiwear-account-group.py --report "$REPORT" --pkg "$PKG" \
+            --test-pkg "$TEST_PKG" --classes "$TEST_CSV" -- "${TEST_ARGS[@]}" || GROUP_WATCHDOG_EXIT=$?
+        INSTRUMENT_EXIT=$GROUP_WATCHDOG_EXIT
+        if (( GROUP_WATCHDOG_EXIT == 124 || GROUP_WATCHDOG_EXIT == 137 )); then
+            # Separate bounded, host-only verification of an immutable exact
+            # first observed nonzero command receipt, not a replay or PASS.
+            if OBSERVED_RC=$(timeout -k 1 3 python3 -B scripts/ui/run-hiwear-account-group.py \
+                    --first-nonzero-receipt "$REPORT" --classes "$TEST_CSV") &&
+                    [[ "$OBSERVED_RC" =~ ^[1-9][0-9]{0,2}$ ]] && (( OBSERVED_RC <= 255 )); then
+                INSTRUMENT_EXIT=$OBSERVED_RC
+                stage "isolated watchdog exit=$GROUP_WATCHDOG_EXIT; original actual nonzero command exit=$INSTRUMENT_EXIT retained; incomplete" || :
+            else
+                stage "isolated watchdog exit=$GROUP_WATCHDOG_EXIT; original command rc unverified; incomplete" || :
+            fi
+        fi
+    fi
+else
+    timeout 1650 adb shell am instrument -w -r \
+        -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
+        -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
+        "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+fi
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
@@ -418,7 +453,12 @@ fi
 if (( ORIGINAL_FAILURE != 0 )); then
     stage "collect interrupted instrumentation evidence (no replay)" || :
     if mkdir -p "$REPORT/ui-report"; then
-        if timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
+        if [[ "$ISOLATED_HIWEAR_GROUP" == true ]]; then
+            # The helper retained every real per-group XML separately; do not
+            # overwrite any validated aggregate/partial report with a last-group file.
+            timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
+                > "$REPORT/ui-report/interrupted-last-group.xml" 2>/dev/null || :
+        elif timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
             > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
             && [[ -s "$REPORT/ui-report/TEST-ui-smoke.xml" ]]; then
             cp "$REPORT/ui-report/TEST-ui-smoke.xml" "$REPORT/TEST-ui-smoke.xml" || :
@@ -451,6 +491,9 @@ if (( ORIGINAL_FAILURE != 0 )); then
     if [[ -f "$REPORT/job-summary.md" ]]; then
         printf '\n- Original instrumentation exit %s; HiWear IME host exit %s; report exit %s. Mandatory subsequent screenshot/fixture acceptance UNVERIFIED; no replay.\n' \
             "$INSTRUMENT_EXIT" "$HIWEAR_IME_HOST_EXIT" "$INTERRUPTED_REPORT_EXIT" >> "$REPORT/job-summary.md" || :
+        if [[ "$ISOLATED_HIWEAR_GROUP" == true ]]; then
+            printf '\n- Planned HiWear account isolation: original remainder raw instrumentation.txt, individual HiWear raw and XML under instrumentation-groups; incomplete groups are NOT VERIFIED. No replay.\n' >> "$REPORT/job-summary.md" || :
+        fi
         if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
             printf '\n- Interrupted offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md" || :
         fi
@@ -569,7 +612,7 @@ for shape_scale in square-100 round-180; do
     done
     account_receipt="$REPORT/hiwear-manual/hiwear-account-$shape_scale.txt"
     adb exec-out run-as "$PKG" cat "files/hiwear-account/hiwear-account-$shape_scale.txt" > "$account_receipt" || HIWEAR_CAPTURE_EXIT=2
-    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$REPORT/instrumentation.txt" "$shape" "$scale" standard "$UI_ROUND" "$HIWEAR_WEAR_IME" || HIWEAR_CAPTURE_EXIT=2
+    python3 -B scripts/legacy-resources/evidence.py hiwear-account-frames "$REPORT/screenshots" "$account_receipt" "$HIWEAR_ACCOUNT_TRANSCRIPT" "$shape" "$scale" standard "$UI_ROUND" "$HIWEAR_WEAR_IME" || HIWEAR_CAPTURE_EXIT=2
 done
 WATCH_VISUAL_CAPTURE_EXIT=0
 if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
@@ -589,7 +632,11 @@ if [[ "$WATCH_VISUAL_AUDIT" == true ]]; then
 fi
 mkdir -p "$REPORT/ui-report"
 # Android 11 可能阻止 adb pull 读取 Android/data，即使 app 已成功写入 XML。
-if adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
+if [[ "$ISOLATED_HIWEAR_GROUP" == true ]]; then
+    test -s "$REPORT/TEST-ui-smoke.xml"
+    # Combined exact original suite nodes already collected; never pull the
+    # last invocation over them. Each raw report is in instrumentation-groups.
+elif adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
     > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
     && [ -s "$REPORT/ui-report/TEST-ui-smoke.xml" ]; then
     mv "$REPORT/ui-report/TEST-ui-smoke.xml" "$REPORT/TEST-ui-smoke.xml"
@@ -602,7 +649,9 @@ fi
 # method, with exact source bindings. Never print arbitrary stack messages.
 python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
 python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
-adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
+if [[ "$ISOLATED_HIWEAR_GROUP" != true ]]; then
+    adb exec-out run-as "$PKG" cat files/ui-report/summary.txt > "$REPORT/ui-report/summary.txt" 2>/dev/null || true
+fi
 # Watch Later's method statuses and private original PNGs are mandatory on
 # the four hosted standard lanes, including the before/after negative fixture.
 # If ordinary instrumentation failed, retain that original result's priority.
@@ -641,6 +690,9 @@ fi
 if [[ -n "$METHOD_CONTRACT" ]]; then
     printf '\n- Watch Later original screenshot integrity: exit %s; see watch-later-evidence.json and watch-later-evidence-run.txt.\n' \
         "$WATCH_LATER_EVIDENCE_EXIT" >> "$REPORT/job-summary.md"
+fi
+if [[ "$ISOLATED_HIWEAR_GROUP" == true ]]; then
+    printf '\n- Planned HiWear account isolation: original remainder raw instrumentation.txt, individual group raw/XML under instrumentation-groups; aggregate JUnit retains all original method outcomes. No replay.\n' >> "$REPORT/job-summary.md"
 fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     printf '\n- Offline cached feed private-path audit: exit %s; see offline-feed-path-audit.json.\n' "$OFFLINE_PATH_EXIT" >> "$REPORT/job-summary.md"
