@@ -47,3 +47,37 @@ class NativeDiagnostic(unittest.TestCase):
             self.assertIsNone(classify(RESULT, SUITE, raw))
         for result in (RESULT+RESULT,RESULT.replace(b": 0",b": -1"),RESULT.replace(b"Native crash",b"other")):
             self.assertIsNone(classify(result, SUITE, LOG))
+
+    def test_reopen_stages_bound_to_ordered_same_process_crash(self):
+        from hiwear_native import STEPS
+        from pathlib import Path
+        stages = ["reopen", "reopen-badge", "disable", "disabled-badge", "disabled-state",
+                  "disabled-owner", "off-reported"]
+        self.assertEqual(STEPS[-len(stages):], stages)
+        source = next((Path(__file__).resolve().parents[2] / "app/src/androidTest").rglob(
+            "HiwearLegacyAutomaticContract.java")).read_text(encoding="utf-8")
+        position = 0
+        for phase in stages:
+            marker = f'step("{phase}");'
+            self.assertEqual(source.count(marker), 1)
+            position = source.index(marker, position)
+        debug = LOG[LOG.index("I/DEBUG"):].replace("RenderThread", "GCDaemon").replace(
+            "libhwui.so (SECRET)", "libart.so (art::gc::collector::SECRET)")
+        steps = ""
+        for phase in STEPS:
+            steps += f"I/HiwearAutoStep( 1234): round {phase}\n"
+            if phase in stages:
+                self.assertEqual(classify(RESULT, SUITE, steps+debug),
+                    f"API21 native lastStep={phase} thread=gc signal=SIGSEGV libs=libart,other art=0-gc gcScope=0-collector")
+        for bad in (steps.replace("round disable\n", "round SECRET\n"),
+                    steps.replace("1234): round disabled-owner", "1235): round disabled-owner"),
+                    steps.replace("round disable\n", "round reopen\n"), steps+steps):
+            self.assertIsNone(classify(RESULT, SUITE, bad+debug))
+        nested = debug.replace("collector", "unknown.so (art::gc::collector")
+        self.assertNotIn("gcScope=", classify(RESULT, SUITE, steps+nested))
+        for scope in ("Heap", "accounting", "space", "collectorExtra", "SECRET"):
+            hint = classify(RESULT, SUITE, steps+debug.replace("collector", scope))
+            self.assertNotIn("SECRET", hint)
+            self.assertEqual("gcScope=" in hint, scope in ("Heap", "accounting", "space"))
+        with self.assertRaises(ValueError):
+            verify_result(RESULT, "21", SUITE, "180")

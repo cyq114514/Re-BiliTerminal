@@ -190,6 +190,132 @@ def sort_recreate_primary(key, trace):
     return state
 
 
+def clannad_close_primary(key, node, trace):
+    """Classify only the original last pending sample, never a later window state."""
+    cls = BASE + "ui.VersionCodenameDeviceTest"
+    method = "clannadEntryRendersAndRespondsAcrossScaleAndNight"
+    if key != (cls, method):
+        return ""
+    message = node.get("message", "")
+    prefix = "代号页退出后 8s 内没有收尾："
+    pending = {
+        prefix+"页面还没有销毁（isFinishing=true）": "destroy-finishing",
+        prefix+"页面还没有销毁（isFinishing=false）": "destroy-not-finishing",
+        prefix+"页面视图仍挂在窗口上": "attached",
+        prefix+"页面仍持有窗口焦点": "focused",
+        prefix+"主线程检查已过期": "sample-expired",
+        prefix+"主线程未及时返回退出检查": "sample-timeout",
+        prefix+"退出检查结果已过期": "result-expired",
+        prefix+"尚未检查": "not-sampled",
+    }.get(message)
+    if not pending or not trace.endswith("\n") or "\r" in trace:
+        return ""
+    lines = trace[:-1].split("\n")
+    if (len(lines) < 5 or lines[0] != "java.lang.AssertionError: "+message
+            or not re.fullmatch(r"[ \t]+at org\.junit\.Assert\.fail\(Assert\.java:[1-9][0-9]{0,4}\)", lines[1])
+            or any(not PRIMARY_FRAME.fullmatch(line) for line in lines[2:])
+            or any(cls+"." in line for line in lines[5:])):
+        return ""
+    try:
+        raw = bounded(SOURCE / "com/RobinNotBad/BiliClient/ui/VersionCodenameDeviceTest.java", SOURCE_LIMIT)
+        if not raw:
+            return ""
+        source = [line.strip() for line in raw.decode("utf-8").splitlines()]
+    except (OSError, UnicodeError):
+        return ""
+    def matches(frame, name, statement):
+        if source.count(statement) != 1:
+            return False
+        at = source.index(statement)+1
+        return frame.lstrip(" \t") == f"at {cls}.{name}(VersionCodenameDeviceTest.java:{at})"
+    # A different entry also calls awaitClosed(page). Bind the Clannad call to its
+    # preceding return to About and the following transient-state assertion.
+    sites = [n for n in range(1, len(source)-1) if source[n] == "awaitClosed(page);"
+             and source[n-1] == "awaitResumed(about);"
+             and source[n+1].startswith('assertFalse("detached page still animating",')]
+    if (not matches(lines[2], "awaitClosed", 'fail("代号页退出后 8s 内没有收尾：" + pending);')
+            or len(sites) != 1 or lines[3].lstrip(" \t") !=
+            f"at {cls}.runClannadCase(VersionCodenameDeviceTest.java:{sites[0]+1})"):
+        return ""
+    for args in ("false, 1f, false, false, false", "false, 1.5f, true, false, false",
+                 "true, 1.5f, false, true, false", "false, 1.8f, false, false, record",
+                 "true, 1.8f, false, false, record"):
+        if matches(lines[4], method, f"runClannadCase({args});"):
+            return "clannad-close pending="+pending
+    return ""
+
+
+def offline_reach_primary(key, node, trace):
+    """Classify only the checked-in cache entry call, never the second reach caller."""
+    cls = BASE+"ui.OfflineFeedPlaybackDeviceTest"
+    helper = BASE+"ui.OfflineFeedDeviceEvidence"
+    method = "cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause"
+    if key != (cls, method) or not trace.endswith("\n") or "\r" in trace:
+        return ""
+    msg = node.get("message", "")
+    lines = trace[:-1].split("\n")
+    if (lines[0] != "java.lang.AssertionError: "+msg
+            or any(len(x) > 512 or not PRIMARY_FRAME.fullmatch(x) for x in lines[1:])):
+        return ""
+    try:
+        sources = {}
+        for owner in (cls, helper):
+            raw = bounded(SOURCE / Path(*owner.split(".")).with_suffix(".java"), SOURCE_LIMIT)
+            if not raw:
+                return ""
+            sources[owner] = [x.partition("//")[0].strip() for x in raw.decode("utf-8").splitlines()]
+    except (OSError, UnicodeError):
+        return ""
+
+    def frame(owner, name, statement):
+        outer = owner.split("$")[0]
+        src = sources[outer]
+        if src.count(statement) != 1:
+            return None
+        return f"at {owner}.{name}({outer.split('.')[-1]}.java:{src.index(statement)+1})"
+
+    # JUnit 4.13.2: assertFalse -> assertTrue -> fail. Bind the entire
+    # application stack, including the exact assertion and both caller sites.
+    assertion = ["at org.junit.Assert.fail(Assert.java:89)",
+                 "at org.junit.Assert.assertTrue(Assert.java:42)"]
+    caller = [frame(cls, "run", "OfflineFeedDeviceEvidence.EntryTarget target="
+                    "OfflineFeedDeviceEvidence.reach(inst,listing,(frame,name)->saveProof(ctx,frame,name));"),
+              frame(cls, method, "run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false);")]
+    frames = [x.lstrip(" \t") for x in lines[1:]]
+
+    def stage(label, inner, statement):
+        chain = inner+[frame(helper, "reach", statement)]+caller
+        tail = frames[len(chain):]
+        if (frames[:len(chain)] != chain or not tail
+                or tail[0] != "at java.lang.reflect.Method.invoke(Native Method)"
+                or any(BASE in x or "org.junit.Assert." in x for x in tail)):
+            return ""
+        return "offline-reach="+label
+
+    overlap = "actual round entry path overlaps a higher/ambiguous window"
+    match = re.fullmatch(re.escape(overlap)+r" \[entry-overlap-v1 competitor=non-owner "
+                         r"type=unobserved layer=(?:above|equal) overlap=1x([1-9][0-9]{0,9}) "
+                         r"path=1x([1-9][0-9]{0,9})\]", msg)
+    if msg == overlap or (match and int(match[1]) <= int(match[2]) <= 2147483647):
+        guard = assertion+["at org.junit.Assert.assertFalse(Assert.java:65)",
+                           frame(helper+"$RoundEntryWindows", "requirePath",
+                                 "assertFalse(overlap?entryOverlapFailure(path,bounds,layer,ownerLayer)"
+                                 ":ENTRY_OVERLAP_ASSERTION,overlap);")]
+        return (stage("overlap-first", guard, "windows.requirePath(a,x,from,to);")
+                or stage("overlap-before-down", guard, "if(guardedRound)windows.requirePath(a,x,from,to);"))
+    if msg == "cache RecyclerView did not settle after real drag":
+        return stage("drag-unsettled", assertion, 'assertTrue("'+msg+'",await(4000,()->a.hasWindowFocus()'
+                     '&&a.<RecyclerView>findViewById(R.id.recyclerView).getScrollState()==RecyclerView.SCROLL_STATE_IDLE));')
+    if msg == "guarded physical entry drag did not move the actual list in requested direction":
+        witness = frame(helper+"$EntryScrollWitness", "requireMovement", 'assertTrue("'+msg+'",up?dy>0:dy<0);')
+        return stage("drag-no-movement", assertion+[witness],
+                     'if(guardedRound)receipt(inst,"OFFLINE_ENTRY_SCROLL_WITNESS dy="+'
+                     'scroll.requireMovement(a,up[0])+" actualSameList=true");')
+    if msg == "complete composited 刷视频 glyph was not touchable after nine actual drags":
+        return stage("glyph-exhausted", [], 'throw new AssertionError("'+msg+'");')
+    return ""
+
+
 def failure_ids(xml_bytes, selected):
     suite = original_suite(xml_bytes, exact_outer=True)
     if suite is None or not selected:
@@ -249,6 +375,13 @@ def failure_ids(xml_bytes, selected):
         if fixed:
             line += " frames=" + ",".join(fixed)
         if row.status == "FAIL" and not re.search(rb"&#(?:0*10|[xX]0*[aA]);", xml_bytes):
+            if fixed:
+                reach = offline_reach_primary(key, node, trace)
+                if reach:
+                    line += " " + reach
+                close = clannad_close_primary(key, node, trace)
+                if close:
+                    line += " " + close
             retirement = sort_recreate_primary(key, trace)
             if retirement:
                 line += " " + retirement
