@@ -3,18 +3,22 @@ package com.RobinNotBad.BiliClient.activity.settings;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Looper;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.test.core.app.ApplicationProvider;
 
 import com.RobinNotBad.BiliClient.BiliTerminal;
@@ -24,6 +28,7 @@ import com.RobinNotBad.BiliClient.ui.RoundPagesTest;
 import com.RobinNotBad.BiliClient.util.AppBuvid;
 import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+import com.RobinNotBad.BiliClient.util.SettingsBackupUtil;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 
 import org.junit.After;
@@ -34,6 +39,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowDialog;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33, application = Application.class, qualifiers = "w240dp-h240dp-notround-mdpi",
@@ -89,6 +95,183 @@ public class SettingsNavigationTest {
             Intent network = Shadows.shadowOf(home).getNextStartedActivity();
             assertEquals(SettingLaboratoryActivity.class.getName(), network.getComponent().getClassName());
             assertEquals("网络请求", network.getStringExtra("settings_group"));
+        }
+    }
+
+    /** Follow the real dialog rows by label. Compact mode may insert a scrollable title/cancel. */
+    private void pickHomeAction(String label) {
+        View action = homeAction(label);
+        assertNotNull("Action not reachable: " + label, action);
+        assertTrue(label, action.performClick());
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private View homeAction(String label) {
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertTrue("shown: " + label, dialog.isShowing());
+        RecyclerView list = dialog.findViewById(R.id.dialog_list);
+        LinearLayoutManager manager = (LinearLayoutManager) list.getLayoutManager();
+        int width = View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY);
+        int height = View.MeasureSpec.makeMeasureSpec(130, View.MeasureSpec.EXACTLY);
+        for (int pos = 0; pos < list.getAdapter().getItemCount(); pos++) {
+            manager.scrollToPositionWithOffset(pos, 0);
+            list.measure(width, height);
+            list.layout(0, 0, 200, 130);
+            RecyclerView.ViewHolder holder = list.findViewHolderForAdapterPosition(pos);
+            assertNotNull("All editor rows must be examined, including when checking absence: " + pos, holder);
+            TextView title = holder.itemView.findViewById(R.id.choice_text);
+            if (title != null && label.contentEquals(title.getText())) {
+                return holder.itemView;
+            }
+        }
+        return null;
+    }
+
+    @Test public void customHomeMovesOriginalRouteAndPreservesGatesThenRestoresWithoutWritesOnCancel() {
+        String key = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
+        try (var controller = Robolectric.buildActivity(SettingMainActivity.class).setup()) {
+            SettingMainActivity home = controller.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            LinearLayout rows = home.findViewById(R.id.settingsHomeRows);
+            View editor = home.findViewById(R.id.editSettingsHome);
+            View audio = home.findViewById(R.id.audioSetting);
+            int oldPosition = rows.indexOfChild(audio);
+            int count = rows.getChildCount();
+            editor.performClick();
+            pickHomeAction("播放与音频");
+            pickHomeAction("分类下移");
+            ShadowDialog.getLatestDialog().cancel();
+            assertFalse(prefs.contains(key));
+            assertEquals(oldPosition, rows.indexOfChild(audio));
+
+            editor.performClick();
+            pickHomeAction("播放与音频");
+            pickHomeAction("音量与音频");
+            pickHomeAction("移动到其他分类");
+            pickHomeAction("外观与交互");
+            pickHomeAction("保存排列");
+            assertTrue(prefs.contains(key));
+            assertEquals(count, rows.getChildCount());
+            assertEquals(rows.indexOfChild(home.findViewById(R.id.homeGroupAccount)) - 1, rows.indexOfChild(audio));
+            assertEquals(View.GONE, home.findViewById(R.id.login_cookie).getVisibility());
+            assertEquals(View.GONE, home.findViewById(R.id.test).getVisibility());
+            assertTrue(audio.performClick());
+            Intent route = Shadows.shadowOf(home).getNextStartedActivity();
+            assertEquals(SettingTerminalPlayerActivity.class.getName(), route.getComponent().getClassName());
+            assertEquals("音量与音频", route.getStringExtra("settings_group"));
+        }
+
+        try (var again = Robolectric.buildActivity(SettingMainActivity.class).setup()) {
+            SettingMainActivity home = again.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            LinearLayout rows = home.findViewById(R.id.settingsHomeRows);
+            View editor = rows.findViewById(R.id.editSettingsHome);
+            View audio = rows.findViewById(R.id.audioSetting);
+            int custom = rows.indexOfChild(audio);
+            assertEquals(rows.indexOfChild(home.findViewById(R.id.homeGroupAccount)) - 1, custom);
+            editor.performClick();
+            pickHomeAction("恢复默认排列");
+            ShadowDialog.getLatestDialog().cancel();
+            assertEquals(custom, rows.indexOfChild(audio));
+            assertTrue(prefs.contains(key));
+            editor.performClick();
+            pickHomeAction("恢复默认排列");
+            pickHomeAction("保存排列");
+            assertFalse(prefs.contains(key));
+            assertEquals(rows.indexOfChild(home.findViewById(R.id.homeGroupAppearance)) - 1, rows.indexOfChild(audio));
+            assertEquals(0, rows.indexOfChild(home.findViewById(R.id.searchSetting)));
+            assertEquals(rows.getChildCount() - 1, rows.indexOfChild(editor));
+        }
+    }
+
+    @Test public void importedHiddenCardsKeepAccessConditionsAndBecomeEditableWhenAuthorized() {
+        String key = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
+        String layout = "v1;homeGroupAppearance:test,login_cookie,account_switch,uiSetting";
+        prefs.edit().putLong("mid", 0L).putBoolean("developer", false)
+                .putBoolean("player_dash_manual_v2", true).putFloat("player_volume_gain", 0.75f)
+                .putBoolean("cover_play_enable", true).commit();
+        assertEquals(1, SettingsBackupUtil.importFromJson("{\"settings_home_layout_v1\":\"" + layout + "\"}"));
+        try (var controller = Robolectric.buildActivity(SettingMainActivity.class).setup()) {
+            SettingMainActivity home = controller.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            LinearLayout rows = home.findViewById(R.id.settingsHomeRows);
+            int group = rows.indexOfChild(home.findViewById(R.id.homeGroupAppearance));
+            assertEquals(group + 1, rows.indexOfChild(home.findViewById(R.id.test)));
+            assertEquals(group + 2, rows.indexOfChild(home.findViewById(R.id.login_cookie)));
+            assertEquals(group + 3, rows.indexOfChild(home.findViewById(R.id.account_switch)));
+            for (int id : new int[]{R.id.test, R.id.login_cookie, R.id.account_switch}) {
+                View hidden = home.findViewById(id);
+                assertEquals(View.GONE, hidden.getVisibility());
+                hidden.performClick(); // Even a synthetic stale click cannot open a restricted route.
+                assertNull(Shadows.shadowOf(home).getNextStartedActivity());
+            }
+            assertEquals(View.VISIBLE, home.findViewById(R.id.login).getVisibility());
+            home.findViewById(R.id.editSettingsHome).performClick();
+            pickHomeAction("外观与交互");
+            for (String label : new String[]{"功能测试", "查看登录信息", "账号切换"}) {
+                assertNull("unauthorized editor row " + label, homeAction(label));
+            }
+            ShadowDialog.getLatestDialog().cancel();
+
+            // Synthetic prefs only; no network, cookie, actual account or target activity is opened.
+            controller.pause();
+            prefs.edit().putLong("mid", 991L).putBoolean("developer", true).commit();
+            controller.resume();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            for (int id : new int[]{R.id.test, R.id.login_cookie, R.id.account_switch}) {
+                assertEquals(View.VISIBLE, home.findViewById(id).getVisibility());
+            }
+            assertEquals(View.GONE, home.findViewById(R.id.login).getVisibility());
+            home.findViewById(R.id.editSettingsHome).performClick();
+            pickHomeAction("外观与交互");
+            assertNotNull(homeAction("查看登录信息"));
+            assertNotNull(homeAction("账号切换"));
+            pickHomeAction("功能测试");
+            pickHomeAction("移动到其他分类");
+            pickHomeAction("网络与诊断");
+            pickHomeAction("保存排列");
+            assertEquals(rows.indexOfChild(home.findViewById(R.id.homeGroupPlayback)) - 1,
+                    rows.indexOfChild(home.findViewById(R.id.prefSetting)));
+            int network = rows.indexOfChild(home.findViewById(R.id.homeGroupNetwork));
+            assertEquals(network + 3, rows.indexOfChild(home.findViewById(R.id.test)));
+            assertTrue(prefs.contains(key));
+            home.findViewById(R.id.editSettingsHome).performClick();
+            pickHomeAction("恢复默认排列");
+            pickHomeAction("保存排列");
+            assertFalse(prefs.contains(key));
+            assertEquals(991L, prefs.getLong("mid", 0));
+            assertTrue(prefs.getBoolean("developer", false));
+            assertTrue(prefs.getBoolean("player_dash_manual_v2", false));
+            assertEquals(0.75f, prefs.getFloat("player_volume_gain", 0f), 0f);
+            assertTrue(prefs.getBoolean("cover_play_enable", false));
+            assertEquals(View.VISIBLE, home.findViewById(R.id.test).getVisibility());
+            assertEquals(View.VISIBLE, home.findViewById(R.id.account_switch).getVisibility());
+            assertEquals(View.GONE, home.findViewById(R.id.login).getVisibility());
+        }
+    }
+
+    @Test public void settingsSearchOpensEditorOnlyOnceAfterHomeOwnsFocus() {
+        Intent route;
+        try (var search = Robolectric.buildActivity(SettingSearchActivity.class).setup()) {
+            route = clickResult(search.get(), SettingsHomeLayoutEditor.TITLE);
+            assertEquals(SettingMainActivity.class.getName(), route.getComponent().getClassName());
+            assertTrue(route.getBooleanExtra(SettingsHomeLayoutEditor.OPEN_EDITOR, false));
+        }
+        try (var home = Robolectric.buildActivity(SettingMainActivity.class, route).setup()) {
+            home.windowFocusChanged(true);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            Dialog opened = ShadowDialog.getLatestDialog();
+            assertNotNull(opened);
+            assertTrue(opened.isShowing());
+            assertNotNull(opened.findViewById(R.id.dialog_list));
+            opened.cancel();
+            home.windowFocusChanged(false);
+            home.windowFocusChanged(true);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(opened.isShowing());
+            // No second modal was created when focus returned after cancellation.
+            assertTrue(opened == ShadowDialog.getLatestDialog());
+            assertFalse(prefs.contains(SharedPreferencesUtil.SETTINGS_HOME_LAYOUT));
         }
     }
 

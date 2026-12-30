@@ -246,6 +246,8 @@ public class SharedPreferencesUtil {
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
     public static final boolean AUDIO_LYRIC_NETEASE_DEFAULT = true;
 
+    public static final String SETTINGS_HOME_LAYOUT = "settings_home_layout_v1";
+
     // Separate round More menu orders, stored by stable action ID.
     public static final String PLAYER_AUDIO_MORE_ORDER = "player_audio_more_order";
     public static final String PLAYER_MUSIC_MORE_ORDER = "player_music_more_order";
