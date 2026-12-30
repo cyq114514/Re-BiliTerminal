@@ -295,6 +295,32 @@ public class CrownLoadMoreTest {
     }
 
     @Test
+    public void disabledCrownWithQuickPanelOpenCannotMovePanelOrFormerOwner() throws Exception {
+        fillAtBottom(0, false);
+        ScrollView former = attachSecondScrollOwner();
+        activity.showQuickPanelFromKeyBinding();
+        Field field = BaseActivity.class.getDeclaredField("quickPanel");
+        field.setAccessible(true);
+        QookieQuickPanelView panel = (QookieQuickPanelView) field.get(activity);
+        assertNotNull(panel);
+        assertTrue(panel.isShowing());
+        Field scroll = QookieQuickPanelView.class.getDeclaredField("scroll");
+        scroll.setAccessible(true);
+        float initial = scroll.getFloat(panel);
+        int behind = former.getScrollY();
+        prefs.edit().putBoolean(ROTARY, false).commit();
+        assertTrue("open panel owns disabled crown input", crown(1f));
+        assertTrue("reverse input must not fall through", crown(-1f));
+        assertEquals(initial, scroll.getFloat(panel), 0f);
+        assertEquals(behind, former.getScrollY());
+        assertTrue(requests.isEmpty());
+        prefs.edit().putBoolean(ROTARY, true).commit();
+        assertTrue(crown(1f));
+        assertTrue("reenabling really permits the original panel movement", scroll.getFloat(panel) > initial);
+        assertEquals(behind, former.getScrollY());
+    }
+
+    @Test
     public void otherScrollableTargetAndItsTerminalEdgeNeverPageTheList() {
         fillAtBottom(0, false);
         ScrollView unrelated = attachSecondScrollOwner();
