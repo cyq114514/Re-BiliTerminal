@@ -457,6 +457,15 @@ public final class IndexedDashCore implements Closeable {
         return expanded;
     }
 
+    private IOException missingSuffix(long ticket, Resource r, long pos, ParallelPrefetch.Lane lane,
+                                      ParallelPrefetch.Flight f, IOException failure) {
+        if (!closing.get()) {
+            demand.missing(ticket,r.video,pos);
+            lane.discardFailed(f);
+        }
+        return failure;
+    }
+
     private void serveMedia(OutputStream out, Resource r, Ready ready, DashIndex.Range bound,int part,String range,long ticket) throws IOException {
         long size=bound!=null?bound.last-bound.first+1:-1;
         long[] limits=bounds(range,size);
@@ -490,22 +499,34 @@ public final class IndexedDashCore implements Closeable {
                 if(pos>last)return;
                 if(sent){
                     // A signed URL and Content-Length alone are not a representation validator.
-                    if(f.strong==null)throw new IOException("cannot splice an unvalidated prefix");
+                    if(f.strong==null)throw missingSuffix(ticket,r,pos,lane,f,
+                            new IOException("cannot splice an unvalidated prefix"));
                     // A long part or an interrupted speculative body: request only the missing
                     // suffix, preserving all origin validation. Do not write a second HTTP header.
                     lane.enterDemand();
-                    try(IndexedTransport.Reply tail=media.open(r.source,pos,last)){
-                        if(tail.first!=pos || tail.last!=last || f.total!=tail.total ||
-                                !f.strong.equals(IndexedTransport.strong(tail.response.header("ETag"))))
-                            throw new IOException("suffix identity changed");
-                        InputStream in=tail.response.body().byteStream();long origin=pos;
-                        while(pos<=last){
-                            int n=in.read(buf,0,(int)Math.min(last-pos+1,buf.length));
-                            if(n<=0)throw new IOException("short suffix");
-                            if(pos+n>last)demand.delivered(ticket,r.video,first,last);
-                            out.write(buf,0,n);pos+=n;
+                    try {
+                        IndexedTransport.Reply reply;
+                        try { reply=media.open(r.source,pos,last); }
+                        catch (IOException failure) { throw missingSuffix(ticket,r,pos,lane,f,failure); }
+                        try (IndexedTransport.Reply tail=reply) {
+                            if(tail.first!=pos || tail.last!=last || f.total!=tail.total ||
+                                    !f.strong.equals(IndexedTransport.strong(tail.response.header("ETag"))))
+                                throw missingSuffix(ticket,r,pos,lane,f,new IOException("suffix identity changed"));
+                            InputStream in=tail.response.body().byteStream();long origin=pos;
+                            while(pos<=last){
+                                int n;
+                                try {
+                                    n=in.read(buf,0,(int)Math.min(last-pos+1,buf.length));
+                                    if(n<=0)throw new IOException("short suffix");
+                                } catch (IOException failure) {
+                                    throw missingSuffix(ticket,r,pos,lane,f,failure);
+                                }
+                                // A local write failure (e.g. discarded by IJK on seek) is not an origin gap.
+                                if(pos+n>last)demand.delivered(ticket,r.video,first,last);
+                                out.write(buf,0,n);pos+=n;
+                            }
+                            media.event("media_written",r.video,tail.id,pos-origin,last-origin+1,IndexedTransport.ms(at));
                         }
-                        media.event("media_written",r.video,tail.id,pos-origin,last-origin+1,IndexedTransport.ms(at));
                     } finally {lane.leaveDemand();}
                     return;
                 }
@@ -531,7 +552,12 @@ public final class IndexedDashCore implements Closeable {
                 out.write(buf,0,n);pos+=n;
             }
             if(pos>last){media.event("segment_cache_hit",r.video,0,first,last,0);return;}
-            if(pos>first)throw new IOException("interrupted adjacent segment");
+            if(pos>first) {
+                // Only this decoder's partially served slice is missing. An unclaimed
+                // speculative tail, or EOF beyond the requested slice, is immaterial.
+                if(!closing.get()) demand.missing(ticket,r.video,pos);
+                throw new IOException("interrupted adjacent segment");
+            }
             }finally{pending.releaseReader();}
         } else if(pending!=null) {
             try {
