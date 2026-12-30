@@ -730,8 +730,11 @@ public final class WatchLaterMenuContract {
             require(rowOwnsPoint(host, aid, targetPosition, targetRow, x, y), "lost card before screenshot");
             capture(host, aid == C ? "last-card" : "first-card");
         }
-        require(active()==host && rowOwnsPoint(host,aid,targetPosition,targetRow,x,y),
-                "long press exact adapter/holder/target changed before DOWN");
+        String[] preDown=legacy&&Build.VERSION.SDK_INT==19&&!round&&scale==150&&stateMode?new String[]{"unavailable"}:null;
+        boolean preDownOwner=active()==host;
+        boolean preDownOwned=preDownOwner&&rowOwnsPoint(host,aid,targetPosition,targetRow,x,y,preDown);
+        String preDownMessage="long press exact adapter/holder/target changed before DOWN"+(preDown==null?"":" stage="+(preDownOwner?preDown[0]:"outer-owner"));
+        require(preDownOwned,preDownMessage);
         long down = SystemClock.uptimeMillis();
         boolean pending=false;
         try {
@@ -756,24 +759,36 @@ public final class WatchLaterMenuContract {
     }
 
     private boolean rowOwnsPoint(View host,long aid,int position,View row,int x,int y) throws Exception {
+        return rowOwnsPoint(host,aid,position,row,x,y,null);
+    }
+    // The diagnostic preserves every short circuit, on the same main callback.
+    // A false predicate still denies the original DOWN; no later retry/sample.
+    private boolean rowOwnsPoint(View host,long aid,int position,View row,int x,int y,String[] diagnostic) throws Exception {
         final boolean[] owned={false};
         final Throwable[] error={null};
         inst.runOnMainSync(() -> {
             try{
                 RecyclerView list=activity.recyclerView;
                 int slop=ViewConfiguration.get(host.getContext()).getScaledTouchSlop();
-                owned[0]=row!=null&&row.isAttachedToWindow()&&row.getParent()==list
-                        &&list.getRootView()==host&&list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE
-                        &&!list.isComputingLayout()&&!list.hasPendingAdapterUpdates()
-                        &&rowPositionOnMain(aid)==position
-                        &&list.getChildAdapterPosition(row)==position&&findText(row,title(aid))!=null
-                        &&row.isLongClickable()&&visible(row).contains(x,y)&&paddedViewport(list).contains(x,y)
-                        &&inputPoint(host,x,y,slop)&&!pointCoveredBySnackbar(host,x,y)
-                        &&belongsTo(row,topmostAt(host,x,y));
+                String stage;
+                if(!(row!=null&&row.isAttachedToWindow()&&row.getParent()==list&&list.getRootView()==host))
+                    stage="holder";
+                else if(!(list.getScrollState()==RecyclerView.SCROLL_STATE_IDLE&&!list.isComputingLayout()&&!list.hasPendingAdapterUpdates()))
+                    stage="list-motion";
+                else if(!(rowPositionOnMain(aid)==position&&list.getChildAdapterPosition(row)==position&&findText(row,title(aid))!=null))
+                    stage="row-identity";
+                else if(!(row.isLongClickable()&&visible(row).contains(x,y)&&paddedViewport(list).contains(x,y)))
+                    stage="row-geometry";
+                else if(!(inputPoint(host,x,y,slop)&&!pointCoveredBySnackbar(host,x,y)&&belongsTo(row,topmostAt(host,x,y))))
+                    stage="point";
+                else {owned[0]=true;stage="ok";}
+                if(diagnostic!=null)diagnostic[0]=stage;
             }catch(Exception|Error failure){error[0]=failure;}
         });
         if(error[0]!=null)throw new AssertionError(error[0]);
-        return active()==host&&owned[0];
+        boolean sameOwner=active()==host;
+        if(diagnostic!=null&&!sameOwner)diagnostic[0]="inner-owner";
+        return sameOwner&&owned[0];
     }
 
     private View awaitDialog(View previous, boolean list) throws Exception {

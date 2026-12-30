@@ -171,7 +171,23 @@ def account_summary(data, tag):
                                                                 rb"manual-return-identity (account-above|other-layout)", ids[0])
                                             if kind:
                                                 summary.append(f"HiWear return registry {tag} {kind[1].decode('ascii')}")
+                                                if tag == "square-100" and kind[1] == b"account-above":
+                                                    summary.extend(return_probe(lines, position+5))
     return True, summary
+
+
+def return_probe(lines, index):
+    rows = [x for x in lines if b"manual-return-probe" in x]
+    if len(rows) != 1 or lines[index:index+1] != rows:
+        return []
+    match = re.fullmatch(rb"[0-9]{1,12} tap-notice-attachment manual-return-probe "
+                         rb"(unknown|local=(?:true|false) refreshed=false registryOverlap=(?:true|false) "
+                         rb"registryRemainder=(?:true|false) retiredLifecycle=(?:true|false) "
+                         rb"retiredDetached=(?P<detached>true|false|unknown) retiredTokenNull=(?P<token>true|false|unknown))", rows[0])
+    if (not match or b"registryOverlap=false registryRemainder=false" in match[1]
+            or (match["detached"] == b"unknown") != (match["token"] == b"unknown")):
+        return []
+    return ["HiWear return probe square-100 " + match[1].decode("ascii")]
 
 
 def manual_focus_summary(line):

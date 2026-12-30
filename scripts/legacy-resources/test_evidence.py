@@ -88,23 +88,23 @@ class LegacyEvidence(unittest.TestCase):
             return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
         final = [frame("options", 386), frame("run", 182),
                  frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
-        before = progress + [failure, frame("await", 1777), frame("physicalLongPress", 747),
+        before = progress + [failure, frame("await", 1792), frame("physicalLongPress", 750),
                              frame("openRow", 618)] + final
-        after = progress + [failure, frame("await", 1777), frame("awaitDialog", 781),
+        after = progress + [failure, frame("await", 1792), frame("awaitDialog", 796),
                             frame("openRow", 619)] + final
-        for lines, chain in ((before, "await:1777,physicalLongPress:747,openRow:618,options:386"),
-                             (after, "await:1777,awaitDialog:781,openRow:619,options:386")):
+        for lines, chain in ((before, "await:1792,physicalLongPress:750,openRow:618,options:386"),
+                             (after, "await:1792,awaitDialog:796,openRow:619,options:386")):
             expected = "runner-fail frames=" + chain + " last=frame:first-card"
             self.assertEqual(expected, terminal_diagnostic(lines, suite, "180"))
             with self.assertRaisesRegex(ValueError, "last=frame:first-card"):
                 verify_result("\n".join(lines), "19", suite, "180")
             raw = "\n".join(lines)
-            for invalid in (raw.replace(":1777)", ":1729)"), raw.replace(":1777)", ":1770)"),
-                            raw.replace(":1777)", ":1780)"),
+            for invalid in (raw.replace(":1792)", ":1729)"), raw.replace(":1792)", ":1770)"),
+                            raw.replace(":1792)", ":1780)"),
                             raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
                             raw.replace(":144)", ":138)"),
                             raw.replace(":144)", ":140)"),
-                            raw.replace(":747)", ":740)").replace(":781)", ":733)"),
+                            raw.replace(":750)", ":740)").replace(":796)", ":733)"),
                             raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
                             "\n".join(lines[:9] + lines[12:])):
                 self.assertEqual("runner-fail frames=unavailable",
@@ -116,11 +116,11 @@ class LegacyEvidence(unittest.TestCase):
         last = progress[:6] + before[12:]
         last = [line.replace(":386)", ":380)") for line in last]
         self.assertIn("last=frame:last-card", terminal_diagnostic(last, suite, "180"))
-        snackbar = progress[:9] + [line.replace(":747)", ":681)") for line in before[12:]]
+        snackbar = progress[:9] + [line.replace(":750)", ":681)") for line in before[12:]]
         self.assertIn("last=stage:last-back", terminal_diagnostic(snackbar, suite, "180"))
         ordinary = self.watch_transcript(shape="round", scale="100").splitlines()
         cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
-        ordinary = ordinary[:cut] + [failure, frame("await", 1777), frame("awaitDialog", 781),
+        ordinary = ordinary[:cut] + [failure, frame("await", 1792), frame("awaitDialog", 796),
                     frame("options", 409), frame("run", 182),
                     frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
         self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
@@ -132,12 +132,12 @@ class LegacyEvidence(unittest.TestCase):
         def frame(method, number, owner="WatchLaterMenuContract"):
             return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{number})"
         def check_timeout(progress, calls, scale, accepted):
-            lines = progress + [failure, frame("await",1777)] + [
+            lines = progress + [failure, frame("await",1792)] + [
                 frame(method,line) for method,line in calls] + [
                 frame("run",182), frame("onStart",144,"KitkatWatchUiDeviceTest"), end]
             actual = terminal_diagnostic(lines, suite, scale)
             if accepted:
-                self.assertTrue(actual.startswith("runner-fail frames=await:1777,"), actual)
+                self.assertTrue(actual.startswith("runner-fail frames=await:1792,"), actual)
                 self.assertNotIn("SECRET", actual)
             else:
                 self.assertEqual("runner-fail frames=unavailable", actual)
@@ -153,16 +153,16 @@ class LegacyEvidence(unittest.TestCase):
                 pre, card = prefix(expected_pre), prefix(expected_card)
                 for chain in (
                     [("physicalLongPress",681)],
-                    [("settledScroll",1318),("physicalLongPress",686)],
-                    [("scroll",1344),("physicalLongPress",725)],
-                    [("scroll",1393),("physicalLongPress",725)],
-                    [("settledScroll",1318),("scroll",1349),("physicalLongPress",725)],
-                    [("settledScroll",1318),("scroll",1400),("physicalLongPress",725)]):
+                    [("settledScroll",1333),("physicalLongPress",686)],
+                    [("scroll",1359),("physicalLongPress",725)],
+                    [("scroll",1408),("physicalLongPress",725)],
+                    [("settledScroll",1333),("scroll",1364),("physicalLongPress",725)],
+                    [("settledScroll",1333),("scroll",1415),("physicalLongPress",725)]):
                     calls = chain + [("openRow",618),("options",action)]
                     check_timeout(pre,calls,scale,True)
                     check_timeout(card,calls,scale,False)
                     check_timeout(pre,calls[1:],scale,False)
-                for child, childline, openline in (("physicalLongPress",747,618),("awaitDialog",781,619)):
+                for child, childline, openline in (("physicalLongPress",750,618),("awaitDialog",796,619)):
                     calls = [(child,childline),("openRow",openline),("options",action)]
                     check_timeout(card,calls,scale,True)
                     check_timeout(pre,calls,scale,False)
@@ -171,9 +171,9 @@ class LegacyEvidence(unittest.TestCase):
                 for chain in ([("options",action)],
                               [("openRow",618),("options",action)],
                               [("openRow",619),("options",action)],
-                              [("readable",1037),("options",action)],
-                              [("settledScroll",1318),("physicalLongPress",725),("openRow",618),("options",action)],
-                              [("scroll",1344),("physicalLongPress",686),("openRow",618),("options",action)]):
+                              [("readable",1052),("options",action)],
+                              [("settledScroll",1333),("physicalLongPress",725),("openRow",618),("options",action)],
+                              [("scroll",1359),("physicalLongPress",686),("openRow",618),("options",action)]):
                     check_timeout(pre,chain,scale,False)
             last_card = prefix("-last-card ")
             cancel_frame = prefix(f"watch-later-round-{scale}-options-cancel ")
@@ -182,7 +182,7 @@ class LegacyEvidence(unittest.TestCase):
                                         ([("options",401)],cancel_frame,last_card),
                                         ([("options",412)],cancelled,cancel_frame),
                                         ([("options",414)],cancelled,cancel_frame),
-                                        ([("awaitDialog",781),("options",409)],cancelled,cancel_frame)):
+                                        ([("awaitDialog",796),("options",409)],cancelled,cancel_frame)):
                 allowed = call[-1][1] in (382,401) or scale == "100"
                 check_timeout(right,call,scale,allowed)
                 check_timeout(wrong,call,scale,False)
@@ -192,28 +192,28 @@ class LegacyEvidence(unittest.TestCase):
                                ([("options",401)],cancel_frame),
                                ([("options",412)],cancelled),
                                ([("options",414)],cancelled),
-                               ([("awaitDialog",781),("options",409)],cancelled)):
+                               ([("awaitDialog",796),("options",409)],cancelled)):
                 # Even the right receipt cannot authenticate an invented frame.
-                check_timeout(right,[("readable",1037)]+call,scale,False)
-                check_timeout(prefix("WATCH_LATER_LIST"),[("readable",1037)]+call,scale,False)
-            check_timeout(prefix(" last-back"),[("readable",1037),("options",382)],scale,False)
+                check_timeout(right,[("readable",1052)]+call,scale,False)
+                check_timeout(prefix("WATCH_LATER_LIST"),[("readable",1052)]+call,scale,False)
+            check_timeout(prefix(" last-back"),[("readable",1052),("options",382)],scale,False)
             for crown_call in (333,335,365):
-                chain = [("settledScroll",1318),("verifyListCrown",crown_call),("options",379)]
+                chain = [("settledScroll",1333),("verifyListCrown",crown_call),("options",379)]
                 check_timeout([],chain,scale,True)
                 check_timeout(prefix("WATCH_LATER_LIST"),chain,scale,False)
                 check_timeout([],chain[1:],scale,False)
                 check_timeout([],chain[:1]+chain[2:],scale,False)
-                check_timeout([], [("readable",1037)]+chain,scale,False)
-                check_timeout([], [("settledScroll",1318),("verifyListCrown",334),("options",379)],scale,False)
-                check_timeout([], [("settledScroll",1319),("verifyListCrown",crown_call),("options",379)],scale,False)
+                check_timeout([], [("readable",1052)]+chain,scale,False)
+                check_timeout([], [("settledScroll",1333),("verifyListCrown",334),("options",379)],scale,False)
+                check_timeout([], [("settledScroll",1334),("verifyListCrown",crown_call),("options",379)],scale,False)
             # Unknown call chains are still a failure, with the original artifact,
             # but do not claim a precise diagnosed source/phase or last receipt.
-            for unknown in ([("readable",1037),("options",391)],
-                            [("proof",1709),("options",392)],
-                            [("tap",1641),("options",400)],
-                            [("settledScroll",1318),("crown",390),("options",389)],
-                            [("readable",1037),("options",410)],
-                            [("awaitDialog",781),("options",410)]):
+            for unknown in ([("readable",1052),("options",391)],
+                            [("proof",1724),("options",392)],
+                            [("tap",1656),("options",400)],
+                            [("settledScroll",1333),("crown",390),("options",389)],
+                            [("readable",1052),("options",410)],
+                            [("awaitDialog",796),("options",410)]):
                 check_timeout(cancelled,unknown,scale,False)
 
     def test_account_diagnostics_bind_package_class_and_file_and_never_accept_failure(self):
