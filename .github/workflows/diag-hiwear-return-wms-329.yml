@@ -1,0 +1,112 @@
+name: "HiWear #329 round window evidence (diagnostic only)"
+on:
+  push:
+    branches: [diag/hiwear-return-wms-329-e373e5c2]
+permissions:
+  contents: read
+concurrency:
+  group: diag-hiwear-return-wms-329-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact created branch, frozen parent and seven reviewed paths
+        run: python3 -B scripts/ui/hiwear_return_diag.py guard
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Prepare original Android SDK
+        run: ./scripts/ci-prepare-sdk.sh
+      - name: Local-only host controls on this exact subject
+        run: python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
+      - name: Original Debug and AndroidTest builds (no signing secrets)
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Original native package proof
+        run: python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+      - name: Bind exact unsigned pair to this run and source
+        run: |
+          mkdir diag-round-pair
+          cp app/build/outputs/apk/debug/app-debug.apk diag-round-pair/
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk diag-round-pair/
+          python3 -B scripts/ui/hiwear_return_diag.py write-pair
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diag-329-round-apk-pair
+          path: diag-round-pair/
+          if-no-files-found: error
+          retention-days: 1
+  round:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      UI_DEVICE_ID: round-watch
+      UI_LABEL: 圆屏手表
+      UI_API: '30'
+      CI_EXPECTED_API: '30'
+      CI_EXPECTED_ABI: x86
+      CI_EXPECTED_SERIAL: emulator-5554
+      UI_TARGET: android-wear
+      UI_ARCH: x86
+      UI_PROFILE: wearos_small_round
+      UI_AVD: round-watch
+      UI_ROUND: '1'
+      UI_SHAPE: round
+      UI_APK_DIR: ui-apk
+      UI_REPORT_DIR: ui-report
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact diagnostic branch subject
+        run: python3 -B scripts/ui/hiwear_return_diag.py guard
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: diag-329-round-apk-pair
+          path: ui-apk
+      - name: Verify the immutable producer and exact APK hashes
+        run: python3 -B scripts/ui/hiwear_return_diag.py verify-pair
+      - name: Original optional visual-diff dependency
+        run: python3 -m pip install --quiet pillow || echo 'pillow install failed; visual diff will be skipped'
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Original round AVD, exact fenced Standard suite once
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: android-wear
+          arch: x86
+          profile: wearos_small_round
+          avd-name: round-watch
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -no-snapshot -camera-back none -camera-front none
+          script: export ANDROID_SERIAL=emulator-5554 && python3 -B scripts/ui/hiwear_return_diag.py exercise
+      - name: Collect only sanitized diagnostic categories after original verdict
+        if: always()
+        run: |
+          python3 -B scripts/ui/hiwear_return_diag.py collect
+          printf '%s\n' 'Diagnostic only; original required #329 round failure remains unchanged. PR-only external MP4 and cache-pilot supplements were NOT RUN. This run is never a merge credential.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hiwear-329-round-diagnostic-receipt-only
+          path: diag-round-receipt.json
+          if-no-files-found: error
+          retention-days: 1

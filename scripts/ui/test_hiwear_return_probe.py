@@ -90,6 +90,18 @@ class Driver {
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0)
             throw new AssertionError("sort "+scenario+" "+got);
     }
+    static void hostRun(String before,String after,String result,String expected,int expectedCalls){
+        count=0;released=0;mode=before;sorting=false;
+        int[] calls={0};
+        String got=HiwearReturnProbe.readHost(new UiAutomation(),new HiwearAnnouncementActivity(),
+                decor,token,1,2,new HiwearAccountActivity(),deadline->{
+                    calls[0]++;
+                    mode=after;
+                    return result;
+                });
+        if(!Objects.equals(expected,got)||count>4||calls[0]!=expectedCalls)
+            throw new AssertionError("host "+before+" "+after+" "+got+" calls="+calls[0]);
+    }
     public static void main(String[] args){
         String overlap=" refreshed=false registryOverlap=true registryRemainder=";
         String retired=" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
@@ -109,6 +121,13 @@ class Driver {
         for(String s:new String[]{"token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
                 "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
                 "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra"})run(s,"unknown");
+        String witness="OLD_TITLE_SURFACE_SHOWN_ABOVE";
+        hostRun("cross","cross",witness,witness,1);
+        hostRun("cross","cross","UNKNOWN","UNKNOWN",1);
+        for(String bad:new String[]{"partial","both","retiredAttached","retiredNotDestroyed","unstableRegion","token","missing","unfocused","stale"})
+            hostRun(bad,"cross",witness,"UNKNOWN",0);
+        for(String bad:new String[]{"partial","both","retiredAttached","retiredNotDestroyed","token","missing","unfocused","stale","visibleAgain","wrongId"})
+            hostRun("cross",bad,witness,"UNKNOWN",1);
     }
 }
 class BuildConfig {static boolean DEBUG=true;}

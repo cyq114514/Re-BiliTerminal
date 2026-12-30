@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 final class HiwearReturnProbe {
     private static final String PKG="com.RobinNotBad.BiliClient.re.test";
     private static final long BUDGET=500;
-    private final long end=SystemClock.uptimeMillis()+BUDGET;
+    private final long end;
     private final Activity host,retired;
     private View decor;
     private IBinder token;
@@ -40,6 +40,11 @@ final class HiwearReturnProbe {
 
     private HiwearReturnProbe(Activity a,View d,IBinder t,int id,int outgoing,Activity retired,View oldDecor,
                               AtomicReference<Activity> resumed){
+        this(a,d,t,id,outgoing,retired,oldDecor,resumed,BUDGET);
+    }
+    private HiwearReturnProbe(Activity a,View d,IBinder t,int id,int outgoing,Activity retired,View oldDecor,
+                              AtomicReference<Activity> resumed,long budget){
+        end=SystemClock.uptimeMillis()+budget;
         host=a;decor=d;token=t;current=id;old=outgoing;this.retired=retired;
         sortRetiredDecor=oldDecor;sortResumed=resumed;
     }
@@ -55,6 +60,49 @@ final class HiwearReturnProbe {
         if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=HiwearAnnouncementActivity.class
                 ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null)return null;
         return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null).observe(ui,first,second);
+    }
+
+    // One additional, separate post-assertion observation. The original
+    // 500ms probe, owner wait, input and screenshot acceptance are unchanged.
+    interface HostExchange { String observe(long deadline) throws Exception; }
+    static String readHost(UiAutomation ui,Activity a,View d,IBinder t,int id,int outgoing,
+                           Activity retired,HostExchange exchange){
+        if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=HiwearAnnouncementActivity.class
+                ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null||exchange==null)return "UNKNOWN";
+        return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null,4000).observeHost(ui,exchange);
+    }
+    static final String EXACT_RED="local=true refreshed=false registryOverlap=true registryRemainder=false"
+            +" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
+    private String observeHost(UiAutomation ui,HostExchange exchange){
+        FutureTask<String> job=new FutureTask<>(()->{
+            android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+            host.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            if(dm.widthPixels!=384||dm.heightPixels!=384)return "UNKNOWN";
+            Sample pre=sample(ui),preAgain=sample(ui);
+            if(!EXACT_RED.equals(pre.compare(preAgain,false)))return "UNKNOWN";
+            check();
+            // Reserve time for both post-samples. Only the ack from the host's
+            // one bounded observation can bridge these two remote snapshots.
+            String result=exchange.observe(end-500);
+            if(result==null||"UNKNOWN".equals(result))return "UNKNOWN";
+            check();
+            Sample post=sample(ui),postAgain=sample(ui);
+            check();
+            return EXACT_RED.equals(pre.compare(post,false))&&EXACT_RED.equals(pre.compare(postAgain,false))
+                    ?result:"UNKNOWN";
+        });
+        Thread thread=new Thread(job,"ReturnWmsVisibility");
+        thread.setDaemon(true);
+        try{
+            thread.start();
+            String result=job.get(remaining(),TimeUnit.MILLISECONDS);
+            check();
+            return result;
+        }catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();
+            return "UNKNOWN";
+        }catch(Exception unavailable){return "UNKNOWN";}
+        finally{job.cancel(true);}
     }
 
     // Only the retained unique invisible-root recreation failure supplies this

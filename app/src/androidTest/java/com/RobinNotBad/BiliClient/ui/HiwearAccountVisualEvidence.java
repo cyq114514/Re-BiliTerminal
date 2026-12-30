@@ -73,6 +73,9 @@ public final class HiwearAccountVisualEvidence {
                 !"awaitOwner".equals(frames[0].getMethodName()))return;
         returnProbe=HiwearReturnProbe.read(ui,a,manualPin.decor,manualPin.token,manualPin.window,
                 outgoingWindow,manualFirstFocus.geometry,manualSecondFocus.geometry,retired);
+        if(HiwearReturnProbe.EXACT_RED.equals(returnProbe))
+            HiwearReturnWmsHandshake.read(runner,ui,a,manualPin.decor,manualPin.token,manualPin.window,
+                    outgoingWindow,retired);
     }
     public void rememberOutgoingWindow(int id){outgoingWindow=id;}
     public void stage(String stage){

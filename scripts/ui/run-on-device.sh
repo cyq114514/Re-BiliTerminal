@@ -371,11 +371,29 @@ rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
 stage "run instrumentation: $TEST_CSV"
 OFFLINE_PATH_EXIT=0
 OFFLINE_CAPTURE_ENABLED=false
+HIWEAR_WMS_PID=
+HIWEAR_WMS_STOP=
+hiwear_wms_stop() {
+    if [[ -n "$HIWEAR_WMS_PID" ]]; then
+        kill -TERM "$HIWEAR_WMS_PID" 2>/dev/null || :
+        for _ in {1..15}; do
+            kill -0 "$HIWEAR_WMS_PID" 2>/dev/null || break
+            sleep .05
+        done
+        kill -KILL "$HIWEAR_WMS_PID" 2>/dev/null || :
+        wait "$HIWEAR_WMS_PID" 2>/dev/null || :
+        HIWEAR_WMS_PID=
+    fi
+    if [[ -n "$HIWEAR_WMS_STOP" ]]; then
+        rm -f -- "$HIWEAR_WMS_STOP" || :
+        HIWEAR_WMS_STOP=
+    fi
+}
 if printf '%s\n' "${TEST_CLASSES[@]}" | grep -Fxq OfflineFeedPlaybackDeviceTest; then
     # Same single live stream, synchronized before instrumentation and drained after.
     # This temporary raw log is NOT uploaded; only numeric audit receipt is retained.
     source scripts/ui/offline-feed-log-capture.sh
-    trap offline_log_cleanup EXIT
+    trap 'hiwear_wms_stop; offline_log_cleanup' EXIT
     OFFLINE_CAPTURE_ENABLED=true
     offline_log_start
 else
@@ -384,6 +402,27 @@ fi
 HIWEAR_IME_HOST_EXIT=0
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
+    # Reuse the already-running private live collector. This watcher cannot
+    # call ADB until the exact post-assertion one-use marker + app lease.
+    if [[ "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 &&
+          "$HIWEAR_IME_SERIAL" == emulator-5554 && "$OFFLINE_CAPTURE_ENABLED" == true &&
+          "$OFFLINE_CAPTURE_STATUS" == ok && -n "$METHOD_CONTRACT" ]] &&
+          offline_log_alive; then
+        if wms_nonce=$(python3 -B -c 'import secrets; print(secrets.token_hex(16))') &&
+                [[ "$wms_nonce" =~ ^[a-f0-9]{32}$ ]]; then
+            HIWEAR_WMS_STOP="${RUNNER_TEMP:-/tmp}/hiwear-wms-$wms_nonce.stop"
+            # A stale receipt must never describe this run. Failure to prepare
+            # the optional diagnostic leaves the original test entirely intact.
+            if rm -f -- "$REPORT/hiwear-return-wms.json" "$REPORT/hiwear-return-wms.tmp" &&
+                    [[ ! -e "$HIWEAR_WMS_STOP" ]]; then
+                python3 -B scripts/ui/hiwear_return_wms_host.py "$OFFLINE_LOG_RAW" \
+                    "$REPORT/hiwear-return-wms.json" "$HIWEAR_IME_SERIAL" "$wms_nonce" \
+                    "$OFFLINE_CAPTURE_ID" "$HIWEAR_WMS_STOP" >/dev/null 2>&1 &
+                HIWEAR_WMS_PID=$!
+                TEST_ARGS+=(-e hiwearReturnWmsNonce "$wms_nonce")
+            fi
+        fi
+    fi
 fi
 INSTRUMENT_EXIT=0
 # Explicitly capture expected command failures. set +e alone does not disable
@@ -394,6 +433,7 @@ timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+if [[ -n "${HIWEAR_WMS_STOP:-}" ]]; then : > "$HIWEAR_WMS_STOP" || :; fi
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
@@ -409,6 +449,20 @@ else
 fi
 if [[ "$OFFLINE_CAPTURE_ENABLED" == true ]]; then
     offline_log_finish "$REPORT/offline-feed-path-audit.json" || OFFLINE_PATH_EXIT=$?
+fi
+if [[ -n "${HIWEAR_WMS_PID:-}" ]]; then
+    # The original collector appended DRAIN before removing its private log.
+    # The watcher retains its open fd and emits only an enum/boolean receipt.
+    for _ in {1..30}; do
+        kill -0 "$HIWEAR_WMS_PID" 2>/dev/null || break
+        sleep .05
+    done
+    hiwear_wms_stop
+    rm -f -- "$REPORT/hiwear-return-wms.tmp" || :
+    if [[ "$OFFLINE_CAPTURE_STATUS" != ok || "$OFFLINE_PATH_EXIT" != 0 ||
+          ! -s "$REPORT/hiwear-return-wms.json" ]]; then
+        printf '%s\n' '{"diagnostic_only":true,"status":"UNKNOWN"}' > "$REPORT/hiwear-return-wms.json" || :
+    fi
 fi
 
 # A command/fixture retirement failure is not a completed test suite. Capture
