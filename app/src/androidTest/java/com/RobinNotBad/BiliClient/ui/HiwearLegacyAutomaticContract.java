@@ -219,8 +219,11 @@ final class HiwearLegacyAutomaticContract {
                 assertFalse(inFlight.get());
                 step("menu-collect");
                 System.gc();
+                step("menu-gc-returned");
+                step("menu-prefs-start");
             }
             assertTrue(p.edit().remove(OK).commit());
+            if(Build.VERSION.SDK_INT==21)step("menu-prefs-committed");
             step("recommend-open");
             page=open(RecommendActivity.class);String[] read=touch(page,"已读","recommend");
             assertEquals(4,calls.get());assertEquals(0,invalid.get());

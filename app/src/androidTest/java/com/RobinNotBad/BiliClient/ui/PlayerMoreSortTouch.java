@@ -663,8 +663,11 @@ public final class PlayerMoreSortTouch {
         android.os.IBinder[] authorizedToken={null};int[] authorizedWindow={-1};
         final boolean navRecovery=Build.VERSION.SDK_INT==29&&returning!=null&&old.navigation!=null;
         final long deadline=SystemClock.uptimeMillis()+7000;
+        // Retain only the final already-read rejection; no extra reads on a passing path.
+        int[] hiddenWindow={-1};Activity[] hiddenHost={null};
         try {
             await(()->{
+                hiddenWindow[0]=-1;hiddenHost[0]=null;
                 Activity next=returning==null?pages.resumed.get():returning;
                 boolean correct=next!=null&&next!=old.activity&&pages.resumed.get()==next
                         &&(returning!=null||old.activity.getClass().equals(next.getClass()));
@@ -709,7 +712,9 @@ public final class PlayerMoreSortTouch {
                 }
                 StringBuilder observation=new StringBuilder();String[] stale={null};
                 int visible=InteractiveWindows21.observe(inst,next,expected,reused?-1:old.id,observation,stale,
-                        exact29?old.navigation:null,navRecovery&&rebound[0]);
+                        exact29?old.navigation:null,navRecovery&&rebound[0],hiddenWindow);
+                if(returning==null&&!reused&&state[0]&&state[1]&&!state[2]&&visible<0
+                        &&hiddenWindow[0]==expected)hiddenHost[0]=next;
                 detail.append(' ').append(observation);
                 if(visible==expected){
                     if(navRecovery&&rebound[0]){
@@ -771,7 +776,21 @@ public final class PlayerMoreSortTouch {
                 }
                 return false;
             },7000,"known previous sort Activity/window did not fully retire");
-        }catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}
+        }catch(AssertionError missing){
+            String visibility="";
+            // Only after the original deadline failed, while the original outer
+            // window observer is still open. Never recover or accept this result.
+            if(Build.VERSION.SDK_INT==30&&returning==null&&hiddenHost[0]!=null
+                    &&"known previous sort Activity/window did not fully retire".equals(missing.getMessage())){
+                try{
+                    String result=HiwearReturnProbe.readSort(inst.getUiAutomation(),hiddenHost[0],old.activity,
+                            old.decor,hiddenWindow[0],old.id,pages.resumed);
+                    if(result!=null)visibility=" sortVisibility="+result;
+                }catch(Throwable unavailable){/* retain the original failure */}
+            }
+            AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);
+            throw failure;
+        }
     }
 
     private static Activity open(Instrumentation inst, Pages pages, Activity settings, PlayerMoreOrder.Target t,
@@ -1196,10 +1215,10 @@ public final class PlayerMoreSortTouch {
         }
 
         static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale) {
-            return observe(inst,a,expected,retiredId,detail,stale,null,false);
+            return observe(inst,a,expected,retiredId,detail,stale,null,false,null);
         }
         static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale,
-                           SortRetirementPolicy.Navigation knownNav,boolean requireRecovered29) {
+                           SortRetirementPolicy.Navigation knownNav,boolean requireRecovered29,int[] hidden) {
             android.app.UiAutomation automation=inst.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
             if(stale!=null)stale[0]=null;
@@ -1245,6 +1264,8 @@ public final class PlayerMoreSortTouch {
                             candidate.getBoundsInScreen(bounds);
                             exact&=!bounds.isEmpty();
                         }
+                        if(hidden!=null&&Build.VERSION.SDK_INT==30&&windows.size()==1&&exact&&!visible&&!oldPresent)
+                            hidden[0]=expected;
                         if(exact&&visible&&!oldPresent&&!requireRecovered29)witnessed=expected;
                         if(exact&&visible&&knownNav!=null&&requireRecovered29&&!oldPresent){
                             SortRetirementPolicy.Navigation nav=currentNavigation(a,windows,expected,retiredId);
