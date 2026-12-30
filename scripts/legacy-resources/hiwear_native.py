@@ -10,6 +10,9 @@ STEPS = ["observer"] + [host+"-"+step for host in ("menu", "recommend")
                         for step in ("open", "title", "button", "tap", "after", "retire")] + ["reopen"]
 STEPS.insert(STEPS.index("recommend-open"), "menu-collect")
 STEPS.insert(STEPS.index("recommend-title")+1, "recommend-feed")
+# Last observed checkpoint only. Never infer that cleanup completed from the last one.
+STEPS.extend(("reopen-badge", "disable", "disabled-badge", "disabled-state",
+              "disabled-owner", "off-reported"))
 LIBS = {"libc", "libart", "libhwui", "libandroid_runtime", "libskia", "libbinder",
         "libgui", "libGLESv2", "libGLESv2_enc", "libEGL", "libutils", "libui",
         "libandroidfw", "libjavacore", "libcrypto", "libssl", "libcutils", "libicuuc"}
@@ -69,6 +72,7 @@ def classify(result, suite, raw):
                "interpreter::":"interpreter", "JNI::":"jni", "Thread::":"thread",
                "mirror::":"mirror", "Monitor::":"monitor", "Runtime::":"runtime",
                "StackVisitor::":"stack", "instrumentation::":"instrumentation"}
+    gc_scopes = []
     for i, line in enumerate(lines[lines.index("backtrace:")+1:][:4]):
         frame = re.fullmatch(r" +#0"+str(i)+r" +pc +[0-9a-f]{8} +([^ ]+)(?: .*)?", line)
         if not frame:
@@ -80,9 +84,14 @@ def classify(result, suite, raw):
                 if re.fullmatch(r" +#0"+str(i)+r" +pc +[0-9a-f]{8} +/system/lib/libart\.so +\(art::"
                                 +re.escape(prefix)+r"[A-Za-z_][ -~]*\)",line):
                     categories.append(str(i)+"-"+category)
+                    if category == "gc":
+                        scope = re.match(r" +\(art::gc::(collector|space|accounting|Heap)::[A-Za-z_]", line.split(".so", 1)[1])
+                        if scope:
+                            gc_scopes.append(str(i)+"-"+scope[1].lower())
                     break
     return (summary + (" libs="+",".join(frames) if frames else "")
-            + (" art="+",".join(categories) if categories else ""))
+            + (" art="+",".join(categories) if categories else "")
+            + (" gcScope="+",".join(gc_scopes) if gc_scopes else ""))
 
 
 def collect(result, suite):
