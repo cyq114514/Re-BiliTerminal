@@ -686,6 +686,7 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         rotaryPixels.reset();
+        stopRotarySmoothing();
         //离开页面/切后台时停掉呼吸动画，不留空转的 ValueAnimator
         setAmbientBreathing(false);
         //测37：离开本页时收起快捷面板，返回时不会残留浮层
@@ -713,16 +714,44 @@ public class BaseActivity extends AppCompatActivity {
     /** Subpixel carry belongs to one scope, target, direction and sensitivity. */
     private final RotaryScrollHelper.ScrollAccumulator rotaryPixels = new RotaryScrollHelper.ScrollAccumulator();
 
+    /**
+     * 逐帧平滑：真实表圈（尤其 Galaxy Watch Classic 这类物理分度表圈，一格一个整格事件）
+     * 的整格像素分摊到多帧，避免像鼠标滚轮一样「一格一跳」；事件当帧先走一步保证跟手。
+     */
+    private final RotaryScrollHelper.ScrollSmoother rotarySmooth = new RotaryScrollHelper.ScrollSmoother();
+    private boolean rotarySmoothPosted;
+    private boolean rotarySmoothPageEdge;
+    private final Runnable rotarySmoothFrame = new Runnable() {
+        @Override
+        public void run() {
+            rotarySmoothPosted = false;
+            View target = rotarySmooth.target() instanceof View ? (View) rotarySmooth.target() : null;
+            if (target == null || !target.isAttachedToWindow()) {
+                rotarySmooth.reset();
+                return;
+            }
+            stepRotarySmooth(target);
+            if (rotarySmooth.hasPending()) scheduleRotarySmoothFrame();
+            else rotarySmooth.reset();
+        }
+    };
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus) rotaryPixels.reset();
+        if (!hasFocus) {
+            rotaryPixels.reset();
+            stopRotarySmoothing();
+        }
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         boolean isRotary = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev);
-        if (!isRotary) rotaryPixels.reset();
+        if (!isRotary) {
+            rotaryPixels.reset();
+            stopRotarySmoothing();
+        }
         //表冠判定/轴常量均已编译期内联、API 19+ 安全：不再卡 API 26（老华为 Android Wear 2.0 等也能用）
         boolean sdkOk = true;
         boolean enabled = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this);
@@ -735,6 +764,8 @@ public class BaseActivity extends AppCompatActivity {
         if (root == null) {
             root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
         }
+        // 切换了表冠作用域（例如详情页切到另一个子页）时，丢弃上一目标的平滑余量。
+        if (rotarySmooth.scope() != null && rotarySmooth.scope() != root) stopRotarySmoothing();
         // Only inspect editor focus for crown events. Keep single-line input on Android's path.
         // TextView.isSingleLine() is not public before API 29; getMaxLines() is available on API 19.
         View focused = isRotary && root != null ? root.findFocus() : null;
@@ -742,6 +773,7 @@ public class BaseActivity extends AppCompatActivity {
                 ? (android.widget.EditText) focused : null;
         if (editor != null && editor.getMaxLines() == 1) {
             rotaryPixels.reset();
+            stopRotarySmoothing();
             return super.dispatchGenericMotionEvent(ev);
         }
 
@@ -751,6 +783,7 @@ public class BaseActivity extends AppCompatActivity {
             float axisPanel = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
             if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) {
                 rotaryPixels.reset();
+                stopRotarySmoothing();
                 return true;
             }
         }
@@ -765,6 +798,7 @@ public class BaseActivity extends AppCompatActivity {
             float axis = RotaryScrollHelper.rotaryAxisValue(ev);
             if (axis == 0f) {
                 rotaryPixels.reset();
+                stopRotarySmoothing();
                 return true;
             }
             // Select the real owner before rounding even a subpixel pulse. Fractional
@@ -780,6 +814,7 @@ public class BaseActivity extends AppCompatActivity {
             if (atBoundary && pageEdgeAllowed) target = rotaryBoundaryTarget(root, direction);
             if (target == null) {
                 rotaryPixels.reset();
+                stopRotarySmoothing();
                 return true;
             }
             // The final actual scroll owner (including a valid terminal target) determines
@@ -788,18 +823,78 @@ public class BaseActivity extends AppCompatActivity {
                     target, currentRotaryPage(root));
             int percent = RotaryScrollHelper.sensitivityPercent(page);
             float delta = RotaryScrollHelper.rotaryDeltaPx(ev, this, percent / 100f);
-            int dy = rotaryPixels.take(editor != null ? editor : root, target, percent, delta);
+            View scopeKey = editor != null ? editor : root;
+            int dy = rotaryPixels.take(scopeKey, target, percent, delta);
             if (dy == 0) return true;
             if (!atBoundary) {
-                RotaryScrollHelper.scrollBy(target, dy);
+                if (RotaryScrollHelper.shouldFrameSmooth(ev)) {
+                    // 真实表冠/表圈：逐帧平滑分摊（三星物理表圈每格一个整格事件，直接
+                    // scrollBy 会像鼠标滚轮一样一跳一跳）；合成/注入事件仍一次性即时滚动。
+                    startRotarySmooth(scopeKey, target, percent, dy, pageEdgeAllowed);
+                } else {
+                    RotaryScrollHelper.scrollBy(target, dy);
+                    if (pageEdgeAllowed) onRotaryTargetScrolled(target, dy);
+                }
+            } else if (pageEdgeAllowed) {
+                // 已经在列表边界：直接交给翻页钩子（不经过平滑，避免等一帧才翻页）。
+                onRotaryTargetScrolled(target, dy);
             }
-            if (pageEdgeAllowed) onRotaryTargetScrolled(target, dy);
             return true;
         }
 
         // 非表冠事件、系统版本不支持、未开启表冠滚动或页面自行处理：走系统默认分发
         rotaryPixels.reset();
+        stopRotarySmoothing();
         return super.dispatchGenericMotionEvent(ev);
+    }
+
+    /**
+     * 开始/继续一次平滑滚动：同一 scope、target、灵敏度和方向的事件只累加到同一份
+     * 待滚像素里，不会重启进度；动作在当帧立即走一步，其余由后续动画帧追赶。
+     */
+    private void startRotarySmooth(View scope, View target, int percent, int dy, boolean pageEdge) {
+        if (scope == null || target == null || dy == 0) return;
+        rotarySmoothPageEdge = pageEdge;
+        rotarySmooth.add(scope, target, percent, dy);
+        stepRotarySmooth(target);
+        if (rotarySmooth.hasPending()) scheduleRotarySmoothFrame();
+        else rotarySmooth.reset();
+    }
+
+    /** 应用当前一帧的平滑步长；目标到边界或不可滚动时清空余量。 */
+    private void stepRotarySmooth(View target) {
+        int direction = rotarySmooth.direction();
+        if (target == null || direction == 0
+                || !RotaryScrollHelper.canScrollForCrown(target, direction)) {
+            rotarySmooth.reset();
+            return;
+        }
+        int step = rotarySmooth.nextStep();
+        if (step == 0) {
+            rotarySmooth.reset();
+            return;
+        }
+        RotaryScrollHelper.scrollBy(target, step);
+        rotarySmooth.consume(step);
+        if (rotarySmoothPageEdge) onRotaryTargetScrolled(target, step);
+    }
+
+    private void scheduleRotarySmoothFrame() {
+        if (rotarySmoothPosted || getWindow() == null) return;
+        View decor = getWindow().peekDecorView();
+        if (decor == null) return;
+        rotarySmoothPosted = true;
+        decor.postOnAnimation(rotarySmoothFrame);
+    }
+
+    /** 取消未完成的表冠平滑滚动并丢弃余量（触摸、切页、收起面板、离开页面时调用）。 */
+    private void stopRotarySmoothing() {
+        rotarySmooth.reset();
+        rotarySmoothPosted = false;
+        if (getWindow() != null) {
+            View decor = getWindow().peekDecorView();
+            if (decor != null) decor.removeCallbacks(rotarySmoothFrame);
+        }
     }
 
     /** Optional terminal scroll target, only after normal page routing found no movable target. */
@@ -871,7 +966,10 @@ public class BaseActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) rotaryPixels.reset();
+        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            rotaryPixels.reset();
+            stopRotarySmoothing();
+        }
         if (handleQuickPanelDismissGesture(ev)) return true;
         // The opening detector never saw the held DOWN; do not give it a stray MOVE/UP
         // which could reopen the panel using the previous fling's DOWN as its origin.
@@ -980,6 +1078,7 @@ public class BaseActivity extends AppCompatActivity {
         if (isMenuActivity()) return;
         if (isQuickPanelShowing() || isFinishing()) return;
         rotaryPixels.reset();
+        stopRotarySmoothing();
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
             if (quickPanel == null) {
@@ -1099,6 +1198,8 @@ public class BaseActivity extends AppCompatActivity {
     private void scrollCurrentPageToTop() {
         View root = getWindow() != null ? getWindow().getDecorView().getRootView() : null;
         if (root == null) return;
+        rotaryPixels.reset();
+        stopRotarySmoothing();
         View target = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.findScrollTarget(root, -1);
         com.RobinNotBad.BiliClient.util.RotaryScrollHelper.scrollBy(target, -100000);
     }

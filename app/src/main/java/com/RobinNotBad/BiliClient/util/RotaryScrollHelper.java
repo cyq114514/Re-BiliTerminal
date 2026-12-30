@@ -43,6 +43,10 @@ import java.util.Locale;
  *   <li>小轴值表冠事件可用 {@link #takeSteps(float[], float, float)} 累积成整数步，
  *       给播放页调音量 / 滚歌词这类离散操作使用。</li>
  * </ul>
+ *
+ * <p>2026-12-31 离散表圈平滑：真实输入设备的表冠滚动改为逐帧平滑（{@link ScrollSmoother}），
+ * 解决三星 Galaxy Watch Classic 等物理分度表圈每格只发一个整格事件、直接位移造成的
+ * 「一格一跳、像鼠标滚轮」观感；合成/注入事件（无 InputDevice）仍保持即时滚动。
  */
 public final class RotaryScrollHelper {
 
@@ -340,6 +344,119 @@ public final class RotaryScrollHelper {
             remainder = total - rounded;
             return rounded;
         }
+    }
+
+    /**
+     * 表冠滚动平滑器：把一次事件的像素量分摊到多帧，消除「一格一跳」的鼠标滚轮感。
+     *
+     * <p>三星 Galaxy Watch Classic 等物理分度表圈每转一格（15°）只上报一个整数整格事件，
+     * 直接 {@link #scrollBy(View, int)} 一次跳 2×滚动因子像素，观感像鼠标滚轮一格一条；
+     * 数字表冠则是连续小轴值事件。这里对两种输入统一处理：事件到达先走一步（零延迟跟手），
+     * 剩余量逐帧按 {@link #FOLLOW} 追赶，连续事件只累加到同一个 pending，不会重启动画。
+     *
+     * <p>余量归属与 {@link ScrollAccumulator} 一致：scope、target、灵敏度、方向任一变化
+     * 都会丢弃旧余量，避免上一目标/反方向的残留跑出来。
+     */
+    public static final class ScrollSmoother {
+        /** 每帧追赶剩余量的比例（0.5 = 每帧走一半，约 5 帧收尾） */
+        public static final float FOLLOW = 0.5f;
+        /** 待滚像素上限，防止异常爆发事件堆积出很长的收尾动画 */
+        public static final float MAX_PENDING_PX = 480f;
+
+        private Object scope, target;
+        private int percent, direction;
+        private float pending;
+
+        public void reset() {
+            scope = target = null;
+            percent = 0;
+            direction = 0;
+            pending = 0f;
+        }
+
+        public Object scope() {
+            return scope;
+        }
+
+        public Object target() {
+            return target;
+        }
+
+        public int direction() {
+            return direction;
+        }
+
+        public float pending() {
+            return pending;
+        }
+
+        public boolean hasPending() {
+            return Math.abs(pending) >= 1f;
+        }
+
+        /** 累加本次事件的整数像素量；返回是否仍有待滚量。 */
+        public boolean add(Object scope, Object target, int percent, int deltaPx) {
+            if (scope == null || target == null || deltaPx == 0) {
+                reset();
+                return false;
+            }
+            int nextDirection = deltaPx > 0 ? 1 : -1;
+            if (this.scope != scope || this.target != target || this.percent != percent
+                    || this.direction != nextDirection) {
+                pending = 0f;
+                this.scope = scope;
+                this.target = target;
+                this.percent = percent;
+                this.direction = nextDirection;
+            }
+            pending += deltaPx;
+            if (pending > MAX_PENDING_PX) pending = MAX_PENDING_PX;
+            if (pending < -MAX_PENDING_PX) pending = -MAX_PENDING_PX;
+            return hasPending();
+        }
+
+        /** 本帧应滚动的像素（带方向）；返回 0 表示没有待滚量。 */
+        public int nextStep() {
+            if (!hasPending() || direction == 0) return 0;
+            int magnitude = Math.round(Math.abs(pending) * FOLLOW);
+            if (magnitude < 1) magnitude = 1;
+            if (magnitude > Math.abs(pending)) magnitude = (int) Math.abs(pending);
+            return direction * magnitude;
+        }
+
+        /** 扣减本帧已滚动量；余量不足 1 像素时归零。方向不符视为异常并清空。 */
+        public void consume(int applied) {
+            if (applied == 0 || Integer.signum(applied) != direction) {
+                pending = 0f;
+                return;
+            }
+            pending -= applied;
+            if (Math.abs(pending) < 1f) pending = 0f;
+        }
+    }
+
+    /**
+     * 事件是否适合逐帧平滑：仅真实输入设备（物理表圈/表冠）走平滑；合成/注入事件
+     * （无 InputDevice）保持一次性即时滚动，便于确定性回归测试断言最终滚动位置。
+     */
+    public static boolean shouldFrameSmooth(MotionEvent ev) {
+        return ev != null && ev.getDevice() != null;
+    }
+
+    /**
+     * 平滑帧用：目标容器是否还能沿 direction 继续滚（含 EditText 自身滚动）。
+     * 与 {@link #canScroll} 的区别是支持多行输入框作为目标。
+     */
+    public static boolean canScrollForCrown(View v, int direction) {
+        if (v instanceof EditText) {
+            if (v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) {
+                return false;
+            }
+            int offset = v.getScrollY();
+            if (direction < 0) return offset > 0;
+            return offset < editorScrollMax((EditText) v);
+        }
+        return canScroll(v, direction);
     }
 
     /**

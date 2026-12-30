@@ -2,6 +2,8 @@ package com.RobinNotBad.BiliClient.util;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.view.InputDevice;
@@ -107,5 +109,87 @@ public class RotaryScrollHelperTest {
         assertEquals(0, RotaryScrollHelper.takeSteps(state, -50f, 80f));
         assertEquals(-1, RotaryScrollHelper.takeSteps(state, -50f, 80f));
         assertEquals(-10f, state[0], 0.001f);
+    }
+
+    @Test
+    public void discreteDetentIsSpreadAcrossFramesNotOneJump() {
+        // 一次整格（19px）→ 首帧约一半、其余逐帧收尾，总位移精确等于事件像素
+        RotaryScrollHelper.ScrollSmoother smoother = new RotaryScrollHelper.ScrollSmoother();
+        Object scope = new Object(), target = new Object();
+        assertTrue(smoother.add(scope, target, 100, -19));
+        int first = smoother.nextStep();
+        assertTrue("first frame sizeable", first <= -4);
+        assertTrue("never overshoot pending", -first <= Math.abs(smoother.pending()));
+        smoother.consume(first);
+        int total = first, frames = 1;
+        while (smoother.hasPending() && frames < 20) {
+            int step = smoother.nextStep();
+            assertTrue("step must follow direction", step < 0);
+            assertTrue("never overshoot pending", -step <= Math.abs(smoother.pending()));
+            smoother.consume(step);
+            total += step;
+            frames++;
+        }
+        assertEquals("total displacement equals the event delta", -19, total);
+        assertTrue("a detent must span multiple frames", frames >= 4 && frames <= 8);
+    }
+
+    @Test
+    public void continuousPulsesAccumulateWithoutRestarting() {
+        RotaryScrollHelper.ScrollSmoother smoother = new RotaryScrollHelper.ScrollSmoother();
+        Object scope = new Object(), target = new Object();
+        smoother.add(scope, target, 100, 20);
+        int first = smoother.nextStep();
+        smoother.consume(first);
+        float left = smoother.pending();
+        // 同一 scope/target/灵敏度/方向的新事件：只累加，不清掉上一帧余量
+        smoother.add(scope, target, 100, 20);
+        assertEquals(left + 20f, smoother.pending(), 0.001f);
+        assertNotNull(smoother.target());
+    }
+
+    @Test
+    public void smootherDropsRemainderOnScopeTargetSensitivityOrDirectionChange() {
+        RotaryScrollHelper.ScrollSmoother smoother = new RotaryScrollHelper.ScrollSmoother();
+        Object scopeA = new Object(), scopeB = new Object();
+        Object targetA = new Object(), targetB = new Object();
+        smoother.add(scopeA, targetA, 100, 40);
+        // 目标变化
+        smoother.add(scopeA, targetB, 100, -10);
+        assertEquals(-10f, smoother.pending(), 0.001f);
+        assertEquals(targetB, smoother.target());
+        assertEquals(-1, smoother.direction());
+        // 作用域变化
+        smoother.add(scopeB, targetB, 100, -10);
+        assertEquals(-10f, smoother.pending(), 0.001f);
+        // 灵敏度变化
+        smoother.add(scopeB, targetB, 150, -10);
+        assertEquals(-10f, smoother.pending(), 0.001f);
+        // 方向反转：旧方向余量清零
+        smoother.add(scopeB, targetB, 150, 30);
+        assertEquals(30f, smoother.pending(), 0.001f);
+        assertEquals(1, smoother.direction());
+        // 空目标/零增量清空
+        smoother.add(null, targetB, 150, 30);
+        assertFalse(smoother.hasPending());
+        assertNull(smoother.target());
+    }
+
+    @Test
+    public void smootherIsSymmetricAndBounded() {
+        RotaryScrollHelper.ScrollSmoother smoother = new RotaryScrollHelper.ScrollSmoother();
+        Object scope = new Object(), target = new Object();
+        smoother.add(scope, target, 100, -5);
+        assertEquals(-3, smoother.nextStep()); // round(2.5)=3, 负方向对称
+        smoother.consume(-3);
+        assertEquals(-2f, smoother.pending(), 0.001f);
+        assertEquals(-1, smoother.nextStep());
+        // 大量快速转动：待滚量被上限约束，不会堆出超长收尾
+        smoother.reset();
+        for (int i = 0; i < 100; i++) smoother.add(scope, target, 100, 100);
+        assertEquals(RotaryScrollHelper.ScrollSmoother.MAX_PENDING_PX, smoother.pending(), 0.001f);
+        // consume 方向不符（异常）清空余量
+        smoother.consume(-1);
+        assertFalse(smoother.hasPending());
     }
 }
