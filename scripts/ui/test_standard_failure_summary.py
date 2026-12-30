@@ -127,6 +127,45 @@ class StandardFailureSummaryTest(unittest.TestCase):
         self.assertEqual(report(entry + "\nCaused by: synthetic\n" + frame), expected)
         self.assertNotIn(helper, report(frame.rstrip() + " forged\n" + entry))
 
+    def test_settings_home_reports_only_original_helper_stage_locations(self):
+        method = "settingsHomeLayoutUsesActualSearchAndTouch"
+        helper = "SettingsHomeLayoutContract"
+        def line_of(name, prefix):
+            source = s.SOURCE / "com/RobinNotBad/BiliClient/ui" / (name + ".java")
+            found = [i for i, text in enumerate(source.read_text(encoding="utf-8").splitlines(), 1)
+                     if text.strip().startswith(prefix)]
+            self.assertEqual(len(found), 1)
+            return found[0]
+
+        search = line_of(helper, "PlayerMoreSortTouch.tapScopedLabel(inst, search.get(),")
+        save = line_of(helper, 'check(prefs.contains(KEY), "real save must persist layout");')
+        entry_line = line_of("UiSmokeTest", "SettingsHomeLayoutContract.run(")
+        entry = f" at {SMOKE}.{method}(UiSmokeTest.java:{entry_line})\n"
+
+        def frame(at):
+            return f" at {UI}{helper}.run({helper}.java:{at})\n"
+
+        def report(trace, name=method):
+            xml = suite([row(SMOKE, name, "failure",
+                             "java.lang.AssertionError: SYNTHETIC_PRIVATE\n" + trace)], failures=1)
+            result = s.failure_ids(xml, self.selected)[0]
+            self.assertNotIn("SYNTHETIC_PRIVATE", result)
+            return result
+
+        for stage in (search, save):
+            self.assertTrue(report(frame(stage) + entry).endswith(
+                f"frames={helper}.java:{stage},UiSmokeTest.java:{entry_line}"))
+        for invalid in (frame(search).replace(UI, "wrong."),
+                        frame(search).replace(f":{search})", ":99999)"),
+                        frame(search).rstrip() + " forged\n",
+                        entry + "\nCaused by: synthetic\n" + frame(search)):
+            self.assertNotIn(helper, report(invalid + entry))
+        self.assertNotIn(helper, report(frame(search) + entry, KNOWN))
+        self.assertNotIn(helper, report(frame(search)))
+        encoded = suite([row(SMOKE, method, "failure",
+                             "java.lang.AssertionError: SYNTHETIC_PRIVATE\n" + frame(search) + entry)], failures=1)
+        self.assertNotIn(helper, s.failure_ids(encoded.replace(b"\n", b"&#10;", 1), self.selected)[0])
+
     def test_actual_selected_source_names_cover_required_and_optional_methods(self):
         all_methods = s.selected_methods(",".join(sorted(s.CLASSES)))
         runner = (s.ROOT/"scripts/ui/run-on-device.sh").read_text()

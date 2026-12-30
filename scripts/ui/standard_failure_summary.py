@@ -363,6 +363,8 @@ def failure_ids(xml_bytes, selected):
                     BASE + "ui.ReplyPreferencesDeviceContract",
                 (BASE + "ui.UiSmokeTest", "playerMoreSortViaActualSettingsAndDrag"):
                     BASE + "ui.PlayerMoreSortTouch",
+                (BASE + "ui.UiSmokeTest", "settingsHomeLayoutUsesActualSearchAndTouch"):
+                    BASE + "ui.SettingsHomeLayoutContract",
             }.get(key)
             if fixed and helper is not None:
                 raw = bounded(SOURCE / Path(*helper.split(".")).with_suffix(".java"), SOURCE_LIMIT)

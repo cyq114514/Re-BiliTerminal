@@ -12,7 +12,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.uiautomator.UiDevice;
 
@@ -25,6 +27,7 @@ import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Real Standard settings search, dialog touch, moved page navigation and reset on the disposable guest. */
 final class SettingsHomeLayoutContract {
@@ -58,7 +61,12 @@ final class SettingsHomeLayoutContract {
                 ((InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE))
                         .hideSoftInputFromWindow(input.getWindowToken(), 0);
             });
-            PlayerMoreSortTouch.tapLabel(inst, search.get(), TITLE, capture, "search-entry");
+            // The input deliberately still contains exactly TITLE. An unrestricted text
+            // search returns the EditText before the visible RecyclerView result.
+            // This witnesses the old ambiguity, rather than avoiding it with a shorter query.
+            verifySearchTarget(inst, search.get());
+            PlayerMoreSortTouch.tapScopedLabel(inst, search.get(), R.id.recyclerView, R.id.resultTitle,
+                    TITLE, capture, "search-entry");
             home = inst.waitForMonitorWithTimeout(homeMonitor, 10000);
             check(home != null && home.getClass() == SettingMainActivity.class, "actual search route");
             int window = -1;
@@ -111,6 +119,29 @@ final class SettingsHomeLayoutContract {
                 if (scenario != null) scenario.close();
             }
         }
+    }
+
+    private static void verifySearchTarget(Instrumentation inst, Activity search) throws Exception {
+        PlayerMoreSortTouch.await(() -> {
+            AtomicBoolean ready = new AtomicBoolean();
+            inst.runOnMainSync(() -> {
+                EditText field = search.findViewById(R.id.searchInput);
+                RecyclerView list = search.findViewById(R.id.recyclerView);
+                if (list == null || list.getAdapter() == null || list.isComputingLayout()
+                        || list.hasPendingAdapterUpdates()) return;
+                check(field != null && field.isShown() && TITLE.contentEquals(field.getText()),
+                        "synthetic same-text input witness");
+                check(list.getAdapter().getItemCount() == 1, "one real editor search result expected");
+                View result = PlayerMoreSortTouch.findText(list, R.id.resultTitle, TITLE);
+                if (result == null) return; // await real attached row layout
+                check(PlayerMoreSortTouch.findText(search.findViewById(android.R.id.content), TITLE) == field,
+                        "unscoped selection must witness the original wrong input target");
+                check(result instanceof TextView && result != field && !(result instanceof EditText)
+                        && result.isShown(), "scoped selection must resolve the separate actual result label");
+                ready.set(true);
+            });
+            return ready.get();
+        },5000,"real same-text search target witness unavailable");
     }
 
     private static void assertOrder(Instrumentation inst, Activity owner, boolean moved) {
