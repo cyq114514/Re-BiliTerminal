@@ -14,6 +14,15 @@ LANES = {
 }
 
 
+def diagnostic_subject(env):
+    # Direct invocation and package imports are both used by the existing harness.
+    if __package__:
+        from .hiwear_round_diagnostic import subject
+    else:
+        from hiwear_round_diagnostic import subject
+    return subject(env)
+
+
 def select(device, env):
     if env.get("GITHUB_ACTIONS") != "true":
         return None  # local/manual diagnostics keep their existing report semantics
@@ -24,7 +33,8 @@ def select(device, env):
     if workflow == repository + "/.github/workflows/watch-acceptance.yml" and env.get("UI_ACCEPTANCE_RUN") == "true":
         return None  # separate measured profiles; never relabel them as standard lanes
     if workflow != repository + "/.github/workflows/ci.yml":
-        raise ValueError("unclassified hosted workflow; register a lane explicitly")
+        if device.get("device_id") != "round-watch" or not diagnostic_subject(env):
+            raise ValueError("unclassified hosted workflow; register a lane explicitly")
     lane = device["device_id"]
     actual = (device["sdk"], device["target"], device["arch"], device["profile"], device["round"],
               "watch" in device["characteristics"].split(","))
@@ -37,6 +47,8 @@ def select(device, env):
 
 
 def materialize(device, env, watch_visual_audit, dest):
+    if watch_visual_audit and env.get("GITHUB_WORKFLOW_REF", "").split("@")[0].endswith("/hiwear-round-once.yml"):
+        raise ValueError("diagnostic is not an opt-in visual acceptance lane")
     selected = select(device, env)
     if selected is None:
         return None

@@ -25,6 +25,8 @@ ROTARY = TEST + "/com.RobinNotBad.BiliClient.ui.RotaryFixtureImeService"
 STOCK = {"com.google.android.inputmethod.latin", "com.android.inputmethod.latin",
          "com.google.android.apps.handwriting.ime"}
 
+from contracts.hiwear_round_diagnostic import subject as diagnostic_subject
+
 MAX_BASELINE=32768
 BASELINE_KEYS={"schema","route","binding","original","originalHidden","state","observed","observedHidden","restored","restoredHidden"}
 
@@ -43,7 +45,8 @@ def guest(call=adb):
             and os.environ.get("UI_API") == "30" and profile in expected
             and os.environ.get("UI_TARGET")=="android-wear" and os.environ.get("UI_ARCH")=="x86"
             and (os.environ.get("UI_PROFILE"),os.environ.get("UI_ROUND"))==expected[profile]
-            and avd==profile and workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
+            and avd==profile and (workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
+                                  or diagnostic_subject(os.environ))
             and bool(workflow.partition("@")[2])
             and os.environ.get("UI_PKG", TARGET) == TARGET
             and serial in {"emulator-5554", "emulator-5556"} and pinned==serial
