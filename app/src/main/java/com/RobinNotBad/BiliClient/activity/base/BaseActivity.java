@@ -782,11 +782,11 @@ public class BaseActivity extends AppCompatActivity {
             return super.dispatchGenericMotionEvent(ev);
         }
 
-        //快捷面板展开时表冠优先沿弧滚动面板（用户已主动呼出面板）。
+        //快捷面板展开时表冠优先沿弧滚动面板（与全局表冠开关一致：关闭表冠适配后不再响应）。
         //面板滚到头返回 false，事件继续走下面的页面滚动。
         //表冠步进复用 RoundPlayerUi.CrownSteps：按「通用」档灵敏度折算成整槽，
         //并对鼠标式表冠爆发限速；面板自身只消费折算后的槽位数。
-        if (isRotary && sdkOk && isQuickPanelShowing()) {
+        if (isRotary && sdkOk && enabled && isQuickPanelShowing()) {
             int axisPanel = RoundPlayerUi.takeCrownSteps(
                     quickPanelCrownSteps, ev, RoundPlayerUi.CrownTarget.LIST);
             if (axisPanel != 0 && quickPanel.onCrownScroll(axisPanel)) {
