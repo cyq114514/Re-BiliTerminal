@@ -400,12 +400,18 @@ for mode in "${modes[@]}"; do
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
 midplay_failed=0
-for lane in midplay midplay-indexed; do
+midplay_lanes=(midplay midplay-indexed)
+if [[ "$api" != 19 ]]; then midplay_lanes+=(midplay-tail-off midplay-tail-on); fi
+for lane in "${midplay_lanes[@]}"; do
     evidence="$out/$lane.txt"
     if ! timeout 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${short_spec[0]}" -e vx "${short_spec[1]}" -e ai "${short_spec[2]}" -e ax "${short_spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then midplay_failed=1; fi
     if ! grep -F "PASS DASH-MIDPLAY api=$api " "$evidence"; then midplay_failed=1; fi
+    case "$lane" in
+        midplay-tail-off) grep -F "PASS DASH-MIDPLAY api=$api tail=off replay=true crossed=" "$evidence" || midplay_failed=1 ;;
+        midplay-tail-on) grep -E "PASS DASH-MIDPLAY api=$api indexed=true replay=true samePlayer=true sameProxy=true .* tail=on prefix=1024 served=3" "$evidence" || midplay_failed=1 ;;
+    esac
     if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then midplay_failed=1; fi
 done
 test "$midplay_failed" = 0

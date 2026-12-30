@@ -79,12 +79,47 @@ final class MidplayResumeCheck {
         }
     }
 
+    private static final int PREFIX=1024;
+    private boolean tail, parallel;
+    private final AtomicInteger warm=new AtomicInteger(), served=new AtomicInteger();
+    private final CountDownLatch prefixes=new CountDownLatch(2);
+
+    void tailScenario(boolean enabled) { tail=true; parallel=enabled; }
+    void observe(String event,int i,long first,long bytes) {
+        if (first!=limit[i] || bytes!=PREFIX) return;
+        if ("prefetch_finish".equals(event)) {
+            mark(warm,i);
+            prefixes.countDown();
+        } else if ("prefetch_served".equals(event)) mark(served,i);
+    }
+    void awaitPrefixes() throws InterruptedException {
+        check(prefixes.await(5,TimeUnit.SECONDS) && warm.get()==3,"missing planned prefixes "+requests);
+    }
+
+    // A response shorter than the requested last subsegment is a speculative
+    // prefix. Interrupt it after 1 KiB. Only the exact suffix GET will get 503.
+    private Response shortPrefix(Response response) {
+        ResponseBody body=response.body();
+        ForwardingSource source=new ForwardingSource(body.source()) {
+            long left=PREFIX;
+            @Override public long read(Buffer sink,long count) throws IOException {
+                if (left==0) throw new IOException("synthetic truncated prefix");
+                long n=super.read(sink,Math.min(count,left));
+                if (n>0) left-=n;
+                return n;
+            }
+        };
+        return response.newBuilder().body(ResponseBody.create(body.contentType(),body.contentLength(),
+                Okio.buffer(source))).build();
+    }
+
     // Only the isolated indexed fixture client. Init/SIDX and earlier segments still use
     // the pinned local HTTPS origin. Fail subsequent Range starts, including fallback attempts.
     Response intercept(okhttp3.Interceptor.Chain chain) throws java.io.IOException {
         Request q=chain.request();
         String path=q.url().encodedPath();
-        int i="/cdn/video.mp4".equals(path)?0:"/cdn/audio.mp4".equals(path)?1:-1;
+        String root=tail?"/tail/":"/cdn/";
+        int i=(root+"video.mp4").equals(path)?0:(root+"audio.mp4").equals(path)?1:-1;
         String range=q.header("Range");
         if (i<0 || !q.url().isHttps() || !"10.0.2.2".equals(q.url().host()) || q.url().port()!=18726
                 || q.header("Cookie")!=null || q.header("Authorization")!=null
@@ -94,13 +129,16 @@ final class MidplayResumeCheck {
         }
         int from=Integer.parseInt(range.substring(6,range.indexOf('-')));
         record(i,from);
-        if (from>=limit[i] && !online) {
+        if (!online && (tail?from==limit[i]+PREFIX:from>=limit[i])) {
             awaitPlayback();
             cut(i);
             return new Response.Builder().request(q).protocol(Protocol.HTTP_1_1).code(503).message("synthetic outage")
                     .body(ResponseBody.create(null,new byte[0])).build();
         }
         Response r=chain.proceed(q);
+        if (tail && !online && from==limit[i] && r.code()==206
+                && r.body().contentLength()<data[i].length-limit[i]-1024)
+            return shortPrefix(r);
         // A loopback burst can put the demux thread inside awaitPlayback()
         // before IJK's packet-driven buffering check has started rendering.
         // Bound only pre-roll throughput. No hold on first frame, seek or replay.
@@ -348,6 +386,12 @@ final class MidplayResumeCheck {
                 s.report(inst,"moving");
                 moving.countDown();
             }
+            if (tail && !parallel && middle!=null && s.clock>8500 && s.playing && s.rendered) {
+                check(s.player==middle.player && s.proxy==core && !s.error && !s.finished,"control session changed");
+                naturalEndAndReplay(inst,page,s);
+                check(cuts.get()==0 && invalid.get()==0 && warm.get()==0 && served.get()==0,"control used prefix");
+                return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" tail=off replay=true crossed="+s.clock;
+            }
             if (s.error || (s.ready && !s.playing && s.paused)) break;
             // The single-file demuxer can keep the play intent set while its
             // clock is frozen. Exercise the actual pause gesture in that state.
@@ -372,6 +416,12 @@ final class MidplayResumeCheck {
         check(middle!=null && s.player==middle.player && s.proxy!=null && s.proxy==middle.proxy && (core==null || s.proxy==core)
                 && s.ready && !s.error && s.paused && !s.playing && s.focus && cuts.get()>=2 && mask.get()==3
                 && s.clock>=4500 && s.clock<9000 && s.duration>=11000,"no middle stop cuts="+cuts.get()+" mask="+mask+" invalid="+invalid+" tracks="+requests);
+        if (tail) {
+            check(parallel && served.get()==3 && warm.get()==3,"missing delivered prefixes");
+            Bundle evidence=new Bundle();
+            evidence.putString("stream","\nMIDPLAY tail prefix=1024 served=3 suffix503="+cuts.get()+" tracks="+requests+"\n");
+            inst.sendStatus(0,evidence);
+        }
         if (pauseGesture>=0) {
             check(s.gesture>pauseGesture && !s.finished,"missing pause gesture");
             // PlayerActivity ignores further gestures inside its 400 ms debounce.
@@ -425,7 +475,7 @@ final class MidplayResumeCheck {
                     return "PASS DASH-MIDPLAY api="+Build.VERSION.SDK_INT+" indexed="+(core!=null)
                             +" replay=true "+(core!=null?"samePlayer=true sameProxy=true":"retired=true sameTracks=true")
                             +" before="+s.clock+" after="+after.clock
-                            +" cuts="+cuts.get()+" restored="+restored.get();
+                            +" cuts="+cuts.get()+" restored="+restored.get()+(tail?" tail=on prefix=1024 served=3":"");
                 }
             }
             SystemClock.sleep(60);
