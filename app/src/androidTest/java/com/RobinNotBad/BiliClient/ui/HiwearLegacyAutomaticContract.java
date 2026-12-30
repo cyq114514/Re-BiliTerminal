@@ -228,16 +228,24 @@ final class HiwearLegacyAutomaticContract {
             step("recommend-retire");
             receipt("recommend",page,read,4);retire(page);page=null;
             step("reopen");
-            page=open(MenuActivity.class);badge(page,true,"reopen");assertEquals(4,calls.get());
-            main(()->p.edit().putBoolean(AUTO,false).apply());badge(page,true,"off");
+            page=open(MenuActivity.class);
+            step("reopen-badge");
+            badge(page,true,"reopen");assertEquals(4,calls.get());
+            step("disable");
+            main(()->p.edit().putBoolean(AUTO,false).apply());
+            step("disabled-badge");
+            badge(page,true,"off");
+            step("disabled-state");
             assertFalse(p.getBoolean(AUTO,true));
             main(() -> assertNull(dialog()));
             assertFalse(inFlight.get());
             assertEquals(key(1), p.getString("hiwear_notice_important",""));
             assertEquals(key(3), p.getString(MINOR,""));
             assertEquals(key(2),p.getString(READ,""));assertEquals(4,calls.get());assertEquals(0,invalid.get());
+            step("disabled-owner");
             OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
             status("HIWEAR_AUTO_OFF "+shape+"-180 requests=4 read=1 badge=1 popup=0 active=0");
+            step("off-reported");
         }catch(Throwable failure){
             primary=failure;
             feedGate.complete(false);
