@@ -153,13 +153,6 @@ for shape in square round; do
             || [[ $(grep -c '^INSTRUMENTATION_CODE: -1$' "$out/au-round-animation.txt") != 1 ]] \
             || [[ $(grep -v '^$' "$out/au-round-animation.txt" | tail -n1) != 'INSTRUMENTATION_CODE: -1' ]]; then
             au_failed=1
-            # Only the failed round-to-square same-native assertion needs this
-            # small console receipt. The original artifact/acceptance stays red;
-            # never dump raw audio-diag or use diagnostic output to pass a lane.
-            if grep -Eq 'actual native audio owner changed: (round page closed|square motion start|square motion after refresh) expected=-?[0-9]+ actual=-?[0-9]+' "$out/au-round-animation.txt"; then
-                python3 "$script/cover-lifecycle-evidence.py" --transition-failure "$out/au-round-animation-logcat.txt" ||
-                    echo 'AU_COVER_FAILURE ownerScope=unknown eventScope=unknown completion=unknown'
-            fi
             # The exact failed control's own diagnostic, if actually witnessed.
             # Unlike normal animation frames this is failure-only, never required.
             if python3 -B scripts/ui/focus_failure_evidence.py check au "$out/au-round-animation.txt"; then
@@ -167,6 +160,13 @@ for shape in square round; do
                     tr -d '\r\n' | python3 -B scripts/ui/focus_failure_evidence.py copy au \
                       "$out/au-round-animation.txt" "$out/au-animation-music-focus-timeout-failure.png" ||
                     echo 'owned focus diagnostic transport unavailable'
+            fi
+            # Only the failed round-to-square same-native assertion needs this
+            # small console receipt. The original artifact/acceptance stays red;
+            # never dump raw audio-diag or use diagnostic output to pass a lane.
+            if grep -Eq 'actual native audio owner changed: (round page closed|square motion start|square motion after refresh) expected=-?[0-9]+ actual=-?[0-9]+' "$out/au-round-animation.txt"; then
+                python3 "$script/cover-lifecycle-evidence.py" --transition-failure "$out/au-round-animation-logcat.txt" ||
+                    echo 'AU_COVER_FAILURE ownerScope=unknown eventScope=unknown completion=unknown'
             fi
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.

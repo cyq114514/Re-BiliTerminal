@@ -126,9 +126,9 @@ class OldAutoWarningGuardTest(unittest.TestCase):
         self.assertIn("warningRecovery.begin(SystemClock.uptimeMillis(),titleDeadline)",guarded)
         self.assertIn("warningRecovery.completed(Api28DebugWarning.acknowledge(runner))",guarded)
         self.assertIn("final long titleDeadline=SystemClock.uptimeMillis()+15000",source)
-        self.assertIn("if(score[0]<.45||score[1]<20)",source)
+        self.assertIn("accepted=!(score[0]<.45||score[1]<20);",source)
         title=source.split("while(SystemClock.uptimeMillis()<titleDeadline)",1)[1].split("if(titleSha==null)",1)[0]
-        frame=title.split("Bitmap shot=realFrame(o,g,titleProof)",1)[1].split('titleSha=save(phase,"title",shot)',1)[0]
+        frame=title.split("try(FixtureFrame shot=realFrame(o,g,titleProof))",1)[1].split('titleSha=save(phase,"title",shot.bitmap)',1)[0]
         self.assertIn("SystemClock.uptimeMillis()>=titleDeadline",frame)
         self.assertIn("titleProof.lateFrame();break;",frame)
         self.assertIn("long remaining=titleDeadline-SystemClock.uptimeMillis()",title)

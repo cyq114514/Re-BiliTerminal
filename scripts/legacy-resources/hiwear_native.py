@@ -14,6 +14,11 @@ STEPS.insert(STEPS.index("recommend-title")+1, "recommend-feed")
 # Last observed checkpoint only. Never infer that cleanup completed from the last one.
 STEPS.extend(("reopen-badge", "disable", "disabled-badge", "disabled-state",
               "disabled-owner", "off-reported"))
+# Historical red receipts keep their original exact sequence. New runs only
+# report a verified fixture frame boundary; they never claim an explicit GC.
+NATURAL_STEPS = STEPS.copy()
+NATURAL_STEPS[STEPS.index("menu-collect")] = "menu-frame-check"
+NATURAL_STEPS[STEPS.index("menu-gc-returned")] = "menu-frames-released"
 LIBS = {"libc", "libart", "libhwui", "libandroid_runtime", "libskia", "libbinder",
         "libgui", "libGLESv2", "libGLESv2_enc", "libEGL", "libutils", "libui",
         "libandroidfw", "libjavacore", "libcrypto", "libssl", "libcutils", "libicuuc"}
@@ -36,7 +41,9 @@ def classify(result, suite, raw):
         item = re.fullmatch(r"[IF]/DEBUG *\( *"+PID+r"\): ([ -~]{1,1024})", line)
         if item and steps:
             debug.append(item.groups())
-    if not steps or [s for _,s in steps] != STEPS[:len(steps)] or len({pid for pid,_ in steps}) != 1:
+    phases = [s for _,s in steps]
+    if (not steps or not any(phases == order[:len(phases)] for order in (STEPS, NATURAL_STEPS))
+            or len({pid for pid,_ in steps}) != 1):
         return
     pid, phase = steps[-1]
     summary = "API21 native lastStep="+phase
