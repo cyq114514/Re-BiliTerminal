@@ -166,6 +166,68 @@ class StandardFailureSummaryTest(unittest.TestCase):
                              "java.lang.AssertionError: SYNTHETIC_PRIVATE\n" + frame(search) + entry)], failures=1)
         self.assertNotIn(helper, s.failure_ids(encoded.replace(b"\n", b"&#10;", 1), self.selected)[0])
 
+    def test_settings_home_back_receipt_is_original_fixed_phase_only(self):
+        method = "settingsHomeLayoutUsesActualSearchAndTouch"
+        key = (SMOKE, method)
+        contract, sort = "SettingsHomeLayoutContract", "PlayerMoreSortTouch"
+
+        def site(name, statement):
+            path = s.SOURCE / "com/RobinNotBad/BiliClient/ui" / (name + ".java")
+            found = [i for i, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                     if text.strip() == statement]
+            self.assertEqual(len(found), 1)
+            return found[0]
+
+        def frame(cls, name, at):
+            return f" at {UI}{cls}.{name}({cls}.java:{at})\n"
+
+        entry = frame("UiSmokeTest", method,
+                      site("UiSmokeTest", "SettingsHomeLayoutContract.run(InstrumentationRegistry.getInstrumentation());"))
+        ret = frame(sort, "ownedWindow",
+                    site(sort, '}catch(AssertionError failure){throw new AssertionError(failure.getMessage()+" "+detail,failure);}'))
+        ret += frame(contract, "awaitHomeAfterResetBack",
+                     site(contract, "private static void awaitHomeAfterResetBack(Instrumentation inst, Activity home) throws Exception {") + 1)
+        ret += frame(contract, "run", site(contract, "awaitHomeAfterResetBack(inst, home);")) + entry
+        before = frame(contract, "dialogAction", site(contract,
+                       'if (hardwareBack) throw new AssertionError("new focused reset draft not confirmed before Back");'))
+        before += frame(contract, "cancelResetDraftWithBack", site(contract,
+                        'dialogAction(inst, owner, retiringWindow, "保存排列", prefs, savedLayout);'))
+        before += frame(contract, "run", site(contract,
+                        "cancelResetDraftWithBack(inst, home, window, prefs, savedLayout);")) + entry
+
+        wait_header = "java.lang.AssertionError: new focused reset draft not confirmed before Back"
+        own_header = "java.lang.AssertionError: no two same-window focused application observations expected=SettingMainActivity "
+        original = own_header + "decor=51234 active=64321 fresh=true samePackage=true rootVisible=false"
+        detail = ("decor=-1 active=64321 fresh=true samePackage=true rootVisible=true "
+                  "localFocus=false decorFocus=false attached=false token=false shown=false finishing=true destroyed=true localNodeId=-1")
+        for header, stack, expected in (
+                (wait_header, before, "phase=draft-unconfirmed"),
+                (original, ret, "phase=return-unconfirmed decorDefined=true activeDefined=true sameWindow=false fresh=true samePackage=true rootVisible=false"),
+                (own_header + detail, ret, "phase=return-unconfirmed decorDefined=false activeDefined=true sameWindow=false fresh=true samePackage=true rootVisible=true localFocus=false decorFocus=false attached=false token=false shown=false finishing=true destroyed=true")):
+            with self.subTest(expected=expected):
+                trace = header + "\n" + stack
+                receipt = s.settings_home_back_primary(key, trace)
+                self.assertEqual(receipt, "settings-home reset-back " + expected)
+                xml = suite([row(*key, "failure", trace)], failures=1)
+                out = s.failure_ids(xml, self.selected)
+                self.assertEqual(len(out), 1)
+                self.assertTrue(out[0].endswith(receipt))
+                for secret in ("51234", "64321", "localNodeId", "SYNTHETIC_PRIVATE"):
+                    self.assertNotIn(secret, out[0])
+                self.assertNotIn("settings-home reset-back", s.failure_ids(xml.replace(b"\n", b"&#10;", 1), self.selected)[0])
+                self.assertEqual(s.settings_home_back_primary((SMOKE, KNOWN), trace), "")
+                for bad in (trace[:-1], trace.replace(header, header+" FORGED", 1),
+                            trace.replace(UI+contract+".run", "wrong.Contract.run"),
+                            header+"\nCaused by: synthetic\n"+stack):
+                    self.assertEqual(s.settings_home_back_primary(key, bad), "")
+        for incomplete in (own_header + "decor=-1 active=64321 fresh=true samePackage=true rootVisible=true",
+                           original + " " + detail,
+                           original.replace("51234", "9999999999"),
+                           own_header + detail.replace("decor=-1", "decor=51234", 1)):
+            self.assertEqual(s.settings_home_back_primary(key, incomplete+"\n"+ret), "")
+        self.assertEqual(s.settings_home_back_primary(key, wait_header+"\n"+ret), "")
+        self.assertEqual(s.settings_home_back_primary(key, original+"\n"+before), "")
+
     def test_actual_selected_source_names_cover_required_and_optional_methods(self):
         all_methods = s.selected_methods(",".join(sorted(s.CLASSES)))
         runner = (s.ROOT/"scripts/ui/run-on-device.sh").read_text()

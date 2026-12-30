@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -78,6 +79,8 @@ final class SettingsHomeLayoutContract {
             pick(inst, home, window, "保存排列");
             PlayerMoreSortTouch.ownedWindow(inst, home);
             check(prefs.contains(KEY), "real save must persist layout");
+            String savedLayout = prefs.getString(KEY, null);
+            check(savedLayout != null, "persisted layout witness");
             assertOrder(inst, home, true);
 
             PlayerMoreSortTouch.tapLabel(inst, home, "音量与音频", capture, "moved-audio");
@@ -88,21 +91,26 @@ final class SettingsHomeLayoutContract {
             inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             PlayerMoreSortTouch.ownedWindow(inst, home);
 
-            // Exercise the fixed editor entry itself and the transactional restore.
-            PlayerMoreSortTouch.tapLabel(inst, home, TITLE, capture, "fixed-editor");
-            window = pick(inst, home, -1, "恢复默认排列");
-            check(prefs.contains(KEY), "reset is only a draft");
-            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-            PlayerMoreSortTouch.ownedWindow(inst, home);
-            assertOrder(inst, home, true);
-            check(prefs.contains(KEY), "Back must preserve saved layout");
+            // Subscribe before opening the editor and keep reporting through the final restore.
+            // The observer is not itself window ownership and is never toggled after Back to
+            // manufacture a favorable sample. Reuse the existing scoped subscription.
+            try (HiwearWindowObserver ignored = HiwearWindowObserver.open(inst.getUiAutomation())) {
+                // The reset click returns the retiring dialog ID, not proof of the new draft.
+                PlayerMoreSortTouch.tapLabel(inst, home, TITLE, capture, "fixed-editor");
+                window = pick(inst, home, -1, "恢复默认排列");
+                check(savedLayout.equals(prefs.getString(KEY, null)), "reset is only a draft");
+                cancelResetDraftWithBack(inst, home, window, prefs, savedLayout);
+                awaitHomeAfterResetBack(inst, home);
+                assertOrder(inst, home, true);
+                check(savedLayout.equals(prefs.getString(KEY, null)), "Back must preserve saved layout");
 
-            PlayerMoreSortTouch.tapLabel(inst, home, TITLE, null, null);
-            window = pick(inst, home, -1, "恢复默认排列");
-            pick(inst, home, window, "保存排列");
-            PlayerMoreSortTouch.ownedWindow(inst, home);
-            check(!prefs.contains(KEY), "explicit reset save removes only order");
-            assertOrder(inst, home, false);
+                PlayerMoreSortTouch.tapLabel(inst, home, TITLE, null, null);
+                window = pick(inst, home, -1, "恢复默认排列");
+                pick(inst, home, window, "保存排列");
+                PlayerMoreSortTouch.ownedWindow(inst, home);
+                check(!prefs.contains(KEY), "explicit reset save removes only order");
+                assertOrder(inst, home, false);
+            }
         } finally {
             inst.removeMonitor(homeMonitor);
             inst.removeMonitor(playerMonitor);
@@ -157,14 +165,34 @@ final class SettingsHomeLayoutContract {
         });
     }
 
+    // Separate diagnostic callsite; retain the original exact same-window observation and deadline.
+    private static void awaitHomeAfterResetBack(Instrumentation inst, Activity home) throws Exception {
+        PlayerMoreSortTouch.ownedWindow(inst, home);
+    }
+
+    private static void cancelResetDraftWithBack(Instrumentation inst, Activity owner, int retiringWindow,
+                                                  SharedPreferences prefs, String savedLayout) {
+        // "保存排列" is absent in an untouched editor, and appears only after the reset was
+        // staged. Never send Back to an old dialog, obscured dialog or the Settings page.
+        check(retiringWindow >= 0 && savedLayout != null, "reset source witness");
+        dialogAction(inst, owner, retiringWindow, "保存排列", prefs, savedLayout);
+    }
+
     /** Scroll only the exact active app dialog list. Its Cancel may be offscreen in compact mode. */
     private static int pick(Instrumentation inst, Activity owner, int previousWindow, String label) {
+        return dialogAction(inst, owner, previousWindow, label, null, null);
+    }
+
+    private static int dialogAction(Instrumentation inst, Activity owner, int previousWindow, String label,
+                                     SharedPreferences backPrefs, String savedLayout) {
+        boolean hardwareBack = backPrefs != null;
         String pkg = owner.getPackageName();
         Rect last = null;
-        int lastWindow = -1, settled = 0;
+        int lastWindow = -1, settled = 0, poll = 0, lastTargetPoll = -1;
         long end = SystemClock.uptimeMillis() + 16000;
         do {
             SystemClock.sleep(180);
+            poll++;
             if (owner.hasWindowFocus() || owner.isFinishing() || owner.isDestroyed()) continue;
             AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
             if (root == null) continue;
@@ -172,6 +200,7 @@ final class SettingsHomeLayoutContract {
                 if (!root.refresh() || !root.isVisibleToUser() || !samePackage(root, pkg)
                         || root.getWindowId() == previousWindow) continue;
                 int current = root.getWindowId();
+                if (hardwareBack && !focusedApplication(root, current)) continue;
                 List<AccessibilityNodeInfo> lists = root.findAccessibilityNodeInfosByViewId(pkg + ":id/dialog_list");
                 try {
                     if (lists.size() != 1) continue;
@@ -196,17 +225,29 @@ final class SettingsHomeLayoutContract {
                         } finally { node.recycle(); }
                     }
                     if (target != null) {
-                        if (current == lastWindow && target.equals(last)) settled++; else settled = 1;
+                        if (current == lastWindow && target.equals(last)
+                                && (!hardwareBack || lastTargetPoll == poll - 1)) settled++;
+                        else settled = 1;
                         last = target; lastWindow = current;
+                        lastTargetPoll = poll;
                         if (settled < 2) continue;
                         // The exact dialog still owns the visible coordinate immediately before real touch.
                         AccessibilityNodeInfo now = inst.getUiAutomation().getRootInActiveWindow();
                         if (now == null) continue;
                         boolean same;
-                        try { same = now.refresh() && current == now.getWindowId() && samePackage(now, pkg); }
-                        finally { now.recycle(); }
+                        try {
+                            same = now.refresh() && current == now.getWindowId() && samePackage(now, pkg)
+                                    && (!hardwareBack || (now.isVisibleToUser() && focusedApplication(now, current)));
+                        } finally { now.recycle(); }
                         if (!same) continue;
-                        check(UiDevice.getInstance(inst).click(target.centerX(), target.centerY()), "real dialog touch");
+                        if (hardwareBack) {
+                            check(savedLayout.equals(backPrefs.getString(KEY, null)), "reset draft must not persist");
+                            check(!owner.hasWindowFocus() && !owner.isFinishing() && !owner.isDestroyed(),
+                                    "reset draft lost owner before hardware Back");
+                            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+                        } else {
+                            check(UiDevice.getInstance(inst).click(target.centerX(), target.centerY()), "real dialog touch");
+                        }
                         return current;
                     }
                     last = null; settled = 0;
@@ -216,7 +257,17 @@ final class SettingsHomeLayoutContract {
                 } finally { for (AccessibilityNodeInfo list : lists) list.recycle(); }
             } finally { root.recycle(); }
         } while (SystemClock.uptimeMillis() < end);
+        if (hardwareBack) throw new AssertionError("new focused reset draft not confirmed before Back");
         throw new AssertionError("owned editor action not reachable: " + label);
+    }
+
+    private static boolean focusedApplication(AccessibilityNodeInfo node, int expected) {
+        AccessibilityWindowInfo window = node.getWindow();
+        if (window == null) return false;
+        try {
+            return window.getId() == expected && window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                    && window.isActive() && window.isFocused();
+        } finally { window.recycle(); }
     }
 
     private static boolean samePackage(AccessibilityNodeInfo node, String pkg) {

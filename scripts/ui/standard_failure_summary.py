@@ -316,6 +316,86 @@ def offline_reach_primary(key, node, trace):
     return ""
 
 
+def settings_home_back_primary(key, trace):
+    """Bounded classification of the original failing reset-draft/Back stage only."""
+    smoke = BASE + "ui.UiSmokeTest"
+    method = "settingsHomeLayoutUsesActualSearchAndTouch"
+    contract = BASE + "ui.SettingsHomeLayoutContract"
+    helper = BASE + "ui.PlayerMoreSortTouch"
+    if key != (smoke, method) or not trace.endswith("\n") or "\r" in trace:
+        return ""
+    lines = trace.split("\n")
+    if len(lines) < 6 or len(lines[0]) > 2048:
+        return ""
+
+    def source(classname):
+        raw = bounded(SOURCE / Path(*classname.split(".")).with_suffix(".java"), SOURCE_LIMIT)
+        return raw.decode("utf-8").splitlines() if raw is not None else []
+
+    def site(body, statement):
+        found = [i for i, line in enumerate(body, 1) if line.strip() == statement]
+        return found[0] if len(found) == 1 else None
+
+    def matches(line, cls, name, at):
+        if at is None:
+            return False
+        frame = f"{cls}.{name}({cls.rsplit('.', 1)[1]}.java:{at})"
+        return re.fullmatch(r"[ \t]+at " + re.escape(frame), line) is not None
+
+    try:
+        ui, layout, sort = source(smoke), source(contract), source(helper)
+        entry = site(ui, "SettingsHomeLayoutContract.run(InstrumentationRegistry.getInstrumentation());")
+        if not matches(lines[4], smoke, method, entry):
+            return ""
+        if lines[0] == "java.lang.AssertionError: new focused reset draft not confirmed before Back":
+            timeout = site(layout, 'if (hardwareBack) throw new AssertionError("new focused reset draft not confirmed before Back");')
+            delegate = site(layout, 'dialogAction(inst, owner, retiringWindow, "保存排列", prefs, savedLayout);')
+            caller = site(layout, "cancelResetDraftWithBack(inst, home, window, prefs, savedLayout);")
+            if (matches(lines[1], contract, "dialogAction", timeout)
+                    and matches(lines[2], contract, "cancelResetDraftWithBack", delegate)
+                    and matches(lines[3], contract, "run", caller)):
+                return "settings-home reset-back phase=draft-unconfirmed"
+            return ""
+        owner_start = site(layout, "private static void awaitHomeAfterResetBack(Instrumentation inst, Activity home) throws Exception {")
+        if owner_start is None or layout[owner_start].strip() != "PlayerMoreSortTouch.ownedWindow(inst, home);":
+            return ""
+        catch = site(sort, '}catch(AssertionError failure){throw new AssertionError(failure.getMessage()+" "+detail,failure);}')
+        caller = site(layout, "awaitHomeAfterResetBack(inst, home);")
+        if not (matches(lines[1], helper, "ownedWindow", catch)
+                and matches(lines[2], contract, "awaitHomeAfterResetBack", owner_start + 1)
+                and matches(lines[3], contract, "run", caller)):
+            return ""
+    except (OSError, UnicodeError, IndexError):
+        return ""
+
+    number = r"-1|0|[1-9][0-9]{0,9}"
+    flag = r"true|false"
+    # Exact final observation from ownedWindow; no subsequent re-observation,
+    # no raw window IDs, arbitrary text, package names or device-supplied reason strings.
+    match = re.fullmatch(
+        r"java\.lang\.AssertionError: no two same-window focused application observations "
+        + rf"expected=SettingMainActivity decor=({number}) active=({number}) fresh=({flag}) "
+        + rf"samePackage=({flag}) rootVisible=({flag})"
+        + rf"(?: localFocus=({flag}) decorFocus=({flag}) attached=({flag}) token=({flag}) "
+          rf"shown=({flag}) finishing=({flag}) destroyed=({flag}) localNodeId=({number}))?", lines[0])
+    if match is None:
+        return ""
+    decor, active, fresh, same, visible, local, decor_focus, attached, token, shown, finishing, destroyed, local_id = match.groups()
+    decor, active = int(decor), int(active)
+    if max(decor, active, int(local_id) if local_id is not None else -1) > 2147483647:
+        return ""
+    if (decor < 0) != (local is not None):
+        return ""
+    output = ("settings-home reset-back phase=return-unconfirmed"
+              + f" decorDefined={str(decor >= 0).lower()} activeDefined={str(active >= 0).lower()}"
+              + f" sameWindow={str(decor >= 0 and decor == active).lower()} fresh={fresh}"
+              + f" samePackage={same} rootVisible={visible}")
+    if local is not None:
+        output += (f" localFocus={local} decorFocus={decor_focus} attached={attached} token={token}"
+                   f" shown={shown} finishing={finishing} destroyed={destroyed}")
+    return output
+
+
 def failure_ids(xml_bytes, selected):
     suite = original_suite(xml_bytes, exact_outer=True)
     if suite is None or not selected:
@@ -387,6 +467,9 @@ def failure_ids(xml_bytes, selected):
             retirement = sort_recreate_primary(key, trace)
             if retirement:
                 line += " " + retirement
+            reset = settings_home_back_primary(key, trace)
+            if reset:
+                line += " " + reset
         failures.append(line)
     return failures[:MAX_FAILURES]
 
