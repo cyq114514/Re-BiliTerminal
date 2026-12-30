@@ -115,7 +115,8 @@ def sort_recreate_primary(key, trace):
             return found[0] if len(found) == 1 else None
         failed = site(helper, {
             '}catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}',
-            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'})
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);',
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);'})
         recreate = site(helper, {"awaitSortRetired(inst,beforeWindow,null,pages);"})
         scale = None
         for label, call in (("100", "PlayerMoreSortTouch.runSettings(inst,1.0f,false);"),
@@ -155,8 +156,18 @@ def sort_recreate_primary(key, trace):
     state = (f"sort recreation scale={scale} destroyed={destroyed} detached={detached} sameDecor={same}"
              f" correctOwner={correct} nextDefined={str(following >= 0).lower()}"
              f" reusedId={str(following == old).lower()}")
+    visibility = None
+    if " sortVisibility=" in tail:
+        if tail.count(" sortVisibility=") != 1:
+            return ""
+        tail, visibility = tail.rsplit(" sortVisibility=", 1)
+        witness = re.fullmatch(r"unknown|local=(?:true|false) refreshed=false oldAbsent=true "
+                               r"retiredLifecycle=(?:true|false) retiredDetached=(true|false|unknown) "
+                               r"retiredTokenNull=(true|false|unknown)", visibility)
+        if (not witness or (witness[1] == "unknown") != (witness[2] == "unknown")):
+            return ""
     if tail in ("", " "):
-        return state + " registrySample=false"
+        return state + " registrySample=false" if visibility is None else ""
 
     layer = (rf" \[({number})/({number}) layer={number} active=({flag}) focus=({flag}) "
              rf"bounds=Rect\(({number}), ({number}) - ({number}), ({number})\)\]")
@@ -206,6 +217,16 @@ def sort_recreate_primary(key, trace):
         if not 0 <= root_id < 2147483647 or (fields["absent"] is not None and root_id != following):
             return ""
         state += " rootIdMatches=" + str(root_id == following).lower()
+    if visibility is not None:
+        # Only the exact previous single-window high-scale recreation failure
+        # can cite this post-failure observation. Never output IDs or raw text.
+        if not (scale == "180" and destroyed == detached == "true" and same == "false"
+                and following != old and total == active == focused == exact == 1
+                and fields["oldPresent"] == "false" and root_sample and root_id == following
+                and not empty[following] and fields["fresh"] == fields["samePkg"] == "true"
+                and fields["visible"] == "false"):
+            return ""
+        state += " sortVisibility=" + visibility
     return state
 
 

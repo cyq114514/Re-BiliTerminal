@@ -38,7 +38,8 @@ class StandardFailureSummaryTest(unittest.TestCase):
             return hits[0]
         catch=site("PlayerMoreSortTouch",{
             '}catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}',
-            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'})
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);',
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);'})
         recreate=site("PlayerMoreSortTouch",{"awaitSortRetired(inst,beforeWindow,null,pages);"})
         call=site("UiSmokeTest",{"PlayerMoreSortTouch.runSettings(inst,1.0f,false);"})
         primary=(f" at {UI}PlayerMoreSortTouch.awaitSortRetired(PlayerMoreSortTouch.java:{catch})\n"
@@ -73,6 +74,15 @@ class StandardFailureSummaryTest(unittest.TestCase):
                 self.assertTrue(report[0].endswith(f" candidateBoundsEmpty={empty} rootIdMatches={matches}"))
                 for private in ("windowRoot=", "bounds=", "384", "nextId="):
                     self.assertNotIn(private, report[0])
+        witness = (" sortVisibility=local=true refreshed=false oldAbsent=true "
+                   "retiredLifecycle=true retiredDetached=true retiredTokenNull=true")
+        classified = single.replace("rootVisible=false", "rootVisible=false"+witness)
+        self.assertTrue(s.sort_recreate_primary(key, classified).endswith(witness))
+        for bad in (classified.replace("count=1", "count=2"), classified.replace("fresh=true", "fresh=false"),
+                    classified.replace("local=true", "local=SECRET"), classified.replace("retiredDetached=true","retiredDetached=unknown"),
+                    classified.replace(witness,witness+witness), classified.replace("windowRoot=18","windowRoot=19"),
+                    trace.replace("retiredRootAbsent=true","retiredRootAbsent=true"+witness)):
+            self.assertEqual(s.sort_recreate_primary(key,bad),"")
         no_root = single.replace(" windowRoot=18 fresh=true samePackage=true rootVisible=false", "")
         self.assertTrue(s.sort_recreate_primary(key, no_root).endswith("rootSample=false candidateBoundsEmpty=false"))
         no_match = no_root.replace("exact=1", "exact=0").replace("[18/1", "[19/1")
