@@ -18,6 +18,8 @@ diagnose() {
     local rc=$?
     trap - EXIT
     if (( rc != 0 )); then
+        # Report before the five best-effort probes, which may fail independently.
+        printf 'MENU_GLYPH_FAILURE phase=%s rc=%d\n' "$phase" "$rc" >&2 || :
         local shot
         for shot in menu-media-readiness-failure.png "menu-media-$shape-180.png" \
                 menu-media-"$shape"-2col-{short_video,follow_videos,movie}-180.png; do
@@ -28,21 +30,29 @@ diagnose() {
     fi
     exit "$rc"
 }
+phase=clear
 trap diagnose EXIT
 # The host captured the ordinary report already. The replay uses precisely the
 # suite's reviewed synthetic opt-outs and prior notice acknowledgment.
 adb shell pm clear "$pkg" | tr -d '\r' | grep -Fx Success
+phase=push-prefs
 adb push "$report/prefs.xml" /data/local/tmp/rebili-ui-prefs.xml >/dev/null
+phase=install-prefs
 adb shell "run-as $pkg sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/rebili-ui-prefs.xml shared_prefs/default.xml && chmod 600 shared_prefs/default.xml'"
+phase=wake
 adb shell input keyevent 224
+phase=unlock
 adb shell wm dismiss-keyguard
 cls=com.RobinNotBad.BiliClient.ui.MenuMediaGlyphDeviceTest
 method=menuMediaGlyphsAreDistinctAndNavigate
+phase=instrument
 timeout -k 5 150 adb shell am instrument -w -r -e class "$cls#$method" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$testpkg/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' > "$out/instrumentation.txt"
+phase=read-xml
 adb exec-out run-as "$pkg" cat files/ui-report/TEST-ui-smoke.xml > "$out/TEST-menu-glyphs.xml"
 # This run gets its own fresh XML + framework terminal, never the preceding suite's receipt.
+phase=verify
 python3 - "$out" "$cls" "$method" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
@@ -58,6 +68,7 @@ assert [suite.get(k) for k in ('tests','errors','failures','skipped')] == ['1','
 [case] = suite.iter('testcase')
 assert case.get('classname') == cls and case.get('name') == method and len(case) == 0 and float(case.get('time')) > 0
 PY
+phase=copy-shot
 for variant in "" "-2col-short_video" "-2col-follow_videos" "-2col-movie"; do
     name="menu-media-${shape}${variant}-180.png"
     copy_shot "$name"
