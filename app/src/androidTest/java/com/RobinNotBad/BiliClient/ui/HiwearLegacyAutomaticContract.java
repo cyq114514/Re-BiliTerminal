@@ -81,6 +81,7 @@ final class HiwearLegacyAutomaticContract {
     private final FeedGate feedGate=new FeedGate();
     private final AtomicBoolean feedRequested=new AtomicBoolean();
     private final DisplayMetrics physical=new DisplayMetrics();
+    private volatile HiwearApi21TitleDiagnostic titleDiagnostic;
 
     private HiwearLegacyAutomaticContract(Instrumentation r,String shape)throws Exception{
         runner=r;context=r.getTargetContext();this.shape=shape;round="round".equals(shape);
@@ -242,6 +243,9 @@ final class HiwearLegacyAutomaticContract {
             primary=failure;
             feedGate.complete(false);
             try{saveFailure(page);}catch(Throwable unavailable){failure.addSuppressed(unavailable);}
+            // Only after the original failure and screenshot are fixed.
+            try{collectTitleCoordinates();}
+            catch(RuntimeException|LinkageError|OutOfMemoryError unavailable){/* preserve original failure */}
             rethrow(failure);
         }finally{
             // The test owns all operations and fixture values. Always retire
@@ -285,6 +289,41 @@ final class HiwearLegacyAutomaticContract {
             else OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
             if(shot.getWidth()==physical.widthPixels&&shot.getHeight()==physical.heightPixels)save("run","failure",shot);
         }finally{shot.recycle();}
+    }
+    private void collectTitleCoordinates(){
+        HiwearApi21TitleDiagnostic d=titleDiagnostic;
+        if(d==null||!d.frozen())return;
+        // Do not change any test result or touch any window. Use one bounded
+        // post-failure diagnostic episode after the pre-existing failure PNG.
+        // All timeout/error paths retain the original failure, never log raw data.
+        AtomicReference<android.os.ParcelFileDescriptor> pipe=new AtomicReference<>();
+        long deadline=SystemClock.uptimeMillis()+3000;
+        java.util.concurrent.FutureTask<HiwearApi21TitleDiagnostic.WmsResult> work=
+                new java.util.concurrent.FutureTask<>(()->{
+                    Owned[] o={null};main(()->o[0]=observed());
+                    if(SystemClock.uptimeMillis()>=deadline||o[0]==null
+                            ||!d.matches(o[0].root,o[0].token,o[0].window)
+                            ||!exactActive(o[0],3)||!d.mayProbe())return null;
+                    HiwearApi21TitleDiagnostic.WmsResult w=d.probe(runner,
+                            Math.min(deadline,SystemClock.uptimeMillis()+1300),pipe);
+                    if(w==null||SystemClock.uptimeMillis()>=deadline||!exactActive(o[0],4))return null;
+                    return d.stableProbe(w);
+                });
+        HiwearApi21TitleDiagnostic.WmsResult witness=null;
+        try{
+            Thread worker=new Thread(work,"hiwear-api21-title-coordinates");worker.setDaemon(true);worker.start();
+            witness=work.get(3,java.util.concurrent.TimeUnit.SECONDS);
+        }catch(InterruptedException interrupted){
+            work.cancel(true);Thread.currentThread().interrupt();
+        }catch(Exception|LinkageError|OutOfMemoryError ignored){
+            work.cancel(true);
+        }finally{
+            android.os.ParcelFileDescriptor fd=pipe.getAndSet(null);
+            if(fd!=null)try{fd.close();}catch(IOException ignored){}
+        }
+        try{d.save(context.getFilesDir(),witness);}
+        catch(Exception|LinkageError|OutOfMemoryError ignored){/* preserve original failure */}
+        finally{titleDiagnostic=null;}
     }
     private Activity open(Class<? extends Activity> cls){
         Activity a=runner.startActivitySync(new Intent(context,cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -509,20 +548,27 @@ final class HiwearLegacyAutomaticContract {
         }
         finally{node.recycle();}
     }
-    private boolean exactActive(Owned o){
+    private boolean exactActive(Owned o){return exactActive(o,-1);}
+    private boolean exactActive(Owned o,int diagnosticStage){
         if(o==null)return false;
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
         if(active==null)return false;
         try{if(!active.isVisibleToUser()||active.getWindowId()!=o.window
                 ||active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName()))return false;}
         finally{active.recycle();}
-        Owned[] again={null};main(()->again[0]=observed());return o.same(again[0]);
+        Owned[] again={null};main(()->{
+            again[0]=observed();
+            HiwearApi21TitleDiagnostic diagnostic=titleDiagnostic;
+            if(diagnosticStage>=1&&diagnostic!=null&&o.same(again[0]))
+                diagnostic.observe(diagnosticStage,o.root,o.token,o.window);
+        });return o.same(again[0]);
     }
     static int titleRows(int height,int top,int bottom){
         if(height<8||top<=0||bottom>=height||bottom-top<4)return 0;
         return Math.min(height,Math.max(8,bottom+3));
     }
     private OfflineFeedDeviceEvidence.EntryTarget titleGlyph(Owned o,TitleProbe proof){
+        if(titleDiagnostic!=null)titleDiagnostic.beginPoll();
         TextView message=o.root.findViewById(R.id.dialog_message);
         if(message==null||!message.isAttachedToWindow()||message.getWindowToken()!=o.token
                 ||!message.getText().toString().startsWith("LATEST\n"))return null;
@@ -584,6 +630,7 @@ final class HiwearLegacyAutomaticContract {
                             scroll.left,scroll.top,scroll.right,scroll.bottom};
                 }catch(RuntimeException|OutOfMemoryError ignored){/* retain no partial geometry */}
             }
+            if(titleDiagnostic!=null)titleDiagnostic.observe(0,o.root,o.token,o.window);
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,mask);
         }finally{template.recycle();}
     }
@@ -640,21 +687,32 @@ final class HiwearLegacyAutomaticContract {
         return realFrame(o,glyph,null);
     }
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
-        if(!exactActive(o))return null;
+        if(!exactActive(o,proof==null?-1:1))return null;
         if(proof!=null)proof.hit(12);
         Bitmap frame=runner.getUiAutomation().takeScreenshot();
         if(frame==null)return null;
-        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o)){
+        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o,proof==null?-1:2)){
             frame.recycle();return null;
         }
         double[] score=glyph.score(frame);
-        if(proof!=null){proof.hit(13);proof.score(score,acceptedMenu,glyph,frame);}
+        if(proof!=null){proof.hit(13);proof.score(score,acceptedMenu,glyph,frame);
+            if(titleDiagnostic!=null)try{
+                titleDiagnostic.rejected(proof.count[13],o.window,proof.lastCoverage,proof.lastContrast,
+                        proof.rejected!=null&&proof.rejected.metadata[0]==proof.count[13]);
+            }catch(RuntimeException|OutOfMemoryError ignored){/* original score stays authoritative */}
+        }
         if(score[0]<.45||score[1]<20){frame.recycle();return null;}
         return frame;
     }
     private String[] touch(Activity a,String label,String phase)throws Exception{
         step(phase+"-title");
         final long titleDeadline=SystemClock.uptimeMillis()+15000;
+        if(Build.VERSION.SDK_INT==21&&a instanceof RecommendActivity&&"recommend".equals(phase)
+                &&"square".equals(shape)&&physical.widthPixels==480&&physical.heightPixels==800
+                &&acceptedMenu!=null)try{
+            titleDiagnostic=HiwearApi21TitleDiagnostic.create(context,true);
+        }catch(RuntimeException|LinkageError|OutOfMemoryError ignored){/* optional diagnostic */}
+
         if(Build.VERSION.SDK_INT==21 && a instanceof RecommendActivity){
             RecommendActivity feed=(RecommendActivity)a;
             // The feed and the announcement both start in the same cold Activity.
@@ -720,13 +778,16 @@ final class HiwearLegacyAutomaticContract {
         int warningProbes=warningRecovery.probes()-beforeProbes;
         if(titleSha==null){
             if(!titleProof.late&&titleProof.rejected!=null){
-                try{titleProof.rejected.save(context.getFilesDir(),shape);}
-                catch(Exception|OutOfMemoryError ignored){/* preserve original title failure */}
+                try{titleProof.rejected.save(context.getFilesDir(),shape);
+                    if(titleDiagnostic!=null)titleDiagnostic.freeze(titleProof.rejected.metadata);
+                }
+                catch(Exception|LinkageError|OutOfMemoryError ignored){/* preserve original title failure */}
             }
             throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
                 +" warning="+warningAck+","+warningProbes+titleProof.control);
         }
+        titleDiagnostic=null;
         step(phase+"-button");
         Owned fixed=owner[0];
         end=SystemClock.uptimeMillis()+20000;

@@ -202,6 +202,12 @@ cleanup() {
         if [[ ${API:-} == 21 ]]; then
             timeout 5 adb exec-out run-as "$app" cat "files/hiwear-auto/hiwear-auto-$hiwear_auto_pending-180-rejected.bin" </dev/null 2>/dev/null |
                 python3 -B scripts/legacy-resources/rejected_title.py "$hiwear_auto_pending" || :
+            # Fixed API21 synthetic square sidecar; no raw WMS output leaves guest.
+            # Existing red REJ1 must already verify. Optional, never a success input.
+            if [[ $hiwear_auto_pending == square && -f legacy-evidence/hiwear-auto-square-180-rejected.bin ]]; then
+                timeout 5 adb exec-out run-as "$app" cat files/hiwear-auto/hiwear-auto-square-180-coordinates.bin </dev/null 2>/dev/null |
+                    python3 -B scripts/legacy-resources/title_coordinates.py || :
+            fi
         fi
         printf 'end %s\n' hiwear-auto >>legacy-evidence/optional-track.txt
     fi
