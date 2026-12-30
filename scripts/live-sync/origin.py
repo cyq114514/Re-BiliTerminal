@@ -11,7 +11,7 @@ def encode(path, offset):
     # Control offsets move the flash and the stripes together relative to audio.
     cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray',
            '-s', '160x96', '-r', '25', '-i', '-', '-f', 'lavfi', '-i',
-           r'aevalsrc=if(between(mod(t\,1)\,0.4\,0.6)\,0.7*sin(2*PI*880*t)\,0):s=48000:d=24',
+           r'aevalsrc=if(between(mod(t\,1)\,0.4\,0.6)\,0.7*sin(2*PI*(500+80*floor(t))*t)\,0):s=48000:d=24',
            '-c:a', 'aac', '-c:v', 'libx264', '-profile:v', 'baseline', '-pix_fmt',
            'yuv420p', '-g', '25', '-sc_threshold', '0', str(path)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
@@ -38,6 +38,11 @@ class Origin(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == '/clock':
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(('%d\n' % (time.monotonic_ns() // 1000000)).encode())
+            return
         if self.path not in streams:
             self.send_error(404)
             return

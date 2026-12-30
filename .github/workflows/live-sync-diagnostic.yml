@@ -1,4 +1,4 @@
-name: Offline live frame clock diagnostic
+name: Offline live virtual speaker diagnostic
 on:
   push:
     branches: [investigate/live-av-sync]
@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
           cache: gradle
       - run: bash scripts/ci-prepare-sdk.sh
-      - name: Build baseline and single-variable diagnostic debug APKs
+      - name: Build unchanged target and diagnostic test APKs
         run: |
           set -euo pipefail
           test ! -e local.properties
@@ -29,12 +29,6 @@ jobs:
           ./gradlew -PkitkatIjkTest :app:assembleDebug :app:assembleDebugAndroidTest
           cp app/build/outputs/apk/debug/app-debug.apk apks/A.apk
           cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/tests.apk
-          p=app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java
-          test "$(grep -Fc 'OPT_CATEGORY_PLAYER, "packet-buffering", 1);' "$p")" = 1
-          sed -i 's/OPT_CATEGORY_PLAYER, "packet-buffering", 1);/OPT_CATEGORY_PLAYER, "packet-buffering", isLiveMode ? 0 : 1);/' "$p"
-          git diff -- "$p"
-          ./gradlew -PkitkatIjkTest :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk apks/B.apk
       - uses: actions/upload-artifact@v4
         with:
           name: live-sync-debug
@@ -48,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [19, 21, 28]
+        api: [28]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,7 +56,20 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+          sudo apt-get -qq update
+          sudo apt-get install -y -qq ffmpeg pulseaudio pulseaudio-utils libasound2-plugins python3-numpy
+          # No automatic device discovery, physical input, TCP listener or general desktop capture.
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/live-pulse"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+          echo "PULSE_SERVER=$PULSE_SERVER" >> "$GITHUB_ENV"
+          env -u PULSE_SERVER pulseaudio -n --daemonize=yes --exit-idle-time=-1 --load=module-native-protocol-unix --load="module-null-sink sink_name=live rate=48000 channels=2" --load="module-null-source source_name=silence"
+          pactl set-default-sink live
+          pactl set-default-source silence
+          pactl list short sinks
+          pactl list short sources
+          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > "$HOME/.asoundrc"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
@@ -72,7 +79,7 @@ jobs:
           emulator-port: 5554
           force-avd-creation: true
           emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot
           script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/live-sync/device.sh ${{ matrix.api }}
       - uses: actions/upload-artifact@v4
         if: always()

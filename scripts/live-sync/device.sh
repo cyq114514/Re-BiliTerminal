@@ -32,19 +32,27 @@ done
 grep -qx ready evidence/origin.txt
 sha256sum "$priv"/*.flv >evidence/fixtures.sha256
 failed=0
-for label in A-base A-early A-late A-hardware B-base; do
-    lane=${label#*-}
+pactl list short sinks | awk '{print $2}' | grep -Fx live
+pactl list short sources | awk '{print $2}' | grep -Fx live.monitor
+for lane in base early late opensles; do
+    label=$lane
     adb shell am force-stop "$dp"
-    if [[ $label == B-base ]]; then
-        adb install -r apks/B.apk | tr -d '\r' | grep -Fx Success
-    fi
-    # Avoid stale A-base data after the APK update.
-    adb shell "run-as $dp sh -c 'mkdir -p files && : >files/sync-$lane'"
+    tones=evidence/$lane.tones
+    /usr/bin/python3 scripts/live-sync/monitor.py capture "$tones" &
+    monitor=$!
+    sleep 2
+    /usr/bin/python3 scripts/live-sync/monitor.py reference "$tones"
+    sleep 1
     if ! timeout 75 adb shell am instrument -w -r -e liveSync "$lane" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" > "$priv/$label"; then
         failed=1
     fi
-        tr -d '\r' < "$priv/$label" > "$priv/$label.clean"
+    sleep 1
+    /usr/bin/python3 scripts/live-sync/monitor.py reference "$tones"
+    sleep 1
+    kill "$monitor" || failed=1
+    wait "$monitor" || test "$?" = 143
+    tr -d '\r' < "$priv/$label" > "$priv/$label.clean"
     if ! grep -Fx "LIVE_SYNC_CAPTURE $lane" "$priv/$label.clean" || ! grep -Fx "INSTRUMENTATION_CODE: -1" "$priv/$label.clean"; then
         echo "FAIL $label"
         grep '^FAIL:' "$priv/$label" | cut -d: -f1-2 | grep -E '^FAIL: [a-zA-Z0-9.$]+$' || :
