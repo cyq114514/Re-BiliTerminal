@@ -223,3 +223,42 @@ class StandardFailureSummaryTest(unittest.TestCase):
         keys=list(self.selected)[:s.MAX_FAILURES+2]
         result=s.failure_ids(suite([row(c,m,"failure") for c,m in keys],failures=len(keys)),self.selected)
         self.assertEqual(len(result),s.MAX_FAILURES)
+
+    def test_clannad_last_pending_only_from_original_assertion_and_primary_sites(self):
+        cls = UI+"VersionCodenameDeviceTest"
+        method = "clannadEntryRendersAndRespondsAcrossScaleAndNight"
+        selected = s.selected_methods(cls)
+        source = (s.SOURCE/Path(*cls.split(".")).with_suffix(".java")).read_text().splitlines()
+        sites = [n for n, line in enumerate(source, 1) if line.strip().startswith("runClannadCase(")]
+        self.assertEqual(len(sites), 5)
+        failure, = [n for n, line in enumerate(source, 1) if 'fail("代号页退出后 8s' in line]
+        other, caller = [n for n, line in enumerate(source, 1) if line.strip()=="awaitClosed(page);"]
+        prefix = "代号页退出后 8s 内没有收尾："
+        def xml(reason, site):
+            message = prefix+reason
+            trace = (f"java.lang.AssertionError: {message}\n\tat org.junit.Assert.fail(Assert.java:89)\n"
+                     f"\tat {cls}.awaitClosed(VersionCodenameDeviceTest.java:{failure})\n"
+                     f"\tat {cls}.runClannadCase(VersionCodenameDeviceTest.java:{caller})\n"
+                     f"\tat {cls}.{method}(VersionCodenameDeviceTest.java:{site})\n"
+                     "\tat java.lang.reflect.Method.invoke(Native Method)\n")
+            return suite([row(cls, method, "failure", trace).replace("SYNTHETIC_PRIVATE",message)], failures=1)
+        for reason, tag in (("页面视图仍挂在窗口上", "attached"), ("页面仍持有窗口焦点", "focused"),
+                            ("页面还没有销毁（isFinishing=true）", "destroy-finishing"),
+                            ("页面还没有销毁（isFinishing=false）", "destroy-not-finishing")):
+            for site in sites:
+                result, = s.failure_ids(xml(reason, site), selected)
+                self.assertIn("kind=FAIL", result)
+                self.assertTrue(result.endswith("clannad-close pending="+tag))
+                self.assertNotIn(reason, result)
+        good = xml("页面仍持有窗口焦点", sites[-1])
+        for bad in (xml("SECRET", sites[-1]), xml("页面仍持有窗口焦点", 1),
+                    good.replace(b"8s", b"9s", 1), good.replace(b"\n", b"&#10;", 1),
+                    good.replace(b"org.junit.Assert", b"fake.junit.Assert"),
+                    good.replace(b".awaitClosed(", b".other("),
+                    good.replace(f"java:{caller})".encode(), f"java:{other})".encode()),
+                    good.replace(b"\tat java.lang", b"Caused by: SECRET\n\tat java.lang"),
+                    good.replace(b"\n</failure>", b"</failure>")):
+            result, = s.failure_ids(bad, selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("clannad-close", result)
+            self.assertNotIn("SECRET", result)
