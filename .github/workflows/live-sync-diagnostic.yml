@@ -1,0 +1,83 @@
+name: Offline live frame clock diagnostic
+on:
+  push:
+    branches: [investigate/live-av-sync]
+concurrency:
+  group: live-sync-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: bash scripts/ci-prepare-sdk.sh
+      - name: Build baseline and single-variable diagnostic debug APKs
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          mkdir apks
+          ./gradlew -PkitkatIjkTest :app:assembleDebug :app:assembleDebugAndroidTest
+          cp app/build/outputs/apk/debug/app-debug.apk apks/A.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apks/tests.apk
+          p=app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java
+          test "$(grep -Fc 'OPT_CATEGORY_PLAYER, "packet-buffering", 1);' "$p")" = 1
+          sed -i 's/OPT_CATEGORY_PLAYER, "packet-buffering", 1);/OPT_CATEGORY_PLAYER, "packet-buffering", isLiveMode ? 0 : 1);/' "$p"
+          git diff -- "$p"
+          ./gradlew -PkitkatIjkTest :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk apks/B.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-sync-debug
+          path: apks
+          retention-days: 1
+          if-no-files-found: error
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [19, 21, 28]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: live-sync-debug
+          path: apks
+      - name: Enable KVM and fixture generation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: default
+          arch: x86
+          avd-name: sync${{ matrix.api }}
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/live-sync/device.sh ${{ matrix.api }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-sync-${{ matrix.api }}
+          path: evidence
+          if-no-files-found: error
+          retention-days: 7

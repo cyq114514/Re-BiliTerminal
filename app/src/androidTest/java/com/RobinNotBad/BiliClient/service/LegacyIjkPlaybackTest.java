@@ -46,7 +46,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
         int code = Activity.RESULT_CANCELED;
         try {
             waitForIdleSync(); // Application.attachBaseContext installs the target's secondary DEX files.
-            if ("1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null
+            if (arguments.containsKey("liveSync") || "1".equals(arguments.getString("indexedFixture")) || arguments.getString("episodeFixture") != null
                     || arguments.getString("ugcMirrorFixture") != null || arguments.containsKey("musicFixture") || arguments.containsKey("auQueueFixture") || arguments.containsKey("shortTransport")) {
                 // The target's MultiDexApplication mounts only the target APK. Dalvik also
                 // needs the instrumentation APK's secondary DEX where the pixel probe lives.
@@ -57,6 +57,7 @@ public final class LegacyIjkPlaybackTest extends Instrumentation {
                 }
                 // Resolve only after the test and target DEX files are visible.
                 Class<?> audit = getClass().getClassLoader().loadClass(
+                        arguments.containsKey("liveSync") ? "com.RobinNotBad.BiliClient.activity.player.LiveSyncProbe" :
                         arguments.containsKey("shortTransport") ? "com.RobinNotBad.BiliClient.ui.ShortVideoLoadDeviceTest" :
                         arguments.containsKey("auQueueFixture") ? "com.RobinNotBad.BiliClient.service.StandaloneQueueDeviceAcceptance" :
                         arguments.containsKey("musicFixture") ? "com.RobinNotBad.BiliClient.activity.music.MusicDeviceAcceptance" :
