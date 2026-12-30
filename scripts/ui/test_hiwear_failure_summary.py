@@ -187,11 +187,39 @@ class HiwearFailureSummaryTest(unittest.TestCase):
         base=prefix+hidden+identity
         row=(b"129 tap-notice-attachment manual-return-probe local=true refreshed=false "
              b"registryOverlap=true registryRemainder=false retiredLifecycle=true retiredDetached=true retiredTokenNull=true\n")
+        for tag in ("round-180","square-180","round-100"):
+            fixture=(base+row).replace(HEADER,HEADER.replace(b"square-100",tag.encode("ascii")))
+            tagged_base=fixture[:-len(row)]
+            def receipts(value):
+                valid, observed=account_summary(value,tag)
+                self.assertTrue(valid)
+                self.assertIn(f"HiWear diagnostic {tag} phase=tap-notice-attachment exception=AssertionError",observed)
+                return [x for x in observed if "return probe" in x]
+            self.assertEqual(receipts(fixture),[])  # newly admitted profile requires both fixed fields
+            pair=b" surfacePair=PRESENTED_HISTORY,NOT_AVAILABLE"
+            result=receipts(fixture[:-1]+pair+b"\n")
+            self.assertEqual(len(result),int(tag=="round-180"))
+            if result:self.assertIn("return probe round-180 local=true",result[0])
+            if result:self.assertTrue(result[0].endswith(pair.decode("ascii")))
+            unknown=row.split(b"local=")[0]+b"unknown"
+            self.assertEqual(len(receipts(tagged_base+unknown+b"\n")),int(tag=="round-180"))
+            for bad in (fixture[:-1]+pair+pair+b"\n",fixture[:-1]+pair+b"\n"+row,
+                        fixture[:-1]+b" surfacePair=EMPTY,CHANGED /private\n",
+                        fixture[:-1]+b" surfacePair=activity#15,3\n",
+                        fixture[:-1]+b" surfacePair=EMPTY\n",
+                        fixture[:-1]+b" surfacePair=EMPTY,\n",
+                        tagged_base+unknown+pair+b"\n"):
+                self.assertEqual(receipts(bad),[])
+            if tag=="round-180":
+                # A body with a valid receipt cannot be attributed to a mismatched profile header.
+                self.assertEqual(account_summary(fixture[:-1]+pair+b"\n","square-100"),(False,[]))
         def probe(raw):
             return [x for x in account_summary(raw,"square-100")[1] if "return probe" in x]
         self.assertEqual(probe(base+row),["HiWear return probe square-100 local=true refreshed=false "
                                           "registryOverlap=true registryRemainder=false retiredLifecycle=true retiredDetached=true retiredTokenNull=true"])
         self.assertEqual(probe(base+row.split(b"local=")[0]+b"unknown\n"),["HiWear return probe square-100 unknown"])
+        self.assertEqual(probe(base+row[:-1]+b" surfacePair=EMPTY,NOT_AVAILABLE\n"),[])
+        self.assertEqual(probe(base+row.split(b"local=")[0]+b"unknown surfacePair=EMPTY,NOT_AVAILABLE\n"),[])
         for bad in (base+row+row,base+row[:-1],base+b"other\n"+row,base+row[:-1]+b" SECRET\n",
                     base+row.replace(b"Overlap=true",b"Overlap=false"),base+row.replace(b"refreshed=false",b"refreshed=true"),
                     base+row.replace(b"retiredDetached=true",b"retiredDetached=unknown"),

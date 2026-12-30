@@ -38,13 +38,18 @@ def guest(call=adb):
     workflow=os.environ.get("GITHUB_WORKFLOW_REF","")
     avd=os.environ.get("UI_AVD")
     expected={"round-watch":("wearos_small_round","1"),"square-watch":("wearos_square","0")}
+    workflow_ok=(workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
+                 and bool(workflow.partition("@")[2]))
+    if workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/diag-window-census-main.yml@"):
+        from window_census_diag import round_context
+        round_context(os.environ)
+        workflow_ok=profile=="round-watch" and serial=="emulator-5554"
     require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY")=="cyq114514/Re-BiliTerminal"
             and os.environ.get("UI_API") == "30" and profile in expected
             and os.environ.get("UI_TARGET")=="android-wear" and os.environ.get("UI_ARCH")=="x86"
             and (os.environ.get("UI_PROFILE"),os.environ.get("UI_ROUND"))==expected[profile]
-            and avd==profile and workflow.startswith("cyq114514/Re-BiliTerminal/.github/workflows/ci.yml@")
-            and bool(workflow.partition("@")[2])
+            and avd==profile and workflow_ok
             and os.environ.get("UI_PKG", TARGET) == TARGET
             and serial in {"emulator-5554", "emulator-5556"} and pinned==serial
             and os.environ.get("ANDROID_SERIAL")==serial

@@ -13,7 +13,8 @@ class ReturnProbeTest(unittest.TestCase):
         self.assertEqual(s.count("visual.returnFailure("), 1)
         hook = s.split("waitFor(()->announcement.hasWindowFocus());\n                try{openAccount();}")[1]
         self.assertTrue(hook.strip().startswith("catch(AssertionError original){"))
-        self.assertIn('if(fixtureIme!=null&&scale==1f&&"square".equals(shape))', hook)
+        self.assertIn('if(fixtureIme!=null&&((scale==1f&&"square".equals(shape))||', hook)
+        self.assertIn('(scale==1.8f&&"round".equals(shape))))',hook)
         self.assertIn("}catch(Throwable ignored){}\n                    throw original;", hook)
         self.assertIn('require(BuildConfig.DEBUG && PKG.equals(context.getPackageName())', s)
         v = (SRC / "ui/HiwearAccountVisualEvidence.java").read_text()
@@ -31,15 +32,15 @@ class Driver {
     static float scale=1f;static String shape="square";static Driver visual=new Driver();
     static AssertionError failure=new AssertionError();static boolean fail=false;static int calls;
     static void openAccount(){if(fail)throw failure;}
-    void returnFailure(Object u,Object a,Object retired,AssertionError x){calls++;throw new Error();}
+    void returnFailure(Object u,Object a,Object retired,AssertionError x,float expectedScale){if(scale!=expectedScale)throw new AssertionError();calls++;throw new Error();}
     static void act(){HOOK}
     public static void main(String[] args){
         act();if(calls!=0)throw new Error();
         fail=true;
-        for(String s:new String[]{"round","square"}){
-            shape=s;
+        for(float v:new float[]{1f,1.5f,1.8f})for(String s:new String[]{"round","square"}){
+            scale=v;shape=s;int before=calls;
             try{act();throw new Error();}catch(AssertionError x){if(x!=failure)throw new Error();}
-            if(calls!=("square".equals(shape)?1:0))throw new Error();
+            if(calls-before!=((v==1f&&"square".equals(s))||(v==1.8f&&"round".equals(s))?1:0))throw new Error();
         }
     }
 }"""
@@ -53,6 +54,9 @@ class Driver {
         identity = v.split("// BEGIN RETAINED RETURN IDENTITY")[1].split("// END RETAINED")[0]
         code = (SRC / "ui/HiwearReturnProbe.java").read_text().split("@androidx.annotation.RequiresApi(30)")[1]
         code = code.replace("android.util.DisplayMetrics", "DisplayMetrics").replace("android.graphics.RegionIterator", "RegionIterator")
+        code = code.replace("android.view.WindowContentFrameStats","WindowContentFrameStats")
+        self.assertNotIn("clearWindowContentFrameStats", code)
+        self.assertNotIn("executeShellCommand", code)
         self.assertNotIn("setServiceInfo", code)
         self.assertNotIn("takeScreenshot", code)
         with tempfile.TemporaryDirectory() as d:
@@ -65,7 +69,11 @@ class Driver {
 HARNESS = r"""
 class Driver {
     static String mode, pkg="com.RobinNotBad.BiliClient.re.test";
-    static int count,released;static boolean sorting;
+    static int count,released,reads;static boolean sorting;
+    static final CountDownLatch unblockStats=new CountDownLatch(1);
+    static volatile Thread statsWorker;
+    static volatile boolean latePayloadInspected;
+    static long realClockStart;
     static View decor=new View();
     static IBinder token=new IBinder();
     static View retiredView=new View(){
@@ -74,15 +82,15 @@ class Driver {
     };
     static boolean is(String scenario){return mode.equals(scenario);}
     static void run(String scenario,String expected){
-        count=0;released=0;mode=scenario;sorting=false;
+        count=0;reads=0;released=0;mode=scenario;sorting=false;
         String g="2:1:1:false:false:[0,0][384,384];1:1:0:true:true:[0,0][384,384];";
         String got=HiwearReturnProbe.read(new UiAutomation(),new HiwearAnnouncementActivity(),
-                decor,token,1,2,g,is("changedBefore")?"":g,new HiwearAccountActivity());
+                decor,token,1,2,g,is("changedBefore")?"":g,new HiwearAccountActivity(),is("round180")||is("roundMismatch")?1.8f:1f);
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0||is("extra")&&released!=3)
             throw new AssertionError(scenario+" "+got);
     }
     static void sort(String scenario,String expected){
-        count=0;released=0;mode=scenario;sorting=true;
+        count=0;reads=0;released=0;mode=scenario;sorting=true;
         Activity a=new MusicPlayerMoreSortActivity(false),old=new MusicPlayerMoreSortActivity(true);
         AtomicReference<Activity> resumed=new AtomicReference<>(a);
         if(is("notResumed"))resumed.set(old);
@@ -90,10 +98,30 @@ class Driver {
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0)
             throw new AssertionError("sort "+scenario+" "+got);
     }
-    public static void main(String[] args){
+    static void blockedRecord() throws Exception {
+        count=reads=released=0;mode="statsBlocked";sorting=true;
+        Activity next=new MusicPlayerMoreSortActivity(false),old=new MusicPlayerMoreSortActivity(true);
+        realClockStart=System.nanoTime();
+        String result=HiwearReturnProbe.readSort(new UiAutomation(),next,old,retiredView,1,2,new AtomicReference<>(next));
+        long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-realClockStart);
+        // FutureTask.get waits at most its remaining 500ms budget. Permit a small real-host
+        // scheduling margin; the synthetic Binder worker is still stuck when caller returns.
+        try {
+            if(!"unknown".equals(result)||statsWorker==null||!statsWorker.isAlive()||elapsed>=1500
+                    ||elapsed<450||count!=1||reads!=1)
+                throw new AssertionError("blocked caller observation rejected "+elapsed);
+        }finally{unblockStats.countDown();}
+        statsWorker.join(1500);
+        if(statsWorker.isAlive()||reads!=1||count!=1||latePayloadInspected||!"unknown".equals(result))
+            throw new AssertionError("late Binder return started a read or changed red observation");
+        System.out.println("blocked synthetic stats returned unknown before worker released, elapsedMs="+elapsed);
+    }
+    public static void main(String[] args) throws Exception{
         String overlap=" refreshed=false registryOverlap=true registryRemainder=";
         String retired=" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
         run("cross","local=true"+overlap+"false"+retired);
+        run("round180","local=true"+overlap+"false"+retired+" surfacePair=PRESENTED_HISTORY,NOT_AVAILABLE");
+        run("roundMismatch","unknown");
         run("both","local=false"+overlap+"false"+retired);
         run("partial","local=true"+overlap+"true"+retired);
         run("outside","local=true refreshed=false registryOverlap=false registryRemainder=true"+retired);
@@ -103,17 +131,29 @@ class Driver {
         run("unstableRetirement","unknown");
         sort("sortCross","local=true refreshed=false oldAbsent=true"+retired);
         sort("both","local=false refreshed=false oldAbsent=true"+retired);
-        for(String s:new String[]{"notWatch","scale100","notResumed","wrongApp","size"})sort(s,null);
+        sort("scale100","local=true refreshed=false oldAbsent=true"+retired+" surfacePair=PRESENTED_HISTORY,NOT_AVAILABLE");
+        sort("statsDenied","local=true refreshed=false oldAbsent=true"+retired+" surfacePair=NOT_AVAILABLE,NOT_AVAILABLE");
+        sort("statsEmpty","local=true refreshed=false oldAbsent=true"+retired+" surfacePair=EMPTY,EMPTY");
+        sort("statsUndefined","local=true refreshed=false oldAbsent=true"+retired+" surfacePair=LAST_UNDEFINED,LAST_UNDEFINED");
+        sort("statsChange","local=true refreshed=false oldAbsent=true"+retired+" surfacePair=CHANGED,CHANGED");
+        sort("scaleChanged","unknown");
+        for(String s:new String[]{"notWatch","scale150","notResumed","wrongApp","size"})sort(s,null);
         for(String s:new String[]{"oldPresent","visibleAgain","stale","wrongId","unstableLocal","unstableRetirement","token","deadline","exception"})sort(s,"unknown");
         for(String s:new String[]{"changedBefore","wrongApp","size"})run(s,null);
         for(String s:new String[]{"token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
                 "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
                 "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra"})run(s,"unknown");
+        blockedRecord();
     }
 }
 class BuildConfig {static boolean DEBUG=true;}
 class Build {static class VERSION {static int SDK_INT=30;} static String HARDWARE="ranchu";}
-class SystemClock extends Driver {static long uptimeMillis(){return is("deadline")&&count==2?500:0;}}
+class SystemClock extends Driver {
+    static long uptimeMillis(){
+        if(is("statsBlocked"))return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-realClockStart);
+        return is("deadline")&&count==2?500:0;
+    }
+}
 class Looper {static Looper getMainLooper(){return new Looper();}}
 class Handler {Handler(Looper l){} boolean post(Runnable r){r.run();return true;}void removeCallbacks(Runnable r){}}
 class IBinder {}
@@ -127,7 +167,8 @@ class Activity extends Driver {
     Pref getSharedPreferences(String name,int mode){return new Pref();}
     Manager getPackageManager(){return new Manager();}
 }
-class Pref {float getFloat(String key,float fallback){return Driver.is("scale100")?1:1.8f;}}
+class Pref {float getFloat(String key,float fallback){return Driver.is("scale150")||Driver.is("scaleChanged")&&Driver.count>0?1.5f:
+    Driver.is("round180")||Driver.is("roundMismatch")||Driver.sorting&&!Driver.is("scale100")&&!Driver.mode.startsWith("stats")?1.8f:1f;}}
 class Manager {boolean hasSystemFeature(String name){return !Driver.is("notWatch");}}
 interface LifecycleOwner {Lifecycle getLifecycle();}
 class Lifecycle extends Driver {
@@ -145,7 +186,7 @@ class MusicPlayerMoreSortActivity extends Activity implements LifecycleOwner {
     public Lifecycle getLifecycle(){return new Lifecycle();}
 }
 class AudioPlayerMoreSortActivity extends MusicPlayerMoreSortActivity {AudioPlayerMoreSortActivity(){super(false);}}
-class ScreenProfile {static class Profile{boolean deviceRound=true,roundUi=false;}static Profile current(Activity a){return new Profile();}}
+class ScreenProfile {static class Profile{boolean deviceRound=true,roundUi=Driver.is("round180");}static Profile current(Activity a){return new Profile();}}
 class View extends Driver {
     static int VISIBLE=0; int getWindowVisibility(){return 0;}
     boolean isShown(){return true;} boolean isAttachedToWindow(){return true;}
@@ -153,7 +194,30 @@ class View extends Driver {
     View getDisplay(){return this;} int getDisplayId(){return 0;}
     AccessibilityNodeInfo createAccessibilityNodeInfo(){return new AccessibilityNodeInfo(true);}
 }
+class WindowContentFrameStats extends Driver {
+    int tick; WindowContentFrameStats(int t){tick=t;}
+    int getFrameCount(){
+        if(is("statsBlocked")){
+            latePayloadInspected=true;
+            throw new AssertionError("late Binder payload must not be inspected");
+        }
+        return is("statsEmpty")?0:2;
+    }
+    long getFramePresentedTimeNano(int i){if(i!=1)throw new AssertionError();return is("statsUndefined")?-1:is("statsChange")?tick:3;}
+}
 class UiAutomation extends Driver {
+    WindowContentFrameStats getWindowContentFrameStats(int id){
+        int[] expected={1,2,2,1};
+        if(reads>=4||id!=expected[reads++]||count!=1)throw new AssertionError();
+        if(is("statsBlocked")){
+            // Model non-interruptible Binder: consume cancellation, wait for explicit release.
+            statsWorker=Thread.currentThread();
+            for(;;)try{unblockStats.await();break;}catch(InterruptedException ignored){}
+        }
+        if(is("statsDenied"))throw new SecurityException("SYNTHETIC_PRIVATE");
+        if(id==2&&!mode.startsWith("stats"))return null;
+        return new WindowContentFrameStats(reads);
+    }
     List<AccessibilityWindowInfo> getWindows(){
         count++;
         if(is("exception"))throw new SecurityException();

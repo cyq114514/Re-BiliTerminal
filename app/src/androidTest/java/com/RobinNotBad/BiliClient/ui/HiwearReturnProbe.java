@@ -29,18 +29,23 @@ import java.util.concurrent.atomic.AtomicReference;
 @androidx.annotation.RequiresApi(30)
 final class HiwearReturnProbe {
     private static final String PKG="com.RobinNotBad.BiliClient.re.test";
+    // Caller-side budget only: FutureTask.get uses the remaining bounded deadline.
+    // An in-flight system Binder call need not be interruptible. Its daemon worker
+    // must not start another read or publish a late receipt; the original red stays red.
     private static final long BUDGET=500;
     private final long end=SystemClock.uptimeMillis()+BUDGET;
+    private volatile boolean closed;
     private final Activity host,retired;
     private View decor;
     private IBinder token;
     private final int current,old;
+    private final float fixtureScale;
     private final View sortRetiredDecor;
     private final AtomicReference<Activity> sortResumed;
 
     private HiwearReturnProbe(Activity a,View d,IBinder t,int id,int outgoing,Activity retired,View oldDecor,
-                              AtomicReference<Activity> resumed){
-        host=a;decor=d;token=t;current=id;old=outgoing;this.retired=retired;
+                              AtomicReference<Activity> resumed,float scale){
+        fixtureScale=scale;host=a;decor=d;token=t;current=id;old=outgoing;this.retired=retired;
         sortRetiredDecor=oldDecor;sortResumed=resumed;
     }
     private boolean sort(){return sortResumed!=null;}
@@ -51,10 +56,10 @@ final class HiwearReturnProbe {
                 &&("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))
                 &&id>=0&&id<Integer.MAX_VALUE&&outgoing>=0&&outgoing<Integer.MAX_VALUE&&id!=outgoing;
     }
-    static String read(UiAutomation ui,Activity a,View d,IBinder t,int id,int outgoing,String first,String second,Activity retired){
+    static String read(UiAutomation ui,Activity a,View d,IBinder t,int id,int outgoing,String first,String second,Activity retired,float scale){
         if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=HiwearAnnouncementActivity.class
-                ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null)return null;
-        return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null).observe(ui,first,second);
+                ||retired.getClass()!=HiwearAccountActivity.class||d==null||t==null||(scale!=1f&&scale!=1.8f))return null;
+        return new HiwearReturnProbe(a,d,t,id,outgoing,retired,null,null,scale).observe(ui,first,second);
     }
 
     // Only the retained unique invisible-root recreation failure supplies this
@@ -64,9 +69,10 @@ final class HiwearReturnProbe {
         if(!fixture(ui,a,retired,id,outgoing)||a.getClass()!=retired.getClass()
                 ||(a.getClass()!=AudioPlayerMoreSortActivity.class&&a.getClass()!=MusicPlayerMoreSortActivity.class)
                 ||oldDecor==null||resumed==null||resumed.get()!=a
-                ||!a.getPackageManager().hasSystemFeature("android.hardware.type.watch")
-                ||a.getSharedPreferences("default",0).getFloat("dpi",0f)!=1.8f)return null;
-        return new HiwearReturnProbe(a,null,null,id,outgoing,retired,oldDecor,resumed).observe(ui,null,null);
+                ||!a.getPackageManager().hasSystemFeature("android.hardware.type.watch"))return null;
+        float scale=a.getSharedPreferences("default",0).getFloat("dpi",0f);
+        if(scale!=1f&&scale!=1.8f)return null;
+        return new HiwearReturnProbe(a,null,null,id,outgoing,retired,oldDecor,resumed,scale).observe(ui,null,null);
     }
     private String observe(UiAutomation ui,String first,String second){
         FutureTask<String> job=new FutureTask<>(()->{
@@ -76,9 +82,20 @@ final class HiwearReturnProbe {
                     (!sort()&&!"account-above".equals(HiwearAccountVisualEvidence.returnIdentity(old,current,384,384,first,second))))
                 return null;
             check();
-            Sample one=sample(ui),two=sample(ui);
+            Sample one=sample(ui);
+            // API30 accessibility id -> WMS token -> that window's SurfaceController only.
+            // Historical presentation is not proof of present Z order, visibility, or input ownership.
+            // No clearing stats, shell/dumps, bitmaps, labels, timestamps or IDs in output.
+            String pair="";
+            if((sort()&&fixtureScale==1f)||(!sort()&&fixtureScale==1.8f)){
+                FrameRecord n=record(ui,current),o=record(ui,old);
+                FrameRecord o2=record(ui,old),n2=record(ui,current);
+                pair=" surfacePair="+n.agree(n2)+","+o.agree(o2);
+            }
+            Sample two=sample(ui);
             check();
-            return one.compare(two,sort());
+            String result=one.compare(two,sort());
+            return "unknown".equals(result)?result:result+pair;
         });
         Thread thread=new Thread(job,"ReturnVisibility");
         thread.setDaemon(true);
@@ -91,15 +108,46 @@ final class HiwearReturnProbe {
             Thread.currentThread().interrupt();
             return "unknown";
         }catch(Exception unavailable){return "unknown";}
-        finally{job.cancel(true);}
+        finally{closed=true;job.cancel(true);}
     }
     private long remaining(){
         long left=end-SystemClock.uptimeMillis();
-        if(left<=0||Thread.currentThread().isInterrupted())throw new IllegalStateException();
+        if(closed||left<=0||Thread.currentThread().isInterrupted())throw new IllegalStateException();
         return left;
     }
     private void check(){remaining();}
     private static void need(boolean ok){if(!ok)throw new IllegalStateException();}
+
+    // Deliberately categorical: null, permission denial and unsupported paths are indistinguishable.
+    // Census is not pixel evidence. Never map these categories to an acceptance/recovery decision.
+    private static final class FrameRecord {
+        final String state;final int count;final long last;
+        FrameRecord(String s,int n,long at){state=s;count=n;last=at;}
+        String agree(FrameRecord b){
+            return count==b.count&&last==b.last&&state.equals(b.state)?state:"CHANGED";
+        }
+    }
+    private FrameRecord record(UiAutomation ui,int ownedId){
+        check();
+        android.view.WindowContentFrameStats f;
+        try{f=ui.getWindowContentFrameStats(ownedId);}
+        catch(RuntimeException unavailable){f=null;/* no privileges, dismissal or retries */}
+        // The Binder may have ignored cancellation while blocked. Check the elapsed
+        // budget again before touching its returned data or starting any further read.
+        check();
+        try{
+            if(f!=null){
+                int n=f.getFrameCount();
+                if(n==0)return new FrameRecord("EMPTY",0,-1);
+                if(n>0&&n<=512){
+                    long last=f.getFramePresentedTimeNano(n-1);
+                    if(last>0)return new FrameRecord("PRESENTED_HISTORY",n,last);
+                    if(last==-1)return new FrameRecord("LAST_UNDEFINED",n,-1);
+                }
+            }
+        }catch(RuntimeException invalidStats){/* do not guess from malformed statistics */}
+        return new FrameRecord("NOT_AVAILABLE",-1,-1);
+    }
 
     private static final class Sample {
         final Region notice=new Region(),retired=new Region();
@@ -174,8 +222,8 @@ final class HiwearReturnProbe {
                     &&decor.getDisplay().getDisplayId()==0&&host.hasWindowFocus()&&!host.isFinishing()&&!host.isDestroyed()
                     &&decor.isShown()&&decor.getWindowVisibility()==View.VISIBLE);
             ScreenProfile.Profile screen=ScreenProfile.current(host);
-            need(screen.deviceRound&&(!sort()?!screen.roundUi:
-                    sortResumed.get()==host&&host.getSharedPreferences("default",0).getFloat("dpi",0f)==1.8f));
+            need(screen.deviceRound&&host.getSharedPreferences("default",0).getFloat("dpi",0f)==fixtureScale
+                    &&(sort()?sortResumed.get()==host:screen.roundUi==(fixtureScale==1.8f)));
             View oldView=sort()?sortRetiredDecor:retired.getWindow().peekDecorView();
             need(oldView!=decor);
             // BaseActivity.isDestroyed() includes isFinishing(); report the

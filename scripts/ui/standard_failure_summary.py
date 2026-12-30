@@ -161,9 +161,11 @@ def sort_recreate_primary(key, trace):
         if tail.count(" sortVisibility=") != 1:
             return ""
         tail, visibility = tail.rsplit(" sortVisibility=", 1)
+        fstate=r"(?:NOT_AVAILABLE|EMPTY|PRESENTED_HISTORY|LAST_UNDEFINED|CHANGED)"
+        pair=rf" surfacePair={fstate},{fstate}" if scale=="100" else ""
         witness = re.fullmatch(r"unknown|local=(?:true|false) refreshed=false oldAbsent=true "
                                r"retiredLifecycle=(?:true|false) retiredDetached=(true|false|unknown) "
-                               r"retiredTokenNull=(true|false|unknown)", visibility)
+                               r"retiredTokenNull=(true|false|unknown)" + pair, visibility)
         if (not witness or (witness[1] == "unknown") != (witness[2] == "unknown")):
             return ""
     if tail in ("", " "):
@@ -218,9 +220,9 @@ def sort_recreate_primary(key, trace):
             return ""
         state += " rootIdMatches=" + str(root_id == following).lower()
     if visibility is not None:
-        # Only the exact previous single-window high-scale recreation failure
+        # Only the exact single-window recreation failure at the two supported scales
         # can cite this post-failure observation. Never output IDs or raw text.
-        if not (scale == "180" and destroyed == detached == "true" and same == "false"
+        if not (scale in {"100", "180"} and destroyed == detached == "true" and same == "false"
                 and following != old and total == active == focused == exact == 1
                 and fields["oldPresent"] == "false" and root_sample and root_id == following
                 and not empty[following] and fields["fresh"] == fields["samePkg"] == "true"

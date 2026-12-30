@@ -1,0 +1,114 @@
+name: "Main native round window census (diagnostic only)"
+on:
+  push:
+    branches: [diag/window-census-main-488902a2-r2]
+permissions:
+  contents: read
+concurrency:
+  group: diag-window-census-main-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exact one created branch, frozen main and eight independently reviewed R2 paths
+        run: python3 -B scripts/ui/window_census_diag.py guard
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Prepare original Android SDK
+        run: ./scripts/ci-prepare-sdk.sh
+      - name: Original Debug and AndroidTest builds (no signing secrets)
+        run: |
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace >"$RUNNER_TEMP/window-census-build.log" 2>&1
+          echo "Original Debug pair built."
+      - name: Original native package proof
+        run: python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+      - name: Bind exact unsigned pair to this run and source
+        run: |
+          mkdir diag-window-pair
+          cp app/build/outputs/apk/debug/app-debug.apk diag-window-pair/
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk diag-window-pair/
+          python3 -B scripts/ui/window_census_diag.py write-pair
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: diag-window-census-round-apk-pair
+          path: diag-window-pair/
+          if-no-files-found: error
+          retention-days: 1
+  round:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      UI_DEVICE_ID: round-watch
+      UI_LABEL: 圆屏手表
+      UI_API: '30'
+      CI_EXPECTED_API: '30'
+      CI_EXPECTED_ABI: x86
+      CI_EXPECTED_SERIAL: emulator-5554
+      UI_TARGET: android-wear
+      UI_ARCH: x86
+      UI_PROFILE: wearos_small_round
+      UI_AVD: round-watch
+      UI_ROUND: '1'
+      UI_SHAPE: round
+      UI_APK_DIR: ui-apk
+      UI_REPORT_DIR: ui-report
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact diagnostic branch subject
+        run: python3 -B scripts/ui/window_census_diag.py guard
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: diag-window-census-round-apk-pair
+          path: ui-apk
+      - name: Verify the immutable producer and exact APK hashes
+        run: python3 -B scripts/ui/window_census_diag.py verify-pair
+      - name: Original optional visual-diff dependency
+        run: python3 -m pip install --quiet pillow || echo 'pillow install failed; visual diff will be skipped'
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Original native API30 round AVD, fenced full Standard suite once in its original single runner
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 30
+          target: android-wear
+          arch: x86
+          profile: wearos_small_round
+          avd-name: round-watch
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -no-snapshot -camera-back none -camera-front none
+          script: export ANDROID_SERIAL=emulator-5554 && python3 -B scripts/ui/window_census_diag.py exercise
+      - name: Collect only sanitized diagnostic categories after original verdict
+        if: always()
+        run: |
+          rc=0
+          python3 -B scripts/ui/window_census_diag.py collect || rc=$?
+          printf '%s\n' 'Diagnostic only; original required checks unchanged. PR-only external MP4, cache-pilot and opt-in WatchVisualAudit NOT RUN. Non-reproduction is inconclusive. Surface history is not current occlusion. No rerun or merge authority.' >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: window-census-round-diagnostic-receipt-only
+          path: diag-window-receipt.json
+          if-no-files-found: error
+          retention-days: 1

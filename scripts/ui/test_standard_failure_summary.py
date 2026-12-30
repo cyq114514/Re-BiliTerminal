@@ -78,6 +78,27 @@ class StandardFailureSummaryTest(unittest.TestCase):
                    "retiredLifecycle=true retiredDetached=true retiredTokenNull=true")
         classified = single.replace("rootVisible=false", "rootVisible=false"+witness)
         self.assertTrue(s.sort_recreate_primary(key, classified).endswith(witness))
+        low=classified.replace(f"UiSmokeTest.java:{high}",f"UiSmokeTest.java:{call}")
+        self.assertEqual(s.sort_recreate_primary(key,low),"")  # new profile must include the pair
+        pair=" surfacePair=EMPTY,LAST_UNDEFINED"
+        new=low.replace(witness,witness+pair)
+        self.assertTrue(s.sort_recreate_primary(key,new).endswith(pair))
+        self.assertTrue(s.sort_recreate_primary(key,new).startswith("sort recreation scale=100"))
+        for sample in (classified,low):
+            unknown=sample.replace(witness," sortVisibility=unknown")
+            self.assertTrue(s.sort_recreate_primary(key,unknown).endswith(" sortVisibility=unknown"))
+            report=s.failure_ids(suite([row(*key,"failure",unknown)],failures=1),self.selected)
+            self.assertEqual(len(report),1)
+            self.assertIn("kind=FAIL",report[0])
+            self.assertEqual(s.sort_recreate_primary(key,unknown.replace("sortVisibility=unknown","sortVisibility=unknown"+pair)),"")
+        for bad in (classified.replace(witness,witness+pair),new.replace(pair,pair+pair),
+                    new.replace(pair,pair+"SECRET"),new.replace(pair," surfacePair=15,EMPTY"),
+                    new.replace(pair," surfacePair=EMPTY"),new.replace(pair," surfacePair=EMPTY,")):
+            self.assertEqual(s.sort_recreate_primary(key,bad),"")
+            report=s.failure_ids(suite([row(*key,"failure",bad)],failures=1),self.selected)
+            self.assertEqual(len(report),1)
+            self.assertIn("kind=FAIL",report[0])
+            self.assertNotIn("sortVisibility=",report[0])
         for bad in (classified.replace("count=1", "count=2"), classified.replace("fresh=true", "fresh=false"),
                     classified.replace("local=true", "local=SECRET"), classified.replace("retiredDetached=true","retiredDetached=unknown"),
                     classified.replace(witness,witness+witness), classified.replace("windowRoot=18","windowRoot=19"),

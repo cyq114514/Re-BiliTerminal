@@ -23,7 +23,15 @@ def select(device, env):
         raise ValueError("missing hosted workflow identity")
     if workflow == repository + "/.github/workflows/watch-acceptance.yml" and env.get("UI_ACCEPTANCE_RUN") == "true":
         return None  # separate measured profiles; never relabel them as standard lanes
-    if workflow != repository + "/.github/workflows/ci.yml":
+    diagnostic=workflow==repository+"/.github/workflows/diag-window-census-main.yml"
+    if diagnostic:
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+        from window_census_diag import round_context
+        round_context(env)
+        if (device["device_id"]!="round-watch" or device.get("wm_size")!="Physical size: 384x384" or
+                device.get("wm_density")!="Physical density: 320"):
+            raise ValueError("nonmatching physical window census diagnostic profile")
+    elif workflow != repository + "/.github/workflows/ci.yml":
         raise ValueError("unclassified hosted workflow; register a lane explicitly")
     lane = device["device_id"]
     actual = (device["sdk"], device["target"], device["arch"], device["profile"], device["round"],
@@ -41,6 +49,8 @@ def materialize(device, env, watch_visual_audit, dest):
     if selected is None:
         return None
     policy = json.loads(selected.read_text(encoding="utf-8"))
+    if watch_visual_audit and "/.github/workflows/diag-window-census-main.yml@" in env.get("GITHUB_WORKFLOW_REF",""):
+        raise ValueError("window census diagnostic admits only the original ordinary round suite")
     if watch_visual_audit and device["device_id"] == "square-watch":
         # The tagged visual lane includes PlayerResumeDeviceTest. Only its
         # round-only clock method assumes shape=round; never classify it as PASS.
