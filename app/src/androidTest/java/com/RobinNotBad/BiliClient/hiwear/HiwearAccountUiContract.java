@@ -22,6 +22,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.content.FileProvider;
@@ -73,6 +74,7 @@ public final class HiwearAccountUiContract {
     private File privateRoot,downloadRoot;
     private Uri exportFixture;
     private TestImeRoute fixtureIme;
+    private String insetWitness;
     interface TestImeRoute {
         void activate()throws Exception;
         void restore()throws Exception;
@@ -297,6 +299,7 @@ public final class HiwearAccountUiContract {
             shot("history",()->findText(page,"另存为 · good.bin"),-1);
             explicitExport();
             explicitShare();
+            verifyStableInsets();
         }catch(Throwable failed){primary=failed;diagnose(page!=null?page:announcement,diagnosticTarget,failed);rethrow(failed);}
         finally{
             loginRelease.countDown();downloadRelease.countDown();
@@ -909,10 +912,127 @@ public final class HiwearAccountUiContract {
                     " checked="+proof.checked+" consentMask="+proof.consents+" scroll="+proof.scroll);
         }
     }
+    /** Real account screen, after every ordinary login/transfer/owner assertion.
+     * Change only fixture-view geometry, never the production inset listener or
+     * acceptance gestures. Restore all layout params before normal retirement. */
+    private void verifyStableInsets()throws Exception {
+        visual.stage("stable-inset-control");
+        final int owner=visual.awaitOwner(page);
+        final ScrollView scroll=page.findViewById(R.id.hiwear_account_scroll);
+        final View parent=(View)scroll.getParent();
+        final View decor=page.getWindow().getDecorView();
+        final RelativeLayout.LayoutParams params=(RelativeLayout.LayoutParams)scroll.getLayoutParams();
+        final int layoutHeight=params.height,margin=params.topMargin;
+        final float translation=parent.getTranslationY();
+        final AtomicInteger layouts=new AtomicInteger();
+        View.OnLayoutChangeListener observation=(v,l,t,r,b,ol,ot,or,ob)->layouts.incrementAndGet();
+        final int[][] before={null},movedRows=new int[2][],resized={null};
+        final int[] physical=new int[3];
+        final boolean[] round={false};
+        Throwable primary=null;
+        try {
+            main(()->scroll.addOnLayoutChangeListener(observation));
+            insetFrames(scroll);
+            main(()->{
+                before[0]=insetSnapshot(scroll,parent,decor);
+                android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+                page.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                ScreenProfile.Profile profile=ScreenProfile.current(page);
+                round[0]=profile.deviceRound||profile.roundUi;
+                physical[0]=dm.widthPixels;physical[1]=dm.heightPixels;
+                int side=page.getResources().getDimensionPixelSize(R.dimen.activity_padding_horizontal);
+                physical[2]=com.RobinNotBad.BiliClient.util.RoundGeometry.verticalInsetForWidth(dm.widthPixels,dm.heightPixels,
+                        Math.max(0,scroll.getWidth()-scroll.getPaddingLeft()-scroll.getPaddingRight()-2*side));
+            });
+            int[] baseline=before[0];int top=baseline[0],height=baseline[5],origin=baseline[0]-baseline[1];
+            require(height>16&&top>1&&baseline[4]==baseline[11]&&baseline[3]-baseline[4]==origin,
+                    "stable full account window baseline");
+            requireInsets(baseline,round[0],physical[1],physical[2],top,height,baseline);
+            // Reproduce the original measured -103px API19 position, then a
+            // positive viewport position while its ancestor is still displaced.
+            int[] targets={-Math.min(103,height/2+2),1};
+            for(int i=0;i<targets.length;i++){
+                final int requested=targets[i],nextHeight=height-i-1;
+                int previous=layouts.get();
+                main(()->{parent.setTranslationY(translation+requested-top);
+                    params.height=nextHeight;scroll.setLayoutParams(params);});
+                insetFrames(scroll);
+                final int[][] moved={null},restored={null};
+                main(()->{
+                    moved[0]=insetSnapshot(scroll,parent,decor);
+                    int count=layouts.get();
+                    parent.setTranslationY(translation); // NO layout request, position-only restoration
+                    restored[0]=insetSnapshot(scroll,parent,decor);
+                    require(layouts.get()==count,"position-only restoration must not lay out");
+                });
+                int[] a=moved[0],b=restored[0];movedRows[i]=a;
+                require(layouts.get()>previous&&a[5]==nextHeight&&Math.abs(a[0]-requested)<=1&&
+                        (requested<0?a[0]<0:a[0]>=0)&&a[2]<0&&a[0]-a[1]==origin&&b[0]-b[1]==origin&&
+                        b[0]==top&&b[5]==nextHeight,"actual ancestor offset and unchanged window origin");
+                // The old updater writes 135/136px on the deep fixture, and
+                // retains it on position-only restoration; this checks both
+                // states even if the first assertion is about the moved view.
+                requireInsets(a,round[0],physical[1],physical[2],top,nextHeight,baseline);
+                requireInsets(b,round[0],physical[1],physical[2],top,nextHeight,baseline);
+                insetFrames(scroll);
+                final int[][] settled={null};main(()->settled[0]=insetSnapshot(scroll,parent,decor));
+                requireInsets(settled[0],round[0],physical[1],physical[2],top,nextHeight,baseline);
+            }
+            // Real stable layout offset and viewport height still affect the
+            // original circle equation; do not freeze the initial padding.
+            main(()->{params.topMargin=margin+3;params.height=height-8;scroll.setLayoutParams(params);});
+            insetFrames(scroll);
+            main(()->resized[0]=insetSnapshot(scroll,parent,decor));
+            require(resized[0][0]==top+3&&resized[0][5]==height-8&&resized[0][0]-resized[0][1]==origin&&
+                    resized[0][10]==baseline[10]+3,"actual stable layout offset and resize");
+            requireInsets(resized[0],round[0],physical[1],physical[2],top+3,height-8,baseline);
+        }catch(Throwable failure){primary=failure;rethrow(failure);}
+        finally {
+            try{
+                main(()->{parent.setTranslationY(translation);params.topMargin=margin;params.height=layoutHeight;
+                    scroll.setLayoutParams(params);scroll.removeOnLayoutChangeListener(observation);});
+                insetFrames(scroll);
+                if(primary==null){
+                    final int[][] clean={null};main(()->clean[0]=insetSnapshot(scroll,parent,decor));
+                    int[] original=before[0];
+                    require(clean[0][0]==original[0]&&clean[0][5]==original[5],"stable layout restored");
+                    requireInsets(clean[0],round[0],physical[1],physical[2],original[0],original[5],original);
+                }
+            }catch(Throwable cleanup){if(primary!=null)primary.addSuppressed(cleanup);else rethrow(cleanup);}
+        }
+        require(visual.awaitOwner(page)==owner,"same focused owner after inset fixture cleanup");
+        // Numeric-only proof in the existing account receipt (no credentials).
+        int[] b=before[0],d=movedRows[0],p=movedRows[1],r=resized[0];
+        insetWitness=(b[0]-b[1])+","+b[0]+","+d[0]+","+p[0]+","+b[5]+","+physical[2]+","+
+                b[6]+","+b[7]+","+d[6]+","+d[7]+","+p[6]+","+p[7]+","+r[6]+","+r[7];
+    }
+    private void insetFrames(View view)throws Exception {
+        CountDownLatch frames=new CountDownLatch(1);
+        main(()->view.postOnAnimation(()->view.postOnAnimation(frames::countDown)));
+        require(frames.await(2,TimeUnit.SECONDS),"actual inset layout frames");
+    }
+    private static int[] insetSnapshot(View scroll,View parent,View decor){
+        int[] sc=new int[2],win=new int[2],pc=new int[2],dc=new int[2],dw=new int[2];
+        scroll.getLocationOnScreen(sc);scroll.getLocationInWindow(win);
+        parent.getLocationOnScreen(pc);decor.getLocationOnScreen(dc);decor.getLocationInWindow(dw);
+        return new int[]{sc[1],win[1],pc[1],dc[1],dw[1],scroll.getHeight(),scroll.getPaddingTop(),
+                scroll.getPaddingBottom(),scroll.getPaddingLeft(),scroll.getPaddingRight(),scroll.getTop(),decor.getTop()};
+    }
+    private static void requireInsets(int[] actual,boolean round,int screenHeight,int inset,int top,int height,int[] baseline){
+        int expectedTop=round?Math.max(0,inset-top):0;
+        int expectedBottom=round?Math.max(0,top+height+inset-screenHeight):0;
+        if(expectedTop+expectedBottom>=height){expectedTop=0;expectedBottom=0;}
+        require(actual[5]==height&&actual[6]==expectedTop&&actual[7]==expectedBottom&&
+                actual[8]==baseline[8]&&actual[9]==baseline[9],
+                "stable layout inset wanted="+expectedTop+","+expectedBottom+" actual="+actual[6]+","+actual[7]+
+                        " screenY="+actual[0]+" height="+height+" origin="+(actual[0]-actual[1]));
+    }
+
     private void receipt()throws Exception{
         require(receipts.size()==8,"eight paired actual full-glyph evidence stages");
+        require(insetWitness!=null,"actual stable layout inset control completed");
         if(fixtureIme!=null)require(fixtureIme.complete(),"eight real fixture IME commits and exact original route restored");
-        receipts.add("ACCOUNT_UI account-"+tag+" consent=true mfa=true cancelled=true replaced=true backup=true history=true exported=true sharedChooser=true restored=true width="+shotWidth+" height="+shotHeight+
+        receipts.add("ACCOUNT_UI account-"+tag+" consent=true mfa=true cancelled=true replaced=true backup=true history=true exported=true sharedChooser=true restored=true stableInsets=true insetGeometry="+insetWitness+" width="+shotWidth+" height="+shotHeight+
                 (fixtureIme==null?"":" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN"));
         try(FileOutputStream out=new FileOutputStream(new File(context.getFilesDir(),"hiwear-account/hiwear-account-"+tag+".txt"))){
             for(String line:receipts){
