@@ -1,0 +1,79 @@
+name: API21 Google APIs r32 comparison (diagnostic only)
+# One isolated alternate-image comparison. Never a PR, required check, or merge proof.
+on:
+  push:
+    branches: [diag/api21-google-apis-r32-318-68884b84-props-v3]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: diagnostic-api21-googleapis-r32-318-68884b84-props-v3
+  cancel-in-progress: false
+jobs:
+  alternate-image-diagnostic:
+    if: >-
+      github.repository == 'cyq114514/Re-BiliTerminal' &&
+      github.ref == 'refs/heads/diag/api21-google-apis-r32-318-68884b84-props-v3' &&
+      github.event_name == 'push' && github.event.created == true &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      API: '21'
+      CI_EXPECTED_API: '21'
+      CI_EXPECTED_ABI: x86
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      # runner context is only available after a runner is assigned.
+      # Do not use runner.temp in jobs.<id>.env: GitHub rejects the workflow.
+      - name: Resolve diagnostic paths on the assigned runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP:?}/diag-api21-googleapis-r32"
+          verifier="${GITHUB_WORKSPACE:?}/scripts/ci_emulator/diag_api21_googleapis.py"
+          [[ "$root" == /* && "$verifier" == /* ]]
+          [[ "$root$verifier" != *$'\n'* && "$root$verifier" != *$'\r'* ]]
+          printf 'DIAG_ROOT=%s\nDIAG_VERIFIER=%s\nCI_PHASE_FILE=%s\nCI_PREFLIGHT_DIR=%s\n' \
+            "$root" "$verifier" "$root/diagnostic/phase" "$root/diagnostic/preflight" >> "${GITHUB_ENV:?}"
+      - name: Host negative controls only
+        run: |
+          set -euo pipefail
+          printf 'Original AOSP API21 required gate: FAILED (unchanged). Alternate image device checks: NOT RUN at start; no merge authority.\n' >> "$GITHUB_STEP_SUMMARY"
+          python3 -B -m unittest discover -s scripts/ci_emulator -p test_diag_api21_googleapis.py
+      - name: Verify original immutable producer and prepare isolated source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B "$DIAG_VERIFIER" prepare "$DIAG_ROOT"
+      - name: Provision and verify official API21 Google APIs x86 r32
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator 'system-images;android-21;google_apis;x86'
+          python3 -B "$DIAG_VERIFIER" image-before "$DIAG_ROOT"
+      - name: Run the exact original offline Legacy device suite once
+        run: |
+          set -euo pipefail
+          # The GitHub artifact token is scoped only to the earlier preparation step.
+          unset GITHUB_TOKEN GH_TOKEN
+          cd "$DIAG_ROOT/source"
+          printf 'Original AOSP API21 required gate: FAILED (unchanged). Alternate Google APIs r32: diagnostic only.\n' >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          bash "$DIAG_ROOT/device-diag.sh" || rc=$?
+          proof=0
+          python3 -B "$DIAG_VERIFIER" finish "$DIAG_ROOT" "$rc" || proof=$?
+          if (( rc != 0 )); then exit "$rc"; fi
+          if (( proof != 0 )); then exit "$proof"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: api21-googleapis-r32-diagnostic-only
+          path: |
+            ${{ runner.temp }}/diag-api21-googleapis-r32/diagnostic/
+            ${{ runner.temp }}/diag-api21-googleapis-r32/source/legacy-evidence/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
