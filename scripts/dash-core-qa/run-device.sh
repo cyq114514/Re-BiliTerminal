@@ -115,10 +115,8 @@ for shape in square round; do
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
     if [[ "$shape" == round ]]; then
-        # Stream-copy the existing offline audio fixture repeatedly (no new audio/source).
-        # A long track leaves the same native IJK instance active across cover lifecycle checks.
-        ffmpeg -nostdin -loglevel error -stream_loop 7 -i "$priv/au.m4a" -map 0:a:0 \
-            -c copy -movflags +faststart "$priv/au-cover-motion.m4a"
+        # Actual audio-duration guard, separate from every native owner/clock assertion.
+        bash "$script/cover-motion-fixture.sh" "$priv/au.m4a" "$priv/au-cover-motion.m4a"
         adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
         adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
@@ -162,6 +160,13 @@ for shape in square round; do
                     tr -d '\r\n' | python3 -B scripts/ui/focus_failure_evidence.py copy au \
                       "$out/au-round-animation.txt" "$out/au-animation-music-focus-timeout-failure.png" ||
                     echo 'owned focus diagnostic transport unavailable'
+            fi
+            # Only the failed round-to-square same-native assertion needs this
+            # small console receipt. The original artifact/acceptance stays red;
+            # never dump raw audio-diag or use diagnostic output to pass a lane.
+            if grep -Eq 'actual native audio owner changed: (round page closed|square motion start|square motion after refresh) expected=-?[0-9]+ actual=-?[0-9]+' "$out/au-round-animation.txt"; then
+                python3 "$script/cover-lifecycle-evidence.py" --transition-failure "$out/au-round-animation-logcat.txt" ||
+                    echo 'AU_COVER_FAILURE ownerScope=unknown eventScope=unknown completion=unknown'
             fi
             # Preserve the last actual app-focused frame, even if black. Do not try to hide a
             # failed rendering verdict or accept an image of another window.

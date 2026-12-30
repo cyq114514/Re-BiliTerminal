@@ -81,6 +81,9 @@ final class HiwearLegacyAutomaticContract {
     private final FeedGate feedGate=new FeedGate();
     private final AtomicBoolean feedRequested=new AtomicBoolean();
     private final DisplayMetrics physical=new DisplayMetrics();
+    // Own only live full compositor frames; never retain a recycled Bitmap.
+    private final java.util.Set<Bitmap> fixtureFrames=java.util.Collections.newSetFromMap(
+            new java.util.IdentityHashMap<Bitmap,Boolean>());
 
     private HiwearLegacyAutomaticContract(Instrumentation r,String shape)throws Exception{
         runner=r;context=r.getTargetContext();this.shape=shape;round="round".equals(shape);
@@ -210,16 +213,15 @@ final class HiwearLegacyAutomaticContract {
             step("menu-retire");
             receipt("menu",page,dismiss,2);retire(page);page=null;
             if(Build.VERSION.SDK_INT==21){
-                // Reclaim the completed menu's frame buffers at a quiescent
-                // boundary, before the next activity starts allocating frames.
-                // Never collect during a title deadline or a pointer sequence.
+                // The retired menu and its fixture-owned frames must be closed
+                // before the next activity. Let ART schedule ordinary collection.
+                step("menu-frame-check");
                 runner.waitForIdleSync();
                 main(()->assertTrue(dialog()==null && managerField(managerHostField)==null
                         && managerField(managerActiveField)==null));
                 assertFalse(inFlight.get());
-                step("menu-collect");
-                System.gc();
-                step("menu-gc-returned");
+                assertTrue("all fixture screenshot frames recycled",fixtureFrames.isEmpty());
+                step("menu-frames-released");
                 step("menu-prefs-start");
             }
             assertTrue(p.edit().remove(OK).commit());
@@ -289,13 +291,13 @@ final class HiwearLegacyAutomaticContract {
         Owned[] o={null};main(()->o[0]=observed());
         if(o[0]!=null){if(!exactActive(o[0]))return;}
         else{if(page==null)return;OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);}
-        Bitmap shot=runner.getUiAutomation().takeScreenshot();
-        if(shot==null)return;
-        try{
+        try(FixtureFrame shot=captureFixtureFrame()){
+            if(shot==null)return;
             if(o[0]!=null){if(!exactActive(o[0]))return;}
             else OfflineFeedDeviceEvidence.requireOwnedWindow(runner,page);
-            if(shot.getWidth()==physical.widthPixels&&shot.getHeight()==physical.heightPixels)save("run","failure",shot);
-        }finally{shot.recycle();}
+            if(shot.bitmap.getWidth()==physical.widthPixels&&shot.bitmap.getHeight()==physical.heightPixels)
+                save("run","failure",shot.bitmap);
+        }
     }
     private Activity open(Class<? extends Activity> cls){
         Activity a=runner.startActivitySync(new Intent(context,cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -647,21 +649,49 @@ final class HiwearLegacyAutomaticContract {
     }
     // END REJECTED TITLE PAIR
     private OfflineFeedDeviceEvidence.EntryTarget acceptedMenu;
-    private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
+    private final class FixtureFrame implements AutoCloseable {
+        final Bitmap bitmap;
+        FixtureFrame(Bitmap bitmap){
+            assertFalse("fixture frame already recycled",bitmap.isRecycled());
+            assertTrue("new fixture frame ownership",fixtureFrames.add(bitmap));
+            this.bitmap=bitmap;
+        }
+        @Override public void close(){
+            assertTrue("fixture frame still owned",fixtureFrames.contains(bitmap));
+            assertFalse("fixture frame not recycled elsewhere",bitmap.isRecycled());
+            bitmap.recycle();
+            assertTrue("fixture frame recycled",bitmap.isRecycled());
+            assertTrue(fixtureFrames.remove(bitmap));
+        }
+    }
+    private FixtureFrame captureFixtureFrame(){
+        Bitmap bitmap=runner.getUiAutomation().takeScreenshot();
+        return bitmap==null?null:new FixtureFrame(bitmap);
+    }
+    private FixtureFrame realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
         return realFrame(o,glyph,null);
     }
-    private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
+    private FixtureFrame realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
         if(!exactActive(o))return null;
         if(proof!=null)proof.hit(12);
-        Bitmap frame=runner.getUiAutomation().takeScreenshot();
-        if(frame==null)return null;
-        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o)){
-            frame.recycle();return null;
+        FixtureFrame shot=captureFixtureFrame();
+        if(shot==null)return null;
+        Bitmap frame=shot.bitmap;
+        boolean accepted=false;
+        try{
+            if(frame.getWidth()==physical.widthPixels&&frame.getHeight()==physical.heightPixels&&exactActive(o)){
+                double[] score=glyph.score(frame);
+                if(proof!=null){proof.hit(13);proof.score(score,acceptedMenu,glyph,frame);}
+                accepted=!(score[0]<.45||score[1]<20);
+            }
+        }catch(RuntimeException|Error primary){
+            try{shot.close();}catch(RuntimeException|Error cleanup){
+                if(cleanup!=primary)primary.addSuppressed(cleanup);
+            }
+            throw primary;
         }
-        double[] score=glyph.score(frame);
-        if(proof!=null){proof.hit(13);proof.score(score,acceptedMenu,glyph,frame);}
-        if(score[0]<.45||score[1]<20){frame.recycle();return null;}
-        return frame;
+        if(!accepted){shot.close();return null;}
+        return shot; // Ownership transfers to the caller's try-with-resources.
     }
     private String[] touch(Activity a,String label,String phase)throws Exception{
         step(phase+"-title");
@@ -710,14 +740,13 @@ final class HiwearLegacyAutomaticContract {
                 if(SystemClock.uptimeMillis()>=titleDeadline)break;
                 titleProof.hit(11);
                 Owned o=owner[0];OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
-                Bitmap shot=realFrame(o,g,titleProof);
-                if(shot!=null){
-                    try{
+                try(FixtureFrame shot=realFrame(o,g,titleProof)){
+                    if(shot!=null){
                         if(SystemClock.uptimeMillis()>=titleDeadline){titleProof.lateFrame();break;}
-                        titleSha=save(phase,"title",shot);titleInk=rect(g.ink);
+                        titleSha=save(phase,"title",shot.bitmap);titleInk=rect(g.ink);
                         if(Build.VERSION.SDK_INT==21&&"menu".equals(phase))acceptedMenu=g;
-                    }finally{shot.recycle();}
-                    break;
+                        break;
+                    }
                 }
             }else if(owner[0]!=null&&strokes<2&&exactActive(owner[0])){
                 Owned o=owner[0];int[] offset={0};
@@ -746,20 +775,18 @@ final class HiwearLegacyAutomaticContract {
             assertTrue("same original modal owner",fixed.same(owner[0]));
             OfflineFeedDeviceEvidence.EntryTarget g=glyph[0];
             if(g!=null){
-                Bitmap shot=realFrame(fixed,g);
-                if(shot!=null){
-                    try{
+                try(FixtureFrame shot=realFrame(fixed,g)){
+                    if(shot!=null){
                         SystemClock.sleep(120);
                         main(()->glyph[0]=buttonGlyph(a,fixed,label));
                         if(!g.same(glyph[0])||!exactActive(fixed))continue;
-                        Bitmap second=realFrame(fixed,g);
-                        if(second==null)continue;
-                        try{
-                            firstSha=save(phase,"touch-first",shot);
-                            hitSha=save(phase,"touch",second);touchInk=rect(g.ink);x=g.x;y=g.y;window=fixed.window;
-                        }finally{second.recycle();}
+                        try(FixtureFrame second=realFrame(fixed,g)){
+                            if(second==null)continue;
+                            firstSha=save(phase,"touch-first",shot.bitmap);
+                            hitSha=save(phase,"touch",second.bitmap);touchInk=rect(g.ink);x=g.x;y=g.y;window=fixed.window;
+                        }
                         break;
-                    }finally{shot.recycle();}
+                    }
                 }
             }else if(strokes<6){swipe(fixed,true);strokes++;}
             SystemClock.sleep(80);
@@ -785,11 +812,12 @@ final class HiwearLegacyAutomaticContract {
             throw new AssertionError(detail,missing);
         }
         step(phase+"-after");
-        Bitmap after=runner.getUiAutomation().takeScreenshot();
-        assertNotNull(after);String afterSha;
-        try{assertEquals(physical.widthPixels,after.getWidth());assertEquals(physical.heightPixels,after.getHeight());
-            OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);afterSha=save(phase,"after",after);}
-        finally{after.recycle();}
+        String afterSha;
+        try(FixtureFrame after=captureFixtureFrame()){
+            assertNotNull(after);assertEquals(physical.widthPixels,after.bitmap.getWidth());
+            assertEquals(physical.heightPixels,after.bitmap.getHeight());
+            OfflineFeedDeviceEvidence.requireOwnedWindow(runner,a);afterSha=save(phase,"after",after.bitmap);
+        }
         return new String[]{Integer.toString(window),Integer.toString(x),Integer.toString(y),Integer.toString(strokes),
                 titleSha,firstSha,hitSha,afterSha,titleInk,touchInk,
                 Integer.toString(warningAck),Integer.toString(warningProbes)};

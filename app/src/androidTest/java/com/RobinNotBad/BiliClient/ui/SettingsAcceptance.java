@@ -134,7 +134,10 @@ final class SettingsAcceptance {
         check(prefs.getInt("player_dash_core", -1) == 0, "explicit original engine lost");
         boolean enabled = !before && !"cold".equals(phase) && scale != 150;
         checkDash(prefs, enabled, !before);
-        if ("cold".equals(phase)) return;
+        if ("cold".equals(phase)) {
+            check(prefs.getBoolean("use_system_image_picker", false), "explicit picker choice lost after process restart");
+            return;
+        }
 
         observeMenu();
         Activity menu = runner.startActivitySync(new Intent()
@@ -178,6 +181,7 @@ final class SettingsAcceptance {
                 check(button.isChecked() != enabled, "unchanged switch");
                 capture("toggled", watch);
                 exerciseEngineChoice(search, prefs, watch);
+                exerciseImagePickerSwitch(search, prefs, scale);
             }
         }
 
@@ -189,6 +193,31 @@ final class SettingsAcceptance {
             next.putFloat("dpi", scale == 100 ? 1.5f : scale == 150 ? 1.8f : 1f);
         }
         check(next.commit(), "persist before process death");
+    }
+
+    private void exerciseImagePickerSwitch(Activity search, SharedPreferences prefs, int scale) {
+        final String title = "使用系统图片选择器";
+        final String key = "use_system_image_picker";
+        boolean previous = scale == 150;
+        check(prefs.contains(key) == (scale != 100) && prefs.getBoolean(key, false) == previous,
+                "legacy install must default to built-in; explicit choices must survive a restart");
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        final EditText input = (EditText) await(search, "searchInput", null);
+        runner.runOnMainSync(new Runnable() {
+            @Override public void run() {
+                input.setText(title);
+                input.clearFocus();
+                ((InputMethodManager) search.getSystemService(Context.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            }
+        });
+        Activity pref = open(search, await(search, "resultTitle", title), "SettingPrefActivity");
+        CompoundButton button = (CompoundButton) await(pref, "setting_switch", title);
+        check(button.isChecked() == previous, "picker switch displayed stale state");
+        tap(button);
+        runner.waitForIdleSync();
+        check(button.isChecked() != previous && prefs.getBoolean(key, previous) != previous, "picker switch failed");
+        status("image picker switch tapped: optIn=" + !previous);
     }
 
     /** Navigate back through the actual search list, open the adaptive dialog, physically pick

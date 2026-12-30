@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.api;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
@@ -9,15 +10,19 @@ import androidx.exifinterface.media.ExifInterface;
 
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
-import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.InputStream;
-import java.util.Locale;
 
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
@@ -81,74 +86,88 @@ public class ImageApi {
      * 其余解码后按最长边2048缩放、按EXIF方向转正，重压缩为jpg。
      */
     public static PreparedImage prepareImage(Context context, Uri uri) throws IOException {
-        //读取前先预判大小：整份文件读进内存后再判上限已无法防 OOM（40MB 原图峰值内存可达数十 MB）
-        try (android.content.res.AssetFileDescriptor afd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
-            long sourceSize = afd != null ? afd.getLength() : -1;
-            if (sourceSize > 25 * 1024 * 1024) throw new IOException("图片过大（超过25MB），无法上传");
-        } catch (java.io.FileNotFoundException ignored) {
-            //Provider 拒绝探测时退回原路径（readAllBytes 内部会给出读取错误）
-        }
-        byte[] raw = readAllBytes(context, uri);
-        if (raw == null || raw.length == 0) throw new IOException("无法读取图片");
-
-        String mime = context.getContentResolver().getType(uri);
-        if (mime == null || !mime.startsWith("image/")) mime = sniffMimeType(raw);
-        String lower = mime.toLowerCase(Locale.ROOT);
-        long now = System.currentTimeMillis();
-
-        BitmapFactory.Options boundsOpt = new BitmapFactory.Options();
-        boundsOpt.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(raw, 0, raw.length, boundsOpt);
-        if (boundsOpt.outWidth <= 0 || boundsOpt.outHeight <= 0) throw new IOException("无法解码图片");
-
-        if (lower.contains("gif")) {
-            if (raw.length > 20 * 1024 * 1024) throw new IOException("GIF过大（超过20MB）");
-            return new PreparedImage(raw, "img_" + now + ".gif", "image/gif");
-        }
-
-        if (lower.contains("png") && raw.length <= 8 * 1024 * 1024) {
-            return new PreparedImage(raw, "img_" + now + ".png", "image/png");
-        }
-
-        BitmapFactory.Options opt = new BitmapFactory.Options();
-        opt.inSampleSize = calcInSampleSize(boundsOpt, 2048);
-        Bitmap bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length, opt);
-        if (bitmap == null) throw new IOException("无法解码图片");
-        bitmap = rotateByExif(context, uri, bitmap);
-
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, baos);
-        bitmap.recycle();
-        return new PreparedImage(baos.toByteArray(), "img_" + now + ".jpg", "image/jpeg");
+        return prepare(context, uri, false);
     }
 
-    /**
-     * 头像上传专用：头像接口（uploadAvatar）固定以 {@code image/jpeg} 提交，
-     * 所以这里一律解码 → 按最长边 1080 采样 → 重压缩为 jpeg。
-     *
-     * <p>此前头像页走的是「原图全尺寸解码再 compress」，一张 12MP 照片的位图约 48MB，
-     * 低内存设备/手表上直接 OOM；而 {@code OutOfMemoryError} 是 Error，调用方的
-     * {@code catch (Exception)} 接不住，表现为"选张照片就闪退"。
-     */
+    /** 头像接口固定 JPEG，保持最长边 1080 的既有采样策略。 */
     public static PreparedImage prepareAvatar(Context context, Uri uri) throws IOException {
-        byte[] raw = readAllBytes(context, uri);
-        if (raw == null || raw.length == 0) throw new IOException("无法读取图片");
+        return prepare(context, uri, true);
+    }
 
-        BitmapFactory.Options boundsOpt = new BitmapFactory.Options();
-        boundsOpt.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(raw, 0, raw.length, boundsOpt);
-        if (boundsOpt.outWidth <= 0 || boundsOpt.outHeight <= 0) throw new IOException("无法解码图片");
+    private static final int MAX_SOURCE = 25 * 1024 * 1024;
 
-        BitmapFactory.Options opt = new BitmapFactory.Options();
-        opt.inSampleSize = calcInSampleSize(boundsOpt, 1080);
-        Bitmap bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length, opt);
-        if (bitmap == null) throw new IOException("无法解码图片");
-        bitmap = rotateByExif(context, uri, bitmap);
+    // Cloud/document providers can report an unknown length. Snapshot one bounded stream
+    // in private cache; image bounds, EXIF and pixels must come from the same selection.
+    private static PreparedImage prepare(Context context, Uri uri, boolean avatar) throws IOException {
+        File snapshot = File.createTempFile("upload-image-", ".tmp", context.getCacheDir());
+        try {
+            snapshot(context, uri, snapshot);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(snapshot.getPath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new IOException("无法解码图片");
+            long now = System.currentTimeMillis();
+            if (!avatar) {
+                // Use decoded content, not a provider's unverified filename or MIME.
+                String mime = bounds.outMimeType;
+                if (mime == null) {
+                    byte[] header = new byte[(int) Math.min(12, snapshot.length())];
+                    try (DataInputStream in = new DataInputStream(new FileInputStream(snapshot))) { in.readFully(header); }
+                    mime = sniffMimeType(header);
+                }
+                boolean gif = "image/gif".equalsIgnoreCase(mime);
+                if (gif && snapshot.length() > 20 * 1024 * 1024) throw new IOException("GIF过大（超过20MB）");
+                boolean png = "image/png".equalsIgnoreCase(mime) && snapshot.length() <= 8 * 1024 * 1024;
+                if (gif || png) {
+                    // Raw passthrough only after validating format and exact local file length.
+                    byte[] data = new byte[(int) snapshot.length()];
+                    try (DataInputStream in = new DataInputStream(new FileInputStream(snapshot))) { in.readFully(data); }
+                    return new PreparedImage(data, "img_" + now + (gif ? ".gif" : ".png"), gif ? "image/gif" : "image/png");
+                }
+            }
+            BitmapFactory.Options opt = new BitmapFactory.Options();
+            opt.inSampleSize = calcInSampleSize(bounds, avatar ? 1080 : 2048);
+            Bitmap bitmap = BitmapFactory.decodeFile(snapshot.getPath(), opt);
+            if (bitmap == null) throw new IOException("无法解码图片");
+            bitmap = rotateByExif(snapshot, bitmap);
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) throw new IOException("无法压缩图片");
+                return new PreparedImage(out.toByteArray(), (avatar ? "avatar_" : "img_") + now + ".jpg", "image/jpeg");
+            } finally {
+                bitmap.recycle();
+            }
+        } finally {
+            if (!snapshot.delete() && snapshot.exists()) Logu.w("无法清理临时图片");
+        }
+    }
 
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, baos);
-        bitmap.recycle();
-        return new PreparedImage(baos.toByteArray(), "avatar_" + System.currentTimeMillis() + ".jpg", "image/jpeg");
+    private static void snapshot(Context context, Uri uri, File dest) throws IOException {
+        AssetFileDescriptor opened;
+        try {
+            opened = context.getContentResolver().openAssetFileDescriptor(uri, "r");
+        } catch (FileNotFoundException notInspectable) {
+            opened = null;
+        }
+        try (AssetFileDescriptor fd = opened) {
+            if (fd != null && fd.getLength() > MAX_SOURCE) throw new IOException("图片过大（超过25MB），无法上传");
+            try (InputStream in = fd == null ? context.getContentResolver().openInputStream(uri) : fd.createInputStream();
+                 FileOutputStream out = new FileOutputStream(dest)) {
+                if (in == null) throw new IOException("无法读取图片");
+                byte[] buffer = new byte[8192];
+                int total = 0;
+                for (;;) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("已取消读取图片");
+                    int count = in.read(buffer, 0, Math.min(buffer.length, MAX_SOURCE - total + 1));
+                    if (count < 0) break;
+                    if (count == 0) throw new IOException("无法读取图片");
+                    total += count;
+                    if (total > MAX_SOURCE) throw new IOException("图片过大（超过25MB），无法上传");
+                    out.write(buffer, 0, count);
+                }
+                if (total == 0) throw new IOException("无法读取图片");
+            }
+        }
     }
 
     /**上传图片到B站图床，返回图片外链与尺寸信息（动态/评论：带 category=daily）*/
@@ -202,14 +221,8 @@ public class ImageApi {
         return image;
     }
 
-    private static byte[] readAllBytes(Context context, Uri uri) throws IOException {
-        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-            if (in == null) return null;
-            return NetWorkUtil.readStream(in);
-        }
-    }
-
     private static String sniffMimeType(byte[] raw) {
+        if (raw.length >= 6 && raw[0] == 'G' && raw[1] == 'I' && raw[2] == 'F') return "image/gif";
         if (raw.length >= 12 && raw[0] == 'R' && raw[1] == 'I' && raw[2] == 'F' && raw[3] == 'F'
                 && raw[8] == 'W' && raw[9] == 'E' && raw[10] == 'B' && raw[11] == 'P') return "image/webp";
         if (raw.length >= 8 && raw[0] == (byte) 0x89 && raw[1] == 'P' && raw[2] == 'N' && raw[3] == 'G') return "image/png";
@@ -225,9 +238,8 @@ public class ImageApi {
         return inSampleSize;
     }
 
-    private static Bitmap rotateByExif(Context context, Uri uri, Bitmap bitmap) {
-        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-            if (in == null) return bitmap;
+    private static Bitmap rotateByExif(File snapshot, Bitmap bitmap) {
+        try (InputStream in = new FileInputStream(snapshot)) {
             int orientation = new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
             int degrees = 0;
             switch (orientation) {

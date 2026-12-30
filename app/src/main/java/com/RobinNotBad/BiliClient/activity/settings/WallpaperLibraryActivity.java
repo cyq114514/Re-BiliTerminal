@@ -1,6 +1,5 @@
 package com.RobinNotBad.BiliClient.activity.settings;
 
-import android.content.Intent;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Bundle;
@@ -9,7 +8,6 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.activity.result.ActivityResultLauncher;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -38,7 +36,7 @@ public final class WallpaperLibraryActivity extends BaseActivity {
     private boolean loading;
     private int available;
 
-    private final ActivityResultLauncher<Intent> picker =
+    private final PickImageUtil.Request picker =
             PickImageUtil.registerSingle(this, uri -> {
                 if (uri == null) return;
                 loading = true;
@@ -105,7 +103,7 @@ public final class WallpaperLibraryActivity extends BaseActivity {
                 MsgUtil.showMsg(getString(R.string.wallpaper_library_full));
                 return;
             }
-            PickImageUtil.launchImage(this, picker, 1);
+            picker.launch(1);
             return;
         }
         if (row == ORIGINAL_ROW || row == ROTATION_ROW) {

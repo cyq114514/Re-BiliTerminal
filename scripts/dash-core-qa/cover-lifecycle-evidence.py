@@ -107,7 +107,136 @@ def extract(lines):
     result.append(f"COVER_DIAG summary begin={begins} end={ends} malformed={malformed} complete={str(complete).lower()}")
     return result, complete
 
+# Failure-only console projection, separate from extract() and the original
+# COVER_DIAG acceptance grammar. It uses the existing artifact's two sections:
+# the AU-QA brief rows plus approved, already sanitized threadtime events.
+TRANSITION_STAGES = ("round-closing", "round-closed", "square-opened",
+                     "square-start", "square-after-refresh")
+TRANSITION = re.compile(
+    rf"AU_COVER_TRANSITION stage=({'|'.join(TRANSITION_STAGES)}) "
+    rf"(mono=\d+ service={NUM} expected={NUM} native={NUM} song={NUM} expectedSong={NUM}"
+    rf" queue={NUM} index={NUM} generation={NUM} position={NUM} duration={NUM}"
+    rf" remaining={NUM} servicePlaying={BOOL} nativePlaying={BOOL} readable={BOOL}|unavailable=true)"
+)
+BRIEF_QA = re.compile(r"^I/AU-QA\s*\(\s*(\d+)\):\s*(.*)$")
+CLEAN_DIAG = re.compile(r"^COVER_DIAG (\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) (.+)$")
+TRANSITION_EVENTS = re.compile(
+    r"event=(?:completion|completionIgnored position=\d+ duration=\d+"
+    r"|error what=-?\d+ extra=-?\d+ local=(?:true|false) index=\d+"
+    r"|track item=(?:coverFixture|other) index=\d+ size=\d+"
+    r"|prepare local=(?:true|false) index=\d+ candidates=\d+"
+    r"|prepared duration=\d+ local=(?:true|false)|localOpen|serviceCreate|queueEnded|emptyQueue|seek position=\d+)"
+)
+
+def transition_failure_summary(lines):
+    """Print limited evidence, not a verdict. No raw audio-diag or log lines."""
+    states = {stage: [] for stage in TRANSITION_STAGES}
+    raw_boundaries = []
+    clean_boundaries = []
+    clean_summaries = []
+    events = []
+    active_pid = None
+    clean_active = clean_invalid = False
+    last_stage = -1
+    invalid = False
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        brief = BRIEF_QA.fullmatch(line)
+        if brief:
+            pid, msg = brief.groups()
+            boundary = BOUNDARY.fullmatch(msg)
+            if boundary:
+                kind, mono = boundary.groups()
+                raw_boundaries.append((pid, kind, int(mono)))
+                if kind == "BEGIN":
+                    invalid |= active_pid is not None
+                    active_pid = pid
+                else:
+                    invalid |= active_pid != pid
+                    active_pid = None
+            elif msg.startswith("AU_COVER_TRANSITION "):
+                state = TRANSITION.fullmatch(msg)
+                if active_pid != pid or state is None:
+                    invalid = True
+                else:
+                    stage, evidence = state.groups()
+                    rank = TRANSITION_STAGES.index(stage)
+                    invalid |= rank < last_stage
+                    last_stage = rank
+                    states[stage].append(evidence)
+        if line.startswith("COVER_DIAG summary "):
+            clean_invalid |= clean_active or bool(clean_summaries)
+            clean_summaries.append(line)
+            continue
+        clean = CLEAN_DIAG.fullmatch(line)
+        if clean:
+            stamp, msg = clean.groups()
+            clean_invalid |= bool(clean_summaries)
+            boundary = BOUNDARY.fullmatch(msg)
+            if boundary:
+                clean_boundaries.append((boundary[1], int(boundary[2])))
+                if boundary[1] == "BEGIN":
+                    clean_invalid |= clean_active
+                    clean_active = True
+                else:
+                    clean_invalid |= not clean_active
+                    clean_active = False
+            elif TRANSITION_EVENTS.fullmatch(msg):
+                clean_invalid |= not clean_active
+                events.append((stamp, msg))
+            elif msg.startswith("event="):
+                clean_invalid = True
+    raw_scope = (not invalid and active_pid is None and len(raw_boundaries) == 2
+                 and raw_boundaries[0][0] == raw_boundaries[1][0]
+                 and [b[1] for b in raw_boundaries] == ["BEGIN", "END"]
+                 and raw_boundaries[0][2] <= raw_boundaries[1][2])
+    clean_scope = (raw_scope and not clean_invalid and not clean_active
+                   and clean_boundaries == [(b[1], b[2]) for b in raw_boundaries]
+                   and clean_summaries == ["COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"])
+    out = ["AU_COVER_FAILURE ownerScope=" + ("complete" if raw_scope else "unknown")
+           + " eventScope=" + ("complete" if clean_scope else "unknown")]
+    for stage in TRANSITION_STAGES:
+        values = states[stage]
+        if raw_scope and len(values) == 1 and values[0] != "unavailable=true":
+            mono = int(values[0].split(" ", 1)[0].split("=", 1)[1])
+            if raw_boundaries[0][2] <= mono <= raw_boundaries[1][2]:
+                out.append(f"AU_COVER_FAILURE stage={stage} {values[0]}")
+                continue
+        out.append(f"AU_COVER_FAILURE stage={stage} state=unknown")
+    # The product emits completion before its current-position/ignored check.
+    # Expose the exact allowlisted events in order, not a claim of natural EOF.
+    # When the scoped transcript is incomplete or unexpectedly large, say unknown.
+    if not clean_scope or len(events) > 24:
+        out.append("AU_COVER_FAILURE completion=unknown ignored=unknown postCompletionTrack=unknown")
+    else:
+        completion = ignored = after_completion = completed_track = 0
+        for stamp, msg in events:
+            out.append(f"AU_COVER_FAILURE {stamp} {msg}")
+            if msg == "event=completion":
+                completion += 1
+                after_completion = 1
+            elif msg.startswith("event=completionIgnored "):
+                ignored += 1
+                after_completion = 0
+            elif msg.startswith("event=error "):
+                after_completion = 0
+            elif msg == "event=track item=coverFixture index=0 size=1" and after_completion:
+                completed_track += 1
+                after_completion = 0
+        out.append(f"AU_COVER_FAILURE completionObserved={completion} ignoredObserved={ignored}"
+                   f" postCompletionTrackObserved={completed_track} legalCompletion=unknown")
+    return out
+
 if __name__ == "__main__":
-    records, complete = extract(sys.stdin)
-    print("\n".join(records))
-    sys.exit(0 if complete else 1)
+    if len(sys.argv) == 3 and sys.argv[1] == "--transition-failure":
+        try:
+            with open(sys.argv[2], encoding="utf-8", errors="replace") as receipt:
+                print("\n".join(transition_failure_summary(receipt)))
+        except OSError:
+            print("AU_COVER_FAILURE ownerScope=unknown eventScope=unknown completion=unknown")
+    elif len(sys.argv) == 1:
+        records, complete = extract(sys.stdin)
+        print("\n".join(records))
+        sys.exit(0 if complete else 1)
+    else:
+        sys.exit(2)
