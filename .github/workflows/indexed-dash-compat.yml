@@ -56,6 +56,17 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+      - name: Provision media fixture tools for host controls
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -qq update
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version
+          ffprobe -version
       - name: Verify KitKat guest evidence parser and prepare SDK
         run: |
           python3 -B -m unittest discover -s scripts/dash-core-qa -p 'test_kitkat*.py'
@@ -102,7 +113,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          command -v ffmpeg || (sudo apt-get -qq update && sudo apt-get install -y -qq ffmpeg)
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -qq update
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version
+          ffprobe -version
       # Native watch framebuffer: old UiAutomation can resample an overridden display
       # and capture a stale/letterboxed frame. Preserve stock core acceptance separately.
       - name: Android 5/9 native watch guest (both AU shapes)
