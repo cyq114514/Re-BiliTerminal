@@ -115,7 +115,8 @@ def sort_recreate_primary(key, trace):
             return found[0] if len(found) == 1 else None
         failed = site(helper, {
             '}catch(AssertionError missing){throw new AssertionError(missing.getMessage()+" "+detail,missing);}',
-            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);'})
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail,missing);',
+            'AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);'})
         recreate = site(helper, {"awaitSortRetired(inst,beforeWindow,null,pages);"})
         scale = None
         for label, call in (("100", "PlayerMoreSortTouch.runSettings(inst,1.0f,false);"),
@@ -134,7 +135,7 @@ def sort_recreate_primary(key, trace):
         if not re.fullmatch(r"[ \t]+at " + re.escape(frame), line):
             return ""
 
-    number = r"-?(?:0|[1-9][0-9]{0,9})"
+    number = r"(?:0|-?[1-9][0-9]{0,9})"
     count = r"(?:0|[1-9][0-9]?)"
     flag = r"(?:true|false)"
     lifetime = re.fullmatch(
@@ -142,6 +143,9 @@ def sort_recreate_primary(key, trace):
         + rf"old=({number}) destroyed=({flag}) detached=({flag}) sameActualDecor=({flag}) "
         + rf"oldActivity={number} nextActivity={number} correctOwner=({flag}) nextId=({number})(.*)", lines[0])
     if lifetime is None:
+        return ""
+    # All numeric fields in this bounded Java witness are signed ints.
+    if any(not -2147483648 <= int(n) <= 2147483647 for n in re.findall(r"-?[0-9]+", lines[0])):
         return ""
     old, destroyed, detached, same, correct, following, tail = lifetime.groups()
     old, following = int(old), int(following)
@@ -152,12 +156,22 @@ def sort_recreate_primary(key, trace):
     state = (f"sort recreation scale={scale} destroyed={destroyed} detached={detached} sameDecor={same}"
              f" correctOwner={correct} nextDefined={str(following >= 0).lower()}"
              f" reusedId={str(following == old).lower()}")
+    visibility = None
+    if " sortVisibility=" in tail:
+        if tail.count(" sortVisibility=") != 1:
+            return ""
+        tail, visibility = tail.rsplit(" sortVisibility=", 1)
+        witness = re.fullmatch(r"unknown|local=(?:true|false) refreshed=false oldAbsent=true "
+                               r"retiredLifecycle=(?:true|false) retiredDetached=(true|false|unknown) "
+                               r"retiredTokenNull=(true|false|unknown)", visibility)
+        if (not witness or (witness[1] == "unknown") != (witness[2] == "unknown")):
+            return ""
     if tail in ("", " "):
-        return state + " registrySample=false"
+        return state + " registrySample=false" if visibility is None else ""
 
     layer = (rf" \[({number})/({number}) layer={number} active=({flag}) focus=({flag}) "
-             rf"bounds=Rect\({number}, {number} - {number}, {number}\)\]")
-    root = rf" windowRoot={number} fresh=(?P<fresh>{flag}) samePackage=(?P<samePkg>{flag}) rootVisible=(?P<visible>{flag})"
+             rf"bounds=Rect\(({number}), ({number}) - ({number}), ({number})\)\]")
+    root = rf" windowRoot=(?P<rootId>{number}) fresh=(?P<fresh>{flag}) samePackage=(?P<samePkg>{flag}) rootVisible=(?P<visible>{flag})"
     observed = re.fullmatch(
         rf" expected=(?:Audio|Music)PlayerMoreSortActivity decor=(?P<decor>{number}) retired=(?P<retired>{number}) "
         rf"count=(?P<count>{count}) active=(?P<active>{count}) focused=(?P<focused>{count}) exact=(?P<exact>{count}) "
@@ -169,7 +183,16 @@ def sort_recreate_primary(key, trace):
     retired = -1 if following == old else old
     if int(fields["decor"]) != following or int(fields["retired"]) != retired:
         return ""
-    windows = [(int(w[0]), int(w[1]), w[2], w[3]) for w in re.findall(layer, fields["layers"])]
+    windows, empty = [], {}
+    for wid, kind, act, focus, left, top, right, bottom in re.findall(layer, fields["layers"]):
+        wid = int(wid)
+        if not 0 <= wid < 2147483647 or wid in empty:
+            return ""
+        left, top, right, bottom = map(int, (left, top, right, bottom))
+        if left > right or top > bottom or max(right-left, bottom-top) > 2147483647:
+            return ""
+        empty[wid] = left == right or top == bottom
+        windows.append((wid, int(kind), act, focus))
     total, active, focused, exact = (int(fields[k]) for k in ("count", "active", "focused", "exact"))
     if (total != len(windows) or active != sum(w[2] == "true" for w in windows)
             or focused != sum(w[3] == "true" for w in windows)
@@ -187,6 +210,23 @@ def sort_recreate_primary(key, trace):
         if not root_sample or fields["oldPresent"] != "true":
             return ""
         state += " retiredRootAbsent=" + fields["absent"]
+    if exact == 1:
+        state += " candidateBoundsEmpty=" + str(empty[following]).lower()
+    if root_sample:
+        root_id = int(fields["rootId"])
+        if not 0 <= root_id < 2147483647 or (fields["absent"] is not None and root_id != following):
+            return ""
+        state += " rootIdMatches=" + str(root_id == following).lower()
+    if visibility is not None:
+        # Only the exact previous single-window high-scale recreation failure
+        # can cite this post-failure observation. Never output IDs or raw text.
+        if not (scale == "180" and destroyed == detached == "true" and same == "false"
+                and following != old and total == active == focused == exact == 1
+                and fields["oldPresent"] == "false" and root_sample and root_id == following
+                and not empty[following] and fields["fresh"] == fields["samePkg"] == "true"
+                and fields["visible"] == "false"):
+            return ""
+        state += " sortVisibility=" + visibility
     return state
 
 
