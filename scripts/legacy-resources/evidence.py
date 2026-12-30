@@ -921,15 +921,15 @@ def watch_failure_fields(lines, result, suite):
 # Red-only call-site bindings for WatchLaterMenuContract.java. The host
 # source-lock test checks these exact lines against the checked-out Java file.
 WATCH_LATER_OPTIONS_SOURCE = {
-    "await_throw": 1777, "require_throw": 1779,
-    "hold_wait": 747, "snackbar_wait": 681, "menu_wait": 781,
+    "await_throw": 1792, "require_throw": 1794,
+    "hold_wait": 750, "snackbar_wait": 681, "menu_wait": 796,
     "open_hold": 618, "open_menu": 619, "open_last": 380, "open_first": 386,
     "ordinary_open": 409, "run_options": 182, "runner_options": 144,
     "last_back_wait": 382, "cancel_wait": 401,
     "ordinary_action_wait": 412, "ordinary_back_wait": 414,
-    "hold_settled": 686, "hold_scroll": 725, "settled_wait": 1318,
-    "scroll_snackbar_wait": 1344, "scroll_before": 1349,
-    "scroll_up_wait": 1393, "scroll_after": 1400,
+    "hold_settled": 686, "hold_scroll": 725, "settled_wait": 1333,
+    "scroll_snackbar_wait": 1359, "scroll_before": 1364,
+    "scroll_up_wait": 1408, "scroll_after": 1415,
     "list_crown": 379, "list_initial": 333, "list_second": 335, "list_after": 365,
     "options_begin": 378, "options_end": 417,
 }
@@ -1071,7 +1071,34 @@ def options_failure(lines, suite, result, scale):
     return "runner-fail frames=" + ",".join(f"{method}:{number}" for method,number in locations[:4]) + " last=" + last
 
 
-def terminal_diagnostic(lines, suite="", scale=""):
+def watch_predown_fields(lines, result, suite, scale, api):
+    """Bound to the original KitKat removal pre-DOWN failing call, red only."""
+    if (api, suite, scale) != ("19", "watch-later-removal-square", "150") or lines[-1:] != ["INSTRUMENTATION_CODE: 0"]:
+        return ""
+    prefix = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: long press exact adapter/holder/target changed before DOWN stage="
+    m = re.fullmatch(re.escape(prefix)+r"(outer-owner|inner-owner|holder|list-motion|row-identity|row-geometry|point)",result)
+    if m is None or sum("changed before DOWN stage=" in line for line in lines) != 1:
+        return ""
+    try:
+        src = Path(__file__).resolve().parents[2] / "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/WatchLaterMenuContract.java"
+        source = src.read_text(encoding="utf-8").splitlines()
+        def site(statement):
+            hits = [n for n,line in enumerate(source,1) if line.strip()==statement]
+            return hits[0] if len(hits)==1 else -1
+        frames = (("require",site('private static void require(boolean ok,String message) { if (!ok) throw new AssertionError(message); }')),
+                  ("physicalLongPress",site('require(preDownOwned,preDownMessage);')),
+                  ("openRow",site("physicalLongPress(aid);")))
+        index = lines.index(result)
+        for offset,(method,at) in enumerate(frames,1):
+            frame = f"at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.{method}(WatchLaterMenuContract.java:{at})"
+            if at<0 or lines[index+offset].strip()!=frame:
+                return ""
+    except (OSError, UnicodeError, IndexError):
+        return ""
+    return " WL_PREDOWN stage="+m[1]
+
+
+def terminal_diagnostic(lines, suite="", scale="", api=""):
     # The runner includes stack traces in stream=FAIL. Never echo its message,
     # arguments, window titles, package names outside the fixture, or arbitrary text.
     results = [line for line in lines if line.startswith("INSTRUMENTATION_RESULT:")]
@@ -1120,7 +1147,7 @@ def terminal_diagnostic(lines, suite="", scale=""):
                           r",finishing=(?:true|false),visibleRequired=(?:true|false),", results[0])
         if flags:
             details = " " + flags[0][1:-1]
-    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite)
+    return "runner-fail frames=" + (",".join(frames) or "unavailable") + details + watch_failure_fields(lines, results[0], suite) + watch_predown_fields(lines, results[0], suite, scale, api)
 
 
 HIWEAR_AUTO_SUITES = ("hiwear-auto-square", "hiwear-auto-round")
@@ -1507,7 +1534,7 @@ def verify_result(text, api, suite, scale):
     ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_CODE:")]
     if results != ["INSTRUMENTATION_RESULT: stream=" + expected]:
         diagnostic = (hiwear_auto_failure_diagnostic(text,suite,api) if suite in HIWEAR_AUTO_SUITES
-                      else terminal_diagnostic(lines, suite, scale))
+                      else terminal_diagnostic(lines, suite, scale, api))
         raise ValueError(f"missing or ambiguous runner result api={api} suite={suite} scale={scale} "
                          + diagnostic)
     check(len(ends) == 1 and lines[ends[0]] == "INSTRUMENTATION_CODE: -1" and

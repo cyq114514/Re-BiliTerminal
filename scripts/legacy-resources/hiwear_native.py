@@ -8,7 +8,8 @@ from evidence import hiwear_auto_failure_diagnostic
 
 STEPS = ["observer"] + [host+"-"+step for host in ("menu", "recommend")
                         for step in ("open", "title", "button", "tap", "after", "retire")] + ["reopen"]
-STEPS.insert(STEPS.index("recommend-open"), "menu-collect")
+for phase in ("menu-collect", "menu-gc-returned", "menu-prefs-start", "menu-prefs-committed"):
+    STEPS.insert(STEPS.index("recommend-open"), phase)
 STEPS.insert(STEPS.index("recommend-title")+1, "recommend-feed")
 # Last observed checkpoint only. Never infer that cleanup completed from the last one.
 STEPS.extend(("reopen-badge", "disable", "disabled-badge", "disabled-state",
