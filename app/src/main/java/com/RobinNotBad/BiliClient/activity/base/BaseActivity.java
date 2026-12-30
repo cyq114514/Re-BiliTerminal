@@ -717,8 +717,8 @@ public class BaseActivity extends AppCompatActivity {
     private final RotaryScrollHelper.ScrollAccumulator rotaryPixels = new RotaryScrollHelper.ScrollAccumulator();
 
     /**
-     * 逐帧平滑：真实表圈（尤其 Galaxy Watch Classic 这类物理分度表圈，一格一个整格事件）
-     * 的整格像素分摊到多帧，避免像鼠标滚轮一样「一格一跳」；事件当帧先走一步保证跟手。
+     * 逐帧平滑：仅用于离散整格物理表圈（如 Galaxy Watch Classic，一格一个整格事件）的
+     * 整格像素分摊到多帧；数字表冠连续流、鼠标式回报与注入事件仍即时滚动。
      */
     private final RotaryScrollHelper.ScrollSmoother rotarySmooth = new RotaryScrollHelper.ScrollSmoother();
     private boolean rotarySmoothPosted;
@@ -838,8 +838,8 @@ public class BaseActivity extends AppCompatActivity {
             if (dy == 0) return true;
             if (!atBoundary) {
                 if (RotaryScrollHelper.shouldFrameSmooth(ev)) {
-                    // 真实表冠/表圈：逐帧平滑分摊（三星物理表圈每格一个整格事件，直接
-                    // scrollBy 会像鼠标滚轮一样一跳一跳）；合成/注入事件仍一次性即时滚动。
+                    // 仅离散整格物理表圈（三星 Galaxy Watch Classic 每格一个整格事件）：
+                    // 逐帧平滑分摊；数字表冠连续流、鼠标式与注入事件保持即时滚动。
                     startRotarySmooth(scopeKey, target, percent, dy, pageEdgeAllowed);
                 } else {
                     RotaryScrollHelper.scrollBy(target, dy);

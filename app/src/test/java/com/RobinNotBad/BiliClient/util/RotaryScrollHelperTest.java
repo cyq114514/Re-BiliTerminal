@@ -112,6 +112,23 @@ public class RotaryScrollHelperTest {
     }
 
     @Test
+    public void smoothingIsLimitedToDiscreteRotaryDetents() {
+        // 物理分度表圈：每格一个整数轴值 → 允许逐帧平滑
+        assertTrue(RotaryScrollHelper.isDiscreteDetentAxis(1f));
+        assertTrue(RotaryScrollHelper.isDiscreteDetentAxis(-1f));
+        assertTrue(RotaryScrollHelper.isDiscreteDetentAxis(2f));
+        // 数字表冠连续小数流 / 半格 / 0 / 异常值 → 不平滑，保持即时滚动
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(0.125f));
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(-0.25f));
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(0.5f));
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(0f));
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(Float.NaN));
+        assertFalse(RotaryScrollHelper.isDiscreteDetentAxis(Float.POSITIVE_INFINITY));
+        // 空事件/无设备注入事件不走平滑
+        assertFalse(RotaryScrollHelper.shouldFrameSmooth(null));
+    }
+
+    @Test
     public void discreteDetentIsSpreadAcrossFramesNotOneJump() {
         // 一次整格（19px）→ 首帧约一半、其余逐帧收尾，总位移精确等于事件像素
         RotaryScrollHelper.ScrollSmoother smoother = new RotaryScrollHelper.ScrollSmoother();

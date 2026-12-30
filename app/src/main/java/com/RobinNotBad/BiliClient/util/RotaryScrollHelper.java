@@ -44,9 +44,10 @@ import java.util.Locale;
  *       给播放页调音量 / 滚歌词这类离散操作使用。</li>
  * </ul>
  *
- * <p>2026-12-31 离散表圈平滑：真实输入设备的表冠滚动改为逐帧平滑（{@link ScrollSmoother}），
- * 解决三星 Galaxy Watch Classic 等物理分度表圈每格只发一个整格事件、直接位移造成的
- * 「一格一跳、像鼠标滚轮」观感；合成/注入事件（无 InputDevice）仍保持即时滚动。
+ * <p>2026-12-31 离散表圈平滑：仅对「离散整格」的真实表圈输入（{@link #shouldFrameSmooth}：
+ * 带 ROTARY 源且轴值为整数格，如三星 Galaxy Watch Classic 每格只发一个 ±1 事件）启用
+ * 逐帧平滑（{@link ScrollSmoother}）；数字表冠的小数连续流、鼠标式爆发与合成/注入事件
+ * （无 InputDevice）均保持原即时滚动，不改变原有手感与确定性测试断言。
  */
 public final class RotaryScrollHelper {
 
@@ -350,9 +351,10 @@ public final class RotaryScrollHelper {
      * 表冠滚动平滑器：把一次事件的像素量分摊到多帧，消除「一格一跳」的鼠标滚轮感。
      *
      * <p>三星 Galaxy Watch Classic 等物理分度表圈每转一格（15°）只上报一个整数整格事件，
-     * 直接 {@link #scrollBy(View, int)} 一次跳 2×滚动因子像素，观感像鼠标滚轮一格一条；
-     * 数字表冠则是连续小轴值事件。这里对两种输入统一处理：事件到达先走一步（零延迟跟手），
-     * 剩余量逐帧按 {@link #FOLLOW} 追赶，连续事件只累加到同一个 pending，不会重启动画。
+     * 直接 {@link #scrollBy(View, int)} 一次跳 2×滚动因子像素，观感像鼠标滚轮一格一条。
+     * 这里只服务这类离散整格输入（入口由 {@link #shouldFrameSmooth} 把关）：事件到达先走
+     * 一步（零延迟跟手），剩余量逐帧按 {@link #FOLLOW} 追赶，连续事件只累加到同一个
+     * pending，不会重启动画。
      *
      * <p>余量归属与 {@link ScrollAccumulator} 一致：scope、target、灵敏度、方向任一变化
      * 都会丢弃旧余量，避免上一目标/反方向的残留跑出来。
@@ -436,11 +438,24 @@ public final class RotaryScrollHelper {
     }
 
     /**
-     * 事件是否适合逐帧平滑：仅真实输入设备（物理表圈/表冠）走平滑；合成/注入事件
-     * （无 InputDevice）保持一次性即时滚动，便于确定性回归测试断言最终滚动位置。
+     * 轴值是否像「离散整格」输入：物理分度表圈每格一个整数事件（±1、±2…），
+     * 数字表冠多为小数连续流（如 0.1 / 0.25）。仅这类输入值得做逐帧平滑。
+     */
+    public static boolean isDiscreteDetentAxis(float axis) {
+        float abs = Math.abs(axis);
+        return abs >= 0.5f && Math.abs(abs - Math.round(abs)) <= 0.05f;
+    }
+
+    /**
+     * 事件是否适合逐帧平滑：仅「真实输入设备 + 标准 ROTARY 源 + 离散整格轴值」走平滑
+     * （如 Galaxy Watch Classic 物理表圈）；数字表冠连续小数流、鼠标式回报、合成/注入事件
+     * （无 InputDevice）都保持一次性即时滚动，避免影响其他品牌原有手感与确定性测试断言。
      */
     public static boolean shouldFrameSmooth(MotionEvent ev) {
-        return ev != null && ev.getDevice() != null;
+        return ev != null
+                && ev.getDevice() != null
+                && ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                && isDiscreteDetentAxis(rotaryAxisValue(ev));
     }
 
     /**
