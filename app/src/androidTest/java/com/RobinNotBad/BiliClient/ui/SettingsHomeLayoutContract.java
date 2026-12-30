@@ -1,0 +1,199 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.uiautomator.UiDevice;
+
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.R;
+import com.RobinNotBad.BiliClient.activity.settings.SettingMainActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingSearchActivity;
+import com.RobinNotBad.BiliClient.activity.settings.SettingTerminalPlayerActivity;
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Real Standard settings search, dialog touch, moved page navigation and reset on the disposable guest. */
+final class SettingsHomeLayoutContract {
+    private static final String TITLE = "自定义设置首页";
+    private static final String KEY = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
+
+    static void run(Instrumentation inst) throws Exception {
+        Context context = inst.getTargetContext();
+        check(BuildConfig.DEBUG && "com.RobinNotBad.BiliClient.re.test".equals(context.getPackageName())
+                && ("goldfish".equals(Build.HARDWARE) || "ranchu".equals(Build.HARDWARE)),
+                "disposable debug emulator only");
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        check(prefs.getLong("mid", 0L) == 0 && prefs.getString("cookies", "").isEmpty(), "signed-out fixture only");
+        String previous = prefs.getString(KEY, null);
+        check(prefs.edit().remove(KEY).commit(), "seed original home");
+        Activity home = null;
+        Activity player = null;
+        PlayerMoreSortTouch.Capture capture =
+                (a, stage, frame) -> PlayerMoreSortTouch.save(inst, "settings-home-" + stage, false, frame);
+        Instrumentation.ActivityMonitor homeMonitor = inst.addMonitor(SettingMainActivity.class.getName(), null, false);
+        Instrumentation.ActivityMonitor playerMonitor = inst.addMonitor(SettingTerminalPlayerActivity.class.getName(), null, false);
+        ActivityScenario<SettingSearchActivity> scenario = null;
+        try {
+            scenario = ActivityScenario.launch(SettingSearchActivity.class);
+            AtomicReference<SettingSearchActivity> search = new AtomicReference<>();
+            scenario.onActivity(a -> {
+                search.set(a);
+                EditText input = a.findViewById(R.id.searchInput);
+                input.setText(TITLE); // deterministic non-secret search text; selection below is physical touch
+                input.clearFocus();
+                ((InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            });
+            PlayerMoreSortTouch.tapLabel(inst, search.get(), TITLE, capture, "search-entry");
+            home = inst.waitForMonitorWithTimeout(homeMonitor, 10000);
+            check(home != null && home.getClass() == SettingMainActivity.class, "actual search route");
+            int window = -1;
+            window = pick(inst, home, window, "播放与音频");
+            window = pick(inst, home, window, "音量与音频");
+            window = pick(inst, home, window, "移动到其他分类");
+            window = pick(inst, home, window, "外观与交互");
+            check(!prefs.contains(KEY), "draft must not write layout");
+            pick(inst, home, window, "保存排列");
+            PlayerMoreSortTouch.ownedWindow(inst, home);
+            check(prefs.contains(KEY), "real save must persist layout");
+            assertOrder(inst, home, true);
+
+            PlayerMoreSortTouch.tapLabel(inst, home, "音量与音频", capture, "moved-audio");
+            player = inst.waitForMonitorWithTimeout(playerMonitor, 10000);
+            check(player != null && "音量与音频".equals(player.getIntent().getStringExtra("settings_group")),
+                    "the moved original card must still open the original audio group");
+            PlayerMoreSortTouch.ownedWindow(inst, player);
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            PlayerMoreSortTouch.ownedWindow(inst, home);
+
+            // Exercise the fixed editor entry itself and the transactional restore.
+            PlayerMoreSortTouch.tapLabel(inst, home, TITLE, capture, "fixed-editor");
+            window = pick(inst, home, -1, "恢复默认排列");
+            check(prefs.contains(KEY), "reset is only a draft");
+            inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            PlayerMoreSortTouch.ownedWindow(inst, home);
+            assertOrder(inst, home, true);
+            check(prefs.contains(KEY), "Back must preserve saved layout");
+
+            PlayerMoreSortTouch.tapLabel(inst, home, TITLE, null, null);
+            window = pick(inst, home, -1, "恢复默认排列");
+            pick(inst, home, window, "保存排列");
+            PlayerMoreSortTouch.ownedWindow(inst, home);
+            check(!prefs.contains(KEY), "explicit reset save removes only order");
+            assertOrder(inst, home, false);
+        } finally {
+            inst.removeMonitor(homeMonitor);
+            inst.removeMonitor(playerMonitor);
+            Activity ownedHome = home, ownedPlayer = player;
+            try {
+                inst.runOnMainSync(() -> {
+                    if (ownedPlayer != null && !ownedPlayer.isDestroyed()) ownedPlayer.finish();
+                    if (ownedHome != null && !ownedHome.isDestroyed()) ownedHome.finish();
+                    SharedPreferences.Editor restore = prefs.edit();
+                    if (previous == null) restore.remove(KEY); else restore.putString(KEY, previous);
+                    check(restore.commit(), "restore layout fixture");
+                });
+            } finally {
+                if (scenario != null) scenario.close();
+            }
+        }
+    }
+
+    private static void assertOrder(Instrumentation inst, Activity owner, boolean moved) {
+        inst.runOnMainSync(() -> {
+            LinearLayout rows = owner.findViewById(R.id.settingsHomeRows);
+            int boundary = moved ? R.id.homeGroupAccount : R.id.homeGroupAppearance;
+            check(rows.indexOfChild(owner.findViewById(R.id.audioSetting))
+                    == rows.indexOfChild(owner.findViewById(boundary)) - 1, "actual card order");
+            check(rows.indexOfChild(owner.findViewById(R.id.searchSetting)) == 0
+                    && rows.indexOfChild(owner.findViewById(R.id.editSettingsHome)) == rows.getChildCount() - 1,
+                    "fixed entries");
+            check(owner.findViewById(R.id.login_cookie).getVisibility() == View.GONE, "account gate");
+        });
+    }
+
+    /** Scroll only the exact active app dialog list. Its Cancel may be offscreen in compact mode. */
+    private static int pick(Instrumentation inst, Activity owner, int previousWindow, String label) {
+        String pkg = owner.getPackageName();
+        Rect last = null;
+        int lastWindow = -1, settled = 0;
+        long end = SystemClock.uptimeMillis() + 16000;
+        do {
+            SystemClock.sleep(180);
+            if (owner.hasWindowFocus() || owner.isFinishing() || owner.isDestroyed()) continue;
+            AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
+            if (root == null) continue;
+            try {
+                if (!root.refresh() || !root.isVisibleToUser() || !samePackage(root, pkg)
+                        || root.getWindowId() == previousWindow) continue;
+                int current = root.getWindowId();
+                List<AccessibilityNodeInfo> lists = root.findAccessibilityNodeInfosByViewId(pkg + ":id/dialog_list");
+                try {
+                    if (lists.size() != 1) continue;
+                    AccessibilityNodeInfo list = lists.get(0);
+                    if (!list.refresh() || !list.isVisibleToUser() || list.getWindowId() != current) continue;
+                    Rect clip = new Rect();
+                    list.getBoundsInScreen(clip);
+                    Rect rootClip = new Rect(); root.getBoundsInScreen(rootClip);
+                    if (!clip.intersect(rootClip)) continue;
+                    Rect target = null;
+                    for (AccessibilityNodeInfo node : list.findAccessibilityNodeInfosByViewId(pkg + ":id/choice_text")) {
+                        try {
+                            if (!node.refresh() || !samePackage(node, pkg)) continue;
+                            Rect bounds = new Rect(); node.getBoundsInScreen(bounds);
+                            if (label.contentEquals(node.getText() == null ? "" : node.getText())
+                                    && node.getWindowId() == current && node.isVisibleToUser()
+                                    && bounds.intersect(clip) && bounds.width() >= 12 && bounds.height() >= 12
+                                    && OfflineFeedDeviceEvidence.inside(owner, bounds.centerX(), bounds.centerY())) {
+                                check(target == null, "ambiguous dialog action: " + label);
+                                target = bounds;
+                            }
+                        } finally { node.recycle(); }
+                    }
+                    if (target != null) {
+                        if (current == lastWindow && target.equals(last)) settled++; else settled = 1;
+                        last = target; lastWindow = current;
+                        if (settled < 2) continue;
+                        // The exact dialog still owns the visible coordinate immediately before real touch.
+                        AccessibilityNodeInfo now = inst.getUiAutomation().getRootInActiveWindow();
+                        if (now == null) continue;
+                        boolean same;
+                        try { same = now.refresh() && current == now.getWindowId() && samePackage(now, pkg); }
+                        finally { now.recycle(); }
+                        if (!same) continue;
+                        check(UiDevice.getInstance(inst).click(target.centerX(), target.centerY()), "real dialog touch");
+                        return current;
+                    }
+                    last = null; settled = 0;
+                    // Each editor action opens a fresh dialog at the start. Traverse forward only,
+                    // using the list's real accessibility scroll action, not a test-side position jump.
+                    if (list.isScrollable()) list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                } finally { for (AccessibilityNodeInfo list : lists) list.recycle(); }
+            } finally { root.recycle(); }
+        } while (SystemClock.uptimeMillis() < end);
+        throw new AssertionError("owned editor action not reachable: " + label);
+    }
+
+    private static boolean samePackage(AccessibilityNodeInfo node, String pkg) {
+        CharSequence name = node.getPackageName();
+        return name != null && pkg.contentEquals(name);
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

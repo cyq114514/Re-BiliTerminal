@@ -23,6 +23,7 @@
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#watchLaterMenuRetiresOnlyRemovedItem",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#crownPagingRespectsTheOwnedListAndInitialLoad",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#notificationSettingsOptInViaActualTouch",
+    "com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsHomeLayoutUsesActualSearchAndTouch",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#playerMoreSortViaActualSettingsAndDrag",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#honestCommentCountOnNormalPaging",
     "com.RobinNotBad.BiliClient.ui.UiSmokeTest#legacyMenuRefreshesAccountOwnedBadges",
