@@ -35,6 +35,27 @@ def fragment_starts(payload):
     if len(starts)<80:raise ValueError('short sustained fixture')
     return starts
 
+def tail_reference(payload):
+    """Coalesce the last five 1s subsegments into one long SIDX reference.
+    Preserve every moof, mdat and absolute offset, including the original init."""
+    pos=0
+    while pos+8<=len(payload):
+        size,kind=struct.unpack_from('>I4s',payload,pos)
+        if size<8 or pos+size>len(payload): raise ValueError('invalid fixed fixture')
+        if kind==b'sidx': break
+        pos+=size
+    else: raise ValueError('missing index')
+    if (size!=184 or payload[pos+8]!=1 or struct.unpack_from('>QHH',payload,pos+28)!=(0,0,12)):
+        raise ValueError('expected fixed one-second fixture')
+    out=bytearray(payload)
+    last=pos+40+7*12
+    refs=[struct.unpack_from('>III',payload,last+j*12) for j in range(5)]
+    struct.pack_into('>I',out,pos,136)
+    struct.pack_into('>QHH',out,pos+28,48,0,8)
+    struct.pack_into('>III',out,last,sum(r[0] for r in refs),sum(r[1] for r in refs),refs[0][2])
+    struct.pack_into('>I4s40x',out,last+12,48,b'free')
+    return bytes(out)
+
 def server(folder,port,trace,delay_ms=0):
     data={k:(folder/f).read_bytes() for k,f in FILES.items()}
     sustained={k:(folder/'supply'/f).read_bytes() for k,f in FILES.items()} if (folder/'supply').is_dir() else {}
@@ -53,11 +74,12 @@ def server(folder,port,trace,delay_ms=0):
         def log_message(self,*args): pass
         def do_GET(self):
             t0=time.monotonic_ns();path=urlsplit(self.path).path
-            m=re.fullmatch('/(entry|cdn|supply)/(video|audio)\\.mp4',path)
+            m=re.fullmatch('/(entry|cdn|supply|tail)/(video|audio)\\.mp4',path)
             if not m:self.send_error(404);return
             route,track=m.groups()
             if route=='supply' and not sustained:self.send_error(404);return
             payload=(sustained if route=='supply' else data)[track]
+            if route=='tail':payload=tail_reference(payload)
             raw=self.headers.get('Range'); br=bounds(raw,len(payload))
             if not br:self.send_response(416);self.send_header('Content-Range','bytes */'+str(len(payload)));self.send_header('Content-Length','0');self.end_headers();return
             a,z,status=br; written=0; delay=delay_ms if route=='entry' else 0
@@ -77,7 +99,7 @@ def server(folder,port,trace,delay_ms=0):
                 self.send_header('Location','/cdn/'+track+'.mp4');self.send_header('Content-Length','0')
             else:
                 self.send_header('Content-Type',('video' if track=='video' else 'audio')+'/mp4');self.send_header('Accept-Ranges','bytes')
-                self.send_header('ETag','"'+(hashlib.sha256(payload).hexdigest() if route=='supply' else hashes[track])+'"');self.send_header('Content-Length',str(z-a+1))
+                self.send_header('ETag','"'+(hashlib.sha256(payload).hexdigest() if route in ('tail','supply') else hashes[track])+'"');self.send_header('Content-Length',str(z-a+1))
                 if status==206:self.send_header('Content-Range',f'bytes {a}-{z}/{len(payload)}')
             try:
                 self.end_headers();head=time.monotonic_ns()
@@ -91,7 +113,7 @@ def server(folder,port,trace,delay_ms=0):
                             paused=time.monotonic_ns();time.sleep(gap/1000);continued=time.monotonic_ns()
                             i=split
                         self.wfile.write(payload[i:end]);self.wfile.flush();written+=end-i
-                elif route=='cdn':
+                elif route in ('tail','cdn'):
                     for i in range(a,z+1,16384):
                         chunk=payload[i:min(i+16384,z+1)]
                         self.wfile.write(chunk);written+=len(chunk)
