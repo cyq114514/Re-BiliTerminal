@@ -124,10 +124,13 @@ public final class FixtureDecoder {
     public static String run(Instrumentation inst, Bundle args)throws Exception {
         int api=Integer.parseInt(args.getString("expectedSdk"));require(api==Build.VERSION.SDK_INT,"apiMismatch");
         String lane=args.getString("coreLane");
-        boolean p2Requested = "p2".equals(lane) || "p2rapid".equals(lane);
+        boolean tailOn="midplay-tail-on".equals(lane);
+        boolean tail=tailOn || "midplay-tail-off".equals(lane);
+        require(!tail || api>=21,"tailRequiresP2Support");
+        boolean p2Requested = tailOn || "p2".equals(lane) || "p2rapid".equals(lane);
         boolean p2Active = p2Requested && api >= 21;
         boolean supply="supply".equals(lane);
-        boolean interrupted="midplay-indexed".equals(lane);
+        boolean interrupted=tail || "midplay-indexed".equals(lane);
         SupplyObservation observation=supply?new SupplyObservation():null;
         boolean rapid = "p2rapid".equals(lane);
         require(!rapid || p2Active, "rapidNeedsSupportedP2");
@@ -142,12 +145,14 @@ public final class FixtureDecoder {
         OkHttpClient client=new OkHttpClient.Builder().sslSocketFactory(fixtureTLS,tm)
             .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).build();
         if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
-        String prefix=BASE+(supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
+        String prefix=BASE+(tail?"tail/":supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         if ("midplay".equals(lane)) {
             try { return new MidplayResumeCheck(client,prefix,true).run(inst,null); }
             finally { client.connectionPool().evictAll(); }
         }
+        OkHttpClient manifestClient=client;
         MidplayResumeCheck cut=interrupted?new MidplayResumeCheck(client,prefix,false):null;
+        if (tail) cut.tailScenario(tailOn);
         if (cut!=null) client=client.newBuilder().addInterceptor(cut::intercept).build();
         ClassLoader loader=inst.getTargetContext().getClassLoader();
         AtomicBoolean manifest=new AtomicBoolean(),audioOutput=new AtomicBoolean();
@@ -174,6 +179,7 @@ public final class FixtureDecoder {
                         if("manifest_indexed".equals(v[0]))manifest.set(true);
                         String n=String.valueOf(v[0]);
                         int trackId=Boolean.TRUE.equals(v[1])?0:1;
+                        if (tail) cut.observe(n,trackId,((Number)v[3]).longValue(),((Number)v[4]).longValue());
                         if ("parallel_platform_fallback".equals(n)) {
                             require(((Number)v[3]).intValue()==api, "fallbackSdkMismatch");
                             p2Fallbacks.incrementAndGet();
@@ -200,7 +206,7 @@ public final class FixtureDecoder {
                 Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,
                     OkHttpClient.class,policy,boolean.class,long.class,int.class);
                 make.setAccessible(true);
-                proxy=(Closeable)make.newInstance(video,audio,supply?48000L:12000L,obs,client,permissions,p2Requested,0L,api);
+                proxy=(Closeable)make.newInstance(video,audio,supply?48000L:12000L,obs,client,permissions,p2Requested,tail?7500L:0L,api);
                 require(Boolean.valueOf(p2Active).equals(core.getMethod("optedIntoParallelExperiment").invoke(proxy)),
                     "wrongParallelActivation");
             }else{
@@ -213,6 +219,14 @@ public final class FixtureDecoder {
             String loop=(String)proxy.getClass().getMethod("url").invoke(proxy);
             require(loop.startsWith("http://127.0.0.1:"),"notLocalManifest");
             if (cut!=null) {
+                if (tail) {
+                    // Use the same initial planning hint on both cores. Do not inject a
+                    // seek or a playback callback; the page plays from the beginning.
+                    try (Response mpd=manifestClient.newCall(new Request.Builder().url(loop).build()).execute()) {
+                        require(mpd.code()==200 && mpd.body().string().contains("SegmentList"),"warmTail");
+                    }
+                    if (tailOn) cut.awaitPrefixes();
+                }
                 String result=cut.run(inst,proxy);
                 require(manifest.get(),"missing indexed manifest");
                 return result;
