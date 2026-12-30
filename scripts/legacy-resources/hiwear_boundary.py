@@ -9,7 +9,7 @@ PHASES = {b'before-back'} | {
     for attempt in (b'held', b'second')
     for which in (b'before-single-system-back', b'system-back-returned', b'await-original-about', b'original-about-witnessed')
 } | {b'held-idle'}
-PATTERN = re.compile(rb'(square|round)-(100|180) ([a-z-]{4,30}) ([0-9]{1,4}) ([0-9]{1,4}) (-1|[0-9]{1,2}) (-1|[0-9]{1,2}) (-1|[0-9]{1,2})')
+PATTERN = re.compile(rb'(square|round)-(100|180) ([a-z-]{4,32}) ([0-9]{1,4}) ([0-9]{1,4}) (-1|[0-9]{1,2}) (-1|[0-9]{1,2}) (-1|[0-9]{1,2})')
 
 
 def project(lines):

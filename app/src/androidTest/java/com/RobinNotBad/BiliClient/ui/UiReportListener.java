@@ -50,6 +50,7 @@ public class UiReportListener extends RunListener {
     private final List<TestCase> order = new ArrayList<>();
     private long runStartMs;
     private Context targetContext;
+    private static boolean groupStarted;
 
     private TestCase getCase(Description description) {
         String key = description.getClassName() + "#" + description.getMethodName();
@@ -66,6 +67,36 @@ public class UiReportListener extends RunListener {
     public void testRunStarted(Description description) {
         runStartMs = System.currentTimeMillis();
         targetContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String group=InstrumentationRegistry.getArguments().getString("hiwearObserverGroup","");
+        if ("remainder".equals(group)||"hiwear-account".equals(group)) {
+            boolean first=!groupStarted;
+            groupStarted=true;
+            String marker="HIWEAR_GROUP_START group="+group+" firstListener="+first;
+            // Do not initialize new automation for the ordinary group.
+            // Its existing UiDevice lifecycle is unchanged.
+            if ("hiwear-account".equals(group)) {
+                boolean off=false,exclusive=false;
+                if (android.os.Build.VERSION.SDK_INT==30) {
+                    android.app.UiAutomation ui=InstrumentationRegistry.getInstrumentation().getUiAutomation();
+                    android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+                    off=info!=null&&(info.flags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)==0;
+                    String configured=android.provider.Settings.Secure.getString(targetContext.getContentResolver(),
+                            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                    android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)
+                            targetContext.getSystemService(Context.ACCESSIBILITY_SERVICE);
+                    java.util.List<android.accessibilityservice.AccessibilityServiceInfo> enabled=manager==null?null:
+                            manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
+                    exclusive=(configured==null||configured.trim().isEmpty())&&enabled!=null&&enabled.isEmpty()
+                            &&targetContext.getPackageManager().hasSystemFeature("android.hardware.type.watch")
+                            &&"com.RobinNotBad.BiliClient.re.test".equals(targetContext.getPackageName())
+                            &&("goldfish".equals(android.os.Build.HARDWARE)||"ranchu".equals(android.os.Build.HARDWARE));
+                }
+                marker+=" defaultWindowsOff="+off+" exclusive="+exclusive;
+            }
+            android.os.Bundle receipt=new android.os.Bundle();
+            receipt.putString("stream","\n"+marker+"\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(2,receipt);
+        }
     }
 
     @Override
