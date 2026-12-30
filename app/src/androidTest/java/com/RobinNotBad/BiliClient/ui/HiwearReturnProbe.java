@@ -124,7 +124,7 @@ final class HiwearReturnProbe {
                 s.local=local(root,s.bounds);
             }finally{root.recycle();}
             return s;
-        }finally{for(int i=0;i<Math.min(2,windows.size());i++)windows.get(i).recycle();}
+        }finally{for(AccessibilityWindowInfo window:windows)if(window!=null)window.recycle();}
     }
 
     private boolean local(AccessibilityNodeInfo root,Rect bounds)throws Exception{

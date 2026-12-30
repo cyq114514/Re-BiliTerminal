@@ -65,16 +65,16 @@ class Driver {
 HARNESS = r"""
 class Driver {
     static String mode, pkg="com.RobinNotBad.BiliClient.re.test";
-    static int count;
+    static int count,released;
     static View decor=new View();
     static IBinder token=new IBinder();
     static boolean is(String scenario){return mode.equals(scenario);}
     static void run(String scenario,String expected){
-        count=0;mode=scenario;
+        count=0;released=0;mode=scenario;
         String g="2:1:1:false:false:[0,0][384,384];1:1:0:true:true:[0,0][384,384];";
         String got=HiwearReturnProbe.read(new UiAutomation(),new HiwearAnnouncementActivity(),
                 decor,token,1,2,g,is("changedBefore")?"":g);
-        if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0)
+        if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0||is("extra")&&released!=3)
             throw new AssertionError(scenario+" "+got);
     }
     public static void main(String[] args){
@@ -86,7 +86,7 @@ class Driver {
         for(String s:new String[]{"changedBefore","wrongApp","size"})run(s,null);
         for(String s:new String[]{"token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
                 "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
-                "unfocused","differentDisplay","rectLimit","badRoot","replaced"})run(s,"unknown");
+                "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra"})run(s,"unknown");
     }
 }
 class BuildConfig {static boolean DEBUG=true;}
@@ -117,6 +117,7 @@ class UiAutomation extends Driver {
         count++;
         if(is("exception"))throw new SecurityException();
         if(is("missing"))return Collections.emptyList();
+        if(is("extra"))return Arrays.asList(new AccessibilityWindowInfo(1),new AccessibilityWindowInfo(2),new AccessibilityWindowInfo(3));
         return Arrays.asList(new AccessibilityWindowInfo(is("duplicate")?1:is("replaced")?3:2),new AccessibilityWindowInfo(1));
     }
 }
@@ -126,7 +127,7 @@ class AccessibilityWindowInfo extends Driver {
     int getId(){return id;}int getType(){return 1;}int getDisplayId(){return is("differentDisplay")?1:0;}
     int getLayer(){return is("layer")?0:id-1;}boolean isActive(){return id==1;}boolean isFocused(){return id==1;}
     void getRegionInScreen(Region r){r.bits=id==1?15:is("outside")?9:is("partial")||is("unstableRegion")&&count==2?11:15;}
-    AccessibilityNodeInfo getRoot(){return new AccessibilityNodeInfo(false);}void recycle(){}
+    AccessibilityNodeInfo getRoot(){return new AccessibilityNodeInfo(false);}void recycle(){released++;}
 }
 class AccessibilityNodeInfo extends Driver {
     boolean local;AccessibilityNodeInfo(boolean l){local=l;}
