@@ -13,7 +13,7 @@ spec=importlib.util.spec_from_file_location("shards",DIR/"kitkat-shards.py")
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","au-queue-square.txt","au-queue-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
-          "p2.txt","supply.txt","short-transport.txt","short-native-soft.txt"}
+          "p2.txt","supply.txt","midplay.txt","midplay-indexed.txt","short-transport.txt","short-native-soft.txt"}
 
 BOUNDARY="LYRIC_BOUNDARY_QA branch=clamp lines=3 page=120.0 clip=43,168 block=120.0 center=108.0 expected=108.0 ink=53,167 rows=100,101,102 minRowScore=0.7 minRowContrast=80.0"
 
@@ -131,6 +131,19 @@ class Test(unittest.TestCase):
         s.export(self.root)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
         for f in EXPECTED:self.assertTrue((self.root/f).exists())
+    def test_indexed_resume_requires_separate_correct_mode_and_intentional_replay(self):
+        p=self.root/"core"/"midplay-indexed.txt"
+        good=p.read_text()
+        for bad in ((self.root/"core"/"midplay.txt").read_text(),good.replace("replay=true","replay=false"),
+                    good+"FAIL: interrupted\n",good+good):
+            p.write_text(bad)
+            with self.assertRaisesRegex(ValueError,"missing/contradicted midplay-indexed"):s.export(self.root)
+    def test_single_file_resume_requires_retirement_and_same_tracks(self):
+        p=self.root/"core"/"midplay.txt"
+        good=p.read_text()
+        for flag in ("retired","sameTracks","replay"):
+            p.write_text(good.replace(flag+"=true",flag+"=false"))
+            with self.assertRaisesRegex(ValueError,"missing/contradicted midplay"):s.export(self.root)
     def test_each_omitted_case_rejected(self):
         for shard,f,_ in s.cases():
             p=self.root/shard/f;orig=p.read_text();p.unlink()

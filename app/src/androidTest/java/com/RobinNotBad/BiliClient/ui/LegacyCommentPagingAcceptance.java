@@ -106,5 +106,9 @@ final class LegacyCommentPagingAcceptance {
             assertEquals(Arrays.asList("wbi","1:1","2:1","1:0"),calls);
             receipt("denial-no-fallback");
         }finally{clients.set(previous);prefs.edit().remove(key).commit();}
+        new EndHintDeviceContract(inst, false).run();
+        receipt("comment-end-viewport");
+        new EndHintDeviceContract(inst, true).run();
+        receipt("dynamic-end-viewport");
     }
 }

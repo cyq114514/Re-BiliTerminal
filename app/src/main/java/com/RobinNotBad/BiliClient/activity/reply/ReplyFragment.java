@@ -230,6 +230,7 @@ public class ReplyFragment extends RefreshListFragment {
     public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
         setForceSingleColumn();
         super.onViewCreated(view, savedInstanceState);
+        followListEnd();
 
         if (SharedPreferencesUtil.getBoolean("ui_landscape", false)) {
             WindowManager windowManager = (WindowManager) view.getContext().getSystemService(Context.WINDOW_SERVICE);

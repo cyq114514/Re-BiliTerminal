@@ -69,6 +69,7 @@ import com.RobinNotBad.BiliClient.util.IjkBackend;
 import com.RobinNotBad.BiliClient.util.RequestCancellation;
 import com.RobinNotBad.BiliClient.service.DashPlaybackProxy;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashCore;
+import com.RobinNotBad.BiliClient.service.dash.DashReadFailure;
 import com.RobinNotBad.BiliClient.service.dash.IndexedDashSeekQueue;
 import com.RobinNotBad.BiliClient.model.DashPlaybackSelection;
 import com.RobinNotBad.BiliClient.util.DashCoreTrace;
@@ -316,7 +317,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (q != null) q.close();
     }
 
+    private DashReadFailure dashDemand() {
+        if (dashAudio == null) return null;
+        return indexedDashCore != null ? indexedDashCore.demand() : dashProxy != null ? dashProxy.demand() : null;
+    }
+
     private void submitNativeSeek(IjkMediaPlayer player,long position) {
+        DashReadFailure demand = dashDemand();
+        if (demand != null && player == ijkPlayer) demand.reset();
         IndexedDashSeekQueue q = indexedDashSeekQueue;
         if (q != null && indexedDashSeekPlayer == player) q.request(position);
         else player.seekTo(position);
@@ -412,6 +420,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     private volatile boolean inBackground = false;
     /** 暂停态跳转的目标位置：部分 ijk 版本对"暂停中 seek"只记住不落地，恢复播放前再补一次 */
     private long pendingPausedSeekMs = -1;
+    private long retirementGeneration;
     private long progress_history;
     /**
      * 「从指定时刻起播」的目标（毫秒，0 = 没有）。来自评论区时间戳、章节这类用户明确点的时间点，
@@ -2909,6 +2918,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * native release 在 player-ops 线程执行。release 内部含 stop 的清理动作，
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
+        retirementGeneration++;
         seekGuard.reset();
         hideBatteryAudioOffer();
         batteryAudioSeekPlayer = null;
@@ -3662,6 +3672,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 if (qookieHud != null) qookieHud.setPlaying(false);
                 if (hasMediaSession()) updateMediaSessionPlaybackState();
                 showcon();
+                return;
+            }
+            // IJK can drain both queues after a failed DASH range and emit COMPLETED
+            // instead of ERROR. A bare start() then seeks to zero. Keep the last sampled
+            // position on this proxy, without auto-advancing or
+            // reporting a finished episode. Only a user action will resume playback.
+            int observed = video_now;
+            DashReadFailure failed = recoverableDash();
+            if (failed != null && pendingPausedSeekMs < 0
+                    && failed.stopIfInterrupted(observed, video_all, videoDurationMs)) {
+                finishWatching = false;
+                playerPause(false);
+                dashCoreEvent("interrupted", observed, video_all, 0);
                 return;
             }
             finishWatching = true;
@@ -5912,19 +5935,23 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void retryAfterPlayerError() {
+        retryAfterPlayerError(isPrepared ? video_now : progress_history);
+    }
+
+    private void retryAfterPlayerError(long resumePosition) {
         playerError = false;
         syncPlaybackButtonVisibility();
-        final long resumePosition = isPrepared ? video_now : progress_history;
-        if (isPrepared && video_now > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
+        if (isPrepared && resumePosition > 5 && !isLiveMode) pendingProgressHint = "已恢复播放进度";
         isPrepared = false;
         isPlaying = false;
         retirePlayer();
+        final long retirement = retirementGeneration;
 
         loading_info.setVisibility(View.VISIBLE);
         anim_loading.start();
         loading_text0.setText("重新载入");
         runAfterPlayerReleased(() -> {
-            if (destroyed || isFinishing()) return;
+            if (destroyed || isFinishing() || retirement != retirementGeneration || ijkPlayer != null) return;
             ijkPlayer = IjkBackend.createPlayer();
             progress_history = resumePosition;
             setDisplay();
@@ -6456,6 +6483,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private DashReadFailure recoverableDash() {
+        return isPrepared && !playerError && !refreshingSource && !isAudioOnlyMode
+                && !castStarted && !seekGuard.isSeeking() ? dashDemand() : null;
+    }
+
     private void playerResume() {
         if (isLiveMode) {
             if (!isPlaying && (isPrepared || playerError || liveReconnectDeferred)) {
@@ -6465,6 +6497,29 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
         finishPausedRepaint();
+        // Seeking the drained single-file demuxer can leave its failed input
+        // open without another Range. Reopen the same source once on resume,
+        // after retiring its proxy and native owner via the normal retry path.
+        DashReadFailure failed = userPaused && !finishWatching ? recoverableDash() : null;
+        int recovery = failed == null ? -1 : failed.resumeTarget(video_now, video_all, videoDurationMs,
+                pendingPausedSeekMs, foregroundRepaintResumePosition);
+        if (recovery >= 0) {
+            if (indexedDashCore == null) {
+                retryAfterPlayerError(recovery);
+                return;
+            }
+            if (destroyed || ijkPlayer == null) return;
+            IndexedDashSeekQueue queue = indexedDashSeekQueue;
+            try {
+                if (queue == null) submitNativeSeek(ijkPlayer, recovery);
+                else if (indexedDashSeekPlayer != ijkPlayer || !queue.submitRecovery(recovery, failed::reset)) {
+                    return; // Still paused. An outstanding explicit seek owns the queue.
+                }
+            } catch (RuntimeException rejected) {
+                failed.seekRejected(recovery);
+                return;
+            }
+        }
         isPlaying = true;
         userPaused = false;
         //用户恢复播放：缓冲标记由新的 BUFFERING_START 重新置位

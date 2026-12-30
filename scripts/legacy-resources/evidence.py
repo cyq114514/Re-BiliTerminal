@@ -755,11 +755,22 @@ def account_frames(records,shape,scale,expected_native,expected_ime=False):
                   "account glyph extents/point outside physical or selected circle")
         frames.append((stage,first,second,width,height,owner,window,(left,top,right,bottom)))
     summary=re.fullmatch(rf"ACCOUNT_UI account-{shape}-{scale} consent=true mfa=true cancelled=true replaced=true "
-                         r"backup=true history=true exported=true sharedChooser=true restored=true width=([1-9][0-9]*) height=([1-9][0-9]*)"+
+                         r"backup=true history=true exported=true sharedChooser=true restored=true stableInsets=true insetGeometry=(-?[0-9]{1,5}(?:,-?[0-9]{1,5}){13}) width=([1-9][0-9]*) height=([1-9][0-9]*)"+
                          (r" fixtureImeCommits=8 imeRestored=true stockHandwriting=NOT_RUN" if expected_ime else ""),records[-1])
     check(summary is not None,"missing actual account completion/restore receipt")
     dims={(f[3],f[4]) for f in frames}
-    check(dims=={(int(summary[1]),int(summary[2]))},"mixed account screenshot dimensions")
+    check(dims=={(int(summary[2]),int(summary[3]))},"mixed account screenshot dimensions")
+    origin,top,deep,shallow,height,inset,*pads=map(int,summary[1].split(","))
+    screen_height=int(summary[3])
+    check(-2048<=origin<=2048 and 1<top<screen_height and 16<height<=screen_height and
+          -104<=deep<0 and 0<=shallow<=2 and 0<=inset<=screen_height,
+          "invalid actual inset displacement witness")
+    expected=[]
+    for y,h in ((top,height),(top,height-1),(top,height-2),(top+3,height-8)):
+        t=max(0,inset-y) if expected_native=="1" or shape=="round" else 0
+        b=max(0,y+h+inset-screen_height) if expected_native=="1" or shape=="round" else 0
+        expected.extend((0,0) if t+b>=h else (t,b))
+    check(pads==expected,"persistent insets differ from stable layout geometry")
     old={(f[5],f[6]) for f in frames[:6]};new={(f[5],f[6]) for f in frames[6:]}
     check(len(old)==1 and len(new)==1 and next(iter(old))[0]!=next(iter(new))[0],"wrong account/reopened activity owner")
     return frames
@@ -1539,7 +1550,8 @@ def verify_result(text, api, suite, scale):
                 check(after < lines.index(results[0]) and lines[after] == "INSTRUMENTATION_STATUS_CODE: 0",
                       "unpaired comment paging stage")
                 stages.append(line[len(marker):])
-        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback"],
+        check(stages == ["defaults", "wbi-default", "legacy-short", "legacy-next", "invalid-no-request", "denial-no-fallback",
+                  "comment-end-viewport", "dynamic-end-viewport"],
               "missing, repeated or out-of-order comment pagination stages")
     if suite=="hiwear-account":
         grouped=account_raw(text,"legacy",scale,expected_native="0")  # pinned Nexus One / wearos_square legacy lanes
