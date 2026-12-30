@@ -55,8 +55,28 @@ class StandardFailureSummaryTest(unittest.TestCase):
         trace=header+registry+"\n"+primary
         expected=("sort recreation scale=100 destroyed=true detached=true sameDecor=false correctOwner=true"
                   " nextDefined=true reusedId=false registrySample=true count=2 active=1 focused=1 exact=1"
-                  " oldPresent=true rootSample=true fresh=true samePackage=true visible=false retiredRootAbsent=true")
+                  " oldPresent=true rootSample=true fresh=true samePackage=true visible=false retiredRootAbsent=true"
+                  " candidateBoundsEmpty=false rootIdMatches=true")
         self.assertEqual(s.sort_recreate_primary(key,trace),expected)
+        single = trace.replace("count=2", "count=1").replace("oldPresent=true", "oldPresent=false").replace(
+            " [17/1 layer=2 active=false focus=false bounds=Rect(0, 0 - 384, 384)]", "").replace(
+            " retiredRootAbsent=true", "")
+        high = site("UiSmokeTest", {"PlayerMoreSortTouch.runSettings(inst,1.8f,false);"})
+        single = single.replace(f"UiSmokeTest.java:{call}", f"UiSmokeTest.java:{high}")
+        for size, empty in (("384, 384", "false"), ("0, 0", "true"), ("0, 384", "true")):
+            for root, matches in (("18", "true"), ("19", "false")):
+                sample = single.replace("384, 384", size).replace("windowRoot=18", "windowRoot="+root)
+                report = s.failure_ids(suite([row(*key,"failure",sample)],failures=1), self.selected)
+                self.assertEqual(len(report), 1)
+                self.assertIn("kind=FAIL", report[0])
+                self.assertIn("sort recreation scale=180", report[0])
+                self.assertTrue(report[0].endswith(f" candidateBoundsEmpty={empty} rootIdMatches={matches}"))
+                for private in ("windowRoot=", "bounds=", "384", "nextId="):
+                    self.assertNotIn(private, report[0])
+        no_root = single.replace(" windowRoot=18 fresh=true samePackage=true rootVisible=false", "")
+        self.assertTrue(s.sort_recreate_primary(key, no_root).endswith("rootSample=false candidateBoundsEmpty=false"))
+        no_match = no_root.replace("exact=1", "exact=0").replace("[18/1", "[19/1")
+        self.assertTrue(s.sort_recreate_primary(key, no_match).endswith("rootSample=false"))
         short=header.replace("destroyed=true","destroyed=false").replace("correctOwner=true nextId=18","correctOwner=false nextId=-1")
         self.assertIn("registrySample=false",s.sort_recreate_primary(key,short+"\n"+primary))
         result=s.failure_ids(suite([row(*key,"failure",trace)],failures=1),self.selected)
@@ -71,6 +91,18 @@ class StandardFailureSummaryTest(unittest.TestCase):
                     trace.replace("oldPresent=true","oldPresent=false"),
                     trace.replace("rootVisible=false","rootVisible=false SECRET"),
                     trace.replace("fresh=true","fresh=unknown"),
+                    single.replace("windowRoot=18", "windowRoot=2147483647"),
+                    single.replace("windowRoot=18", "windowRoot=-1"),
+                    single.replace("windowRoot=18", "windowRoot=18 windowRoot=18"),
+                    single.replace("nextActivity=998223", "nextActivity=2147483648"),
+                    single.replace("0, 0 - 384", "-2147483648, 0 - 384"),
+                    single.replace("[18/1", "[2147483648/1"),
+                    single.replace("384, 384", "-1, 384"),
+                    single.replace("384, 384", "384, 2147483648"),
+                    single.replace("bounds=", "bounds=Rect(0, 0 - 0, 0) bounds="),
+                    trace.replace("[17/1", "[18/1").replace("oldPresent=true", "oldPresent=false").replace(
+                        " retiredRootAbsent=true", ""),
+                    trace.replace("windowRoot=18", "windowRoot=19"),
                     trace.replace("bounds=Rect","bounds=SECRET"),
                     trace.replace("java.lang.AssertionError: ","java.lang.RuntimeException: "),
                     header+registry+"\nCaused by: irrelevant\n"+primary):
