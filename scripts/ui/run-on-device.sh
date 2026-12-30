@@ -296,9 +296,19 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     cp "$FIXTURE_DIR/offline-cache-fixture.sha256" "$REPORT/offline-cache-fixture.sha256"
     rm -rf -- "$FIXTURE_DIR"
     TEST_CLASSES+=(PlayerResumeDeviceTest PlayerBatteryAudioDeviceTest PlayerResourceGrowthDeviceTest ShortVideoLoadDeviceTest OfflineFeedPlaybackDeviceTest)
-    if [[ "${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery && "$UI_DEVICE_ID" == small-phone ]]; then
+    # The verified adb reverse fixture uses guest loopback under the same
+    # existing network fence and normal offline radio setup. No radio override.
+    if [[ "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231 && "$UI_DEVICE_ID" == round-watch ]]; then
+        stage "manual live reconnect via physical 1.8x round Qookie controls"
+        bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-resync-round" manual round
+    fi
+    if [[ ("${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery || "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231) && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-recovery"
+        if [[ "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231 ]]; then
+            stage "manual live reconnect via physical effective 240x240 square UI"
+            bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-resync-square" manual square
+        fi
     fi
 fi
 case "$UI_DEVICE_ID" in

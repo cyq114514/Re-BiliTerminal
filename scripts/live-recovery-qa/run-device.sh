@@ -3,19 +3,44 @@
 set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)
 pkg=${1:?test app package}; test_pkg=${2:?instrumentation package}; out=${3:?report directory}
+mode=${4:-legacy}; shape=${5:-}
+[[ "$mode" == legacy && -z "$shape" || "$mode" == manual && ("$shape" == square || "$shape" == round) ]]
 [[ "$pkg" == com.RobinNotBad.BiliClient.re.test && "$test_pkg" == "$pkg.test" ]]
-[[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 || $(adb shell getprop ro.boot.qemu | tr -d '\r') == 1 ]]
+# Verify the exact selected disposable guest before any host/guest fixture work.
+source "$script/reverse.sh"
+# Host ownership-contract tests are isolated mocked adb calls, never the selected AVD.
+python3 -B "$script/test_reverse.py"
+live_qa_select_guest
 mkdir -p "$out"
 priv=$(mktemp -d)
-pid=
+pid=; display_override=0; old_size=; old_density=; vod_created=0
 cleanup() {
+  local status=$? restore_failed=0
+  if [[ "$LIVE_QA_REVERSE_OWNED" == 1 ]]; then
+    timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell am force-stop "$pkg" || restore_failed=1
+    live_qa_remove_reverse || { echo 'LIVE_QA_REVERSE cleanup not verified' >&2; restore_failed=1; }
+  fi
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fi
+  if [[ "$vod_created" == 1 ]]; then
+    adb shell am force-stop "$pkg" || restore_failed=1
+    adb shell run-as "$pkg" rm -f files/live-resync-vod.mp4 || restore_failed=1
+  fi
+  if [[ "$display_override" == 1 ]]; then
+    adb shell am force-stop "$pkg" || restore_failed=1
+    adb shell wm size "${old_size:-reset}" || restore_failed=1
+    adb shell wm density "${old_density:-reset}" || restore_failed=1
+  fi
   rm -rf -- "$priv"
+  if (( status == 0 && restore_failed != 0 )); then exit 1; fi
 }
 trap cleanup EXIT
 
+# The legacy lane retains its original six-second source and deadlines.
+# The independent manual lane needs a finite but longer synthetic source while
+# the tester actually opens, cancels and scrolls the playback confirmation.
+duration=6; [[ "$mode" != manual ]] || duration=90
 ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=red:s=320x180:r=15 \
-  -f lavfi -i sine=frequency=350:sample_rate=44100 -t 6 \
+  -f lavfi -i sine=frequency=350:sample_rate=44100 -t "$duration" \
   -c:v libx264 -profile:v baseline -pix_fmt yuv420p -g 15 -c:a aac \
   -f flv "$priv/live.flv"
 # Exactly 3 red two-second segments, then 5 green two-second segments; timestamps are continuous.
@@ -42,28 +67,63 @@ for i in {1..12}; do
   sleep 0.3
 done
 "${ready[@]}" >/dev/null
+# The host's local TLS listener is ready before any guest endpoint is published.
+# GitHub's offline fence allows loopback, not 10.0.2.2:18753. Do NOT alter it.
+live_qa_install_reverse
 ca=$(openssl x509 -in "$priv/ca.pem" -outform der | base64 -w0)
 class=com.RobinNotBad.BiliClient.source.play.LiveHttpsRelayDeviceTest
-for lane in flv hls activity; do
-  method=playsVerifiedLoopbackFixture
-  deadline=50s
-  if [[ "$lane" == activity ]]; then method=activityRecoversExactRouteAndRetiresOldRelay; deadline=73s; fi
-  log="$out/$lane.txt"
+if [[ "$mode" == legacy ]]; then
+  for lane in flv hls activity; do
+    method=playsVerifiedLoopbackFixture
+    deadline=50s
+    if [[ "$lane" == activity ]]; then method=activityRecoversExactRouteAndRetiresOldRelay; deadline=73s; fi
+    log="$out/$lane.txt"
+    adb shell am force-stop "$pkg"
+    timeout "$deadline" adb shell am instrument -w -r -e class "$class#$method" -e relayFixtureCa "$ca" -e relayFixtureTransport guest-loopback-18753 -e relayLane "$lane" \
+      "$test_pkg/androidx.test.runner.AndroidJUnitRunner" > "$log" || { cat "$log"; exit 1; }
+    cat "$log"
+    grep -q "LIVE_RECOVERY_QA lane=$lane" "$log"
+    grep -q 'OK (1 test)' "$log"
+    adb shell am force-stop "$pkg"
+  done
+else
   adb shell am force-stop "$pkg"
-  timeout "$deadline" adb shell am instrument -w -r -e class "$class#$method" -e relayFixtureCa "$ca" -e relayLane "$lane" \
+  if [[ "$shape" == square ]]; then
+    # Disposable small-phone guest only: actual effective 240×240 display,
+    # not merely a rescaled screenshot. Restore the original overrides on exit.
+    old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: \([0-9]*x[0-9]*\)$/\1/p')
+    old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: \([0-9]*\)$/\1/p')
+    display_override=1
+    adb shell wm size 240x240
+    adb shell wm density 160
+    [[ $(adb shell wm size | tr -d '\r' | sed -n 's/^.* size: //p' | tail -1) == 240x240 ]]
+    [[ $(adb shell wm density | tr -d '\r' | sed -n 's/^.* density: //p' | tail -1) == 160 ]]
+  fi
+  ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=green:s=160x96:r=15 \
+    -t 25 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -an "$priv/vod.mp4"
+  adb shell -T run-as "$pkg" mkdir -p files
+  vod_created=1
+  adb shell -T "run-as $pkg sh -c 'cat > files/live-resync-vod.mp4'" < "$priv/vod.mp4"
+  log="$out/manual-$shape.txt"
+  timeout 135s adb shell am instrument -w -r -e class "$class#manualResyncViaPhysicalMenu" \
+    -e relayFixtureCa "$ca" -e relayFixtureTransport guest-loopback-18753 -e relayLane manual -e manualShape "$shape" \
     "$test_pkg/androidx.test.runner.AndroidJUnitRunner" > "$log" || { cat "$log"; exit 1; }
   cat "$log"
-  grep -q "LIVE_RECOVERY_QA lane=$lane" "$log"
+  grep -Fq "LIVE_RECOVERY_QA lane=manual shape=$shape actual_touch=1 cancel_dismiss_race=1 background_closed=1 manual_replacements=1 old_capability_revoked=1 exit_drained=1 vod_hidden=1" "$log"
   grep -q 'OK (1 test)' "$log"
   adb shell am force-stop "$pkg"
-done
-python3 - "$out/origin.jsonl" <<'PY'
+fi
+python3 - "$out/origin.jsonl" "$mode" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1])]
 def seen(kind):
     return [row for row in rows if row["kind"] == kind]
 assert not seen("header_rejected") and not seen("path_or_fixture_query_rejected"), "unexpected origin request"
 assert any(row["streaming"] for row in seen("flv")), "chunked FLV missing"
+if sys.argv[2] == "manual":
+    assert len(seen("flv")) >= 2, "manual lane did not open replacement FLV"
+    print("LIVE_RECOVERY_QA manual origin verified")
+    sys.exit(0)
 assert len(seen("master")) >= 3 and len(seen("master_redirect")) >= 3, "verified master not refreshed"
 seq = {row["sequence"] for row in seen("window")}
 assert 0 in seq and len(seq) >= 3, "child playlist not refreshed across two intervals"

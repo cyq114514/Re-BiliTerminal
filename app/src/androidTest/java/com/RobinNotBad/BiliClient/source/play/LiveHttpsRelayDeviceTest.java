@@ -1,14 +1,28 @@
 package com.RobinNotBad.BiliClient.source.play;
 
+import android.app.Activity;
+import android.app.Dialog;
+import android.app.Instrumentation;
 import android.content.Context;
+import android.graphics.Rect;
+import android.util.DisplayMetrics;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Base64;
+import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.api.PlayerApi;
 import com.RobinNotBad.BiliClient.model.PlayerData;
 import com.RobinNotBad.BiliClient.service.dashqa.PixelProbe;
@@ -27,6 +41,7 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -107,6 +122,16 @@ public final class LiveHttpsRelayDeviceTest {
      * The verified origin remains isolated, and ancillary B 站 requests are answered locally.
      */
     @Test(timeout = 65000) public void activityRecoversExactRouteAndRetiresOldRelay() throws Exception {
+        exerciseActivityRecovery(false, false);
+    }
+
+    @Test(timeout = 125000) public void manualResyncViaPhysicalMenu() throws Exception {
+        String shape = InstrumentationRegistry.getArguments().getString("manualShape", "");
+        assertTrue("manual lane requires actual square or round fixture", "square".equals(shape) || "round".equals(shape));
+        exerciseActivityRecovery(true, "round".equals(shape));
+    }
+
+    private void exerciseActivityRecovery(boolean manual, boolean round) throws Exception {
         String trustedRoute = "https://" + HOST + "/entry/live.flv?sig=qa%2Broot";
         assertTrue("the injected current route must pass production allowlist",
                 LiveHttpsRelay.supports(trustedRoute));
@@ -115,11 +140,19 @@ public final class LiveHttpsRelayDeviceTest {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         SharedPreferences prefs = context.getSharedPreferences("default", Context.MODE_PRIVATE);
         java.util.Map<String, ?> old = prefs.getAll();
-        String[] prefKeys = {"player_display", "player_codec", "player_background", "player_autolandscape",
-                "ui_landscape", "dev_player_rotate_software"};
+        String[] prefKeys = manual
+                ? new String[]{"player_display", "player_codec", "player_background", "player_autolandscape",
+                    "ui_landscape", "dev_player_rotate_software", "player_audio_only", "player_ui_style",
+                    "dpi", ScreenProfile.KEY_MODE, ScreenProfile.KEY_ROUND_ENABLED}
+                : new String[]{"player_display", "player_codec", "player_background", "player_autolandscape",
+                    "ui_landscape", "dev_player_rotate_software"};
         assertTrue(prefs.edit().putBoolean("player_display", true).putBoolean("player_codec", false)
                 .putBoolean("player_background", true).putBoolean("player_autolandscape", false)
                 .putBoolean("ui_landscape", false).putBoolean("dev_player_rotate_software", false).commit());
+        if (manual) assertTrue(prefs.edit().putBoolean("player_audio_only", false)
+                .putInt("player_ui_style", round ? 2 : 0).putFloat("dpi", round ? 1.8f : 1f)
+                .putString(ScreenProfile.KEY_MODE, round ? ScreenProfile.MODE_NAME_ROUND : ScreenProfile.MODE_NAME_SQUARE)
+                .putBoolean(ScreenProfile.KEY_ROUND_ENABLED, round).commit());
         Field singletonField = NetWorkUtil.class.getDeclaredField("INSTANCE");
         singletonField.setAccessible(true);
         @SuppressWarnings("unchecked")
@@ -184,6 +217,7 @@ public final class LiveHttpsRelayDeviceTest {
             AtomicReference<IMediaPlayer> retiredPlayer = new AtomicReference<>();
             AtomicReference<IMediaPlayer.OnErrorListener> retiredCallback = new AtomicReference<>();
             AtomicReference<Long> firstFrames = new AtomicReference<>();
+            int manualExpected = 0;
             try (ActivityScenario<PlayerActivity> player = ActivityScenario.launch(PlayerApi.jumpToPlayer(p, true))) {
                 try {
                     assertTrue("original FLV open did not start", getEntered.await(10, TimeUnit.SECONDS));
@@ -206,30 +240,46 @@ public final class LiveHttpsRelayDeviceTest {
                         starts.get() == 1 && render.getBoolean(activity) && frames.getLong(activity) >= 2);
                 LiveHttpsRelay first = currentRelay.get();
                 assertNotNull(first);
-                onActivity(player, activity -> {
-                    retiredPlayer.set((IMediaPlayer) activeIjk.get(activity));
-                    retiredCallback.set((IMediaPlayer.OnErrorListener) nativeListener.get(retiredPlayer.get()));
-                    assertNotNull(retiredCallback.get());
-                    firstFrames.set(frames.getLong(activity));
-                    reconnect.invoke(activity);
-                    reconnect.invoke(activity); // Should coalesce while old native player retires.
-                });
-                awaitActivity(player, "one replacement relay never rendered", activity -> starts.get() == 2
-                        && render.getBoolean(activity) && frames.getLong(activity) >= firstFrames.get() + 2);
-                assertNotSame(first, currentRelay.get());
-                assertRevoked(first.url());
-                onActivity(player, activity -> {
-                    Object replacement = activeIjk.get(activity);
-                    retiredCallback.get().onError(retiredPlayer.get(), -10000, 0);
-                    assertSame(replacement, activeIjk.get(activity));
-                    assertFalse("stale callback must not mark current player failed", error.getBoolean(activity));
-                    assertEquals("rapid reconnect must create only one replacement", 2, starts.get());
-                });
+                if (manual) {
+                    manualExpected = exerciseManualMenu(player, round, starts, currentRelay, first, activeIjk, render,
+                            frames, videoUrl, trustedRoute, error);
+                } else {
+                    onActivity(player, activity -> {
+                        retiredPlayer.set((IMediaPlayer) activeIjk.get(activity));
+                        retiredCallback.set((IMediaPlayer.OnErrorListener) nativeListener.get(retiredPlayer.get()));
+                        assertNotNull(retiredCallback.get());
+                        firstFrames.set(frames.getLong(activity));
+                        reconnect.invoke(activity);
+                        reconnect.invoke(activity); // Should coalesce while old native player retires.
+                    });
+                    awaitActivity(player, "one replacement relay never rendered", activity -> starts.get() == 2
+                            && render.getBoolean(activity) && frames.getLong(activity) >= firstFrames.get() + 2);
+                    assertNotSame(first, currentRelay.get());
+                    assertRevoked(first.url());
+                    onActivity(player, activity -> {
+                        Object replacement = activeIjk.get(activity);
+                        retiredCallback.get().onError(retiredPlayer.get(), -10000, 0);
+                        assertSame(replacement, activeIjk.get(activity));
+                        assertFalse("stale callback must not mark current player failed", error.getBoolean(activity));
+                        assertEquals("rapid reconnect must create only one replacement", 2, starts.get());
+                    });
+                }
+            }
+            if (manual) {
+                // Actual PLAYER_OPS barrier after ActivityScenario closed + main-thread
+                // drain, followed by a further FIFO+main drain. This catches a queued
+                // continuation that previously rebuilt the player after the exit.
+                drainPlayerOps();
+                assertEquals("a delayed confirmation after exit cannot open another route", manualExpected, starts.get());
             }
             assertRevoked(currentRelay.get().url());
+            if (manual) verifyVodHidesManualEntry(context, round);
             Bundle result = new Bundle();
-            result.putString("stream", "\nLIVE_RECOVERY_QA lane=activity exact_route=1 renders=2"
-                    + " coalesced=1 stale_ignored=1 retired=2\n");
+            result.putString("stream", manual
+                    ? "\nLIVE_RECOVERY_QA lane=manual shape=" + (round ? "round" : "square")
+                        + " actual_touch=1 cancel_dismiss_race=1 background_closed=1 manual_replacements=1 old_capability_revoked=1 exit_drained=1 vod_hidden=1\n"
+                    : "\nLIVE_RECOVERY_QA lane=activity exact_route=1 renders=2"
+                        + " coalesced=1 stale_ignored=1 retired=2\n");
             InstrumentationRegistry.getInstrumentation().sendStatus(0, result);
         } finally {
             releaseGet.countDown();
@@ -242,10 +292,363 @@ public final class LiveHttpsRelayDeviceTest {
             for (String key : prefKeys) {
                 Object saved = old.get(key);
                 if (saved instanceof Boolean) restore.putBoolean(key, (Boolean) saved);
+                else if (manual && saved instanceof Integer) restore.putInt(key, (Integer) saved);
+                else if (manual && saved instanceof Float) restore.putFloat(key, (Float) saved);
+                else if (manual && saved instanceof String) restore.putString(key, (String) saved);
                 else restore.remove(key);
             }
             restore.commit();
         }
+    }
+
+    private static int exerciseManualMenu(ActivityScenario<PlayerActivity> player, boolean round,
+            AtomicInteger starts, AtomicReference<LiveHttpsRelay> relays, LiveHttpsRelay first,
+            Field activeIjk, Field render, Field frames, Field videoUrl, String route, Field error) throws Exception {
+        AtomicReference<Object> original = new AtomicReference<>();
+        AtomicReference<View> late = new AtomicReference<>();
+        onActivity(player, a -> {
+            assertGeometry(a, round);
+            original.set(activeIjk.get(a));
+            assertNotNull(original.get());
+        });
+        Dialog cancelled = openManualResync(player, round);
+        onActivity(player, a -> {
+            View confirm = action(cancelled.getWindow().getDecorView(), "重连");
+            assertNotNull(confirm);
+            cancelled.cancel();
+            confirm.performClick(); // same UI turn, before posted OnCancel/OnDismiss listeners
+            assertSame("cancelled modal must be unauthorized immediately", original.get(), activeIjk.get(a));
+            assertSame(first, relays.get());
+        });
+        Dialog dismissed = openManualResync(player, round);
+        onActivity(player, a -> {
+            View confirm = action(dismissed.getWindow().getDecorView(), "重连");
+            assertNotNull(confirm);
+            dismissed.dismiss();
+            confirm.performClick(); // programmatic dismiss/outside-dismiss equivalent
+            assertSame("dismissed modal is already unauthorized", original.get(), activeIjk.get(a));
+            assertEquals(1, starts.get());
+            late.set(confirm);
+        });
+
+        // Real ActivityScenario lifecycle pause, not a direct call to the gate.
+        // A resync-bearing modal must close even while background audio is allowed.
+        Dialog backgrounded = openManualResync(player, round);
+        AtomicReference<View> backgroundConfirm = new AtomicReference<>();
+        onActivity(player, a -> backgroundConfirm.set(action(backgrounded.getWindow().getDecorView(), "重连")));
+        assertNotNull(backgroundConfirm.get());
+        player.moveToState(Lifecycle.State.STARTED);
+        onActivity(player, a -> {
+            assertFalse("onPause must close the resync-bearing dialog", backgrounded.isShowing());
+            backgroundConfirm.get().performClick();
+            assertEquals("backgrounded stale callback must not start a replacement", 1, starts.get());
+        });
+        player.moveToState(Lifecycle.State.RESUMED);
+        // The existing Surface lifecycle is permitted to reopen the SAME live
+        // route on foreground return; measure that baseline instead of silently
+        // attributing its native instance to manual resync.
+        awaitActivity(player, "live playback must recover foreground", a ->
+                render.getBoolean(a) && field(PlayerActivity.class,"isPrepared").getBoolean(a)
+                  && field(PlayerActivity.class,"isPlaying").getBoolean(a) && activeIjk.get(a)!=null
+                  && !field(PlayerActivity.class,"liveReconnectPending").getBoolean(a)
+                  && !field(PlayerActivity.class,"liveReconnectDeferred").getBoolean(a)
+                  && !field(PlayerActivity.class,"livePausedForBackground").getBoolean(a)
+                  && !field(PlayerActivity.class,"surfaceNeedsRebind").getBoolean(a)
+                  && !field(PlayerActivity.class,"isBuffering").getBoolean(a));
+        int baseline = starts.get();
+        assertTrue("foreground recovered more than one replacement", baseline == 1 || baseline == 2);
+        LiveHttpsRelay beforeManual = relays.get();
+        if (beforeManual != first) assertRevoked(first.url());
+        onActivity(player, a -> original.set(activeIjk.get(a)));
+
+        Dialog confirmed = openManualResync(player, round);
+        long[] beforeFrames = new long[1];
+        AtomicReference<Object> routePolicy = new AtomicReference<>();
+        AtomicInteger retries = new AtomicInteger();
+        AtomicInteger quality = new AtomicInteger();
+        onActivity(player, a -> {
+            Object selection = field(PlayerActivity.class,"liveRouteAttempt").get(a);
+            assertNotNull(selection);
+            routePolicy.set(selection);
+            retries.set(field(selection.getClass(),"retries").getInt(selection));
+            quality.set(field(PlayerActivity.class,"currentQuality").getInt(a));
+            late.get().performClick(); // superseded modal callback cannot replace the current player
+            assertSame(original.get(), activeIjk.get(a));
+            late.set(action(confirmed.getWindow().getDecorView(), "重连"));
+            assertNotNull(late.get());
+            beforeFrames[0] = frames.getLong(a);
+        });
+        tapDialogAction(player, confirmed, "重连", round);
+        onActivity(player, a -> late.get().performClick()); // repeated, queued confirmation
+        awaitActivity(player, "one manual replacement never rendered", a ->
+                starts.get() == baseline + 1 && render.getBoolean(a) && frames.getLong(a) >= beforeFrames[0] + 2);
+        assertNotSame(beforeManual, relays.get());
+        assertRevoked(beforeManual.url());
+        onActivity(player, a -> {
+            assertNotSame("native owner was not replaced", original.get(), activeIjk.get(a));
+            assertEquals(route, videoUrl.get(a));
+            Object selection = field(PlayerActivity.class,"liveRouteAttempt").get(a);
+            assertSame("live route retry policy must not be reset",routePolicy.get(),selection);
+            assertEquals(retries.get(),field(selection.getClass(),"retries").getInt(selection));
+            assertEquals(quality.get(),field(PlayerActivity.class,"currentQuality").getInt(a));
+            assertFalse(error.getBoolean(a));
+            assertEquals(baseline + 1, starts.get());
+        });
+
+        // A fresh, current modal is eligible, but immediately exiting in its callback
+        // turn must suppress the FIFO release continuation. The successful touch above
+        // exercises the real UI delivery; this saved callback injects the exit race.
+        Dialog exiting = openManualResync(player, round);
+        onActivity(player, a -> {
+            View confirm = action(exiting.getWindow().getDecorView(), "重连");
+            assertNotNull(confirm);
+            confirm.performClick();
+            assertNull("reconnect must detach old native owner synchronously", activeIjk.get(a));
+            a.finish();
+        });
+        return baseline + 1;
+    }
+
+    private static void assertGeometry(Activity a, boolean round) {
+        DisplayMetrics physical = new DisplayMetrics();
+        a.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+        if (!round) {
+            assertEquals("actual square test display width", 240, physical.widthPixels);
+            assertEquals("actual square test display height", 240, physical.heightPixels);
+        } else {
+            assertTrue("native round display profile",
+                    android.os.Build.VERSION.SDK_INT >= 23 && a.getResources().getConfiguration().isScreenRound());
+            assertTrue(ScreenProfile.isRoundScreen(a));
+        }
+        assertEquals("actual player shape", round, ScreenProfile.isRoundUi(a));
+        float ratio = a.getResources().getDisplayMetrics().density / physical.density;
+        assertEquals("effective player UI zoom", round ? 1.8f : 1f, ratio, .04f);
+    }
+
+    private static Dialog openManualResync(ActivityScenario<PlayerActivity> scenario, boolean round) throws Exception {
+        Field dialog = field(PlayerActivity.class, round ? "liveResyncInfoDialog" : "liveResyncDialog");
+        Method showControls = method(PlayerActivity.class, "showcon");
+        onActivity(scenario, a -> showControls.invoke(a));
+        if (round) {
+            Field hud = field(PlayerActivity.class, "qookieHud");
+            tapMeasured(scenario, a -> {
+                Object view = hud.get(a);
+                assertNotNull("real qookie live HUD absent", view);
+                return (View) field(view.getClass(), "btnPlusTop").get(view);
+            }, round, "live round info");
+        } else {
+            AtomicReference<Boolean> shown = new AtomicReference<>(false);
+            onActivity(scenario, a -> shown.set(a.findViewById(R.id.right_second).isShown()));
+            if (!shown.get()) tapMeasured(scenario, a -> a.findViewById(R.id.menu_btn), round, "live more");
+            tapMeasured(scenario, a -> {
+                assertEquals("ordinary jump stays hidden", View.GONE,
+                        a.findViewById(R.id.jump_time_btn).getVisibility());
+                return a.findViewById(R.id.live_reconnect_btn);
+            }, round, "live reconnect");
+        }
+        AtomicReference<Dialog> result = new AtomicReference<>();
+        awaitActivity(scenario, "physical menu action did not open confirmation", a -> {
+            Object d = dialog.get(a);
+            if (!(d instanceof Dialog) || !((Dialog) d).isShowing()) return false;
+            result.set((Dialog) d);
+            return true;
+        });
+        return result.get();
+    }
+
+    private static void tapDialogAction(ActivityScenario<PlayerActivity> scenario, Dialog dialog,
+                                        String label, boolean round) throws Exception {
+        // AdaptiveDialog may place these original buttons in the message scroll.
+        // Only that exact dialog's visible physical viewport licenses a real swipe.
+        awaitActivity(scenario, "live confirmation never owned focus",
+                a -> dialog.isShowing() && dialog.getWindow().getDecorView().hasWindowFocus());
+        for (int step = 0; step < 9; step++) {
+            AtomicReference<Rect> target = new AtomicReference<>();
+            AtomicReference<Rect> scroll = new AtomicReference<>();
+            AtomicReference<Boolean> down = new AtomicReference<>();
+            onActivity(scenario, a -> {
+                assertTrue("confirmation no longer showing", dialog.isShowing());
+                View root = dialog.getWindow().getDecorView();
+                assertTrue("confirmation window not focused", root.hasWindowFocus());
+                View action = action(root, label);
+                assertNotNull("confirmation action missing", action);
+                target.set(safeTarget(a, action, round));
+                View v = root.findViewById(R.id.dialog_scroll);
+                if (target.get() == null && v instanceof ScrollView && descendant(action, v)) {
+                    Rect r = screenRect(v);
+                    DisplayMetrics m = real(a);
+                    int left = m.widthPixels / 2 - Math.min(m.widthPixels,m.heightPixels) / 5;
+                    int right = m.widthPixels / 2 + Math.min(m.widthPixels,m.heightPixels) / 5;
+                    int top = m.heightPixels / 2 - Math.min(m.widthPixels,m.heightPixels) / 4;
+                    int bottom = m.heightPixels / 2 + Math.min(m.widthPixels,m.heightPixels) / 4;
+                    if (r.intersect(left, top, right, bottom) && r.height() > 32) {
+                        int[] location = new int[2]; action.getLocationOnScreen(location);
+                        down.set(location[1] + action.getHeight()/2 > r.centerY());
+                        scroll.set(r);
+                    }
+                }
+            });
+            if (target.get() != null) {
+                tapMeasured(scenario, a -> action(dialog.getWindow().getDecorView(), label), round, "confirm " + label);
+                return;
+            }
+            Rect r = scroll.get();
+            assertNotNull("button outside safe target and not in its physical scroll viewport", r);
+            int from = down.get() ? r.bottom-5 : r.top+5;
+            int to = down.get() ? r.top+5 : r.bottom-5;
+            requireTargetAppWindow();
+            touch(r.centerX(), from, r.centerX(), to, true);
+            SystemClock.sleep(160);
+        }
+        fail("confirm action did not enter a safe physical touch target");
+    }
+
+    private static boolean descendant(View child, View ancestor) {
+        for (android.view.ViewParent parent = child.getParent(); parent instanceof View; parent = parent.getParent())
+            if (parent == ancestor) return true;
+        return false;
+    }
+
+    private static View action(View view, String text) {
+        if (view instanceof TextView && view.isClickable() && text.contentEquals(((TextView) view).getText()))
+            return view;
+        if (view instanceof ViewGroup) for (int i=0; i<((ViewGroup)view).getChildCount(); i++) {
+            View child = action(((ViewGroup)view).getChildAt(i),text);
+            if (child != null) return child;
+        }
+        return null;
+    }
+
+    private static DisplayMetrics real(Activity a) {
+        DisplayMetrics m = new DisplayMetrics();
+        a.getWindowManager().getDefaultDisplay().getRealMetrics(m);
+        return m;
+    }
+
+    private static Rect screenRect(View v) {
+        Rect r = new Rect();
+        if (v != null && v.isShown() && v.getGlobalVisibleRect(r)) {
+            int[] root = new int[2];
+            v.getRootView().getLocationOnScreen(root);
+            r.offset(root[0],root[1]);
+        } else r.setEmpty();
+        return r;
+    }
+
+    private static Rect safeTarget(Activity a, View v, boolean round) {
+        if (v == null || !v.isAttachedToWindow() || !v.hasWindowFocus() || !v.isClickable()
+                || !v.isEnabled() || v.getAlpha() < .8f || v.isLayoutRequested()) return null;
+        Rect clip = screenRect(v);
+        int[] xy = new int[2]; v.getLocationOnScreen(xy);
+        if (clip.width() < 20 || clip.height() < 20) return null;
+        // Hit the actual button center; a 16px safe touch patch must be visible.
+        int x = xy[0] + v.getWidth()/2, y = xy[1] + v.getHeight()/2;
+        Rect hit = new Rect(x-8,y-8,x+8,y+8);
+        DisplayMetrics m = real(a);
+        if (!clip.contains(hit) || !new Rect(2,2,m.widthPixels-2,m.heightPixels-2).contains(hit)) return null;
+        if (round) {
+            double radius = Math.min(m.widthPixels,m.heightPixels)/2.0 - 2;
+            for (int px : new int[]{hit.left,hit.right}) for (int py : new int[]{hit.top,hit.bottom})
+                if (Math.hypot(px-m.widthPixels/2.0,py-m.heightPixels/2.0)>radius) return null;
+        }
+        return hit;
+    }
+
+    private static void tapMeasured(ActivityScenario<PlayerActivity> scenario, ActivityObservation<View> view,
+                                    boolean round, String name) throws Exception {
+        AtomicReference<Rect> hit = new AtomicReference<>();
+        awaitActivity(scenario, "no safe measured physical target: " + name, a -> {
+            hit.set(safeTarget(a, view.observe(a), round)); return hit.get()!=null;
+        });
+        Rect exact = hit.get();
+        // Recheck that the same target remains at the same screen location immediately
+        // before dispatching real MotionEvents; no performClick for the happy path.
+        requireTargetAppWindow();
+        onActivity(scenario, a -> assertEquals("target moved before physical tap: "+name,
+                exact, safeTarget(a,view.observe(a),round)));
+        touch(exact.centerX(),exact.centerY(),exact.centerX(),exact.centerY(),false);
+    }
+
+    private static void requireTargetAppWindow() {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        long deadline = SystemClock.uptimeMillis()+1500;
+        do {
+            android.view.accessibility.AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
+            if (root != null) try {
+                if (inst.getTargetContext().getPackageName().contentEquals(root.getPackageName())) return;
+            } finally { root.recycle(); }
+            SystemClock.sleep(40);
+        } while (SystemClock.uptimeMillis() < deadline);
+        fail("physical input requires the target app's active window");
+    }
+
+    private static void touch(int x,int y,int tx,int ty,boolean swipe) {
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        long down = SystemClock.uptimeMillis();
+        pointer(inst,down,MotionEvent.ACTION_DOWN,x,y);
+        try {
+            if (swipe) for(int i=1;i<=8;i++){
+                SystemClock.sleep(22);
+                pointer(inst,down,MotionEvent.ACTION_MOVE,x+(tx-x)*i/8,y+(ty-y)*i/8);
+            } else SystemClock.sleep(35);
+        } finally { pointer(inst,down,MotionEvent.ACTION_UP,tx,ty); }
+    }
+
+    private static void pointer(Instrumentation inst,long down,int action,int x,int y) {
+        MotionEvent e = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { inst.sendPointerSync(e); } finally { e.recycle(); }
+    }
+
+    private static void drainPlayerOps() throws Exception {
+        ExecutorService ops = (ExecutorService)field(PlayerActivity.class,"PLAYER_OPS").get(null);
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        for (int i=0;i<2;i++) {
+            ops.submit(()->{}).get(8,TimeUnit.SECONDS);
+            inst.runOnMainSync(()->{});
+        }
+    }
+
+    private static void verifyVodHidesManualEntry(Context context, boolean round) throws Exception {
+        java.io.File file = new java.io.File(context.getFilesDir(),"live-resync-vod.mp4");
+        assertTrue("missing synthetic ordinary VOD fixture",file.isFile());
+        PlayerData vod = new PlayerData(PlayerData.TYPE_LOCAL);
+        vod.videoUrl = file.getAbsolutePath(); vod.title="Offline VOD control";
+        try (ActivityScenario<PlayerActivity> page = ActivityScenario.launch(PlayerApi.jumpToPlayer(vod,true))) {
+            awaitActivity(page, "synthetic ordinary VOD never rendered",
+                    a -> field(PlayerActivity.class,"hasRenderedVideo").getBoolean(a));
+            onActivity(page,a->{
+                assertFalse(field(PlayerActivity.class,"isLiveMode").getBoolean(a));
+                assertNull(field(PlayerActivity.class,"liveRouteAttempt").get(a));
+                assertNull(field(PlayerActivity.class,"liveRelay").get(a));
+                assertEquals("VOD must never expose live menu",View.GONE,
+                        a.findViewById(R.id.live_reconnect_btn).getVisibility());
+                Method eligible = method(PlayerActivity.class,"canManuallyResyncLive");
+                assertEquals(false,eligible.invoke(a));
+            });
+            if (round) {
+                // Open the same Qookie detail via the actual UI button and prove no
+                // live resync action was injected into a VOD information dialog.
+                onActivity(page,a->method(PlayerActivity.class,"showcon").invoke(a));
+                // VOD can bind any action to plusTop, so use its actual info menu,
+                // independent of a user's custom plus assignment.
+                prefsIndependentVodInfo(page);
+            }
+        }
+        drainPlayerOps();
+    }
+
+    private static void prefsIndependentVodInfo(ActivityScenario<PlayerActivity> page) throws Exception {
+        Field open=field(PlayerActivity.class,"qookieOpenDialog");
+        onActivity(page,a->{
+            // Invoke the existing detail route; it is a negative action/availability
+            // assertion, not claimed to be a physical tap.
+            method(PlayerActivity.class,"qookieTogglePopup",int.class).invoke(a,
+                    field(PlayerActivity.class,"POPUP_INFO").getInt(null));
+            Dialog d=(Dialog)open.get(a); assertNotNull(d);
+            assertNull("VOD detail must not have a live resync action",action(d.getWindow().getDecorView(),"重连"));
+            d.dismiss();
+        });
     }
 
     private interface ActivityObservation<T> { T observe(PlayerActivity activity) throws Exception; }
@@ -295,6 +698,8 @@ public final class LiveHttpsRelayDeviceTest {
     }
 
     private static OkHttpClient fixtureClient(Bundle args) throws Exception {
+        assertEquals("explicit, runner-verified guest-loopback fixture transport",
+                "guest-loopback-18753", args.getString("relayFixtureTransport"));
         String encodedCa = args.getString("relayFixtureCa");
         assertNotNull("pass ephemeral CA", encodedCa);
         X509Certificate ca = (X509Certificate) CertificateFactory.getInstance("X.509")
@@ -404,7 +809,9 @@ public final class LiveHttpsRelayDeviceTest {
                 .sslSocketFactory(ssl.getSocketFactory(), tm) // Preserve OkHttp hostname verification.
                 .dns(host -> {
                     if (!HOST.equals(host)) throw new UnknownHostException("fixture denied name");
-                    return Collections.singletonList(InetAddress.getByAddress(new byte[]{10, 0, 2, 2}));
+                    // Exact adb reverse endpoint. The URL host / SNI / TLS verifier
+                    // remain HOST; no other DNS name or guest network path is allowed.
+                    return Collections.singletonList(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
                 }).build();
     }
 }

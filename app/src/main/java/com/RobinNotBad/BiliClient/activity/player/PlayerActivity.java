@@ -1141,6 +1141,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (isLocalAudioFile) {
             isAudioOnlyMode = true;
         }
+        View liveResync = findViewById(R.id.live_reconnect_btn);
+        if (liveResync != null && isAudioOnlyMode) liveResync.setVisibility(View.GONE);
         //initUI 在读取这几个默认值之前就跑过了，监听/听视频模式下 ±N 秒按钮要按最终状态再刷一次
         updateSeekButtons();
         img_loading.setImageResource(R.drawable.loading_tv_shaking);
@@ -2507,12 +2509,29 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         //可竖向滚动，行多时不溢出
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(box);
-        Dialog d = new AdaptiveDialog.Builder(this)
-                .setTitle("视频详细信息（长按复制每项）")
-                .setView(scroll)
-                .setPositiveButton("关闭", null)
-                .show();
+        AdaptiveDialog.Builder info = new AdaptiveDialog.Builder(this)
+                .setTitle("视频详细信息（长按复制每项）");
+        boolean offersResync = canManuallyResyncLive();
+        if (offersResync) {
+            // AdaptiveDialog already scrolls its content; avoid a nested ScrollView in
+            // the height-constrained live confirmation (especially a zoomed round watch).
+            LiveManualResync.Request request = liveManualResync.begin(ijkPlayer, retirementGeneration);
+            info.fitWatchConfirmation().setView(box)
+                    .setMessage("音画不同步？重连将短暂中断播放并尝试恢复同步。")
+                    .setNegativeButton("重连", (dialog, which) ->
+                            confirmLiveResync(request, dialog, liveResyncInfoDialog))
+                    .setPositiveButton("关闭", (dialog, which) -> liveManualResync.cancel(request))
+                    .setOnCancelListener(dialog -> liveManualResync.cancel(request))
+                    .setOnDismissListener(dialog -> {
+                        if (liveResyncInfoDialog == dialog) liveResyncInfoDialog = null;
+                        liveManualResync.cancel(request);
+                    });
+        } else {
+            scroll.addView(box);
+            info.setView(scroll).setPositiveButton("关闭", null);
+        }
+        Dialog d = info.show();
+        if (offersResync) liveResyncInfoDialog = d;
         autohideReset();
         return d;
     }
@@ -2919,6 +2938,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
         retirementGeneration++;
+        liveManualResync.invalidate();
         seekGuard.reset();
         hideBatteryAudioOffer();
         batteryAudioSeekPlayer = null;
@@ -3327,6 +3347,57 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         showcon();
     }
 
+    private Dialog liveResyncDialog, liveResyncInfoDialog;
+    private final LiveManualResync liveManualResync = new LiveManualResync();
+
+    private boolean canManuallyResyncLive() {
+        return LiveManualResync.supports(isLiveMode, isOnlineVideo, isThirdPartyPlayback) && !isAudioOnlyMode
+                && !destroyed && !isFinishing() && !inBackground && ijkPlayer != null
+                && isPrepared && isPlaying && !userPaused && !playerError
+                && !liveReconnectPending && !liveReconnectDeferred
+                && !awaitingPlaybackSurface && hasPlaybackSurface();
+    }
+
+    private void showLiveResyncDialog() {
+        if (liveResyncDialog != null && liveResyncDialog.isShowing()) return;
+        if (!canManuallyResyncLive()) {
+            MsgUtil.showMsg("请在直播播放中重连");
+            return;
+        }
+        LiveManualResync.Request request = liveManualResync.begin(ijkPlayer, retirementGeneration);
+        liveResyncDialog = new AdaptiveDialog.Builder(this).fitWatchConfirmation()
+                .setTitle("重新连接直播")
+                .setMessage("短暂中断播放，尝试恢复音画同步。仍有偏差时可能需要更换线路。")
+                .setNegativeButton("取消", (dialog, which) -> liveManualResync.cancel(request))
+                .setPositiveButton("重连", (dialog, which) ->
+                        confirmLiveResync(request, dialog, liveResyncDialog))
+                .setOnCancelListener(dialog -> liveManualResync.cancel(request))
+                .setOnDismissListener(dialog -> {
+                    if (liveResyncDialog == dialog) liveResyncDialog = null;
+                    liveManualResync.cancel(request);
+                }).show();
+    }
+
+    private void confirmLiveResync(LiveManualResync.Request request,
+                                   DialogInterface caller, Dialog expected) {
+        // Android posts dismiss/cancel listeners. A queued click before either
+        // listener runs must not authorize a closed or superseded modal.
+        boolean owned = LiveManualResync.matchesShownDialog(caller, expected,
+                expected != null && expected.isShowing());
+        if (!liveManualResync.claim(request, ijkPlayer, retirementGeneration,
+                owned && canManuallyResyncLive())) {
+            if (owned && !destroyed && !isFinishing() && !inBackground)
+                MsgUtil.showMsg("直播状态已变化，请重新打开重连");
+            return;
+        }
+        // Keep the working route and relay choice. Do not reset retry budgets, seek,
+        // or change playback settings; the existing reconnect owns all native teardown.
+        Logu.i("live-sync", "user_requested_same_route_reconnect");
+        if (menu_opened) setQuickMenuOpened(false);
+        reconnectLiveAfterBackground();
+        autohideReset();
+    }
+
     private void reconnectLiveAfterBackground() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             IjkMediaPlayer expected = ijkPlayer;
@@ -3355,9 +3426,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         loading_text0.setText("正在重连直播");
         loading_text1.setText("");
         anim_loading.start();
+        final long retirement = retirementGeneration;
         runAfterPlayerReleased(() -> {
             liveReconnectPending = false;
-            if (destroyed || isFinishing()) return;
+            if (destroyed || isFinishing() || retirement != retirementGeneration || ijkPlayer != null) return;
             if (inBackground || !hasPlaybackSurface()) {
                 liveReconnectDeferred = true;
                 return;
@@ -6707,6 +6779,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        liveManualResync.invalidate();
+        if (liveResyncDialog != null) liveResyncDialog.dismiss();
+        Dialog oldLiveInfo = liveResyncInfoDialog;
+        liveResyncInfoDialog = null;
+        if (oldLiveInfo != null) {
+            if (qookieOpenDialog == oldLiveInfo) qookieOpenDialog = null;
+            oldLiveInfo.dismiss();
+        }
         if (isLiveMode) closeLiveDanmaku();
         midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
@@ -8064,6 +8144,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             interactionBacktrackButton.setOnClickListener(view -> rewindInteractionChoice());
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
+        View liveResync = findViewById(R.id.live_reconnect_btn);
+        if (liveResync != null && LiveManualResync.supports(isLiveMode, isOnlineVideo, isThirdPartyPlayback)) {
+            liveResync.setVisibility(View.VISIBLE);
+            liveResync.setOnClickListener(view -> showLiveResyncDialog());
+        }
         findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
         View castButton = findViewById(R.id.cast_btn);
         if (castButton != null) castButton.setOnClickListener(view -> showCastDevices());
