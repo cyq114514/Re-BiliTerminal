@@ -223,3 +223,111 @@ class StandardFailureSummaryTest(unittest.TestCase):
         keys=list(self.selected)[:s.MAX_FAILURES+2]
         result=s.failure_ids(suite([row(c,m,"failure") for c,m in keys],failures=len(keys)),self.selected)
         self.assertEqual(len(result),s.MAX_FAILURES)
+
+    def test_clannad_last_pending_only_from_original_assertion_and_primary_sites(self):
+        cls = UI+"VersionCodenameDeviceTest"
+        method = "clannadEntryRendersAndRespondsAcrossScaleAndNight"
+        selected = s.selected_methods(cls)
+        source = (s.SOURCE/Path(*cls.split(".")).with_suffix(".java")).read_text().splitlines()
+        sites = [n for n, line in enumerate(source, 1) if line.strip().startswith("runClannadCase(")]
+        self.assertEqual(len(sites), 5)
+        failure, = [n for n, line in enumerate(source, 1) if 'fail("代号页退出后 8s' in line]
+        other, caller = [n for n, line in enumerate(source, 1) if line.strip()=="awaitClosed(page);"]
+        prefix = "代号页退出后 8s 内没有收尾："
+        def xml(reason, site):
+            message = prefix+reason
+            trace = (f"java.lang.AssertionError: {message}\n\tat org.junit.Assert.fail(Assert.java:89)\n"
+                     f"\tat {cls}.awaitClosed(VersionCodenameDeviceTest.java:{failure})\n"
+                     f"\tat {cls}.runClannadCase(VersionCodenameDeviceTest.java:{caller})\n"
+                     f"\tat {cls}.{method}(VersionCodenameDeviceTest.java:{site})\n"
+                     "\tat java.lang.reflect.Method.invoke(Native Method)\n")
+            return suite([row(cls, method, "failure", trace).replace("SYNTHETIC_PRIVATE",message)], failures=1)
+        for reason, tag in (("页面视图仍挂在窗口上", "attached"), ("页面仍持有窗口焦点", "focused"),
+                            ("页面还没有销毁（isFinishing=true）", "destroy-finishing"),
+                            ("页面还没有销毁（isFinishing=false）", "destroy-not-finishing"),
+                            ("主线程检查已过期", "sample-expired"),
+                            ("主线程未及时返回退出检查", "sample-timeout"),
+                            ("退出检查结果已过期", "result-expired"),
+                            ("尚未检查", "not-sampled")):
+            for site in sites:
+                result, = s.failure_ids(xml(reason, site), selected)
+                self.assertIn("kind=FAIL", result)
+                self.assertTrue(result.endswith("clannad-close pending="+tag))
+                self.assertNotIn(reason, result)
+        good = xml("页面仍持有窗口焦点", sites[-1])
+        for bad in (xml("SECRET", sites[-1]), xml("页面仍持有窗口焦点", 1),
+                    good.replace(b"8s", b"9s", 1), good.replace(b"\n", b"&#10;", 1),
+                    good.replace(b"org.junit.Assert", b"fake.junit.Assert"),
+                    good.replace(b".awaitClosed(", b".other("),
+                    good.replace(f"java:{caller})".encode(), f"java:{other})".encode()),
+                    good.replace(b"\tat java.lang", b"Caused by: SECRET\n\tat java.lang"),
+                    good.replace(b"\n</failure>", b"</failure>")):
+            result, = s.failure_ids(bad, selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("clannad-close", result)
+            self.assertNotIn("SECRET", result)
+
+    def test_offline_reach_exact_primary_stages_only(self):
+        cls, helper = UI+"OfflineFeedPlaybackDeviceTest", UI+"OfflineFeedDeviceEvidence"
+        method = "cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause"
+        selected = s.selected_methods(cls+","+SMOKE)
+        def frame(owner, name, marker):
+            outer = owner.split("$")[0]
+            src = (s.SOURCE/Path(*outer.split(".")).with_suffix(".java")).read_text().splitlines()
+            at, = [n for n, line in enumerate(src, 1) if marker in line]
+            return f"\tat {owner}.{name}({outer.split('.')[-1]}.java:{at})\n"
+        end = (frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
+               +frame(cls, method, "run(inst, ScreenProfile.isRoundUi(")
+               +"\tat java.lang.reflect.Method.invoke(Native Method)\n")
+        assertion = ("\tat org.junit.Assert.fail(Assert.java:89)\n"
+                     "\tat org.junit.Assert.assertTrue(Assert.java:42)\n")
+        overlap = "actual round entry path overlaps a higher/ambiguous window"
+        suffix = " [entry-overlap-v1 competitor=non-owner type=unobserved layer=above overlap=1x3 path=1x4]"
+        guard = (assertion+"\tat org.junit.Assert.assertFalse(Assert.java:65)\n"
+                 +frame(helper+"$RoundEntryWindows", "requirePath", "assertFalse(overlap?"))
+        first = frame(helper, "reach", "                    windows.requirePath(")
+        second = frame(helper, "reach", "if(guardedRound)windows.requirePath(")
+        move = "guarded physical entry drag did not move the actual list in requested direction"
+        settle = "cache RecyclerView did not settle after real drag"
+        glyph = "complete composited 刷视频 glyph was not touchable after nine actual drags"
+        def case(msg, stack):
+            trace = "java.lang.AssertionError: "+msg+"\n"+stack+end
+            return row(cls, method, "failure", trace).replace("SYNTHETIC_PRIVATE", msg)
+        examples = [
+            (overlap+suffix, guard+first, "overlap-first"),
+            (overlap, guard+second, "overlap-before-down"),
+            (settle, assertion+frame(helper, "reach", settle), "drag-unsettled"),
+            (move, assertion+frame(helper+"$EntryScrollWitness", "requireMovement", move)
+             +frame(helper, "reach", "scroll.requireMovement("), "drag-no-movement"),
+            (glyph, frame(helper, "reach", glyph), "glyph-exhausted"),
+        ]
+        for msg, stack, stage in examples:
+            result, = s.failure_ids(suite([case(msg, stack)], failures=1), selected)
+            self.assertTrue(result.endswith(" offline-reach="+stage), result)
+            self.assertNotIn(msg, result)
+        good = case(overlap+suffix, guard+first)
+        original = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
+        other = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,list,")
+        for bad in (good.replace(cls, SMOKE).replace(method, KNOWN),
+                    good.replace("Assert.java:65", "Assert.java:66"),
+                    good.replace("RoundEntryWindows", "Other"),
+                    good.replace(guard, guard+guard), good.replace(first, first+second),
+                    good.replace(original, other), good.replace(first, ""),
+                    good.replace("java.lang.reflect.Method.invoke", "fake.Method.invoke"),
+                    good.replace("Native Method)\n", "Native Method)\n"+original),
+                    good.replace("OfflineFeedDeviceEvidence.java:", "OfflineFeedDeviceEvidence.java:99999"),
+                    good.replace("OfflineFeedDeviceEvidence$Round", "fake.OfflineFeedDeviceEvidence$Round"),
+                    good.replace("OfflineFeedDeviceEvidence.java:", "Fake.java:"),
+                    good.replace("OfflineFeedPlaybackDeviceTest.run", "OfflineFeedPlaybackDeviceTest.fake"),
+                    good.replace(guard, "Caused by: SECRET\n"+guard),
+                    good.replace("overlap=1x3", "overlap=1x5"),
+                    good.replace("path=1x4", "path=1x2147483648"),
+                    good.replace("above", "SECRET"), good.replace("above", "equal", 1),
+                    good.replace("\n", "&#10;", 1), good.replace("\n</failure>", "</failure>"),
+                    case(overlap+" SECRET", guard+first), case(move, guard+first),
+                    case(glyph, second), case(settle, assertion+first)):
+            result, = s.failure_ids(suite([bad], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("offline-reach", result)
+            self.assertNotIn("SECRET", result)
+        self.assertEqual([], s.failure_ids(suite([good, good], failures=2), selected))

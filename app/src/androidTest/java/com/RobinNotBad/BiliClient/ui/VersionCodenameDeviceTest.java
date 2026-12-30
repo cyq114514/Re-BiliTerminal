@@ -22,6 +22,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
@@ -66,7 +68,10 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 版本代号彩蛋的多屏幕设备回归（2026-12-20）：关于页入口 → 代号页 → 返回；
@@ -887,24 +892,52 @@ public class VersionCodenameDeviceTest {
      */
     private static void awaitClosed(Activity page) {
         long deadline = SystemClock.elapsedRealtime() + 8000;
+        Handler main = new Handler(Looper.getMainLooper());
         String pending = "尚未检查";
-        do {
-            pending = pendingCloseStep(page);
-            if (pending == null) return;
-            SystemClock.sleep(100);
-        } while (SystemClock.elapsedRealtime() < deadline);
+        while (SystemClock.elapsedRealtime() < deadline) {
+            FutureTask<String> sample = new FutureTask<>(() -> {
+                if (SystemClock.elapsedRealtime() >= deadline) return "主线程检查已过期";
+                String state = pendingCloseStep(page);
+                // 必须在主线程读完三项后仍未到截止点，不能用入队时间证明已关闭。
+                return SystemClock.elapsedRealtime() < deadline ? state : "主线程检查已过期";
+            });
+            assertTrue("无法提交退出检查", main.post(sample));
+            try {
+                long left = deadline - SystemClock.elapsedRealtime();
+                pending = sample.get(Math.max(0L, left), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException timeout) {
+                pending = "主线程未及时返回退出检查";
+                break;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            } catch (ExecutionException failure) {
+                throw new AssertionError(failure.getCause());
+            } finally {
+                if (!sample.isDone()) {
+                    sample.cancel(false);
+                    main.removeCallbacks(sample);
+                }
+            }
+            if (pending == null) {
+                if (SystemClock.elapsedRealtime() < deadline) return;
+                pending = "退出检查结果已过期";
+                break;
+            }
+            // 保留常规轮询频率，尾段对半缩短间隔，避免最后 100ms 整段漏采。
+            long left = deadline - SystemClock.elapsedRealtime();
+            if (left > 0) SystemClock.sleep(Math.min(100L, Math.max(1L, left / 2)));
+        }
         fail("代号页退出后 8s 内没有收尾：" + pending);
     }
 
-    /** 三件事都办完返回 null，否则返回还没办完的那一项 */
+    /** 仅在主线程检查。三件事都办完返回 null，否则返回还没办完的那一项。 */
     private static String pendingCloseStep(Activity page) {
-        return callOnMain(() -> {
-            if (!page.isDestroyed()) return "页面还没有销毁（isFinishing=" + page.isFinishing() + "）";
-            View root = page.findViewById(R.id.codename_root);
-            if (root != null && root.isAttachedToWindow()) return "页面视图仍挂在窗口上";
-            if (page.hasWindowFocus()) return "页面仍持有窗口焦点";
-            return null;
-        });
+        if (!page.isDestroyed()) return "页面还没有销毁（isFinishing=" + page.isFinishing() + "）";
+        View root = page.findViewById(R.id.codename_root);
+        if (root != null && root.isAttachedToWindow()) return "页面视图仍挂在窗口上";
+        if (page.hasWindowFocus()) return "页面仍持有窗口焦点";
+        return null;
     }
 
     private Activity openAndClosePage() {
