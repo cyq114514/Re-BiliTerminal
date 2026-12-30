@@ -81,3 +81,24 @@ class NativeDiagnostic(unittest.TestCase):
             self.assertEqual("gcScope=" in hint, scope in ("Heap", "accounting", "space"))
         with self.assertRaises(ValueError):
             verify_result(RESULT, "21", SUITE, "180")
+
+    def test_menu_boundary_requires_exact_prefix_and_preserves_failure(self):
+        from hiwear_native import STEPS
+        start = STEPS.index("menu-collect")
+        stages = ["menu-collect", "menu-gc-returned", "menu-prefs-start",
+                  "menu-prefs-committed", "recommend-open"]
+        self.assertEqual(STEPS[start:start+5], stages)
+        debug = LOG[LOG.index("I/DEBUG"):]
+        for shape in ("square", "round"):
+            suite = "hiwear-auto-" + shape
+            steps = [f"I/HiwearAutoStep( 1234): {shape} {s}\n" for s in STEPS[:start+5]]
+            for i, phase in enumerate(stages):
+                prefix = "".join(steps[:start+i+1])
+                self.assertEqual(classify(RESULT, suite, prefix+debug),
+                    f"API21 native lastStep={phase} thread=render signal=SIGSEGV libs=libhwui,other")
+            for i in range(start+1, start+4):
+                for replacement in ([], [steps[i]]*2, [steps[i].replace("1234", "1235")]):
+                    bad = "".join(steps[:i]+replacement+steps[i+1:])
+                    self.assertIsNone(classify(RESULT, suite, bad+debug))
+            with self.assertRaises(ValueError):
+                verify_result(RESULT, "21", suite, "180")
