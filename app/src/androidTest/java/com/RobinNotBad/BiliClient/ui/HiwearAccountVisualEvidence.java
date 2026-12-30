@@ -59,6 +59,21 @@ public final class HiwearAccountVisualEvidence {
     private PointerWindow manualFirstFocus,manualSecondFocus;
     private boolean enteredAccount;
     private int outgoingWindow=-1;
+    private String returnProbe;
+    private boolean onlyRegistry;
+    public void returnFailure(UiAutomation ui,Activity a,AssertionError original){
+        if(!onlyRegistry||Build.VERSION.SDK_INT!=30||!enteredAccount||manualPin==null||failedCaptured||
+                !"tap-notice-attachment".equals(stage)||!"root-or-focus".equals(manualRejection)||
+                manualRegistryAccepted!=0||manualRegistryAttempts<=0||manualRegistryAttempts!=manualRegistryFailed||
+                !"1,1,true,true,false".equals(manualFocusFields(manualFirstFocus))||
+                !"1,1,true,true,false".equals(manualFocusFields(manualSecondFocus))||
+                !"no exact active account/announcement window".equals(original.getMessage()))return;
+        StackTraceElement[] frames=original.getStackTrace();
+        if(frames.length==0||!getClass().getName().equals(frames[0].getClassName())||
+                !"awaitOwner".equals(frames[0].getMethodName()))return;
+        returnProbe=HiwearReturnProbe.read(ui,a,manualPin.decor,manualPin.token,manualPin.window,
+                outgoingWindow,manualFirstFocus.geometry,manualSecondFocus.geometry);
+    }
     public void rememberOutgoingWindow(int id){outgoingWindow=id;}
     public void stage(String stage){
         if("account-entry-ready".equals(stage))enteredAccount=true;
@@ -139,6 +154,8 @@ public final class HiwearAccountVisualEvidence {
                     String witness=returnIdentity(outgoingWindow,manualPin.window,dm.widthPixels,dm.heightPixels,
                             manualFirstFocus.geometry,manualSecondFocus.geometry);
                     if(witness!=null)note("manual-return-identity "+witness);
+                    if("square-100".equals(tag)&&"account-above".equals(witness)&&returnProbe!=null)
+                        note("manual-return-probe "+returnProbe);
                 }
             }catch(Throwable unavailable){/* leave the original failure intact */}
         }
@@ -636,6 +653,7 @@ public final class HiwearAccountVisualEvidence {
             summary.append(' ').append(probe.name().toLowerCase(java.util.Locale.US)).append('=')
                     .append(counts[probe.ordinal()]);
         note(summary.toString());
+        onlyRegistry=samples>0&&counts[OwnerProbe.REGISTRY.ordinal()]==samples&&manualRegistryAttempts==samples;
         throw new AssertionError("no exact active account/announcement window");
     }
     private static Rect pointPath(int x,int y){return new Rect(x,y,x+1,y+1);}

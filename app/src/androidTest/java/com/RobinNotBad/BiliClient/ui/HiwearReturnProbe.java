@@ -1,0 +1,158 @@
+package com.RobinNotBad.BiliClient.ui;
+
+import android.app.Activity;
+import android.app.UiAutomation;
+import android.graphics.Rect;
+import android.graphics.Region;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity;
+import com.RobinNotBad.BiliClient.util.ScreenProfile;
+import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/** Only after the square fixture failed. Registry regions can be cached; never a pixel verdict. */
+@androidx.annotation.RequiresApi(30)
+final class HiwearReturnProbe {
+    private static final String PKG="com.RobinNotBad.BiliClient.re.test";
+    private static final long BUDGET=500;
+    private final long end=SystemClock.uptimeMillis()+BUDGET;
+    private final Activity host;
+    private final View decor;
+    private final IBinder token;
+    private final int current,old;
+
+    private HiwearReturnProbe(Activity a,View d,IBinder t,int id,int outgoing){
+        host=a;decor=d;token=t;current=id;old=outgoing;
+    }
+
+    static String read(UiAutomation ui,Activity a,View d,IBinder t,int id,int outgoing,String first,String second){
+        if(!BuildConfig.DEBUG||Build.VERSION.SDK_INT!=30||a==null||a.getClass()!=HiwearAnnouncementActivity.class||
+                !PKG.equals(a.getPackageName())||ui==null||
+                !("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE))||d==null||t==null)return null;
+        HiwearReturnProbe p=new HiwearReturnProbe(a,d,t,id,outgoing);
+        FutureTask<String> job=new FutureTask<>(()->{
+            android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+            a.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            if(dm.widthPixels!=384||dm.heightPixels!=384||
+                    !"account-above".equals(HiwearAccountVisualEvidence.returnIdentity(outgoing,id,384,384,first,second)))
+                return null;
+            p.check();
+            Sample one=p.sample(ui),two=p.sample(ui);
+            p.check();
+            return one.compare(two);
+        });
+        Thread thread=new Thread(job,"ReturnVisibility");
+        thread.setDaemon(true);
+        try{
+            thread.start();
+            String result=job.get(p.remaining(),TimeUnit.MILLISECONDS);
+            p.check();
+            return result;
+        }catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();
+            return "unknown";
+        }catch(Exception unavailable){return "unknown";}
+        finally{job.cancel(true);}
+    }
+
+    private long remaining(){
+        long left=end-SystemClock.uptimeMillis();
+        if(left<=0||Thread.currentThread().isInterrupted())throw new IllegalStateException();
+        return left;
+    }
+    private void check(){remaining();}
+    private static void need(boolean ok){if(!ok)throw new IllegalStateException();}
+
+    private static final class Sample {
+        final Region notice=new Region(),retired=new Region();
+        final Rect bounds=new Rect();
+        boolean local;
+        String compare(Sample b){
+            if(local!=b.local||!bounds.equals(b.bounds)||!notice.equals(b.notice)||!retired.equals(b.retired))
+                return "unknown";
+            Region own=new Region(notice),upper=new Region(retired);
+            own.op(bounds,Region.Op.INTERSECT);
+            upper.op(bounds,Region.Op.INTERSECT);
+            if(own.isEmpty())return "unknown";
+            boolean overlap=new Region(own).op(upper,Region.Op.INTERSECT);
+            boolean remainder=own.op(upper,Region.Op.DIFFERENCE);
+            return "local="+local+" refreshed=false registryOverlap="+overlap+" registryRemainder="+remainder;
+        }
+    }
+
+    private Sample sample(UiAutomation ui)throws Exception{
+        check();
+        Sample s=new Sample();
+        List<AccessibilityWindowInfo> windows=ui.getWindows();
+        need(windows!=null);
+        try{
+            need(windows.size()==2);
+            AccessibilityWindowInfo own=null;
+            for(AccessibilityWindowInfo w:windows){
+                boolean lower=w.getId()==current;
+                need((lower||w.getId()==old)&&w.getDisplayId()==0&&w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION
+                        &&w.getLayer()==(lower?0:1)&&w.isActive()==lower&&w.isFocused()==lower);
+                Region r=lower?s.notice:s.retired;
+                need(r.isEmpty());
+                w.getRegionInScreen(r);
+                need(r.getBounds().equals(new Rect(0,0,384,384)));
+                android.graphics.RegionIterator parts=new android.graphics.RegionIterator(r);
+                Rect part=new Rect();
+                for(int n=0;parts.next(part);n++)need(n<512);
+                if(lower)own=w;
+            }
+            need(own!=null&&!s.retired.isEmpty());
+            check();
+            AccessibilityNodeInfo root=own.getRoot();
+            need(root!=null);
+            try{
+                check();
+                need(root.refresh()&&root.getWindowId()==current&&PKG.equals(root.getPackageName())
+                        &&!root.isVisibleToUser());
+                root.getBoundsInScreen(s.bounds);
+                need(!s.bounds.isEmpty()&&new Rect(0,0,384,384).contains(s.bounds));
+                check();
+                s.local=local(root,s.bounds);
+            }finally{root.recycle();}
+            return s;
+        }finally{for(int i=0;i<Math.min(2,windows.size());i++)windows.get(i).recycle();}
+    }
+
+    private boolean local(AccessibilityNodeInfo root,Rect bounds)throws Exception{
+        // A timed-out main callback must never touch a recycled remote node.
+        boolean[] live={true};
+        FutureTask<Boolean> task=new FutureTask<>(()->{
+            check();
+            need(host.getWindow().peekDecorView()==decor&&decor.getWindowToken()==token&&decor.isAttachedToWindow()
+                    &&decor.getDisplay().getDisplayId()==0&&host.hasWindowFocus()&&!host.isFinishing()&&!host.isDestroyed()
+                    &&decor.isShown()&&decor.getWindowVisibility()==View.VISIBLE);
+            ScreenProfile.Profile screen=ScreenProfile.current(host);
+            need(screen.deviceRound&&!screen.roundUi);
+            AccessibilityNodeInfo node=decor.createAccessibilityNodeInfo();
+            need(node!=null);
+            try{
+                Rect box=new Rect();node.getBoundsInScreen(box);
+                need(node.getWindowId()==current&&PKG.equals(node.getPackageName())&&box.equals(bounds)
+                        &&decor.getWindowToken()==token);
+                synchronized(live){need(live[0]&&root.equals(node));}
+                return node.isVisibleToUser();
+            }finally{node.recycle();}
+        });
+        Handler handler=new Handler(Looper.getMainLooper());
+        need(handler.post(task));
+        try{return task.get(remaining(),TimeUnit.MILLISECONDS);}
+        finally{
+            synchronized(live){live[0]=false;}
+            task.cancel(false);handler.removeCallbacks(task);
+        }
+    }
+}

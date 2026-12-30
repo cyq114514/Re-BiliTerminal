@@ -184,6 +184,19 @@ class HiwearFailureSummaryTest(unittest.TestCase):
                     prefix+hidden+b"other\n"+identity, prefix+hidden+identity[:-1],
                     prefix+hidden+identity.replace(b"account-above",b"account-above SECRET")):
             self.assertEqual(identities(bad),[])
+        base=prefix+hidden+identity
+        row=(b"129 tap-notice-attachment manual-return-probe local=true refreshed=false "
+             b"registryOverlap=true registryRemainder=false\n")
+        def probe(raw):
+            return [x for x in account_summary(raw,"square-100")[1] if "return probe" in x]
+        self.assertEqual(probe(base+row),["HiWear return probe square-100 local=true refreshed=false "
+                                          "registryOverlap=true registryRemainder=false"])
+        self.assertEqual(probe(base+row.split(b"local=")[0]+b"unknown\n"),["HiWear return probe square-100 unknown"])
+        for bad in (base+row+row,base+row[:-1],base+b"other\n"+row,base+row[:-1]+b" SECRET\n",
+                    base+row.replace(b"Overlap=true",b"Overlap=false"),base+row.replace(b"refreshed=false",b"refreshed=true"),
+                    base.replace(b"account-above",b"other-layout")+row,prefix+focus+identity+row,
+                    base.replace(b"return root",b"initial root")+row,base.replace(b"registry=3",b"registry=2")+row):
+            self.assertEqual(probe(bad),[])
         self.assertTrue(expected)  # The original failure and owner counts remain.
 
     def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):

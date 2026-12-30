@@ -90,10 +90,13 @@ public final class HiwearAccountUiContract {
     // Register before either transition, including BACK from the account.
     // Per-poll registration starts too late to observe the old window leaving.
     // This only subscribes to changes. All owner and touch proofs still run.
+    private android.app.UiAutomation noticeUi;
     private AutoCloseable observeNotice(){
+        noticeUi=null;
         if(Build.VERSION.SDK_INT!=30||!context.getPackageManager().hasSystemFeature("android.hardware.type.watch"))
             return null;
-        return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(runner.getUiAutomation());
+        noticeUi=runner.getUiAutomation();
+        return com.RobinNotBad.BiliClient.ui.HiwearWindowObserver.open(noticeUi);
     }
     private HiwearAccountUiContract(Instrumentation r){runner=r;context=r.getTargetContext();visual=new HiwearAccountVisualEvidence(r);}
     public static void run(Instrumentation r,float scale,String shape)throws Exception{new HiwearAccountUiContract(r).exercise(scale,shape);}
@@ -291,7 +294,16 @@ public final class HiwearAccountUiContract {
                 runner.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
                 waitFor(()->{boolean[] gone={false};main(()->gone[0]=retired.isDestroyed()&&!retired.getWindow().getDecorView().isAttachedToWindow());return gone[0];});
                 page=null;runner.waitForIdleSync();
-                waitFor(()->announcement.hasWindowFocus());openAccount();
+                waitFor(()->announcement.hasWindowFocus());
+                try{openAccount();}
+                catch(AssertionError original){
+                    // Still inside the original Windows observer. Never replace the failure.
+                    try{
+                        if(fixtureIme!=null&&scale==1f&&"square".equals(shape))
+                            visual.returnFailure(noticeUi,announcement,original);
+                    }catch(Throwable ignored){}
+                    throw original;
+                }
             }
             waitFor(()->opens.get()==2 && findText(page,"另存为 · good.bin")!=null);
             require(before==writes.get()+queries.get()+gets.get(),"revisit uses only local history");
