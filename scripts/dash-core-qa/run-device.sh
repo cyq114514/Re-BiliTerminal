@@ -115,17 +115,17 @@ for shape in square round; do
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
     if [[ "$shape" == round ]]; then
-        # Stream-copy the existing offline audio fixture repeatedly (no new audio/source).
-        # A long track leaves the same native IJK instance active across cover lifecycle checks.
-        ffmpeg -nostdin -loglevel error -stream_loop 7 -i "$priv/au.m4a" -map 0:a:0 \
-            -c copy -movflags +faststart "$priv/au-cover-motion.m4a"
+        # Only the cover motion fixture: same synthetic AAC stream-copy, with
+        # actual duration/size verified above the 38 min instrumentation cap + reserve.
+        python3 -B "$script/cover_fixture.py" create "$priv/au.m4a" "$priv/au-cover-motion.m4a" > "$out/au-cover-fixture.json"
+        cover_timeout=$(python3 -B "$script/cover_fixture.py" timeout-seconds)
         adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
         adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
         adb logcat -c
-        if ! adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        if ! timeout -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
             "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
             au_failed=1
         fi
@@ -138,6 +138,13 @@ for shape in square round; do
         if ! adb logcat -d -v threadtime -s 'AU-QA:D' 'audio-diag:E' \
             | python3 "$script/cover-lifecycle-evidence.py" >> "$out/au-round-animation-logcat.txt"; then
             echo "cover lifecycle receipt incomplete"
+            au_failed=1
+            cover_receipt_failed=1
+        fi
+        # The receipt must prove a single native lease without actual completion
+        # or reprepare throughout cover motion. A short track used to loop the
+        # same singleton and replace IJK before the square-owner assertion.
+        if ! python3 -B "$script/cover_fixture.py" lifecycle "$out/au-round-animation-logcat.txt" > "$out/au-cover-lifecycle.json"; then
             au_failed=1
             cover_receipt_failed=1
         fi

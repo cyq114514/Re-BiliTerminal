@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import cover_fixture
 
 def required(ok, msg):
     if not ok: raise ValueError(msg)
@@ -87,8 +88,12 @@ def raw_terminal(lines):
 def cover_transport_receipt(lines):
     # A separate sanitized threadtime section follows the original logcat;
     # overall PASS/PNG presence cannot substitute for ordered real input.
+    lines=list(lines)
+    # Version 2 is mandatory on the actual export path. The old receipt
+    # format did not witness the fixture before opening the round page.
+    lifecycle=cover_fixture.validate_lifecycle(lines)
     tagged=[x for x in lines if x.startswith("COVER_DIAG")]
-    summary="COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"
+    summary=f"COVER_DIAG summary schema={cover_fixture.RECEIPT_SCHEMA} begin=1 end=1 malformed=0 complete=true"
     required(bool(tagged) and tagged[-1]==summary
              and sum(x.startswith("COVER_DIAG summary ") for x in tagged)==1,
              "incomplete cover lifecycle receipt")
@@ -138,11 +143,14 @@ def cover_transport_receipt(lines):
     event_records=records(event_pattern)
     done_records=records(done_pattern)
     audio_records=records(safe_audio)
-    parsed={i for group in (begins,ends,state_records,target_records,event_records,done_records,audio_records)
+    lease_records=records(cover_fixture.LEASE_PATTERN)
+    lease_index,lease_match=one(lease_records)
+    lease=lease_match.groupdict()
+    parsed={i for group in (begins,ends,state_records,target_records,event_records,done_records,audio_records,lease_records)
             for i,_ in group}
     required(len(parsed)==len(rows),"unknown, rejected or malformed cover lifecycle record")
     owners=[]
-    elapsed=[(begin,begin_mono),(end,end_mono)]
+    elapsed=[(begin,begin_mono),(end,end_mono),(lease_index,int(lease["mono"]))]
     states={stage:[] for stage in stages}
     rank={stage:i for i,stage in enumerate(stages)}
     # The before/observation screenshot probe may repeat, but never reorder
@@ -167,6 +175,17 @@ def cover_transport_receipt(lines):
     start,sf=one(states["fixture-start"]);pair,pf=one(states["pixel-pair"])
     required(sf["servicePlaying"]==sf["nativePlaying"]==pf["servicePlaying"]==pf["nativePlaying"]=="true"
              and begin<start<pair<end,"missing playing native fixture/pixel pair")
+    # Link the actual pre-Activity singleton lease to every original owner
+    # witness, rather than accepting a new owner pinned after natural EOF.
+    lease_owner=tuple(lease[k] for k in ("service","native","song","queue","generation","index"))
+    duration,position,remaining=(int(lease[k]) for k in ("duration","position","remaining"))
+    required(begin<lease_index<start and lease_owner==owners[0] and lease["index"]=="0"
+             and begin_mono<=int(lease["mono"])<=int(sf["mono"])
+             and cover_fixture.MIN_DURATION_MS<=duration<=cover_fixture.MAX_DURATION_MS
+             and 0<=position<=int(sf["position"])<duration and remaining==duration-position
+             and remaining>=cover_fixture.INITIAL_REMAINING_MS
+             and all(int(f["duration"])==duration for witness in states.values() for _,f in witness),
+             "initial cover fixture lease not the same actual native owner/clock")
     previous=pair
     last_event_uptime=-1
     for stage,playing in (("pause","true"),("resume","false")):
@@ -225,6 +244,7 @@ def cover_transport_receipt(lines):
     ordered=[mono for _,mono in sorted(elapsed)]
     required(all(first<=second for first,second in zip(ordered,ordered[1:])),
              "reversed cover elapsedRealtime receipt")
+    return lifecycle
 
 
 def lyric_geometry(row,api,stage):
@@ -458,7 +478,17 @@ def export(root,api=19):
             required(b.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") and b.endswith(b"\0\0\0\0IEND\xaeB`\x82")
                      and (int.from_bytes(b[16:20],"big"),int.from_bytes(b[20:24],"big"))==(240,240),"wrong actual frame "+f)
             copies.append((au,f))
-    cover_transport_receipt((au/"au-round-animation-logcat.txt").read_text().splitlines())
+    lifecycle=cover_transport_receipt((au/"au-round-animation-logcat.txt").read_text().splitlines())
+    # Mandatory exact v2 preflight and actual native lease receipt from this
+    # already-validated AU shard; never accept a former unbounded report.
+    for name in ("au-cover-fixture.json","au-cover-lifecycle.json"):
+        p=au/name
+        required(p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=4096,
+                 "missing/oversized cover v2 receipt "+name)
+        copies.append((au,name))
+    cover_fixture.validate_host_receipt(j(au/"au-cover-fixture.json"))
+    required(json.dumps(j(au/"au-cover-lifecycle.json"),sort_keys=True)==json.dumps(lifecycle,sort_keys=True),
+             "mismatched actual cover v2 lifecycle receipt")
     copies.append((au,"au-round-animation-logcat.txt"))
     for shape in ("square","round"):
         copies.append((au,"au-queue-"+shape+"-logcat.txt"))
