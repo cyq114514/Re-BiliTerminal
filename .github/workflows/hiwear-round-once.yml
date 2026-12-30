@@ -1,0 +1,157 @@
+name: HiWear round diagnostic (not merge evidence)
+
+# Temporary, non-PR, one AVD. Neither this workflow nor its result belongs on main.
+on:
+  push:
+    branches: [diag/hiwear-round-20261230-ad9135cd]
+permissions:
+  contents: read
+concurrency:
+  group: hiwear-diagnostic-20261230-ad9135cd
+  cancel-in-progress: false
+jobs:
+  isolated-round:
+    name: Isolated HiWear return (not a required check)
+    if: >-
+      github.repository == 'cyq114514/Re-BiliTerminal' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/diag/hiwear-round-20261230-ad9135cd' &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      HIWEAR_DIAG_SOURCE: ceacecae9f7d3d4b5ca661aa6ffe0ec9feceb401
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Verify original push and reviewed subject before any build
+        id: subject
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse "$HIWEAR_DIAG_SOURCE^{tree}")" = "0bf8a6655f81ffe799b11aa3373a1e9a4f4728e6"
+          test -z "$(git status --porcelain)"
+          python3 -B scripts/ui/contracts/hiwear_round_diagnostic.py
+          mkdir -m 700 "$RUNNER_TEMP/hiwear-summary"
+          git show -s --format='head=%H%ntree=%T%nsource=%P' HEAD > "$RUNNER_TEMP/hiwear-summary/subject.txt"
+          printf 'status=diagnostic-only:no-merge-evidence\n' >> "$RUNNER_TEMP/hiwear-summary/subject.txt"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: SDK and existing host checks
+        run: |
+          set -euo pipefail
+          ./scripts/ci-prepare-sdk.sh
+          ./scripts/check-env.sh
+          ./scripts/check-repo.sh
+          ./scripts/check-links.sh
+          ./scripts/validate-ci.sh
+          ./scripts/check-tests.sh
+          python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
+      - name: Build ordinary Debug and instrumentation only; run JVM assertions
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest --stacktrace
+          python3 scripts/summarize-tests.py app/build/test-results/testDebugUnitTest
+          python3 scripts/ijk-api19/verify-ijk-package.py app/build/outputs/apk/debug/app-debug.apk armeabi-v7a x86
+          # Exactly one pair carried to this same runner; do not persist either APK.
+          mkdir -p ui-apk/debug ui-apk/androidTest/debug
+          cp app/build/outputs/apk/debug/app-debug.apk ui-apk/debug/
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk ui-apk/androidTest/debug/
+          (cd ui-apk && sha256sum debug/app-debug.apk androidTest/debug/app-debug-androidTest.apk) > "$RUNNER_TEMP/hiwear-summary/apks.sha256"
+      - name: Prepare original visual dependency and KVM
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Standard API30 round suite with the registered diagnostic identity
+        id: emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          UI_DEVICE_ID: round-watch
+          UI_LABEL: 圆屏手表
+          UI_API: '30'
+          CI_EXPECTED_API: '30'
+          CI_EXPECTED_SERIAL: emulator-5554
+          UI_TARGET: android-wear
+          UI_ARCH: x86
+          UI_PROFILE: wearos_small_round
+          UI_AVD: round-watch
+          UI_ROUND: '1'
+          UI_SHAPE: round
+          UI_APK_DIR: ui-apk
+          UI_REPORT_DIR: ui-report
+        with:
+          api-level: 30
+          target: android-wear
+          arch: x86
+          profile: wearos_small_round
+          avd-name: round-watch
+          emulator-port: 5554
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -no-snapshot -camera-back none -camera-front none
+          script: >-
+            export ANDROID_SERIAL=emulator-5554 &&
+            (cd ui-apk && sha256sum -c "$RUNNER_TEMP/hiwear-summary/apks.sha256") &&
+            bash scripts/ci-isolate-emulator.sh &&
+            bash scripts/ui/run-on-device.sh
+
+      - name: Record only bounded synthetic categories (original suite exit is never replaced)
+        if: always() && steps.subject.outcome == 'success'
+        env:
+          DEVICE_STEP: ${{ steps.emulator.outcome }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/hiwear-summary/diagnostic.txt"
+          printf 'device_step=%s\n' "$DEVICE_STEP" > "$out"
+          python3 -B - <<'PY' >> "$out"
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          sys.path.insert(0,"scripts/ui")
+          from hiwear_failure_summary import account_summary, bounded, ACCOUNT_LIMIT, JUNIT_LIMIT
+          root=Path("ui-report")
+          p=root/"hiwear-account-diagnostics/hiwear-account-square-100-diagnostics.txt"
+          lines=[]
+          if p.is_file() and not p.is_symlink():
+              valid,categories=account_summary(bounded(str(p),ACCOUNT_LIMIT),"square-100")
+              if valid: lines=categories
+          for line in lines: print(line)
+          if not lines: print("diagnostic_envelope=not_observed")
+          result="unverified"
+          p=root/"TEST-ui-smoke.xml"
+          if p.is_file() and not p.is_symlink():
+              data=bounded(str(p),JUNIT_LIMIT)
+              if data:
+                  cases=[c for c in ET.fromstring(data).iter("testcase") if c.get("classname")=="com.RobinNotBad.BiliClient.ui.HiwearAccountDeviceTest" and c.get("name")=="explicitAccountAttachmentSquareNormal"]
+                  if len(cases)==1:
+                      c=cases[0]
+                      result="failed" if (c.find("failure") is not None or c.find("error") is not None) else ("skipped" if c.find("skipped") is not None else "passed")
+          print("target_method="+result)
+          PY
+          cat "$out" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$DEVICE_STEP" = success ]; then grep -Fxq 'target_method=passed' "$out"; fi
+      - name: Upload only the fixed summary, never packages, screenshots or raw logs
+        if: always() && steps.subject.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hiwear-round-diagnostic-${{ github.run_id }}-1
+          path: |
+            ${{ runner.temp }}/hiwear-summary/subject.txt
+            ${{ runner.temp }}/hiwear-summary/apks.sha256
+            ${{ runner.temp }}/hiwear-summary/diagnostic.txt
+          retention-days: 2
+          if-no-files-found: error
