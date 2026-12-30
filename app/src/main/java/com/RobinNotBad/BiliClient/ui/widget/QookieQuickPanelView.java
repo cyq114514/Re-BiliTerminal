@@ -652,9 +652,9 @@ public class QookieQuickPanelView extends FrameLayout {
     }
 
     /**
-     * 表冠（旋转编码器）沿弧滚动，一格(axis≈±1)对应一个槽位。
-     * 真机表冠 axis 符号与最初假设相反：axis>0 时应让 scroll 增大，故用「加」。
-     * 返回 true 表示已消费。
+     * 表冠/步进滚动：axisValue 为本次要滚动的槽位数（宿主 Activity 已按「通用」档灵敏度
+     * 折算并对鼠标式表冠爆发限速，这里不再重复乘灵敏度）；返回 true 表示已消费。
+     * 落入非整槽时会在停转后吸附到最近槽位。
      */
     public boolean onCrownScroll(float axisValue) {
         if (!showing || getVisibility() != View.VISIBLE || axisValue == 0f) return false;
@@ -664,11 +664,18 @@ public class QookieQuickPanelView extends FrameLayout {
         scroll = crownScrollAfter(scroll, axisValue, scrollMax);
         if (scroll == before) return false;   // 到头了，让事件继续给页面滚动
         layoutSlots();
+        // 非整槽时停转后吸附到最近槽位（整步进下不会触发动画）
+        if (Math.abs(scroll - Math.round(scroll)) > 0.01f) {
+            postDelayed(crownSettle, CROWN_SETTLE_DELAY_MS);
+        }
         return true;
     }
 
     /** 表冠一格折算的槽位数（纯常量，便于单测）。 */
     static final float CROWN_SLOTS_PER_TICK = 1f;
+    /** 表冠停转后吸附最近槽位的延时（与手指松手即吸附区分，避免连续旋转时每帧起动画） */
+    private static final long CROWN_SETTLE_DELAY_MS = 140L;
+    private final Runnable crownSettle = this::settleToNearestSlot;
 
     private void settleToNearestSlot() {
         stopSettle();
@@ -684,6 +691,7 @@ public class QookieQuickPanelView extends FrameLayout {
     }
 
     private void stopSettle() {
+        removeCallbacks(crownSettle);
         if (settleAnimator != null) {
             settleAnimator.cancel();
             settleAnimator = null;

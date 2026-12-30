@@ -70,6 +70,7 @@ import com.RobinNotBad.BiliClient.util.TitleNavigationPolicy;
 import com.RobinNotBad.BiliClient.util.ResumePageUtil;
 import com.RobinNotBad.BiliClient.util.RotaryScrollHelper;
 import com.RobinNotBad.BiliClient.util.RoundGeometry;
+import com.RobinNotBad.BiliClient.util.RoundPlayerUi;
 import com.RobinNotBad.BiliClient.util.ScreenProfile;
 import com.RobinNotBad.BiliClient.util.ToolsUtil;
 
@@ -686,6 +687,7 @@ public class BaseActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         rotaryPixels.reset();
+        quickPanelCrownSteps.reset();
         stopRotarySmoothing();
         //离开页面/切后台时停掉呼吸动画，不留空转的 ValueAnimator
         setAmbientBreathing(false);
@@ -736,6 +738,9 @@ public class BaseActivity extends AppCompatActivity {
         }
     };
 
+    /** 快捷面板表冠：复用离散步进（通用档灵敏度 + 鼠标式表冠爆发限速）。 */
+    private final RoundPlayerUi.CrownSteps quickPanelCrownSteps = new RoundPlayerUi.CrownSteps();
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
@@ -777,15 +782,20 @@ public class BaseActivity extends AppCompatActivity {
             return super.dispatchGenericMotionEvent(ev);
         }
 
-        //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
-        //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
+        //快捷面板展开时表冠优先沿弧滚动面板（用户已主动呼出面板）。
+        //面板滚到头返回 false，事件继续走下面的页面滚动。
+        //表冠步进复用 RoundPlayerUi.CrownSteps：按「通用」档灵敏度折算成整槽，
+        //并对鼠标式表冠爆发限速；面板自身只消费折算后的槽位数。
         if (isRotary && sdkOk && isQuickPanelShowing()) {
-            float axisPanel = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
-            if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) {
+            int axisPanel = RoundPlayerUi.takeCrownSteps(
+                    quickPanelCrownSteps, ev, RoundPlayerUi.CrownTarget.LIST);
+            if (axisPanel != 0 && quickPanel.onCrownScroll(axisPanel)) {
                 rotaryPixels.reset();
                 stopRotarySmoothing();
                 return true;
             }
+            // 面板滚到头（事件交还页面）时丢弃余量，避免反向旋转先消耗旧余量。
+            if (axisPanel != 0) quickPanelCrownSteps.reset();
         }
 
         //普通页面独占消费表冠：只滚竖直目标，不再交给 super。
@@ -1078,6 +1088,7 @@ public class BaseActivity extends AppCompatActivity {
         if (isMenuActivity()) return;
         if (isQuickPanelShowing() || isFinishing()) return;
         rotaryPixels.reset();
+        quickPanelCrownSteps.reset();
         stopRotarySmoothing();
         try {
             ViewGroup decor = (ViewGroup) getWindow().getDecorView();
@@ -1091,6 +1102,7 @@ public class BaseActivity extends AppCompatActivity {
                     @Override
                     public void onDismiss() {
                         rotaryPixels.reset();
+                        quickPanelCrownSteps.reset();
                         //面板收起动画结束后自行 GONE，这里无需再改 DecorView
                     }
                 });
@@ -1190,6 +1202,7 @@ public class BaseActivity extends AppCompatActivity {
     private void dismissQuickPanel() {
         if (quickPanel != null && quickPanel.isShowing()) {
             rotaryPixels.reset();
+            quickPanelCrownSteps.reset();
             quickPanel.dismiss();
         }
     }
