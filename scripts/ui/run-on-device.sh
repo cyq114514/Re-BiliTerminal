@@ -367,7 +367,7 @@ fi
 TEST_CSV=$(IFS=,; echo "${QUALIFIED_CLASSES[*]}")
 
 # 若重复使用 host 报告目录，不允许上一轮 XML 使本轮未产出报告的运行通过。
-rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml"
+rm -f -- "$REPORT/TEST-ui-smoke.xml" "$REPORT/ui-report/TEST-ui-smoke.xml" "$REPORT/instrumentation-budget.json"
 stage "run instrumentation: $TEST_CSV"
 OFFLINE_PATH_EXIT=0
 OFFLINE_CAPTURE_ENABLED=false
@@ -390,10 +390,22 @@ INSTRUMENT_EXIT=0
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
-timeout 1650 adb shell am instrument -w -r \
-    -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
-    -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
-    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+INSTRUMENT_COMMAND=(adb shell am instrument -w -r
+    -e class "$TEST_CSV" "${TEST_ARGS[@]}"
+    -e listener com.RobinNotBad.BiliClient.ui.UiReportListener
+    "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner")
+if [[ -n "${METHOD_CONTRACT:-}" && "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 &&
+      "${WATCH_VISUAL_AUDIT:-}" == false && "${GITHUB_ACTIONS:-}" == true &&
+      "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+    # Same single instrumentation and raw transcript. The supervisor defaults
+    # to the original 1650 s cutoff unless exact recent late-resource progress
+    # proves eligibility for one short, hard-capped tail.
+    python3 -B scripts/ui/instrumentation-budget.py --contract "$METHOD_CONTRACT" \
+        --receipt "$REPORT/instrumentation-budget.json" -- "${INSTRUMENT_COMMAND[@]}" \
+        > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+else
+    timeout 1650 "${INSTRUMENT_COMMAND[@]}" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+fi
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
