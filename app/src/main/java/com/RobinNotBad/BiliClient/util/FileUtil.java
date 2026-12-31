@@ -85,24 +85,33 @@ public class FileUtil {
     }
 
     /** Lookup only; storage statistics must not create or delete .nomedia. */
-    static File configuredVideoPath(Context context) {
+    public static File configuredVideoPath(Context context) {
         return new File(SharedPreferencesUtil.getString("save_path_video",
                 Environment.getExternalStorageDirectory() + "/Android/media/" + context.getPackageName() + "/"));
     }
 
     public static File getVideoDownloadPath() {
         File path = configuredVideoPath(BiliTerminal.context);
+        prepareVideoDownloadPath(path, null);
+        return path;
+    }
 
+    // DownloadActivity passes the once-captured path, after checking its private-cache boundary.
+    public static void prepareVideoDownloadPath(File path, AudioCacheWriteBoundary boundary) {
         try {
             File nomedia = new File(path, ".nomedia");
+            AudioCacheWriteBoundary.BoundFile bound = boundary == null ? null : boundary.bind(nomedia);
+            if (boundary != null && bound == null) return;
+            if (bound != null) nomedia = bound.target();
             //此前 else-if 顺序写反：设置开启且 .nomedia 已存在时会走进 else 分支把文件删掉，
             //默认开启的"不进相册"实际处于"建了又删"的震荡态，相册扫描可能捡到下载的视频
-            if (SharedPreferencesUtil.getBoolean("save_ban_gallery", true)) {
+            boolean hidden = SharedPreferencesUtil.getBoolean("save_ban_gallery", true);
+            if (bound != null && !bound.current()) return;
+            if (hidden) {
                 if (!nomedia.exists()) nomedia.createNewFile();
             } else if (nomedia.exists()) nomedia.delete();
         } catch (Exception ignored) {
         }
-        return path;
     }
 
     public static File getVideoDownloadPath(String title, String child) {

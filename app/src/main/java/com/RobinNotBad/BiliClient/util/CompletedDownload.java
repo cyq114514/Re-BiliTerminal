@@ -14,7 +14,7 @@ import okhttp3.ResponseBody;
 public final class CompletedDownload {
     private static final Pattern FULL_RANGE = Pattern.compile("bytes 0-([0-9]+)/([0-9]+)");
 
-    public enum Result { OK, RESPONSE_ERROR, FILE_ERROR, CANCELED }
+    public enum Result { OK, RESPONSE_ERROR, FILE_ERROR, CANCELED, PATH_REFUSED }
     public interface Active {
         boolean get();
         default void onPublished() {}
@@ -25,6 +25,25 @@ public final class CompletedDownload {
 
     public static Result save(Response response, File target, boolean binaryMedia,
                               Active active, Progress progress) {
+        return save(response, target, binaryMedia, active, progress, null);
+    }
+
+    public static Result saveOutsideAudioCache(Response response, File target, boolean binaryMedia,
+                                                Active active, Progress progress,
+                                                AudioCacheWriteBoundary boundary) {
+        return saveOutsideAudioCache(response, boundary == null ? null : boundary.bind(target),
+                binaryMedia, active, progress);
+    }
+
+    public static Result saveOutsideAudioCache(Response response, AudioCacheWriteBoundary.BoundFile bound,
+                                                boolean binaryMedia, Active active, Progress progress) {
+        if (bound == null || !bound.current())
+            return active.get() ? Result.PATH_REFUSED : Result.CANCELED;
+        return save(response, bound.target(), binaryMedia, active, progress, bound);
+    }
+
+    private static Result save(Response response, File target, boolean binaryMedia,
+                               Active active, Progress progress, AudioCacheWriteBoundary.BoundFile bound) {
         if (!active.get()) return Result.CANCELED;
         ResponseBody body = response.body();
         if (body == null) return Result.RESPONSE_ERROR;
@@ -35,15 +54,24 @@ public final class CompletedDownload {
             return Result.RESPONSE_ERROR;
         }
 
-        return publish(body.byteStream(), target, expected, active, progress);
+        return publish(body.byteStream(), target, expected, active, progress, bound);
     }
 
     static Result publish(InputStream in, File target, long expected, Active active, Progress progress) {
+        return publish(in, target, expected, active, progress, null);
+    }
+
+    private static Result publish(InputStream in, File target, long expected, Active active,
+                                  Progress progress, AudioCacheWriteBoundary.BoundFile bound) {
         File part = null;
         try {
-            part = File.createTempFile(".download-", ".part", target.getAbsoluteFile().getParentFile());
+            if (bound != null && !bound.current()) return Result.PATH_REFUSED;
+            part = bound == null
+                    ? File.createTempFile(".download-", ".part", target.getAbsoluteFile().getParentFile())
+                    : bound.createStage(".download-");
             long count = 0;
             byte[] buffer = new byte[32 * 1024];
+            if (bound != null && !bound.mayUseStage(part)) return Result.PATH_REFUSED;
             try (FileOutputStream out = new FileOutputStream(part)) {
                 while (active.get()) {
                     final int read;
@@ -64,14 +92,21 @@ public final class CompletedDownload {
             // 与按任务取消共用锁，最后一次检查和原子替换之间不能插入取消。
             synchronized (active) {
                 if (!active.get()) return Result.CANCELED;
-                if (!part.renameTo(target)) return Result.FILE_ERROR;
+                if (bound != null) {
+                    if (!bound.mayUseStage(part)) return Result.PATH_REFUSED;
+                    // DownloadActivity's cancel flag is volatile, not locked by Active.
+                    if (!active.get()) return Result.CANCELED;
+                }
+                if (!part.renameTo(bound == null ? target : bound.target())) return Result.FILE_ERROR;
+                if (bound != null) part = null; // no cleanup by name after a successful rename
                 active.onPublished();
                 return Result.OK;
             }
         } catch (IOException | SecurityException failure) {
-            return active.get() ? Result.FILE_ERROR : Result.CANCELED;
+            if (!active.get()) return Result.CANCELED;
+            return bound != null && !bound.current() ? Result.PATH_REFUSED : Result.FILE_ERROR;
         } finally {
-            if (part != null) part.delete();
+            if (part != null && (bound == null || bound.mayUseStage(part))) part.delete();
         }
     }
 

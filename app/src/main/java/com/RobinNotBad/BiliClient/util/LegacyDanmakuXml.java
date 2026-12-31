@@ -34,17 +34,41 @@ public final class LegacyDanmakuXml {
         return write(body, declaredLength, target, current, MAX_WIRE_BYTES, MAX_XML_BYTES);
     }
 
+    public static boolean writeOutsideAudioCache(InputStream body, long declaredLength, File target,
+                                                  Current current, AudioCacheWriteBoundary boundary)
+            throws IOException {
+        return writeOutsideAudioCache(body, declaredLength,
+                boundary == null ? null : boundary.bind(target), current);
+    }
+
+    public static boolean writeOutsideAudioCache(InputStream body, long declaredLength,
+                                                  AudioCacheWriteBoundary.BoundFile bound,
+                                                  Current current) throws IOException {
+        return bound != null && bound.current() && write(body, declaredLength,
+                bound.target(), current, MAX_WIRE_BYTES, MAX_XML_BYTES, bound);
+    }
+
     static boolean write(InputStream body, long declaredLength, File target, Current current,
                          long wireLimit, long xmlLimit) throws IOException {
+        return write(body, declaredLength, target, current, wireLimit, xmlLimit, null);
+    }
+
+    private static boolean write(InputStream body, long declaredLength, File target, Current current,
+                                 long wireLimit, long xmlLimit, AudioCacheWriteBoundary.BoundFile bound)
+            throws IOException {
         if (!current.stillCurrent()) return false;
         if (declaredLength > wireLimit) throw new IOException("弹幕响应超过限制");
-        File temporary = File.createTempFile("danmaku-", ".part", target.getAbsoluteFile().getParentFile());
+        if (bound != null && !bound.current()) return false;
+        File temporary = bound == null
+                ? File.createTempFile("danmaku-", ".part", target.getAbsoluteFile().getParentFile())
+                : bound.createStage("danmaku-");
         try {
             BufferedInputStream input = new BufferedInputStream(new WireLimit(body, wireLimit), BUFFER);
             input.mark(HEADER);
             int first = input.read();
             int second = input.read();
             input.reset();
+            if (bound != null && !bound.mayUseStage(temporary)) return false;
             try (OutputStream output = new FileOutputStream(temporary)) {
                 if (first == 0x1f && second == 0x8b) {
                     try (InputStream decompressed = new GZIPInputStream(input, BUFFER)) {
@@ -59,15 +83,21 @@ public final class LegacyDanmakuXml {
                 }
             }
             if (!current.stillCurrent()) return false;
+            if (bound != null && !bound.mayUseStage(temporary)) return false;
             validateXml(temporary, current);
             if (!current.stillCurrent()) return false;
             // Android 同目录 rename 原子替换；不提前删除旧文件。
-            if (!temporary.renameTo(target)) throw new IOException("无法提交旧弹幕文件");
+            if (bound != null) {
+                if (!bound.mayUseStage(temporary)) return false;
+                if (!current.stillCurrent()) return false;
+            }
+            if (!temporary.renameTo(bound == null ? target : bound.target())) throw new IOException("无法提交旧弹幕文件");
+            if (bound != null) temporary = null; // no cleanup by name after a successful rename
             return true;
         } catch (StaleGeneration e) {
             return false;
         } finally {
-            temporary.delete();
+            if (temporary != null && (bound == null || bound.mayUseStage(temporary))) temporary.delete();
         }
     }
 

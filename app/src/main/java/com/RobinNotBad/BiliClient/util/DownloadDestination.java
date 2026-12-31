@@ -17,9 +17,19 @@ public final class DownloadDestination {
     private DownloadDestination() {}
 
     public static void mark(File directory) {
+        mark(directory, null);
+    }
+
+    public static void mark(File directory, AudioCacheWriteBoundary boundary) {
         if (directory == null || !GENERATED_NAME.matcher(directory.getName()).matches()) return;
         try {
-            new File(directory, MARKER).createNewFile();
+            File marker = new File(directory, MARKER);
+            if (boundary != null) {
+                AudioCacheWriteBoundary.BoundFile bound = boundary.bind(marker);
+                if (bound == null || !bound.current()) return;
+                marker = bound.target();
+            }
+            marker.createNewFile();
         } catch (IOException | SecurityException ignored) {
             // No display metadata is safer than blocking a valid download.
         }
