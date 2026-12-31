@@ -18,8 +18,15 @@ import java.io.File;
 public final class DashCoreExportActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        File report = new File(DashCoreTrace.directory(this), DashCoreDiagnosticsLog.FILE_NAME);
-        if (!report.isFile()) {
+        DashCoreDiagnosticsLog.prepareExport(DashCoreTrace.directory(this),
+                (report, failed) -> runOnUiThread(() -> shareReport(report, failed)));
+    }
+
+    private void shareReport(File report, boolean failed) {
+        if (isFinishing() || isDestroyed()) return;
+        if (failed) {
+            Toast.makeText(this, "诊断报告导出失败，请稍后重试", Toast.LENGTH_LONG).show();
+        } else if (report == null || !report.isFile()) {
             Toast.makeText(this, "还没有报告。请开启「记录 DASH 诊断」再播放视频", Toast.LENGTH_LONG).show();
         } else {
             try {

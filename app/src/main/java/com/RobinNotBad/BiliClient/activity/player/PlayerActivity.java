@@ -324,7 +324,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void submitNativeSeek(IjkMediaPlayer player,long position) {
         DashReadFailure demand = dashDemand();
-        if (demand != null && player == ijkPlayer) demand.reset();
+        if (demand != null && player == ijkPlayer) {
+            demand.reset();
+            if (dashCoreTrace != null)
+                traceDashDisposition("seek_generation", demand.generation(), position, 0);
+        }
         IndexedDashSeekQueue q = indexedDashSeekQueue;
         if (q != null && indexedDashSeekPlayer == player) q.request(position);
         else player.seekTo(position);
@@ -3647,16 +3651,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
         ijkPlayer.setOnCompletionListener(iMediaPlayer -> {
             if (iMediaPlayer != ijkPlayer || destroyed) return;
+            traceDashCompletion();
             // Native accurate seek to duration emits completion, not MEDIA_SEEK_COMPLETE.
             // If the user already moved away from the end, honor that target before auto-advance.
             IndexedDashSeekQueue q = indexedDashSeekQueue;
             if (q != null && indexedDashSeekPlayer == iMediaPlayer && q.onNativeComplete()) {
+                traceDashDisposition("native_completion_disposition", 1, video_now, 0); // queued seek
                 if (isPlaying && !userPaused) iMediaPlayer.start();
                 return;
             }
             // 回到暂停画面时补帧可能碰到片尾；迟到的 native 完成事件也不能触发循环/连播。
             if (PausedSurfaceRenderTail.isRepaintCompletion(iMediaPlayer == pausedRepaintPlayer,
                     iMediaPlayer == mutedAfterSurfaceRenderTail, isPlaying)) {
+                traceDashDisposition("native_completion_disposition", 2, video_now, 0); // repaint
                 finishPausedRepaint();
                 return;
             }
@@ -3685,8 +3692,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 finishWatching = false;
                 playerPause(false);
                 dashCoreEvent("interrupted", observed, video_all, 0);
+                traceDashDisposition("native_completion_disposition", 3, observed, 0); // proven gap
                 return;
             }
+            traceDashDisposition("native_completion_disposition", 0, observed, 0); // normal completion branch
             finishWatching = true;
             
             if (interactionData != null && interactionData.edges != null && 
@@ -6483,6 +6492,38 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
     }
 
+    private void traceDashDisposition(String event, long a, long b, long c) {
+        if (dashCoreTrace == null) return;
+        try {
+            dashCoreEvent(event, a, b, c);
+        } catch (RuntimeException ignored) {
+            // A diagnostic event is not a control operation.
+        }
+    }
+
+    private void traceDashCompletion() {
+        DashCoreTrace trace = dashCoreTrace;
+        if (trace == null) return;
+        try {
+            DashReadFailure demand = dashDemand();
+            long[] state = demand == null ? null : demand.diagnosticState();
+            // Use the existing safe progress sample and prepared duration; do not make
+            // getCurrentPosition/getDuration JNI calls from the main-thread callback.
+            int flags = (seekGuard.isSeeking() ? 1 : 0)
+                    | (indexedDashSeekQueue != null && indexedDashSeekPlayer == ijkPlayer
+                       && indexedDashSeekQueue.isAwaitingNative() ? 2 : 0)
+                    | (pendingPausedSeekMs >= 0 ? 4 : 0)
+                    | (userPaused ? 8 : 0)
+                    | (finishWatching ? 16 : 0)
+                    | (demand != null ? 32 : 0);
+            trace.nativeCompletion(video_now, video_all, videoDurationMs, flags,
+                    state == null ? -1 : state[0], state == null ? -1 : state[1],
+                    state == null ? -1 : state[2]);
+        } catch (RuntimeException ignored) {
+            // Diagnostics must not intercept a completion.
+        }
+    }
+
     private DashReadFailure recoverableDash() {
         return isPrepared && !playerError && !refreshingSource && !isAudioOnlyMode
                 && !castStarted && !seekGuard.isSeeking() ? dashDemand() : null;
@@ -6505,17 +6546,25 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 pendingPausedSeekMs, foregroundRepaintResumePosition);
         if (recovery >= 0) {
             if (indexedDashCore == null) {
+                traceDashDisposition("resume_path", 3, recovery, video_now); // legacy reopen
                 retryAfterPlayerError(recovery);
                 return;
             }
-            if (destroyed || ijkPlayer == null) return;
+            if (destroyed || ijkPlayer == null) {
+                traceDashDisposition("resume_path", 4, recovery, video_now); // retired owner
+                return;
+            }
             IndexedDashSeekQueue queue = indexedDashSeekQueue;
             try {
                 if (queue == null) submitNativeSeek(ijkPlayer, recovery);
                 else if (indexedDashSeekPlayer != ijkPlayer || !queue.submitRecovery(recovery, failed::reset)) {
+                    traceDashDisposition("resume_path", 5, recovery, video_now); // queue owns explicit seek
                     return; // Still paused. An outstanding explicit seek owns the queue.
+                } else if (dashCoreTrace != null) {
+                    traceDashDisposition("seek_generation", failed.generation(), recovery, 1);
                 }
             } catch (RuntimeException rejected) {
+                traceDashDisposition("resume_path", 6, recovery, video_now); // recovery dispatch rejected
                 failed.seekRejected(recovery);
                 return;
             }
@@ -6532,6 +6581,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 try {
                     submitNativeSeek(ijkPlayer, resumePosition);
                 } catch (Throwable ignored) {
+                    traceDashDisposition("resume_seek_rejected", resumePosition, recovery, video_now);
                 }
             }
             pendingPausedSeekMs = -1;
@@ -6541,6 +6591,9 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 mutedAfterSurfaceRenderTail = null;
                 applyVolumeGain();
             }
+            // Record the chosen path, not a claim that native playback resumed successfully.
+            traceDashDisposition("resume_path", resumePosition >= 0 ? 1 : recovery >= 0 ? 2 : 0,
+                    resumePosition >= 0 ? resumePosition : recovery, video_now);
             ijkPlayer.start();
             if (!inBackground && checkTextureOnPlay) {
                 checkTextureOnPlay = false;

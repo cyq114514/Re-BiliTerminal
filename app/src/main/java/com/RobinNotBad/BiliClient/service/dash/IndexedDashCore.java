@@ -263,6 +263,16 @@ public final class IndexedDashCore implements Closeable {
                 throw new IOException("inconsistent index");
             DashManifest.Track track=new DashManifest.Track(r.video,r.name(),r.spec.bandwidth,r.spec.codecs,hints,parsed);
             index.event("index_ready",r.video,body.id,parsed.segments.size(),size,IndexedTransport.ms(prepareStarted));
+            if (index.listener != null) {
+                long durationTicks = 0;
+                for (DashIndex.Part part : parsed.segments) durationTicks += part.duration;
+                DashIndex.Range tail = parsed.segments.get(parsed.segments.size()-1).range;
+                // The parser has already validated the sums and all byte ranges.
+                index.event("presentation_declared",r.video,body.id,durationMs,0,0);
+                index.event("index_timing",r.video,body.id,parsed.timescale,parsed.earliest,durationTicks);
+                index.event("index_extent",r.video,body.id,parsed.earliest+durationTicks,body.total,parsed.segments.size());
+                index.event("index_tail",r.video,body.id,tail.first,tail.last,parsed.segments.size()-1);
+            }
             ready=new Ready(track,hints,parsed,start,bytes);
         }
         int part=StartupSegment.locate(ready.sidx,positionMs);
@@ -409,7 +419,9 @@ public final class IndexedDashCore implements Closeable {
                     part=i;bound=ready.sidx.segments.get(i).range;
                 }
             }
-            if(parallel!=null && media.listener!=null){
+            if(media.listener!=null){
+                // Diagnostic-only: the baseline and experimental lane use the same local witness.
+                // local_begin supplies the zero-based part; remaining parts = index_ready.a - part - 1.
                 LocalResponse trace=new LocalResponse(out,r.video,part,bound);
                 try{serveMedia(trace,r,ready,bound,part,range,ticket);}finally{trace.finish();}
             }else serveMedia(out,r,ready,bound,part,range,ticket);

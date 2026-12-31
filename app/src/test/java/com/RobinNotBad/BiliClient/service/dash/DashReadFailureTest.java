@@ -57,4 +57,21 @@ public class DashReadFailureTest {
         assertEquals(-1, state.resumeTarget(6128, 12000, 12000, -1, -1));
         assertFalse(state.stopIfInterrupted(12000, 12000, 12000));
     }
+
+    @Test public void diagnosticSnapshotDoesNotConsumeOrResetDemand() {
+        DashReadFailure demand = new DashReadFailure();
+        long initial = demand.generation();
+        demand.missing(initial,true,32753312);
+        demand.missing(initial,false,1300);
+        assertArrayEquals(new long[]{initial,32753312,1300},demand.diagnosticState());
+        assertTrue(demand.interrupted(119750,404000,404000));
+        assertEquals(initial,demand.generation());
+        demand.delivered(initial,true,32753312,32770727);
+        assertArrayEquals(new long[]{initial,-1,1300},demand.diagnosticState());
+        demand.reset();
+        demand.missing(initial,true,9999); // stale demand must not affect the current-generation summary
+        demand.delivered(initial,false,0,10000);
+        assertArrayEquals(new long[]{initial+1,-1,-1},demand.diagnosticState());
+        assertFalse(demand.interrupted(119750,404000,404000));
+    }
 }

@@ -11,6 +11,9 @@ public final class DashReadFailure {
 
     public synchronized long generation() { return generation; }
 
+    /** Atomic read for the opt-in numeric report; never consumes or modifies a gap. */
+    public synchronized long[] diagnosticState() { return new long[] { generation, videoGap, audioGap }; }
+
     public synchronized void reset() {
         generation++;
         stoppedAt = -1;
