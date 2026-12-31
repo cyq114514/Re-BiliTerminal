@@ -6,6 +6,7 @@ copy a raw audio-diag message, even when the test fails.
 """
 import re
 import sys
+from cover_fixture import LEASE_PATTERN, RECEIPT_SCHEMA
 
 THREADTIME = re.compile(
     r"^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+\d+\s+\d+\s+[VDIWEF]\s+(AU-QA|audio-diag)\s*:\s*(.*)$"
@@ -16,6 +17,7 @@ BOOL = r"(?:true|false)"
 STAGE = r"(?:fixture-start|pixel-pair|pause-(?:before|inject|observation|after|sample)|resume-(?:before|inject|observation|after))"
 RECT = rf"{NUM},{NUM},{NUM},{NUM}"
 QA = (
+    LEASE_PATTERN,
     re.compile(rf"COVER_NATIVE_STATE stage={STAGE} mono=\d+ service={NUM} expected={NUM}"
                rf" native={NUM} song={NUM} expectedSong={NUM} queue={NUM} index={NUM}"
                rf" generation={NUM} position={NUM} duration={NUM} remaining={NUM}"
@@ -85,7 +87,7 @@ def extract(lines):
             continue
         if tag == "AU-QA":
             known = message.startswith(("COVER_NATIVE_STATE","COVER_TOUCH_TARGET","COVER_TOUCH_EVENT",
-                                        "COVER_TOUCH_DONE","COVER_FIXTURE_BEGIN","COVER_FIXTURE_END"))
+                                        "COVER_TOUCH_DONE","COVER_FIXTURE_BEGIN","COVER_FIXTURE_END","COVER_FIXTURE_LEASE"))
             if not known:
                 continue
             if active and any(pattern.fullmatch(message) for pattern in QA):
@@ -104,7 +106,7 @@ def extract(lines):
                 malformed += 1
                 result.append(f"COVER_DIAG {stamp} rejected=malformed-audio")
     complete = begins == ends == 1 and malformed == 0 and not active and not invalid
-    result.append(f"COVER_DIAG summary begin={begins} end={ends} malformed={malformed} complete={str(complete).lower()}")
+    result.append(f"COVER_DIAG summary schema={RECEIPT_SCHEMA} begin={begins} end={ends} malformed={malformed} complete={str(complete).lower()}")
     return result, complete
 
 if __name__ == "__main__":
