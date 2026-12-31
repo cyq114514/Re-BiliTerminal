@@ -247,6 +247,12 @@ def clannad_close_primary(key, node, trace):
         prefix+"主线程未及时返回退出检查": "sample-timeout",
         prefix+"退出检查结果已过期": "result-expired",
         prefix+"尚未检查": "not-sampled",
+        prefix+"页面观察对象已变化": "owner",
+        prefix+"关于页未保持 RESUMED": "about-not-resumed",
+        prefix+"页面仍有动画运行中": "motion",
+        prefix+"主线程无法提交退出检查": "post-rejected",
+        prefix+"主线程退出检查异常": "sample-error",
+        prefix+"退出观察已取消": "cancelled",
     }.get(message)
     if not pending or not trace.endswith("\n") or "\r" in trace:
         return ""
@@ -268,12 +274,12 @@ def clannad_close_primary(key, node, trace):
             return False
         at = source.index(statement)+1
         return frame.lstrip(" \t") == f"at {cls}.{name}(VersionCodenameDeviceTest.java:{at})"
-    # A different entry also calls awaitClosed(page). Bind the Clannad call to its
-    # preceding return to About and the following transient-state assertion.
-    sites = [n for n in range(1, len(source)-1) if source[n] == "awaitClosed(page);"
+    # Bind the scoped passive close to the actual About return and the retained
+    # detached-motion assertion. Other entry paths still use awaitClosed(page).
+    sites = [n for n in range(1, len(source)-1) if source[n] == "awaitClannadClosed(observer);"
              and source[n-1] == "awaitResumed(about);"
              and source[n+1].startswith('assertFalse("detached page still animating",')]
-    if (not matches(lines[2], "awaitClosed", 'fail("代号页退出后 8s 内没有收尾：" + pending);')
+    if (not matches(lines[2], "awaitClannadClosed", 'fail("代号页退出后 8s 内没有收尾：" + passivePending);')
             or len(sites) != 1 or lines[3].lstrip(" \t") !=
             f"at {cls}.runClannadCase(VersionCodenameDeviceTest.java:{sites[0]+1})"):
         return ""

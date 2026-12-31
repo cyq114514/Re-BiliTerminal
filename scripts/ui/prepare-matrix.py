@@ -99,6 +99,11 @@ EVIDENCE_FILES = {
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
     # Return travel also needs the tall API 29 viewport, absent from small/round PR lanes.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FavoriteSubscriptionScrollContract.java",
+    # Clannad's strict exit evidence has failed on the standard API29 phone;
+    # fixture/model/observer changes must exercise that real profile before merge.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/VersionCodenameDeviceTest.java",
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/ClannadCloseGate.java",
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/ClannadPassiveCloseObserver.java",
 }
 
 
