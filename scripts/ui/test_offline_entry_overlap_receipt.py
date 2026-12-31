@@ -33,6 +33,8 @@ class EntryOverlapReceipt {
         Rect(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}
         void set(Rect r){left=r.left;top=r.top;right=r.right;bottom=r.bottom;}
         boolean contains(Rect r){return left<right&&top<bottom&&left<=r.left&&top<=r.top&&right>=r.right&&bottom>=r.bottom;}
+        @Override public boolean equals(Object other){return other instanceof Rect&&((Rect)other).left==left
+                &&((Rect)other).top==top&&((Rect)other).right==right&&((Rect)other).bottom==bottom;}
         static boolean intersects(Rect a,Rect b){
             return a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
         }
@@ -43,7 +45,37 @@ class EntryOverlapReceipt {
         boolean isDestroyed(){events.add("destroyed");return false;}
         String getPackageName(){events.add("owner-package");return "fixture";}
     }
-    static class android {static class view {static class accessibility {
+    static class Build {static class VERSION {static int SDK_INT=29;}}
+    static class androidx {static class annotation {@interface RequiresApi {int value();}}}
+    static class android {
+      // Small deterministic pixel-region adapter, not an Android native Region test.
+      static class graphics {
+        static class Region {
+            enum Op{INTERSECT,DIFFERENCE}
+            final Set<Long> cells=new HashSet<>();
+            Region(){}
+            Region(Rect r){add(r);}
+            Region(Region r){cells.addAll(r.cells);}
+            void set(Region r){cells.clear();cells.addAll(r.cells);}
+            static long key(int x,int y){return ((long)x<<32)|(y&0xffffffffL);}
+            void add(Rect r){for(int x=r.left;x<r.right;x++)for(int y=r.top;y<r.bottom;y++)cells.add(key(x,y));}
+            boolean isEmpty(){return cells.isEmpty();}
+            boolean contains(int x,int y){return cells.contains(key(x,y));}
+            Rect getBounds(){
+                if(cells.isEmpty())return new Rect();
+                int l=Integer.MAX_VALUE,t=l,r=Integer.MIN_VALUE,b=r;
+                for(long p:cells){int x=(int)(p>>32),y=(int)p;l=Math.min(l,x);t=Math.min(t,y);
+                    r=Math.max(r,x+1);b=Math.max(b,y+1);}
+                return new Rect(l,t,r,b);
+            }
+            boolean op(Rect r,Op op){return op(new Region(r),op);}
+            boolean op(Region r,Op op){
+                if(op==Op.INTERSECT)cells.retainAll(r.cells);else cells.removeAll(r.cells);
+                return !cells.isEmpty();
+            }
+        }
+      }
+      static class view {static class accessibility {
         static class AccessibilityNodeInfo {
             final boolean visible;final String pkg;
             AccessibilityNodeInfo(boolean visible,String pkg){this.visible=visible;this.pkg=pkg;}
@@ -53,14 +85,19 @@ class EntryOverlapReceipt {
             void recycle(){events.add("root-recycle");}
         }
         static class AccessibilityWindowInfo {
-            static final int TYPE_APPLICATION=1;
+            static final int TYPE_APPLICATION=1,TYPE_INPUT_METHOD=2,TYPE_SYSTEM=3,TYPE_ACCESSIBILITY_OVERLAY=4,TYPE_SPLIT_SCREEN_DIVIDER=5;
             final int id,layer;final boolean active;final Rect bounds;
+            int type=TYPE_APPLICATION,display=0;android.graphics.Region region;boolean failRegion=false;
             AccessibilityWindowInfo(int id,int layer,boolean active,Rect bounds){
                 this.id=id;this.layer=layer;this.active=active;this.bounds=bounds;
             }
             int getId(){events.add("id:"+id);return id;}
             int getLayer(){events.add("layer:"+id);return layer;}
-            int getType(){events.add("type:"+id);return TYPE_APPLICATION;}
+            int getType(){events.add("type:"+id);return type;}
+            int getDisplayId(){events.add("display:"+id);return display;}
+            void getRegionInScreen(android.graphics.Region out){events.add("region:"+id);
+                if(failRegion)throw new IllegalStateException("PRIVATE EXCEPTION");
+                out.set(region==null?new android.graphics.Region(bounds):region);}
             boolean isActive(){events.add("active:"+id);return active;}
             void getBoundsInScreen(Rect out){events.add("bounds:"+id);out.set(bounds);}
             void recycle(){events.add("recycle:"+id);}
@@ -136,6 +173,32 @@ class EntryOverlapReceipt {
         return " [entry-overlap-v1 competitor=non-owner type=unobserved layer="+relation
                 +" overlap=1x"+overlap+" path=1x"+height+"]";
     }
+    static String region(String type,String display,String owner,String path,String down,String moves){
+        return " [entry-region-v2 type="+type+" display="+display+" owner-path="+owner
+                +" owner-decor=unknown path="+path+" down="+down+" moves="+moves+"]";
+    }
+    static void compareRegion(android.view.accessibility.AccessibilityWindowInfo owner,
+                              android.view.accessibility.AccessibilityWindowInfo other,int from,int to,
+                              String v1,String v2,String... extra){
+        var windows=List.of(owner,other);
+        events.clear();
+        String prior=outcome(new RoundEntryWindows(new Automation(windows,true,"fixture")),true,from,to);
+        var reads=new ArrayList<>(events);
+        need(prior.equals(PREFIX),"original rectangle gate must FAIL");
+        int at=reads.indexOf("recycle:"+owner.id);
+        need(at>0,"old recycle order");
+        reads.addAll(at,List.of(extra));
+        events.clear();
+        String actual=outcome(new RoundEntryWindows(new Automation(windows,true,"fixture")),false,from,to);
+        need(actual.equals(PREFIX+v1+v2),"region receipt "+actual);
+        need(events.equals(reads),"red-only fields before existing recycle: "+events+" vs "+reads);
+    }
+    static android.graphics.Region cells(Rect... rects){
+        var result=new android.graphics.Region();
+        for(Rect rect:rects)result.add(rect);
+        return result;
+    }
+    static final String[] ALL_READS={"type:21","display:17","display:21","region:17","region:21"};
     public static void main(String[] args){
         var owner=w(17,5,new Rect(0,0,100,100));
         var lower=w(18,4,new Rect(0,0,100,100));
@@ -168,7 +231,51 @@ class EntryOverlapReceipt {
         need(RoundEntryWindows.entryOverlapFailure(path,full,4,5).equals(PREFIX),"lower not diagnostic");
         need(RoundEntryWindows.entryOverlapFailure(path,new Rect(0,31,100,100),5,5).equals(PREFIX),"edge no overlap");
         need(RoundEntryWindows.entryOverlapFailure(path,null,5,5).equals(PREFIX),"format fallback");
-        System.out.println("10 exact registry paths plus relative-layer, bounds and fallback controls");
+        Build.VERSION.SDK_INT=30;
+        // On the new SDK a passing window snapshot performs exactly the old
+        // getters: not even type/display or a Region on non-overlap.
+        compare(List.of(lower,owner,equalNon,aboveNon),true,"fixture",10,30,"PASS","");
+        compare(List.of(owner,owner,equalHit),true,"fixture",10,30,
+                "actual round entry active app window absent or ambiguous","");
+        compare(List.of(owner,equalHit),false,"fixture",10,30,"round entry drag active root is not the actual app","");
+        var hole=w(21,5,new Rect(19,9,22,18));
+        hole.type=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM;
+        hole.region=cells(new Rect(19,9,20,18),new Rect(21,9,22,18));
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","same","covered","disjoint","miss","none"),ALL_READS);
+        var samples=w(21,8,new Rect(20,22,21,31));
+        samples.type=android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        compareRegion(owner,samples,30,10,suffix("above",9,21),
+            region("input-method","same","covered","intersects","hit","some"),ALL_READS);
+        var between=w(21,8,new Rect(20,11,21,12));
+        compareRegion(owner,between,10,30,suffix("above",1,21),
+            region("application","same","covered","intersects","miss","none"),ALL_READS);
+        var fullHit=w(21,8,new Rect(20,10,21,31));
+        compareRegion(owner,fullHit,10,30,suffix("above",21,21),
+            region("application","same","covered","intersects","hit","all"),ALL_READS);
+        owner.region=cells(new Rect(0,0,100,20),new Rect(0,22,100,100));
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","same","incomplete","disjoint","miss","none"),ALL_READS);
+        owner.region=null;
+        hole.display=1;
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","different","unknown","unknown","unknown","unknown"),
+            "type:21","display:17","display:21");
+        hole.display=-1;
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","unknown","unknown","unknown","unknown","unknown"),
+            "type:21","display:17","display:21");
+        hole.display=0;
+        hole.region=cells(); // missing/inconsistent cached data is never a disjoint claim
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","same","unknown","unknown","unknown","unknown"),ALL_READS);
+        hole.region=cells(new Rect(19,9,20,18));
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("system","same","unknown","unknown","unknown","unknown"),ALL_READS);
+        hole.failRegion=true;
+        compareRegion(owner,hole,10,30,suffix("equal",8,21),
+            region("unknown","unknown","unknown","unknown","unknown","unknown"),ALL_READS);
+        System.out.println("SDK29 old evidence; SDK30 3 exact unchanged paths and 10 red-only region controls");
     }
 }
 '''.replace("ACTUAL_SOURCE", actual, 1)
