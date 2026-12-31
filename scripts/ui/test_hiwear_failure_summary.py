@@ -199,6 +199,24 @@ class HiwearFailureSummaryTest(unittest.TestCase):
                     base.replace(b"account-above",b"other-layout")+row,prefix+focus+identity+row,
                     base.replace(b"return root",b"initial root")+row,base.replace(b"registry=3",b"registry=2")+row):
             self.assertEqual(probe(bad),[])
+        result=b"130 tap-notice-attachment manual-return-contrast server=old-not-listed wms=primary-old-not-listed\n"
+        def contrast(raw, tag="square-100"):
+            return [x for x in account_summary(raw,tag)[1] if "return contrast" in x]
+        self.assertEqual(contrast(base+row+result),["HiWear return contrast square-100 server=old-not-listed wms=primary-old-not-listed"])
+        self.assertEqual(contrast((base+row+result).replace(b"square-100",b"round-180"),"round-180"),
+                         ["HiWear return contrast round-180 server=old-not-listed wms=primary-old-not-listed"])
+        self.assertEqual(contrast(base+row+result.split(b"server=")[0]+b"unknown\n"),
+                         ["HiWear return contrast square-100 unknown"])
+        for bad in (base+row+result+result,base+row+result[:-1],base+row+b"other\n"+result,
+                    base+row+result.replace(b"server=old-not-listed",b"server=SECRET"),
+                    base+row+result.replace(b"primary-old-not-listed",b"primary-old-not-listed SECRET"),
+                    base+row+result.replace(b"tap-notice-attachment",b"tap-login"),
+                    base+row.replace(b"local=true",b"local=false")+result,
+                    base+row.replace(b"retiredDetached=true",b"retiredDetached=false")+result,
+                    base+result+row,base+result):
+            self.assertEqual(contrast(bad),[])
+        for wrong in ("square-180","round-100"):
+            self.assertEqual(contrast((base+row+result).replace(b"square-100",wrong.encode()),wrong),[])
         self.assertTrue(expected)  # The original failure and owner counts remain.
 
     def test_scoped_manual_registry_count_receipt_is_strict_and_red_only(self):
