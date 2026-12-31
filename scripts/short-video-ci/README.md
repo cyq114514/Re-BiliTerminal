@@ -10,7 +10,10 @@ resolved DSL/toolchain and does not add or change tasks.
 
 The producer assembles the same independent test Debug package and its KitKat
 Watch instrumentation (the disposable Android debug certificate, never a
-release signer). Without `local.properties`, it binds the exact PR merge commit,
+release signer). The producer creates a fresh private Android preferences
+directory, checks the actual Gradle-selected debug configuration before build,
+and exports only its generated public certificate for comparison to both APKs.
+This directory and local selection receipt are not uploaded. Without `local.properties`, it binds the exact PR merge commit,
 tree and ordered base/head parents, run and producing attempt, checked-out
 recipe files, actual Gradle/JDK/AGP and selected SDK/NDK/CMake receipts,
 packaged resources/manifest/assets, dex and native members, and both APK hashes.

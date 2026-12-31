@@ -51,6 +51,8 @@ jobs:
           python3 -B scripts/short-video-ci/pair.py preflight
           bash scripts/ci-prepare-sdk.sh
           export SHORT_PAIR_TOOLCHAIN="$RUNNER_TEMP/short-video-toolchain.json"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/short-video-debug-home"
+          python3 -B scripts/short-video-ci/pair.py prepare-debug-home
           ./gradlew -I scripts/short-video-ci/record-toolchain.gradle -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
           python3 -B scripts/short-video-ci/pair.py build
       - name: Upload immutable short-video APK pair

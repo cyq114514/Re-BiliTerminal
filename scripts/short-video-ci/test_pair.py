@@ -649,6 +649,194 @@ class ApkControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pair.observed_toolchain(root,receipt,sdk)
 
+
+def disposable_signer_env(root):
+    repo, temp = root / "repo", root / "runner-temp"
+    repo.mkdir()
+    temp.mkdir()
+    env = dict(environment(), GITHUB_JOB="pair", RUNNER_TEMP=str(temp),
+               ANDROID_USER_HOME=str(temp/"short-video-debug-home"),
+               GITHUB_OUTPUT=str(temp/"step-output"))
+    return repo,temp,env
+
+def write_selected_debug_receipt(home, **changes):
+    selection = {"schema":1,"build_type":"debug","config":"debug","alias":"AndroidDebugKey",
+                 "store_file":str(home/"debug.keystore"),"key_absent_before_build":True}
+    selection.update(changes)
+    path=home/"selected-debug-signer.json"
+    path.write_bytes(pair.canonical(selection))
+    path.chmod(0o600)
+    return path
+
+def synthetic_debug_public_key(home):
+    """Generate only a disposable test key; export only its public certificate."""
+    key=home/"debug.keystore"
+    result=subprocess.run(["keytool","-genkeypair","-alias","androiddebugkey","-keystore",str(key),
+                           "-storetype","PKCS12","-storepass","android","-keypass","android",
+                           "-dname","CN=Android Debug,O=Android,C=US","-keyalg","RSA","-keysize","2048",
+                           "-validity","1","-noprompt"],capture_output=True,timeout=60)
+    if result.returncode != 0:
+        raise AssertionError("synthetic debug key generation failed")
+    result=subprocess.run(["keytool","-exportcert","-alias","androiddebugkey","-keystore",str(key),
+                           "-storepass","android"],capture_output=True,timeout=30)
+    if result.returncode != 0 or not result.stdout:
+        raise AssertionError("synthetic public certificate export failed")
+    return pair.bytes_hash(result.stdout)
+
+class DebugSignerControls(unittest.TestCase):
+    def test_fresh_private_debug_home_and_reject_existing_or_outside(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            repo,temp,env=disposable_signer_env(root)
+            pair.prepare_debug_home(repo,env)
+            home=Path(env["ANDROID_USER_HOME"])
+            self.assertEqual(home.stat().st_mode&0o777,0o700)
+            self.assertFalse((home/"debug.keystore").exists())
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,env)
+            home.rmdir()
+            destination=root/"outside"
+            destination.mkdir()
+            home.symlink_to(destination,target_is_directory=True)
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,env)
+            home.unlink()
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,dict(env,ANDROID_USER_HOME=str(destination)))
+            alias=root/"temp-alias"
+            alias.symlink_to(temp,target_is_directory=True)
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,dict(env,RUNNER_TEMP=str(alias),
+                    ANDROID_USER_HOME=str(alias/"short-video-debug-home")))
+            repo_temp=repo/"temp"
+            repo_temp.mkdir()
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,dict(env,RUNNER_TEMP=str(repo_temp),
+                    ANDROID_USER_HOME=str(repo_temp/"short-video-debug-home")))
+            home.write_text("preexisting")
+            with self.assertRaises(ValueError):
+                pair.prepare_debug_home(repo,env)
+
+    def test_selected_actual_public_cert_and_build_subject_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            repo,temp,env=disposable_signer_env(root)
+            pair.prepare_debug_home(repo,env)
+            home=Path(env["ANDROID_USER_HOME"])
+            self.assertFalse((home/"debug.keystore").exists())
+            receipt=write_selected_debug_receipt(home)
+            expected=synthetic_debug_public_key(home)
+            self.assertEqual(pair.selected_debug_certificate(repo,env),expected)
+            # Host fixtures are NOT Android APKs. Only actual APK inspectors
+            # and checkout/toolchain are mocked; genuine public-key export,
+            # source selection, both hashes, subject files and outputs execute.
+            apks={}
+            for name,relative in pair.APKS.items():
+                apk=repo/relative
+                apk.parent.mkdir(parents=True)
+                apk.write_bytes(("synthetic apk "+name).encode())
+                apks[name]={"sha256":pair.file_hash(apk),"size":apk.stat().st_size,
+                            "certificate_sha256":expected,
+                            "packaged":{k:{"count":1,"sha256":D} for k in ("resources","native","dex")}}
+            with mock.patch.object(pair,"sdk_root"), mock.patch.object(pair,"observed_toolchain",return_value=toolchain()), \
+                 mock.patch.object(pair,"inspect_apks",return_value=apks), \
+                 mock.patch.object(pair,"identity",return_value=source()), \
+                 mock.patch.object(pair,"recipe",return_value=pair.RECIPE):
+                env["SHORT_PAIR_TOOLCHAIN"]=str(temp/"synthetic-toolchain")
+                pair.do_build(repo,env,source(),pair.RECIPE,temp/"short-video-pair")
+            folder=temp/"short-video-pair"
+            data=pair.read_json((folder/"subject.json").read_bytes())
+            self.assertEqual(set(p.name for p in folder.iterdir()),pair.MEMBERS)
+            self.assertEqual(data["apks"],apks)
+            raw=(folder/"subject.json").read_bytes()
+            for forbidden in (str(home).encode(),b"AndroidDebugKey",b"selected-debug-signer.json",b"debug.keystore"):
+                self.assertNotIn(forbidden,raw)
+            self.assertTrue(receipt.exists())
+            self.assertEqual(data["recipe"]["debug_home"],"fresh-producer-runner-temp-android-user-home")
+            self.assertIn("subject_sha256="+pair.bytes_hash(raw),Path(env["GITHUB_OUTPUT"]).read_text())
+            for name in pair.APKS:
+                wrong=mutate(apks,((name,"certificate_sha256"),"f"*64))
+                with self.subTest(name=name),self.assertRaises(ValueError):
+                    pair.verify_selected_debug_signer(repo,env,wrong)
+
+    def test_wrong_selection_rejected_before_public_key_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            repo,temp,env=disposable_signer_env(root)
+            pair.prepare_debug_home(repo,env)
+            home=Path(env["ANDROID_USER_HOME"])
+            (home/"debug.keystore").write_bytes(b"synthetic non-key placeholder")
+            with mock.patch.object(pair,"run") as call:
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                for changes in ({"schema":True},{"config":"release"},{"build_type":"release"},
+                                {"alias":"release"},{"alias":"AndroidDebugKey"},
+                                {"store_file":str(root/"other"/"debug.keystore")},
+                                {"key_absent_before_build":False},{"extra":"not allowed"}):
+                    write_selected_debug_receipt(home,**changes)
+                    with self.subTest(changes=changes),self.assertRaises(ValueError):
+                        pair.selected_debug_certificate(repo,env)
+                call.assert_not_called()
+
+    def test_public_export_error_or_source_change_is_fixed_red(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            repo,temp,env=disposable_signer_env(root)
+            pair.prepare_debug_home(repo,env)
+            home=Path(env["ANDROID_USER_HOME"])
+            write_selected_debug_receipt(home)
+            key=home/"debug.keystore"
+            key.write_bytes(b"synthetic placeholder")
+            with mock.patch.object(pair,"run",side_effect=RuntimeError("SYNTHETIC_PRIVATE_DETAIL")):
+                with self.assertRaisesRegex(pair.PairError,"public certificate export failed") as caught:
+                    pair.selected_debug_certificate(repo,env)
+                self.assertNotIn("SYNTHETIC_PRIVATE_DETAIL",str(caught.exception))
+            def change(*args,**kwargs):
+                key.write_bytes(b"changed synthetic placeholder")
+                return b"synthetic public bytes"
+            with mock.patch.object(pair,"run",side_effect=change):
+                with self.assertRaisesRegex(pair.PairError,"source changed"):
+                    pair.selected_debug_certificate(repo,env)
+
+    def test_nonregular_or_linked_debug_files_never_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            repo,temp,env=disposable_signer_env(root)
+            pair.prepare_debug_home(repo,env)
+            home=Path(env["ANDROID_USER_HOME"])
+            receipt=write_selected_debug_receipt(home)
+            key=home/"debug.keystore"
+            outside=root/"outside"
+            outside.write_bytes(b"synthetic placeholder")
+            with mock.patch.object(pair,"run") as call:
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                key.symlink_to(outside)
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                key.unlink()
+                os.link(outside,key)
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                key.unlink()
+                key.mkdir()
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                key.rmdir()
+                key.write_bytes(b"synthetic placeholder")
+                key.chmod(0o666)
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                key.chmod(0o600)
+                receipt.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                receipt.unlink()
+                receipt.symlink_to(outside)
+                with self.assertRaises(ValueError):
+                    pair.selected_debug_certificate(repo,env)
+                call.assert_not_called()
+
 class WorkflowContract(unittest.TestCase):
     def test_exact_old_device_gate_and_three_independent_lanes(self):
         text=(pair.ROOT/pair.WORKFLOW).read_text()
@@ -667,6 +855,17 @@ class WorkflowContract(unittest.TestCase):
         self.assertEqual(text.count("GH_TOKEN:"),1)
         self.assertIn("overwrite: false",producer)
         self.assertIn("if-no-files-found: error",producer)
+        self.assertIn('export ANDROID_USER_HOME="$RUNNER_TEMP/short-video-debug-home"',producer)
+        self.assertLess(producer.index("bash scripts/ci-prepare-sdk.sh"),producer.index("prepare-debug-home"))
+        self.assertLess(producer.index("prepare-debug-home"),producer.index("./gradlew"))
+        self.assertNotIn("ANDROID_USER_HOME",consumer)
+        self.assertIn("short-video-pair/",producer)
+        observer=(pair.ROOT/"scripts/short-video-ci/record-toolchain.gradle").read_text()
+        self.assertIn("android.buildTypes.getByName('debug').signingConfig",observer)
+        self.assertIn("selected.storeFile?.absoluteFile != expected.absoluteFile",observer)
+        self.assertIn("Files.exists(expected.toPath(), LinkOption.NOFOLLOW_LINKS)",observer)
+        self.assertNotIn("storePassword",observer)
+        self.assertNotIn("keyPassword",observer)
         # The only change after the original fixture step is the pre-install
         # comparison against the verified producer's exact APK member hashes.
         tail=consumer[consumer.index("      - name: Prepare anonymous local fixture\n"):]

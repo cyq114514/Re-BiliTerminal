@@ -53,6 +53,7 @@ RECIPE = {
     "runner": RUNNER,
     "abis": sorted(ABIS),
     "signer": "ephemeral-android-debug-certificate",
+    "debug_home": "fresh-producer-runner-temp-android-user-home",
     "fixture": "per-device-after-pair-verification",
 }
 RECIPE_PATHS = (
@@ -525,6 +526,76 @@ def verify_subject(folder, s, r, b):
             digest(cat["sha256"])
     return value
 
+def debug_home_path(root, env):
+    temp = Path(env["RUNNER_TEMP"])
+    require(temp.is_absolute() and temp.is_dir() and not temp.is_symlink()
+            and temp.resolve() == temp and temp.stat().st_uid == os.getuid(),
+            "unexpected producer temp directory")
+    checkout = root.resolve()
+    require(temp != checkout and checkout not in temp.parents, "debug home inside repository")
+    home = temp / "short-video-debug-home"
+    require(env.get("ANDROID_USER_HOME") == str(home), "wrong disposable Android preferences location")
+    return home
+
+def private_debug_home(root, env):
+    home = debug_home_path(root, env)
+    require(home.is_dir() and not home.is_symlink() and home.resolve() == home, "missing disposable debug home")
+    st = home.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
+            and stat.S_IMODE(st.st_mode) == 0o700, "debug home not private and owned")
+    return home
+
+def prepare_debug_home(root, env):
+    home = debug_home_path(root, env)
+    require(not os.path.lexists(home), "disposable debug home already exists")
+    home.mkdir(mode=0o700)
+    require(private_debug_home(root, env) == home and not any(home.iterdir()),
+            "disposable debug home not newly empty")
+
+def owned_debug_file(path):
+    require(path.is_file() and not path.is_symlink() and path.resolve() == path,
+            "missing or unsafe selected debug file")
+    st = path.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1
+            and not (stat.S_IMODE(st.st_mode) & 0o022) and st.st_size > 0,
+            "selected debug file not owned regular")
+    return st
+
+def selected_debug_certificate(root, env):
+    """Read only the selected, freshly created disposable key's public cert."""
+    home = private_debug_home(root, env)
+    keyfile, receipt = home / "debug.keystore", home / "selected-debug-signer.json"
+    receipt_stat = owned_debug_file(receipt)
+    require(stat.S_IMODE(receipt_stat.st_mode) == 0o600, "debug selection receipt not private")
+    selection = read_json(bounded_read(receipt, MANIFEST_LIMIT))
+    exact_keys(selection, {"schema", "build_type", "config", "alias", "store_file", "key_absent_before_build"},
+               "debug signing selection")
+    require(type(selection["schema"]) is int and selection["schema"] == 1
+            and selection["build_type"] == selection["config"] == "debug"
+            and isinstance(selection["alias"], str) and re.fullmatch(r"[A-Za-z]+", selection["alias"])
+            and selection["alias"].lower() == "androiddebugkey"
+            and selection["store_file"] == str(keyfile) and selection["key_absent_before_build"] is True,
+            "unexpected Gradle-selected debug signing configuration")
+    before = owned_debug_file(keyfile)
+    try:
+        public = run(["keytool", "-exportcert", "-alias", "androiddebugkey", "-storepass", "android",
+                      "-keystore", str(keyfile)], root)
+    except Exception:
+        raise PairError("selected disposable debug public certificate export failed") from None
+    after = owned_debug_file(keyfile)
+    require(private_debug_home(root, env) == home
+            and (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+                == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+            and 0 < len(public) <= 65536, "selected debug certificate unavailable or source changed")
+    return bytes_hash(public)
+
+def verify_selected_debug_signer(root, env, apks):
+    exact_keys(apks, APKS, "APK signer inventory")
+    expected = selected_debug_certificate(root, env)
+    require(all(apks[n]["certificate_sha256"] == expected for n in APKS),
+            "APK signer differs from selected disposable debug certificate")
+    print("SHORT_PAIR_DEBUG_CERT source=selected_disposable_debug public=verified", flush=True)
+
 def do_build(root, env, s, r, folder):
     attempt = producer_attempt(env)
     require(not os.path.lexists(folder), "unexpected existing producer pair")
@@ -536,13 +607,9 @@ def do_build(root, env, s, r, folder):
     sdk = sdk_root()
     tc = observed_toolchain(root, Path(env["SHORT_PAIR_TOOLCHAIN"]), sdk)
     apks = inspect_apks(folder, root, sdk, tc)
-    # Only expose the public certificate of this disposable runner's default
-    # Android debug key, never the keystore or a signing secret.
-    keyfile = Path(env.get("ANDROID_USER_HOME") or (Path.home() / ".android")) / "debug.keystore"
-    require(keyfile.is_file(), "missing runner's ephemeral Android debug key")
-    public = run(["keytool", "-exportcert", "-alias", "androiddebugkey", "-storepass", "android",
-                  "-keystore", str(keyfile)], root)
-    require(bytes_hash(public) == apks["app-debug.apk"]["certificate_sha256"], "not local debug certificate")
+    # Use the actual build-selected disposable debug source, never a guessed
+    # home, alternate/release keystore, or private key extraction.
+    verify_selected_debug_signer(root, env, apks)
     data = {"schema": 1, "source": s, "recipe": r, "producer_attempt": attempt,
             "toolchain": tc, "apks": apks}
     raw = canonical(data)
@@ -604,6 +671,9 @@ def main():
     s, r = identity(ROOT, env), recipe(ROOT)
     if command == "preflight":
         producer_attempt(env)
+    elif command == "prepare-debug-home":
+        producer_attempt(env)
+        prepare_debug_home(ROOT, env)
     elif command == "preflight-consumer":
         binding(env)
     elif command in {"build", "download", "stage"}:
