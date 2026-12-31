@@ -4,6 +4,8 @@ The archive is downloaded by its exact immutable ID, checked against the
 producer's SHA-256 and GitHub metadata *before* opening it, then the candidate,
 recipe, actual member bytes, debug signer and instrumentation are checked again.
 Nothing here attests a device test result, changes a fixture, or caches APKs.
+Other same-run transfers (scripts/ci_pair/) reuse the shared checks through
+keyword arguments that default to the Short-video names.
 """
 import datetime
 import hashlib
@@ -200,12 +202,14 @@ def timestamp(value):
             "invalid service timestamp")
     return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
 
-def service_binding(s, b, artifact, workflow, jobs):
+def service_binding(s, b, artifact, workflow, jobs, workflow_path=WORKFLOW,
+                    workflow_name=WORKFLOW_NAME, producer=PRODUCER,
+                    upload_step=UPLOAD_STEP, event="pull_request"):
     """Independently match the exact GitHub run, producer attempt/job and artifact."""
     rid, aid, attempt = int(s["run"]), int(b["artifact_id"]), int(b["producer_attempt"])
     require(b["run"] == s["run"]
-            and workflow["id"] == rid and workflow["path"] == WORKFLOW
-            and workflow["name"] == WORKFLOW_NAME and workflow["event"] == "pull_request"
+            and workflow["id"] == rid and workflow["path"] == workflow_path
+            and workflow["name"] == workflow_name and workflow["event"] == event
             and workflow["run_attempt"] == int(b["device_attempt"])
             and workflow["head_sha"] == s["head"]
             and workflow["repository"]["id"] == s["repo_id"]
@@ -214,14 +218,14 @@ def service_binding(s, b, artifact, workflow, jobs):
     entries = jobs["jobs"]
     require(type(jobs["total_count"]) is int and jobs["total_count"] == len(entries) <= 100,
             "incomplete producer attempt job list")
-    producers = [j for j in entries if j["name"] == PRODUCER]
+    producers = [j for j in entries if j["name"] == producer]
     require(len(producers) == 1, "missing or ambiguous producer job")
     j = producers[0]
     require(j["run_id"] == rid and j["run_attempt"] == attempt
-            and j["workflow_name"] == WORKFLOW_NAME and j["head_sha"] == s["head"]
+            and j["workflow_name"] == workflow_name and j["head_sha"] == s["head"]
             and j["status"] == "completed" and j["conclusion"] == "success"
             and type(j["id"]) is int and j["id"] > 0, "wrong or unsuccessful producer job")
-    upload = [step for step in j["steps"] if step["name"] == UPLOAD_STEP]
+    upload = [step for step in j["steps"] if step["name"] == upload_step]
     require(len(upload) == 1 and upload[0]["status"] == "completed" and upload[0]["conclusion"] == "success",
             "missing or unsuccessful producer upload")
     size = artifact["size_in_bytes"]
@@ -311,12 +315,13 @@ class GitHub:
                 out.write(chunk)
         require(count == expected_size and h.hexdigest() == expected_digest, "archive size/digest mismatch")
 
-def archive_members(archive, folder, expected_size, expected_digest):
+def archive_members(archive, folder, expected_size, expected_digest, members=None):
+    members = MEMBERS if members is None else members
     require(archive.stat().st_size == expected_size
             and file_hash(archive, ARCHIVE_LIMIT) == expected_digest, "unverified raw archive")
     with zipfile.ZipFile(archive) as z:
         entries = z.infolist()
-        require(len(entries) == len(MEMBERS) and {entry.filename for entry in entries} == MEMBERS,
+        require(len(entries) == len(members) and {entry.filename for entry in entries} == members,
                 "missing/duplicate/unexpected archive members")
         for entry in entries:
             # ZIP files created by upload-artifact may not supply Unix mode.
@@ -526,30 +531,30 @@ def verify_subject(folder, s, r, b):
             digest(cat["sha256"])
     return value
 
-def debug_home_path(root, env):
+def debug_home_path(root, env, home_name="short-video-debug-home"):
     temp = Path(env["RUNNER_TEMP"])
     require(temp.is_absolute() and temp.is_dir() and not temp.is_symlink()
             and temp.resolve() == temp and temp.stat().st_uid == os.getuid(),
             "unexpected producer temp directory")
     checkout = root.resolve()
     require(temp != checkout and checkout not in temp.parents, "debug home inside repository")
-    home = temp / "short-video-debug-home"
+    home = temp / home_name
     require(env.get("ANDROID_USER_HOME") == str(home), "wrong disposable Android preferences location")
     return home
 
-def private_debug_home(root, env):
-    home = debug_home_path(root, env)
+def private_debug_home(root, env, home_name="short-video-debug-home"):
+    home = debug_home_path(root, env, home_name)
     require(home.is_dir() and not home.is_symlink() and home.resolve() == home, "missing disposable debug home")
     st = home.lstat()
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
             and stat.S_IMODE(st.st_mode) == 0o700, "debug home not private and owned")
     return home
 
-def prepare_debug_home(root, env):
-    home = debug_home_path(root, env)
+def prepare_debug_home(root, env, home_name="short-video-debug-home"):
+    home = debug_home_path(root, env, home_name)
     require(not os.path.lexists(home), "disposable debug home already exists")
     home.mkdir(mode=0o700)
-    require(private_debug_home(root, env) == home and not any(home.iterdir()),
+    require(private_debug_home(root, env, home_name) == home and not any(home.iterdir()),
             "disposable debug home not newly empty")
 
 def owned_debug_file(path):
