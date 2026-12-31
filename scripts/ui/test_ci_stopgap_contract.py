@@ -1,10 +1,13 @@
 """Semantic offline contract for the #355 minimal security stopgap.
 
-Evaluates the real GitHub Actions expressions from ci.yml over all 8192
-combinations of 13 event/context dimensions, models workflow/job permission
-inheritance, and checks actual executable step lines instead of keyword
-substrings. YAML ``if`` guards remain defense-in-depth only; real isolation
-still requires protected Environments, Rulesets and secret migration.
+Evaluates the real YAML if-expressions from ci.yml over all 8192
+bit-vectors of 13 event/context dimensions (2048 distinct context classes),
+models workflow/job permission inheritance, and checks actual executable step
+lines instead of keyword substrings. This covers expected condition behavior;
+it is not 8192 independent real events nor a complete GitHub Actions
+expression-semantics proof. YAML ``if`` guards remain defense-in-depth only;
+real isolation still requires protected Environments, Rulesets and secrets
+migration.
 """
 import itertools
 from pathlib import Path
@@ -19,8 +22,11 @@ REPO = "cyq114514/Re-BiliTerminal"
 ORDINARY_JOBS = {"checks", "build", "unit-test", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
 PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
-SECRET_WORD_RE = re.compile(r"\bsecrets\b|\bgithub\.token\b|\bGH_TOKEN\b")
-FORBIDDEN_SECRET_FORM_RE = re.compile(r"toJSON\s*\(\s*secrets|secrets\s*\[")
+SECRET_WORD_RE = re.compile(
+    r"(?i)\bsecrets\b|github\s*(?:\.\s*token\b|\[\s*['\"]token['\"]\s*\])|\bGH_TOKEN\b")
+FORBIDDEN_SECRET_FORM_RE = re.compile(r"(?i)toJSON\s*\(\s*secrets|secrets\s*\[")
+ASSIGNMENT_RE = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|[^\s\"']+)\s+)+")
 
 
 class ExprError(ValueError):
@@ -241,14 +247,42 @@ def logical_lines(run):
     return lines
 
 
+def command_head(line):
+    rest = line
+    while True:
+        match = ASSIGNMENT_RE.match(rest)
+        if not match or not match.group(0):
+            break
+        rest = rest[match.end():]
+    return re.sub(r"^(?:!\s+|if\s+|then\s+|else\s+|do\s+)+", "", rest)
+
+
+def shell_segments(line):
+    return [part.strip() for part in re.split(r"&&|\|\||[;|]", line) if part.strip()]
+
+
 def actual_command(run, pattern):
     regex = re.compile(pattern)
     for line in logical_lines(run):
-        if re.match(r"^(?:echo|printf|:)\b", line):
-            continue
-        if regex.search(line):
-            return True
+        for segment in shell_segments(line):
+            head = command_head(segment)
+            if re.match(r"^(?:echo|printf|:|true|false)\b", head):
+                continue
+            if regex.search(segment):
+                return True
     return False
+
+
+def action_ref(uses):
+    if not isinstance(uses, str):
+        return ""
+    return uses.split("@", 1)[0].strip().lower()
+
+
+def action_repo(uses):
+    ref = action_ref(uses)
+    parts = ref.split("/")
+    return "/".join(parts[:2]) if len(parts) >= 2 else ref
 
 
 def has_masked_gate(run):
@@ -494,7 +528,7 @@ def check_steps(spec):
     # Checkout persistence everywhere.
     for job_name, job in jobs.items():
         for step in job.get("steps", []):
-            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@"):
+            if isinstance(step, dict) and action_repo(step.get("uses")) == "actions/checkout":
                 opts = step.get("with") if isinstance(step.get("with"), dict) else {}
                 if str(opts.get("persist-credentials", "")).lower() != "false":
                     problems.append("checkout persists credentials in " + job_name)
@@ -512,9 +546,12 @@ def check_steps(spec):
     # No hidden raw artifact/cache in release job.
     for step in rel_steps:
         uses = str(step.get("uses", ""))
-        if uses.startswith(("actions/upload-artifact@", "actions/cache@", "gradle/actions/setup-gradle@")):
+        repo = action_repo(uses)
+        ref = action_ref(uses)
+        if repo in ("actions/upload-artifact", "actions/cache") or \
+                ref == "gradle/actions/setup-gradle" or ref.startswith("gradle/actions/setup-gradle/"):
             problems.append("hidden artifact/cache step in release")
-        if uses.startswith("actions/setup-java@"):
+        if repo == "actions/setup-java":
             opts = step.get("with") if isinstance(step.get("with"), dict) else {}
             if "cache" in opts:
                 problems.append("release Gradle cache must be absent")
@@ -523,12 +560,15 @@ def check_steps(spec):
             if not isinstance(step, dict):
                 continue
             uses = str(step.get("uses", ""))
-            if uses.startswith("actions/upload-artifact@"):
+            repo = action_repo(uses)
+            ref = action_ref(uses)
+            if repo == "actions/upload-artifact":
                 opts = step.get("with") if isinstance(step.get("with"), dict) else {}
                 path_text = str(opts.get("path", ""))
                 if "app/build/outputs/apk/release" in path_text or "local.properties" in path_text:
                     problems.append("raw release/local.properties artifact upload")
-            if uses.startswith(("actions/cache@", "gradle/actions/setup-gradle@")):
+            if repo == "actions/cache" or ref == "gradle/actions/setup-gradle" or \
+                    ref.startswith("gradle/actions/setup-gradle/"):
                 problems.append("hidden cache action in " + job_name)
 
     def named(needle, job="release"):
@@ -586,7 +626,7 @@ def check_steps(spec):
             problems.append("attach must revalidate release-state")
         if not actual_command(run, r'test\s+"\$\(git rev-parse HEAD\)"\s+=\s+"\$GITHUB_SHA"'):
             problems.append("attach must verify checked-out SHA")
-        if not actual_command(run, r'if \[ "\$TAG_SHA" != "\$GITHUB_SHA" \]; then'):
+        if not actual_command(run, r'if \[ "\$TAG_SHA" != "\$GITHUB_SHA" \]'):
             problems.append("attach must verify tag SHA equals GITHUB_SHA")
         if not re.search(r'if \[ "\$STATE" != "absent" \]; then[\s\S]*?exit 1', run):
             problems.append("attach must reject non-absent state")
@@ -637,8 +677,8 @@ def check_steps(spec):
     pages_steps = steps(spec, "pages-deploy")
     pages_uses = [str(s.get("uses", "")) for s in pages_steps]
     joined_pages = "\n".join(str(s.get("run", "")) for s in pages_steps)
-    for action in ("actions/upload-pages-artifact@", "actions/deploy-pages@"):
-        if not any(item.startswith(action) for item in pages_uses):
+    for action in ("actions/upload-pages-artifact", "actions/deploy-pages"):
+        if not any(action_repo(item) == action for item in pages_uses):
             problems.append("pages deploy action missing: " + action)
     for pattern, label in (
         (r'gh release download\s+"\$TAG"\s+--pattern\s+update\.json', "pages update download"),
@@ -668,19 +708,30 @@ def check_ci(spec):
 
 
 class StopgapContractTests(unittest.TestCase):
-    def test_current_ci_passes_all_8192_event_combinations(self):
+    def test_current_ci_passes_8192_bit_vectors_2048_context_classes(self):
         spec = load()
         self.assertEqual([], check_ci(spec))
-        # Re-run the matrix with an independent count assertion.
+        # Re-run the matrix with an independent count/type-class assertion.
         count = 0
+        contexts = set()
         for bits in itertools.product((False, True), repeat=13):
             count += 1
             ctx = build_context(bits)
+            g = ctx["github"]
+            contexts.add((
+                g["repository"], g["event_name"], g["ref_type"], g["ref"],
+                g["event"]["created"], g["event"]["forced"], g["event"]["deleted"],
+                ctx["inputs"]["deploy_netlify"], ctx["inputs"]["deploy_pages"],
+                ctx["needs"]["release"]["result"],
+            ))
             expected = expected_conditions(ctx)
             for job in ("release", "deploy-site", "pages-deploy"):
                 got = expr_truth(spec["jobs"][job]["if"], ctx)
                 self.assertEqual(expected[job], got, (job, bits))
         self.assertEqual(8192, count)
+        # 8192 bit-vectors collapse into 2048 distinct context classes, not 8192
+        # independent real events and not a complete GitHub expression proof.
+        self.assertEqual(2048, len(contexts))
 
     def test_review_semantics_and_mutations_are_rejected(self):
         mutations = {}
@@ -731,6 +782,10 @@ class StopgapContractTests(unittest.TestCase):
             spec["jobs"]["checks"]["steps"][0]["env"] = {"GH_TOKEN": "${{ github.token }}"}
         mutations["token in ordinary job"] = token_ordinary
 
+        def bracket_token_ordinary(spec):
+            spec["jobs"]["checks"]["steps"][0]["env"] = {"X": "${{ github['token'] }}"}
+        mutations["bracket github token in ordinary job"] = bracket_token_ordinary
+
         def expr_continue(spec):
             spec["jobs"]["unit-test"]["steps"][0]["continue-on-error"] = "${{ github.event_name == 'push' }}"
         mutations["expression continue-on-error"] = expr_continue
@@ -740,6 +795,18 @@ class StopgapContractTests(unittest.TestCase):
                         if "scripts/check-release.sh" in str(x.get("run", "")))
             step["run"] = "echo scripts/check-release.sh"
         mutations["echo check-release"] = echo_check_release
+
+        def assignment_echo_check_release(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "scripts/check-release.sh" in str(x.get("run", "")))
+            old_lines = ('TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" \\\n'
+                         '  PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" ./scripts/check-release.sh')
+            new_line = ('PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" '
+                        'TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" '
+                        'echo ./scripts/check-release.sh')
+            self.assertIn(old_lines, str(step["run"]))
+            step["run"] = str(step["run"]).replace(old_lines, new_line)
+        mutations["assignment-prefixed echo check-release"] = assignment_echo_check_release
 
         def echo_apksigner(spec):
             step = next(x for x in spec["jobs"]["release"]["steps"]
@@ -770,6 +837,22 @@ class StopgapContractTests(unittest.TestCase):
             spec["jobs"]["release"]["steps"].append({"name": "hidden cache", "uses": "actions/cache@v4",
                                                      "with": {"path": "~/.gradle", "key": "k"}})
         mutations["hidden cache action"] = hidden_cache
+
+        def case_deformed_artifact(spec):
+            spec["jobs"]["release"]["steps"].append({
+                "name": "case hidden upload", "if": "false",
+                "uses": "Actions/Upload-Artifact@v4",
+                "with": {"name": "renamed", "path": "dist/out.bin", "retention-days": "1"},
+            })
+        mutations["case-deformed upload-artifact action"] = case_deformed_artifact
+
+        def cache_save_subpath(spec):
+            spec["jobs"]["release"]["steps"].append({
+                "name": "cache save subpath", "if": "false",
+                "uses": "actions/cache/save@v4",
+                "with": {"path": "~/.gradle/caches", "key": "k"},
+            })
+        mutations["cache save subpath action"] = cache_save_subpath
 
         def hidden_java_cache(spec):
             step = next(x for x in spec["jobs"]["release"]["steps"]
@@ -859,6 +942,7 @@ class StopgapContractTests(unittest.TestCase):
             spec["jobs"]["test-apk"] = {"runs-on": "ubuntu-latest", "steps": []}
         mutations["reintroduce test-apk"] = reintroduce_test_apk
 
+        self.assertEqual(40, len(mutations))
         for name, mutate in mutations.items():
             spec = load()
             mutate(spec)
