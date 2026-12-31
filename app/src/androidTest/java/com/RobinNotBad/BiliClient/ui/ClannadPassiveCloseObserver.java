@@ -32,8 +32,11 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
     private final Application application;
     private final ClannadCloseGate gate;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private View originalDecor;
     private ViewTreeObserver focusObserver;
     private boolean lifecycleRegistered, rootRegistered, familyRegistered, focusRegistered;
+    // Captured in the same main-thread read. No additional view query on timeout.
+    private volatile String lastOwner = "unobserved";
     private final Runnable sample = this::sampleOnMain;
 
     ClannadPassiveCloseObserver(Activity page, Activity about, View root, View family) {
@@ -53,6 +56,7 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
                     || page.findViewById(R.id.codename_root) != root
                     || page.findViewById(R.id.codename_dango_family) != family)
                 throw new AssertionError("close observation requires actual focused Clannad owner");
+            originalDecor = root.getRootView();
             application.registerActivityLifecycleCallbacks(this);
             lifecycleRegistered = true;
             root.addOnAttachStateChangeListener(this);
@@ -102,7 +106,7 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
         }
     }
 
-    String diagnostics() { return gate.diagnostics(); }
+    String diagnostics() { return gate.diagnostics() + " owner=" + lastOwner; }
 
     private void postRequested(boolean requested) {
         if (requested && !main.post(sample)) gate.postRejected();
@@ -124,10 +128,21 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
             // Preserve the original views even when Activity content has been detached.
             View currentRoot = page.findViewById(R.id.codename_root);
             View currentFamily = page.findViewById(R.id.codename_dango_family);
+            // BaseActivity.isDestroyed also returns true for a merely finishing page.
+            // The monitor tracks the exact Activity, independent of this override.
+            Stage stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(page);
+            boolean reported = page.isDestroyed(), finishing = page.isFinishing();
+            boolean attached = root.isAttachedToWindow(), focused = page.hasWindowFocus();
+            boolean motion = family.hasTransientState();
+            lastOwner = "stage=" + stage + " reported=" + reported + " finishing=" + finishing
+                    + " rootAttached=" + attached + " focused=" + focused
+                    + " rootToken=" + (root.getWindowToken() != null)
+                    + " decorAttached=" + originalDecor.isAttachedToWindow()
+                    + " decorToken=" + (originalDecor.getWindowToken() != null)
+                    + " motion=" + motion + " aboutResumed=" + (resumed == about);
             gate.observe(page, resumed, currentRoot == null ? root : currentRoot,
                     currentFamily == null ? family : currentFamily, resumed == about,
-                    page.isDestroyed(), page.isFinishing(), root.isAttachedToWindow(),
-                    page.hasWindowFocus(), family.hasTransientState(),
+                    reported && stage == Stage.DESTROYED, finishing, attached, focused, motion,
                     started, SystemClock.elapsedRealtime());
         } catch (RuntimeException | AssertionError e) {
             System.out.println("CLANNAD_CLOSE_SAMPLE_ERROR " + e.getClass().getSimpleName());

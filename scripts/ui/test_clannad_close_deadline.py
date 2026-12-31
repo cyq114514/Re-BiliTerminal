@@ -389,7 +389,7 @@ public class Activity {
   public int reads;
   public Activity(Application app){this.app=app;}
   public Application getApplication(){return app;}
-  public boolean isDestroyed(){reads++;return destroyed;}
+  public boolean isDestroyed(){reads++;return finishing || destroyed;}
   public boolean isFinishing(){return finishing;}
   public boolean hasWindowFocus(){return focus;}
   public View findViewById(int id){return id==1?root:family;}
@@ -420,6 +420,9 @@ public class View {
   public final List<OnAttachStateChangeListener> listeners=new ArrayList<>();
   public final ViewTreeObserver observer=new ViewTreeObserver();
   public boolean attached=true, motion;
+  public View decor;
+  public View getRootView(){return decor==null?this:decor;}
+  public Object getWindowToken(){return attached?this:null;}
   public boolean isAttachedToWindow(){return attached;}
   public boolean hasTransientState(){return motion;}
   public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}
@@ -442,7 +445,7 @@ public class InstrumentationRegistry {
 }
 """,
             "androidx/test/runner/lifecycle/Stage.java": """
-package androidx.test.runner.lifecycle; public enum Stage { RESUMED }
+package androidx.test.runner.lifecycle; public enum Stage { RESUMED, STOPPED, DESTROYED }
 """,
             "androidx/test/runner/lifecycle/ActivityLifecycleMonitorRegistry.java": """
 package androidx.test.runner.lifecycle;
@@ -451,6 +454,7 @@ import java.util.*;
 public class ActivityLifecycleMonitorRegistry {
     public static volatile Activity resumed;
     public static ActivityLifecycleMonitorRegistry getInstance(){return new ActivityLifecycleMonitorRegistry();}
+    public Stage getLifecycleStageOf(Activity a){return a.destroyed?Stage.DESTROYED:Stage.STOPPED;}
     public Collection<Activity> getActivitiesInStage(Stage s){return resumed==null?Collections.emptyList():Collections.singletonList(resumed);}
 }
 """,
@@ -563,6 +567,8 @@ class ObserverProbe {
         SystemClock.now=0; // the same observed no-event gap, controlled in host only
         for (boolean silentlyDetached : new boolean[]{true,false}) {
             Activity silent=new Activity(app),silentAbout=new Activity(app);
+            silent.root.decor=new android.view.View();
+            silent.root.decor.attached=false;
             try(ClannadPassiveCloseObserver watch=observer(silent,silentAbout)){
                 watch.register();watch.beforeBack();
                 ActivityLifecycleMonitorRegistry.resumed=silentAbout;
@@ -586,6 +592,9 @@ class ObserverProbe {
                     check(result.get(1,TimeUnit.SECONDS)==null,"silent exact close missed");
                 }else{
                     check(!result.isDone(),"attached final sample accepted");
+                    check(watch.diagnostics().contains("stage=DESTROYED reported=true")
+                            && watch.diagnostics().contains("rootAttached=true focused=false rootToken=true decorAttached=false decorToken=false"),
+                          "lost independent root and decor evidence");
                     clockWake(watch,9000);
                     check(result.get(1,TimeUnit.SECONDS).equals("页面视图仍挂在窗口上"),
                           "still attached at final observation not red");
@@ -595,6 +604,25 @@ class ObserverProbe {
             cleaned(silent,app);
             SystemClock.now=0;
         }
+
+        // BaseActivity.isDestroyed() also returns true on finish(), before actual destruction.
+        Activity retiring=new Activity(app),host=new Activity(app);
+        try(ClannadPassiveCloseObserver watch=observer(retiring,host)){
+            watch.register();watch.beforeBack();
+            ActivityLifecycleMonitorRegistry.resumed=host;
+            retiring.focus=false;retiring.finishing=true;
+            retiring.root.attached=false;retiring.family.attached=false;
+            FutureTask<String> result=start(watch,1000);
+            Handler.drain();
+            check(watch.diagnostics().contains("pending=页面还没有销毁"),
+                  "finishing alone accepted as destroyed");
+            retiring.destroyed=true;
+            app.destroy(retiring);
+            Handler.drain();
+            check(result.get(1,TimeUnit.SECONDS)==null,"actual destroyed page rejected");
+        }
+        cleaned(retiring,app);
+        SystemClock.now=0;
 
         Activity cleanupFail=new Activity(app), cleanupAbout=new Activity(app);
         int attempts=app.unregisterAttempts;
