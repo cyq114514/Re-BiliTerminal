@@ -15,7 +15,50 @@ concurrency:
   group: settings-acceptance-v2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  pair:
+    name: Build settings baseline/candidate Debug pair once
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build both Debug versions once on a disposable runner
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          test ! -e settings-baseline/local.properties
+          bash scripts/ci-prepare-sdk.sh
+          (cd settings-baseline && ./gradlew :app:assembleDebug)
+          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir pair
+          cp settings-baseline/app/build/outputs/apk/debug/app-debug.apk pair/baseline-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk pair/app-debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk pair/app-debug-androidTest.apk
+          (cd pair && sha256sum baseline-debug.apk app-debug.apk app-debug-androidTest.apk > SHA256SUMS)
+      - name: Upload immutable Debug pair
+        id: upload_pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-pair-${{ github.run_attempt }}
+          path: pair/
+          if-no-files-found: error
+          retention-days: 3
   settings:
+    needs: pair
     runs-on: ubuntu-latest
     name: Settings API ${{ matrix.api }} ${{ matrix.shape }}
     timeout-minutes: 48
@@ -36,19 +79,22 @@ jobs:
           ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
           path: settings-baseline
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - name: Download verified Debug pair
+        uses: actions/download-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-      - name: Build both Debug versions on the same disposable runner
+          artifact-ids: ${{ needs.pair.outputs.artifact_id }}
+          path: pair
+      - name: Verify pair hashes and stage original install paths
+        env:
+          PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}
         run: |
           set -euo pipefail
-          test ! -e local.properties
-          test ! -e settings-baseline/local.properties
-          bash scripts/ci-prepare-sdk.sh
-          (cd settings-baseline && ./gradlew :app:assembleDebug)
-          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          test -n "${PAIR_ARTIFACT_DIGEST:-}"
+          (cd pair && sha256sum -c SHA256SUMS)
+          mkdir -p settings-baseline/app/build/outputs/apk/debug app/build/outputs/apk/debug app/build/outputs/apk/androidTest/debug
+          cp pair/baseline-debug.apk settings-baseline/app/build/outputs/apk/debug/app-debug.apk
+          cp pair/app-debug.apk app/build/outputs/apk/debug/app-debug.apk
+          cp pair/app-debug-androidTest.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
