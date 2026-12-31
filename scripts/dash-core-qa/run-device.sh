@@ -16,7 +16,15 @@ test "$dp" = "com.RobinNotBad.BiliClient.re.test"; test "$tp" = "$dp.test"
 out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"
 out="$out/$shard"
 test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
-cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || :;wait "$server" 2>/dev/null || :; fi; rm -rf "$priv"; }
+cleanup() {
+    local rc=$?
+    trap - EXIT
+    if [[ -n "$server" ]] && ! python3 -B "$script/origin_guard.py" stop "$server" "$priv" "$out"; then
+        if (( rc == 0 )); then rc=2; fi
+    fi
+    rm -rf "$priv" || { if (( rc == 0 )); then rc=2; fi; }
+    exit "$rc"
+}
 trap cleanup EXIT
 if [[ "$api" == 19 ]]; then
     # Never accept a previous shard, an override, or an unknown guest. Fence already verified by workflow.
@@ -60,8 +68,7 @@ openssl x509 -req -sha256 -days 2 -in "$priv/s.csr" -CA "$priv/ca.crt" -CAkey "$
 ca=$(openssl x509 -in "$priv/ca.crt" -outform der | base64 -w0) # public cert only
 python3 "$script/fixture.py" serve "$priv/media" --port 18726 --trace "$out/origin.jsonl" --cert "$priv/s.crt" --key "$priv/s.key" &
 server=$!
-for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
-curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
+python3 -B "$script/origin_guard.py" readiness "$server" "$priv" "$out"
 # Mark consumption of the pre-APK boundary even if the first install fails.
 # The retry wrapper must never replay this shard after this point.
 printf 'APK_INSTALL_STARTED\n' > "$out/apk-install-started.txt"
