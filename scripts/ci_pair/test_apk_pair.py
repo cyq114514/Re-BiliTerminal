@@ -1300,6 +1300,10 @@ def contract_problems(text, observer=None):
     producer, consumer = text.split("\n  settings:\n")
     need(re.findall(r"(?m)^  ([a-z][a-z-]*):\n", text.split("\njobs:\n", 1)[1]) == ["pair", "settings"],
          "jobs")
+    # The service binding finds the producer by the Jobs API `name`, which is the
+    # display name: it must stay the job id that GITHUB_JOB also reports.
+    job_head = text.split("\n  pair:\n", 1)[1].split("    runs-on:", 1)[0] if "\n  pair:\n" in text else "name:"
+    need("name:" not in job_head, "producer job must keep its id as display name")
     need(producer.count(BASELINE_BUILD) == 1 and producer.count(CANDIDATE_BUILD) == 1
          and producer.count("./gradlew") == 2, "exactly one baseline and one candidate build")
     need(producer.count("cache: gradle") == 1, "producer Gradle cache")
@@ -1404,6 +1408,8 @@ class WorkflowContract(unittest.TestCase):
                                                  "      - run: ./gradlew :app:assembleDebug\n      - name: Enable KVM\n")),
             ("consumer caches Gradle", lambda t: swap(t, "      - name: Validate successful same-run artifact binding\n",
                                                        "      - uses: actions/setup-java@v4\n        with:\n          cache: gradle\n      - name: Validate successful same-run artifact binding\n")),
+            ("producer display name hides its id", lambda t: swap(
+                t, "  pair:\n    runs-on: ubuntu-latest\n", "  pair:\n    name: Build pair\n    runs-on: ubuntu-latest\n")),
             ("no producer dependency", lambda t: drop(t, "    needs: pair\n")),
             ("skipped lanes turn green", lambda t: drop(t, "    if: ${{ !cancelled() }}\n")),
             ("no producer result gate", lambda t: drop(t, '      - name: Require successful pair producer\n        run: test "$PAIR_RESULT" = success\n')),
