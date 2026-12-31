@@ -1,10 +1,12 @@
-"""Offline regression contract for the #355 minimal security stopgap.
+"""Semantic offline contract for the #355 minimal security stopgap.
 
-These checks are deliberately narrow: they verify the retained legacy workflow
-structure and catch known silent regressions with mutation tests. YAML ``if``
-guards are defense-in-depth only; real isolation still requires protected
-Environments, Rulesets and secret migration.
+Evaluates the real GitHub Actions expressions from ci.yml over all 8192
+combinations of 13 event/context dimensions, models workflow/job permission
+inheritance, and checks actual executable step lines instead of keyword
+substrings. YAML ``if`` guards remain defense-in-depth only; real isolation
+still requires protected Environments, Rulesets and secret migration.
 """
+import itertools
 from pathlib import Path
 import re
 import unittest
@@ -14,21 +16,199 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "cyq114514/Re-BiliTerminal"
-SECRET_RE = re.compile(r"secrets(?:\.|\[)|github\.token|GH_TOKEN")
 ORDINARY_JOBS = {"checks", "build", "unit-test", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
-SIGNING_SECRETS = (
-    "KEYSTORE_B64", "KEY_PASSWORD", "ALIAS_NAME", "ALIAS_PASSWORD",
-    "BGM_PROXY_AUTH", "BGM_RB_SECRET", "DANDAN_APP_ID", "DANDAN_APP_SECRET",
+PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
+SECRET_WORD_RE = re.compile(r"\bsecrets\b|\bgithub\.token\b|\bGH_TOKEN\b")
+FORBIDDEN_SECRET_FORM_RE = re.compile(r"toJSON\s*\(\s*secrets|secrets\s*\[")
+
+
+class ExprError(ValueError):
+    pass
+
+
+TOKEN_RE = re.compile(
+    r"\s*(?:(?P<op>\|\||&&|==|!=|<=|>=|[!()<>,])"
+    r"|(?P<string>'(?:[^']|'')*')"
+    r"|(?P<number>[0-9]+(?:\.[0-9]+)?)"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*))"
 )
 
 
-def load():
-    return yaml.load(CI.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+def as_expression(text):
+    value = str(text).strip()
+    if value.startswith("${{") and value.endswith("}}"):
+        value = value[3:-2].strip()
+    return value
 
 
-def normalized(value):
-    return " ".join(str(value).split())
+def tokenize(text):
+    tokens = []
+    pos = 0
+    text = as_expression(text)
+    while pos < len(text):
+        match = TOKEN_RE.match(text, pos)
+        if not match:
+            raise ExprError("invalid expression token")
+        pos = match.end()
+        kind = match.lastgroup
+        value = match.group(kind)
+        if kind == "string":
+            value = value[1:-1].replace("''", "'")
+        elif kind == "number":
+            value = float(value) if "." in value else int(value)
+        tokens.append((kind, value))
+    tokens.append(("eof", None))
+    return tokens
+
+
+class Parser:
+    def __init__(self, text):
+        self.tokens = tokenize(text)
+        self.pos = 0
+
+    def peek(self):
+        return self.tokens[self.pos]
+
+    def take(self):
+        token = self.tokens[self.pos]
+        self.pos += 1
+        return token
+
+    def accept(self, kind, value=None):
+        k, v = self.peek()
+        if k == kind and (value is None or v == value):
+            self.pos += 1
+            return True
+        return False
+
+    def expect(self, kind, value=None):
+        if not self.accept(kind, value):
+            raise ExprError("unexpected token")
+
+    def parse(self):
+        node = self.parse_or()
+        if self.peek()[0] != "eof":
+            raise ExprError("trailing tokens")
+        return node
+
+    def parse_or(self):
+        node = self.parse_and()
+        while self.accept("op", "||"):
+            node = ("or", node, self.parse_and())
+        return node
+
+    def parse_and(self):
+        node = self.parse_eq()
+        while self.accept("op", "&&"):
+            node = ("and", node, self.parse_eq())
+        return node
+
+    def parse_eq(self):
+        node = self.parse_not()
+        while True:
+            if self.accept("op", "=="):
+                node = ("eq", node, self.parse_not())
+            elif self.accept("op", "!="):
+                node = ("ne", node, self.parse_not())
+            else:
+                return node
+
+    def parse_not(self):
+        if self.accept("op", "!"):
+            return ("not", self.parse_not())
+        return self.parse_primary()
+
+    def parse_primary(self):
+        kind, value = self.take()
+        if kind == "op" and value == "(":
+            node = self.parse_or()
+            self.expect("op", ")")
+            return node
+        if kind in ("string", "number"):
+            return ("lit", value)
+        if kind != "ident":
+            raise ExprError("unexpected literal")
+        if value in ("true", "false", "null"):
+            return ("lit", {"true": True, "false": False, "null": None}[value])
+        if self.accept("op", "("):
+            args = []
+            if not self.accept("op", ")"):
+                while True:
+                    args.append(self.parse_or())
+                    if self.accept("op", ","):
+                        continue
+                    self.expect("op", ")")
+                    break
+            return ("call", value, args)
+        return ("path", value.split("."))
+
+
+def parse_expr(text):
+    return Parser(text).parse()
+
+
+def truthy(value):
+    if value is None or value is False:
+        return False
+    if isinstance(value, (int, float)) and value == 0:
+        return False
+    if isinstance(value, str) and value == "":
+        return False
+    return True
+
+
+def evaluate(node, ctx):
+    kind = node[0]
+    if kind == "lit":
+        return node[1]
+    if kind == "path":
+        current = ctx
+        for part in node[1]:
+            if not isinstance(current, dict) or part not in current:
+                return None
+            current = current[part]
+        return current
+    if kind == "not":
+        return not truthy(evaluate(node[1], ctx))
+    if kind == "and":
+        left = evaluate(node[1], ctx)
+        return left if not truthy(left) else evaluate(node[2], ctx)
+    if kind == "or":
+        left = evaluate(node[1], ctx)
+        return left if truthy(left) else evaluate(node[2], ctx)
+    if kind in ("eq", "ne"):
+        left = evaluate(node[1], ctx)
+        right = evaluate(node[2], ctx)
+        # GitHub compares booleans only with booleans; avoid Python True == 1.
+        if isinstance(left, bool) != isinstance(right, bool):
+            equal = False
+        else:
+            equal = left == right
+        return equal if kind == "eq" else not equal
+    if kind == "call":
+        name, args = node[1], node[2]
+        if name == "always":
+            if args:
+                raise ExprError("always() takes no arguments")
+            return True
+        if name == "startsWith":
+            if len(args) != 2:
+                raise ExprError("startsWith() takes two arguments")
+            left, right = evaluate(args[0], ctx), evaluate(args[1], ctx)
+            return isinstance(left, str) and isinstance(right, str) and left.startswith(right)
+        raise ExprError("unsupported function " + name)
+    raise ExprError("invalid AST")
+
+
+def expr_truth(text, ctx):
+    return truthy(evaluate(parse_expr(text), ctx))
+
+
+def contains_always(node):
+    if node[0] == "call" and node[1] == "always":
+        return True
+    return any(contains_always(child) for child in node[1:] if isinstance(child, tuple))
 
 
 def walk(value, path=()):
@@ -42,222 +222,643 @@ def walk(value, path=()):
             yield from walk(item, path + (str(index),))
 
 
+def load():
+    return yaml.load(CI.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
 def steps(spec, job):
     return [s for s in spec["jobs"][job].get("steps", []) if isinstance(s, dict)]
 
 
-def run_text(spec, job):
-    return "\n".join(str(s.get("run", "")) for s in steps(spec, job))
+def logical_lines(run):
+    joined = re.sub(r"\\\r?\n\s*", " ", str(run))
+    lines = []
+    for raw in joined.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        lines.append(line)
+    return lines
+
+
+def actual_command(run, pattern):
+    regex = re.compile(pattern)
+    for line in logical_lines(run):
+        if re.match(r"^(?:echo|printf|:)\b", line):
+            continue
+        if regex.search(line):
+            return True
+    return False
+
+
+def has_masked_gate(run):
+    patterns = (
+        r"\./scripts/check-release\.sh", r"\$APKSIGNER\"?\s+verify", r"dump badging",
+        r"dump resources", r"verify-ijk-package\.py", r"release-lookup\.py",
+        r"gh release (?:create|upload|edit)", r"scripts/site/should-deploy\.sh",
+        r"scripts/site/assemble\.sh", r"netlify deploy", r"gh release download",
+    )
+    for line in logical_lines(run):
+        if re.search(r"(\|\|\s*true|continue-on-error|!\s*true)", line):
+            if any(re.search(p, line) for p in patterns):
+                return True
+    return False
+
+
+def normalized_permissions(value):
+    if isinstance(value, dict):
+        out = {}
+        for key, access in value.items():
+            key, access = str(key), str(access)
+            if access not in ("read", "write", "none"):
+                raise ExprError("invalid permission access")
+            out[key] = access
+        return out
+    if isinstance(value, str):
+        if value == "write-all":
+            return {"__all__": "write"}
+        if value == "read-all":
+            return {"__all__": "read"}
+    raise ExprError("invalid permissions shape")
+
+
+def check_permissions(spec):
+    problems = []
+    top = spec.get("permissions")
+    if isinstance(top, dict) or isinstance(top, str):
+        try:
+            if normalized_permissions(top) != {"contents": "read"}:
+                problems.append("workflow permissions must be exactly contents: read")
+        except ExprError:
+            problems.append("invalid workflow permissions")
+    else:
+        problems.append("missing workflow permissions")
+    for job_name, job in spec.get("jobs", {}).items():
+        try:
+            if "permissions" in job:
+                effective = normalized_permissions(job["permissions"])
+                explicit = True
+            else:
+                effective = normalized_permissions(top)
+                explicit = False
+        except ExprError:
+            problems.append("invalid permissions in " + job_name)
+            continue
+        if job_name in ORDINARY_JOBS or job_name == "deploy-site":
+            expected = {"contents": "read"}
+            if effective != expected:
+                problems.append("unexpected permissions in " + job_name)
+            if job_name == "deploy-site" and explicit and effective != expected:
+                problems.append("deploy-site must not add write permissions")
+        elif job_name == "release":
+            if effective != {"contents": "write"} or not explicit:
+                problems.append("release permissions must be job-scoped contents: write")
+        elif job_name == "pages-deploy":
+            if effective != {"contents": "read", "pages": "write", "id-token": "write"}:
+                problems.append("pages-deploy permissions changed")
+    return problems
+
+
+def check_triggers(spec):
+    problems = []
+    triggers = spec.get("on")
+    if not isinstance(triggers, dict):
+        return ["missing on trigger map"]
+    if set(triggers) != {"push", "pull_request", "schedule", "workflow_dispatch"}:
+        problems.append("unexpected trigger set")
+    push = triggers.get("push") if isinstance(triggers.get("push"), dict) else {}
+    if push.get("branches") != ["main"] or push.get("tags") != ["v*"]:
+        problems.append("push branches/tags changed")
+    if set(push) != {"branches", "tags"}:
+        problems.append("unexpected push trigger keys")
+    pr = triggers.get("pull_request") if isinstance(triggers.get("pull_request"), dict) else {}
+    if pr.get("branches") != ["main"]:
+        problems.append("pull_request branches must be exactly main")
+    if pr.get("paths-ignore") != ["docs/**", "**.md", "site/**"]:
+        problems.append("pull_request paths-ignore changed")
+    if set(pr) != {"branches", "paths-ignore"}:
+        problems.append("unexpected pull_request trigger keys")
+    dispatch = triggers.get("workflow_dispatch") if isinstance(triggers.get("workflow_dispatch"), dict) else {}
+    inputs = dispatch.get("inputs") if isinstance(dispatch.get("inputs"), dict) else {}
+    if set(inputs) != {"ui_devices", "deploy_netlify", "deploy_pages"}:
+        problems.append("workflow_dispatch inputs changed")
+    for name in ("deploy_netlify", "deploy_pages"):
+        item = inputs.get(name) if isinstance(inputs.get(name), dict) else {}
+        if item.get("type") != "boolean" or str(item.get("default", "")).lower() != "false":
+            problems.append("deploy input must be boolean default false: " + name)
+    return problems
+
+
+def check_secrets_and_tokens(spec):
+    problems = []
+    for path, key, value in walk(spec):
+        if not isinstance(value, str):
+            continue
+        if FORBIDDEN_SECRET_FORM_RE.search(value):
+            problems.append("forbidden secret form at " + "/".join(path))
+        if SECRET_WORD_RE.search(value):
+            if len(path) < 2 or path[0] != "jobs" or path[1] not in PRIVILEGED_JOBS:
+                problems.append("secret/token outside privileged job at " + "/".join(path))
+    return sorted(set(problems))
+
+
+def build_context(bits):
+    (repo_trusted, event_push, event_dispatch, event_pull_request,
+     ref_is_tag, ref_v_prefix, ref_is_main, created, forced, deleted,
+     input_netlify, input_pages, release_success) = bits
+    if ref_is_tag:
+        ref = "refs/tags/v1.6.1" if ref_v_prefix else "refs/tags/not-a-release"
+        ref_type = "tag"
+    elif ref_is_main:
+        ref = "refs/heads/main"
+        ref_type = "branch"
+    else:
+        ref = "refs/heads/feature"
+        ref_type = "branch"
+    if event_push:
+        event_name = "push"
+    elif event_dispatch:
+        event_name = "workflow_dispatch"
+    elif event_pull_request:
+        event_name = "pull_request"
+    else:
+        event_name = "schedule"
+    return {
+        "github": {
+            "repository": REPO if repo_trusted else "untrusted/repo",
+            "event_name": event_name,
+            "ref_type": ref_type,
+            "ref": ref,
+            "event": {"created": created, "forced": forced, "deleted": deleted},
+        },
+        "inputs": {"deploy_netlify": input_netlify, "deploy_pages": input_pages},
+        "needs": {"release": {"result": "success" if release_success else "failure"}},
+    }
+
+
+def expected_conditions(ctx):
+    github = ctx["github"]
+    trusted = github["repository"] == REPO
+    tag_creation = (
+        github["event_name"] == "push" and
+        github["ref_type"] == "tag" and
+        github["ref"].startswith("refs/tags/v") and
+        github["event"]["created"] is True and
+        github["event"]["forced"] is False and
+        github["event"]["deleted"] is False
+    )
+    release = trusted and tag_creation
+    netlify = trusted and (
+        (tag_creation and ctx["needs"]["release"]["result"] == "success") or
+        (github["event_name"] == "workflow_dispatch" and
+         github["ref"] == "refs/heads/main" and
+         ctx["inputs"]["deploy_netlify"] is True)
+    )
+    pages = trusted and (
+        (tag_creation and ctx["needs"]["release"]["result"] == "success") or
+        (github["event_name"] == "workflow_dispatch" and
+         github["ref"] == "refs/heads/main" and
+         ctx["inputs"]["deploy_pages"] is True)
+    )
+    return {"release": release, "deploy-site": netlify, "pages-deploy": pages}
+
+
+def check_event_matrix(spec):
+    """Evaluate actual YAML job if-expressions over all 2^13 = 8192 combinations."""
+    problems = []
+    jobs = spec.get("jobs", {})
+    exprs = {}
+    for job in ("release", "deploy-site", "pages-deploy"):
+        node = jobs.get(job, {}).get("if")
+        if not isinstance(node, str) or not node.strip():
+            problems.append("missing if condition: " + job)
+            continue
+        try:
+            exprs[job] = parse_expr(node)
+        except ExprError:
+            problems.append("invalid if expression: " + job)
+    cleanup_nodes = []
+    for step in steps(spec, "release"):
+        if "清理临时凭据" in str(step.get("name", "")):
+            raw = step.get("if")
+            if not isinstance(raw, str):
+                problems.append("cleanup if missing")
+                continue
+            try:
+                node = parse_expr(raw)
+            except ExprError:
+                problems.append("invalid cleanup if")
+                continue
+            if not contains_always(node):
+                problems.append("cleanup if must use always()")
+            cleanup_nodes.append(node)
+    if len(cleanup_nodes) != 1:
+        problems.append("cleanup step missing or duplicated")
+    evaluated = 0
+    for bits in itertools.product((False, True), repeat=13):
+        evaluated += 1
+        ctx = build_context(bits)
+        expected = expected_conditions(ctx)
+        for job, node in exprs.items():
+            try:
+                got = truthy(evaluate(node, ctx))
+            except ExprError:
+                problems.append("if evaluation error: " + job)
+                break
+            if got != expected[job]:
+                problems.append("event permission mismatch for " + job)
+                break
+        for node in cleanup_nodes:
+            try:
+                if not truthy(evaluate(node, ctx)):
+                    problems.append("cleanup is not always executed")
+            except ExprError:
+                problems.append("cleanup evaluation error")
+    if evaluated != 8192:
+        problems.append("event matrix count mismatch")
+    return sorted(set(problems))
+
+
+def check_steps(spec):
+    problems = []
+    jobs = spec.get("jobs", {})
+    if set(jobs) != EXPECTED_JOBS:
+        problems.append("unexpected job set")
+    if "test-apk" in str(spec):
+        problems.append("signed test-apk must remain removed")
+    for path, key, value in walk(spec):
+        if key == "continue-on-error":
+            problems.append("continue-on-error forbidden")
+        if key == "permissions" and "write-all" in str(value):
+            problems.append("write-all permissions forbidden")
+    # Checkout persistence everywhere.
+    for job_name, job in jobs.items():
+        for step in job.get("steps", []):
+            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@"):
+                opts = step.get("with") if isinstance(step.get("with"), dict) else {}
+                if str(opts.get("persist-credentials", "")).lower() != "false":
+                    problems.append("checkout persists credentials in " + job_name)
+    # Release job structure.
+    release = jobs.get("release", {})
+    if release.get("needs") != ["build", "checks", "unit-test"]:
+        problems.append("release needs changed")
+    if "always()" in str(release.get("if", "")):
+        problems.append("release if must not use always()")
+    if "gh release view" in str(release):
+        problems.append("release must use strict release-lookup, not gh release view")
+    if "--clobber" in str(release):
+        problems.append("--clobber is forbidden in release job")
+    rel_steps = steps(spec, "release")
+    # No hidden raw artifact/cache in release job.
+    for step in rel_steps:
+        uses = str(step.get("uses", ""))
+        if uses.startswith(("actions/upload-artifact@", "actions/cache@", "gradle/actions/setup-gradle@")):
+            problems.append("hidden artifact/cache step in release")
+        if uses.startswith("actions/setup-java@"):
+            opts = step.get("with") if isinstance(step.get("with"), dict) else {}
+            if "cache" in opts:
+                problems.append("release Gradle cache must be absent")
+    for job_name, job in jobs.items():
+        for step in job.get("steps", []):
+            if not isinstance(step, dict):
+                continue
+            uses = str(step.get("uses", ""))
+            if uses.startswith("actions/upload-artifact@"):
+                opts = step.get("with") if isinstance(step.get("with"), dict) else {}
+                path_text = str(opts.get("path", ""))
+                if "app/build/outputs/apk/release" in path_text or "local.properties" in path_text:
+                    problems.append("raw release/local.properties artifact upload")
+            if uses.startswith(("actions/cache@", "gradle/actions/setup-gradle@")):
+                problems.append("hidden cache action in " + job_name)
+
+    def named(needle, job="release"):
+        return [s for s in steps(spec, job) if needle in str(s.get("name", ""))]
+
+    # Precheck: strict state lookup + real check-release invocation.
+    precheck = named("发版前置校验")
+    if len(precheck) != 1:
+        problems.append("release precheck step missing")
+    else:
+        run = str(precheck[0].get("run", ""))
+        if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+release-state\s+"\$TAG"'):
+            problems.append("precheck must run strict release-state lookup")
+        if not actual_command(run, r"(^|\s)\./scripts/check-release\.sh(\s|$)"):
+            problems.append("precheck must actually run check-release.sh")
+        if not re.search(r'if \[ "\$STATE" != "absent" \]; then[\s\S]*?exit 1', run):
+            problems.append("precheck must reject non-absent state")
+        if has_masked_gate(run):
+            problems.append("precheck gate masked")
+    # Build / IJK / signature / resource checks use real commands.
+    checks = {
+        "构建 Release 包": [(r"\./gradlew\s+:app:assembleRelease", "release build")],
+        "校验正式包只包含新版 IJK": [(r"python3\s+scripts/ijk-api19/verify-ijk-package\.py\s+\"\$APK\"\s+armeabi-v7a", "ijk verify")],
+        "校验 Release 签名与 versionCode": [
+            (r'"\$APKSIGNER"\s+verify\s+--print-certs\s+"\$APK"', "apksigner verify"),
+            (r'"\$AAPT2"\s+dump\s+badging\s+"\$APK"', "versionCode badging"),
+            (r'\[\s+"\$APK_CODE"\s+=\s+"\$EXPECTED_CODE"\s+\]', "versionCode equality"),
+        ],
+        "release 资源冒烟（教程插图不可被裁）": [
+            (r'"\$AAPT2"\s+dump\s+resources\s+"\$APK"', "resource dump"),
+            (r"mipmap/tutorial_", "tutorial resource"),
+            (r'\[\s+"\$N"\s+-ge\s+6\s+\]', "tutorial count"),
+        ],
+    }
+    for name, patterns in checks.items():
+        found = named(name)
+        if len(found) != 1:
+            problems.append("missing step: " + name)
+            continue
+        run = str(found[0].get("run", ""))
+        for pattern, label in patterns:
+            if not actual_command(run, pattern):
+                problems.append("missing real command: " + label)
+        if has_masked_gate(run):
+            problems.append("masked gate in " + name)
+    # Final release write step is fail-closed.
+    attach = named("附加到 GitHub Release")
+    if len(attach) != 1:
+        problems.append("release attach step missing")
+    else:
+        run = str(attach[0].get("run", ""))
+        if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+tag-commit\s+"\$TAG"'):
+            problems.append("attach must revalidate tag-commit")
+        if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+release-state\s+"\$TAG"'):
+            problems.append("attach must revalidate release-state")
+        if not actual_command(run, r'test\s+"\$\(git rev-parse HEAD\)"\s+=\s+"\$GITHUB_SHA"'):
+            problems.append("attach must verify checked-out SHA")
+        if not actual_command(run, r'if \[ "\$TAG_SHA" != "\$GITHUB_SHA" \]; then'):
+            problems.append("attach must verify tag SHA equals GITHUB_SHA")
+        if not re.search(r'if \[ "\$STATE" != "absent" \]; then[\s\S]*?exit 1', run):
+            problems.append("attach must reject non-absent state")
+        if not actual_command(run, r"gh release create\s+\"\$TAG\"\s+\"/tmp/\$NAME\".*--verify-tag"):
+            problems.append("attach must create with --verify-tag")
+        if not actual_command(run, r"gh release upload\s+\"\$TAG\"\s+update\.json"):
+            problems.append("attach must upload update.json without overwrite")
+        if actual_command(run, r"gh release upload\s+\"\$TAG\"\s+\"/tmp/\$NAME\"") or \
+                actual_command(run, r"gh release upload.*--clobber") or \
+                actual_command(run, r"gh release create.*--clobber") or \
+                "gh release view" in run:
+            problems.append("attach must not overwrite/clobber existing release")
+        if not actual_command(run, r"grep\s+-q\s+\"unsigned\""):
+            problems.append("attach must reject unsigned APK")
+        if has_masked_gate(run):
+            problems.append("masked gate in attach step")
+    cleanup = named("清理临时凭据")
+    if len(cleanup) != 1:
+        problems.append("cleanup step missing")
+    else:
+        run = str(cleanup[0].get("run", ""))
+        if not actual_command(run, r"rm -f -- local\.properties \"\$HOME/release\.jks\""):
+            problems.append("cleanup must remove local.properties and keystore")
+        if has_masked_gate(run):
+            problems.append("cleanup masked")
+    # Deploy jobs: real scripts + cadence.
+    netlify = jobs.get("deploy-site", {})
+    if netlify.get("needs") != ["release"]:
+        problems.append("deploy-netlify needs changed")
+    if not re.search(r"github\.repository == '" + re.escape(REPO) + r"'", str(netlify.get("if", ""))):
+        problems.append("deploy-netlify repository guard missing")
+    netlify_steps = steps(spec, "deploy-site")
+    joined_netlify = "\n".join(str(s.get("run", "")) for s in netlify_steps)
+    for pattern, label in (
+        (r"\./scripts/site/should-deploy\.sh", "should-deploy gate"),
+        (r"\./scripts/site/assemble\.sh\s+netlify\s+site-dist", "netlify assemble"),
+        (r"netlify deploy\b[\s\S]*--prod", "netlify prod deploy"),
+    ):
+        if not actual_command(joined_netlify, pattern):
+            problems.append("deploy-netlify missing real command: " + label)
+    if has_masked_gate(joined_netlify):
+        problems.append("deploy-netlify gate masked")
+    pages = jobs.get("pages-deploy", {})
+    if pages.get("needs") != ["release"]:
+        problems.append("pages-deploy needs changed")
+    if not re.search(r"github\.repository == '" + re.escape(REPO) + r"'", str(pages.get("if", ""))):
+        problems.append("pages repository guard missing")
+    pages_steps = steps(spec, "pages-deploy")
+    pages_uses = [str(s.get("uses", "")) for s in pages_steps]
+    joined_pages = "\n".join(str(s.get("run", "")) for s in pages_steps)
+    for action in ("actions/upload-pages-artifact@", "actions/deploy-pages@"):
+        if not any(item.startswith(action) for item in pages_uses):
+            problems.append("pages deploy action missing: " + action)
+    for pattern, label in (
+        (r'gh release download\s+"\$TAG"\s+--pattern\s+update\.json', "pages update download"),
+        (r"\./scripts/site/assemble\.sh\s+pages\s+pages-dist", "pages assemble"),
+    ):
+        if not actual_command(joined_pages, pattern):
+            problems.append("pages deploy missing real command: " + label)
+    if has_masked_gate(joined_pages):
+        problems.append("pages gate masked")
+    # All runs: no gate masked with true/continue-on-error.
+    for job_name, job in jobs.items():
+        for step in job.get("steps", []):
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                if has_masked_gate(step["run"]):
+                    problems.append("gate masked in " + job_name)
+    return sorted(set(problems))
 
 
 def check_ci(spec):
     problems = []
-    jobs = spec.get("jobs") if isinstance(spec.get("jobs"), dict) else {}
-    if set(jobs) != EXPECTED_JOBS:
-        problems.append("unexpected job set")
-    if "test-apk" in str(spec):
-        problems.append("signed test-apk job/artifact must stay removed")
-    if spec.get("permissions") != {"contents": "read"}:
-        problems.append("workflow permissions changed")
-    inputs = spec.get("on", {}).get("workflow_dispatch", {}).get("inputs", {})
-    if not {"ui_devices", "deploy_netlify", "deploy_pages"} <= set(inputs):
-        problems.append("workflow_dispatch inputs changed")
-    if "deploy_netlify" not in str(spec.get("on", {})):
-        problems.append("manual netlify refresh input lost")
-    for path, key, value in walk(spec):
-        if key == "permissions":
-            text = str(value)
-            if text == "write-all" or "write-all" in text:
-                problems.append("write-all permissions forbidden")
-        if key == "continue-on-error":
-            problems.append("continue-on-error forbidden")
-        if isinstance(value, str) and SECRET_RE.search(value):
-            if len(path) < 2 or path[0] != "jobs" or path[1] not in {"release", "deploy-site", "pages-deploy"}:
-                problems.append("secret/token outside privileged job: " + "/".join(path))
-    for job in ORDINARY_JOBS:
-        if SECRET_RE.search(str(jobs.get(job))):
-            problems.append("ordinary job references secrets/token: " + job)
-        if isinstance(jobs.get(job, {}).get("permissions"), dict):
-            perms = jobs[job]["permissions"]
-            if any("write" in str(v) for v in perms.values()):
-                problems.append("ordinary job write permission: " + job)
-    # Release must only be reachable from a trusted repository tag-creation push.
-    release = jobs.get("release", {})
-    rel_if = normalized(release.get("if", ""))
-    for token in (
-        "github.repository == '" + REPO + "'",
-        "github.event_name == 'push'",
-        "github.ref_type == 'tag'",
-        "startsWith(github.ref, 'refs/tags/v')",
-        "github.event.created == true",
-        "github.event.forced == false",
-        "github.event.deleted == false",
-    ):
-        if token not in rel_if:
-            problems.append("release condition missing: " + token)
-    if "always()" in rel_if:
-        problems.append("release condition must not use always()")
-    if release.get("needs") != ["build", "checks", "unit-test"]:
-        problems.append("release needs changed")
-    if release.get("permissions") != {"contents": "write"}:
-        problems.append("release permissions changed")
-    rel_runs = run_text(spec, "release")
-    for needle in (
-        "./gradlew :app:assembleRelease",
-        "scripts/check-release.sh",
-        "apksigner", "verify --print-certs",
-        "dump badging",
-        "mipmap/tutorial_",
-        "gh release upload",
-        "update.json",
-    ):
-        if needle not in rel_runs:
-            problems.append("release verification missing: " + needle)
-    if "按同 tag 补发处理" in rel_runs or "::error::已存在" not in rel_runs:
-        problems.append("silent same-tag reissue must be rejected")
-    if "exit 1" not in rel_runs:
-        problems.append("existing release rejection missing")
-    release_steps = steps(spec, "release")
-    uploads = [s for s in release_steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-    if uploads:
-        problems.append("raw signed release APK artifact upload must stay removed")
-    if "Re-BiliTerminal-release" in str(spec):
-        problems.append("release artifact name must stay removed")
-    java_steps = [s for s in release_steps if str(s.get("uses", "")).startswith("actions/setup-java@")]
-    if len(java_steps) != 1 or "cache" in (java_steps[0].get("with") if isinstance(java_steps[0].get("with"), dict) else {}):
-        problems.append("release job Gradle cache must be disabled")
-    cleanup = [s for s in release_steps if "清理临时凭据" in str(s.get("name", ""))]
-    if len(cleanup) != 1 or "always()" not in str(cleanup[0].get("if", "")):
-        problems.append("release cleanup step missing or not always()")
-    else:
-        text = str(cleanup[0].get("run", ""))
-        if "rm -f -- local.properties" not in text or "$HOME/release.jks" not in text:
-            problems.append("release cleanup incomplete")
-    # Deployment jobs: existing cadence and scripts preserved, manual only on main.
-    netlify = jobs.get("deploy-site", {})
-    netlify_if = normalized(netlify.get("if", ""))
-    for token in (
-        "github.repository == '" + REPO + "'",
-        "always()",
-        "github.event_name == 'push'",
-        "github.ref_type == 'tag'",
-        "github.event.created == true",
-        "github.event.forced == false",
-        "github.event.deleted == false",
-        "needs.release.result == 'success'",
-        "github.event_name == 'workflow_dispatch'",
-        "github.ref == 'refs/heads/main'",
-        "inputs.deploy_netlify == true",
-    ):
-        if token not in netlify_if:
-            problems.append("deploy-netlify condition missing: " + token)
-    if netlify.get("needs") != ["release"]:
-        problems.append("deploy-netlify needs changed")
-    netlify_runs = run_text(spec, "deploy-site")
-    for needle in ("scripts/site/should-deploy.sh", "scripts/site/assemble.sh", "netlify deploy"):
-        if needle not in netlify_runs:
-            problems.append("netlify cadence/deploy missing: " + needle)
-    pages = jobs.get("pages-deploy", {})
-    pages_if = normalized(pages.get("if", ""))
-    for token in (
-        "github.repository == '" + REPO + "'",
-        "always()",
-        "github.event_name == 'push'",
-        "github.ref_type == 'tag'",
-        "github.event.created == true",
-        "github.event.forced == false",
-        "github.event.deleted == false",
-        "needs.release.result == 'success'",
-        "github.event_name == 'workflow_dispatch'",
-        "github.ref == 'refs/heads/main'",
-        "inputs.deploy_pages == true",
-    ):
-        if token not in pages_if:
-            problems.append("pages condition missing: " + token)
-    if pages.get("permissions") != {"contents": "read", "pages": "write", "id-token": "write"}:
-        problems.append("pages permissions changed")
-    pages_runs = run_text(spec, "pages-deploy")
-    pages_uses = [str(s.get("uses", "")) for s in steps(spec, "pages-deploy")]
-    for needle in ("gh release download", "update.json", "scripts/site/assemble.sh pages"):
-        if needle not in pages_runs:
-            problems.append("pages deploy missing: " + needle)
-    for action in ("actions/upload-pages-artifact@", "actions/deploy-pages@"):
-        if not any(item.startswith(action) for item in pages_uses):
-            problems.append("pages deploy action missing: " + action)
-    for job in ("release", "deploy-site", "pages-deploy"):
-        for line in run_text(spec, job).splitlines():
-            if "|| true" in line or "continue-on-error" in line:
-                if any(gate in line for gate in (
-                        "check-release.sh", "apksigner", "scripts/site/should-deploy.sh",
-                        "scripts/site/assemble.sh", "netlify deploy")):
-                    problems.append("gate command masked with || true in " + job)
-    # Checkout persistence check via step objects.
-    for job_name, job in jobs.items():
-        for step in job.get("steps", []):
-            if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@"):
-                w = step.get("with") if isinstance(step.get("with"), dict) else {}
-                if str(w.get("persist-credentials", "")).lower() != "false":
-                    problems.append("checkout persists credentials in " + job_name)
+    problems.extend(check_triggers(spec))
+    problems.extend(check_permissions(spec))
+    problems.extend(check_secrets_and_tokens(spec))
+    problems.extend(check_event_matrix(spec))
+    problems.extend(check_steps(spec))
     return sorted(set(problems))
 
 
 class StopgapContractTests(unittest.TestCase):
-    def test_current_ci_passes(self):
-        self.assertEqual([], check_ci(load()))
+    def test_current_ci_passes_all_8192_event_combinations(self):
+        spec = load()
+        self.assertEqual([], check_ci(spec))
+        # Re-run the matrix with an independent count assertion.
+        count = 0
+        for bits in itertools.product((False, True), repeat=13):
+            count += 1
+            ctx = build_context(bits)
+            expected = expected_conditions(ctx)
+            for job in ("release", "deploy-site", "pages-deploy"):
+                got = expr_truth(spec["jobs"][job]["if"], ctx)
+                self.assertEqual(expected[job], got, (job, bits))
+        self.assertEqual(8192, count)
 
-    def test_negative_review_mutations_are_rejected(self):
+    def test_review_semantics_and_mutations_are_rejected(self):
         mutations = {}
-        mutations["reintroduce test-apk"] = lambda s: s["jobs"].__setitem__(
-            "test-apk", {"runs-on": "ubuntu-latest", "steps": [{"run": "echo hi"}]})
-        mutations["bracket secret in checks"] = lambda s: s["jobs"]["checks"]["steps"][0].__setitem__(
-            "env", {"X": "${{ secrets['KEYSTORE_B64'] }}"})
-        mutations["token in ordinary job"] = lambda s: s["jobs"]["checks"]["steps"][0].__setitem__(
-            "env", {"GH_TOKEN": "${{ github.token }}"})
-        mutations["write-all"] = lambda s: s.__setitem__("permissions", "write-all")
-        mutations["expression continue-on-error"] = lambda s: s["jobs"]["unit-test"]["steps"][0].__setitem__(
-            "continue-on-error", "${{ github.event_name == 'push' }}")
-        mutations["echo replaces check-release"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "scripts/check-release.sh" in str(x.get("run", ""))
-        ).__setitem__("run", "echo passed")
-        mutations["echo replaces apksigner"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "apksigner" in str(x.get("run", ""))
-        ).__setitem__("run", "echo signed")
-        mutations["manual tag dispatch allowed"] = lambda s: s["jobs"]["release"].__setitem__(
-            "if", normalized(s["jobs"]["release"]["if"]).replace("github.event_name == 'push'", "github.event_name != 'schedule'"))
-        mutations["forced update allowed"] = lambda s: s["jobs"]["release"].__setitem__(
-            "if", normalized(s["jobs"]["release"]["if"]).replace("github.event.forced == false ", ""))
-        mutations["always on release"] = lambda s: s["jobs"]["release"].__setitem__(
-            "if", "always() && " + normalized(s["jobs"]["release"]["if"]))
-        mutations["skip existing release check"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "已存在" in str(x.get("run", ""))
-        ).__setitem__("run", "echo ok")
-        mutations["re-add raw release artifact upload"] = lambda s: s["jobs"]["release"]["steps"].append({
-            "name": "bad upload", "uses": "actions/upload-artifact@v4",
-            "with": {"path": "app/build/outputs/apk/release/*.apk", "retention-days": "1"},
-        })
-        mutations["enable release Gradle cache"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"]
-            if str(x.get("uses", "")).startswith("actions/setup-java@")
-        )["with"].__setitem__("cache", "gradle")
-        mutations["remove cleanup always"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "清理临时凭据" in str(x.get("name", ""))
-        ).pop("if")
-        def mask_gate(s):
-            step = next(x for x in s["jobs"]["deploy-site"]["steps"]
+
+        def add_condition_or_true(job):
+            def mutate(spec):
+                spec["jobs"][job]["if"] = str(spec["jobs"][job].get("if", "")) + " || true"
+            return mutate
+
+        for job in ("release", "deploy-site", "pages-deploy"):
+            mutations["condition || true: " + job] = add_condition_or_true(job)
+
+        def remove_tag_prefix(spec):
+            spec["jobs"]["release"]["if"] = str(spec["jobs"]["release"]["if"]).replace(
+                "startsWith(github.ref, 'refs/tags/v')", "true")
+        mutations["remove tag prefix"] = remove_tag_prefix
+
+        def remove_pages_needs(spec):
+            spec["jobs"]["pages-deploy"].pop("needs", None)
+        mutations["missing Pages needs"] = remove_pages_needs
+
+        def deploy_default_true(spec):
+            spec["on"]["workflow_dispatch"]["inputs"]["deploy_netlify"]["default"] = "true"
+            spec["on"]["workflow_dispatch"]["inputs"]["deploy_pages"]["default"] = "true"
+        mutations["deploy input default true"] = deploy_default_true
+
+        def extra_contents_write(spec):
+            spec["jobs"]["checks"]["permissions"] = {"contents": "write"}
+        mutations["extra contents write ordinary job"] = extra_contents_write
+
+        def extra_write_all(spec):
+            spec["permissions"] = "write-all"
+        mutations["write-all"] = extra_write_all
+
+        def extra_deploy_write(spec):
+            spec["jobs"]["deploy-site"]["permissions"] = {"contents": "write"}
+        mutations["extra contents write deploy"] = extra_deploy_write
+
+        def bracket_secret(spec):
+            spec["jobs"]["checks"]["steps"][0]["env"] = {"X": "${{ secrets['KEYSTORE_B64'] }}"}
+        mutations["bracket secret"] = bracket_secret
+
+        def tojson_secret(spec):
+            spec["jobs"]["checks"]["steps"][0]["env"] = {"X": "${{ toJSON(secrets) }}"}
+        mutations["toJSON secrets"] = tojson_secret
+
+        def token_ordinary(spec):
+            spec["jobs"]["checks"]["steps"][0]["env"] = {"GH_TOKEN": "${{ github.token }}"}
+        mutations["token in ordinary job"] = token_ordinary
+
+        def expr_continue(spec):
+            spec["jobs"]["unit-test"]["steps"][0]["continue-on-error"] = "${{ github.event_name == 'push' }}"
+        mutations["expression continue-on-error"] = expr_continue
+
+        def echo_check_release(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "scripts/check-release.sh" in str(x.get("run", "")))
+            step["run"] = "echo scripts/check-release.sh"
+        mutations["echo check-release"] = echo_check_release
+
+        def echo_apksigner(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "校验 Release 签名与 versionCode" in str(x.get("name", "")))
+            step["run"] = "echo apksigner verify --print-certs $APK && echo aapt2 dump badging"
+        mutations["echo signature verification"] = echo_apksigner
+
+        def echo_should_deploy(spec):
+            step = next(x for x in spec["jobs"]["deploy-site"]["steps"]
+                        if "should-deploy.sh" in str(x.get("run", "")))
+            step["run"] = "echo ./scripts/site/should-deploy.sh"
+        mutations["echo netlify gate"] = echo_should_deploy
+
+        def cleanup_false(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "清理临时凭据" in str(x.get("name", "")))
+            step["if"] = "always() && false"
+        mutations["cleanup always&&false"] = cleanup_false
+
+        def hidden_artifact(spec):
+            spec["jobs"]["release"]["steps"].append({
+                "name": "hidden upload", "if": "false", "uses": "actions/upload-artifact@v4",
+                "with": {"name": "renamed", "path": "dist/out.bin", "retention-days": "90"},
+            })
+        mutations["hidden raw artifact"] = hidden_artifact
+
+        def hidden_cache(spec):
+            spec["jobs"]["release"]["steps"].append({"name": "hidden cache", "uses": "actions/cache@v4",
+                                                     "with": {"path": "~/.gradle", "key": "k"}})
+        mutations["hidden cache action"] = hidden_cache
+
+        def hidden_java_cache(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if str(x.get("uses", "")).startswith("actions/setup-java@"))
+            step["with"]["cache"] = "gradle"
+        mutations["hidden gradle cache"] = hidden_java_cache
+
+        def extra_pr_targets(spec):
+            spec["on"]["pull_request"]["branches"] = ["main", "dev"]
+        mutations["extra PR targets"] = extra_pr_targets
+
+        def extra_push_targets(spec):
+            spec["on"]["push"]["branches"] = ["main", "release"]
+        mutations["extra push targets"] = extra_push_targets
+
+        def forced_update_allowed(spec):
+            spec["jobs"]["release"]["if"] = str(spec["jobs"]["release"]["if"]).replace(
+                "github.event.forced == false && ", "")
+        mutations["forced update allowed"] = forced_update_allowed
+
+        def manual_tag_dispatch_allowed(spec):
+            spec["jobs"]["release"]["if"] = str(spec["jobs"]["release"]["if"]).replace(
+                "github.event_name == 'push'", "github.event_name != 'schedule'")
+        mutations["manual tag dispatch allowed"] = manual_tag_dispatch_allowed
+
+        def always_release(spec):
+            spec["jobs"]["release"]["if"] = "always() && " + str(spec["jobs"]["release"]["if"])
+        mutations["always on release"] = always_release
+
+        def skip_existing_check(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "发版前置校验" in str(x.get("name", "")))
+            step["run"] = "echo absent"
+        mutations["skip existing release lookup"] = skip_existing_check
+
+        def attach_echo(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = "echo gh release create --verify-tag update.json"
+        mutations["echo release attach"] = attach_echo
+
+        def remove_verify_tag(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace("--verify-tag ", "")
+        mutations["remove --verify-tag"] = remove_verify_tag
+
+        def remove_cleanup_always(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "清理临时凭据" in str(x.get("name", "")))
+            step["if"] = "success()"
+        mutations["cleanup success only"] = remove_cleanup_always
+
+        def deploy_mask(spec):
+            step = next(x for x in spec["jobs"]["deploy-site"]["steps"]
                         if "should-deploy.sh" in str(x.get("run", "")))
             step["run"] = str(step["run"]).replace("./scripts/site/should-deploy.sh",
                                                     "./scripts/site/should-deploy.sh || true")
-        mutations["deploy masked || true"] = mask_gate
-        mutations["manual deploy not main"] = lambda s: s["jobs"]["deploy-site"].__setitem__(
-            "if", normalized(s["jobs"]["deploy-site"]["if"]).replace("github.ref == 'refs/heads/main' && ", ""))
-        mutations["deploy always bypass success"] = lambda s: s["jobs"]["deploy-site"].__setitem__(
-            "if", normalized(s["jobs"]["deploy-site"]["if"]).replace("needs.release.result == 'success'", "true"))
-        mutations["wrong checkout persistence"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if str(x.get("uses", "")).startswith("actions/checkout@")
-        )["with"].pop("persist-credentials")
-        mutations["remove netlify needs"] = lambda s: s["jobs"]["deploy-site"].pop("needs")
-        mutations["manual pages input wrong"] = lambda s: s["jobs"]["pages-deploy"].__setitem__(
-            "if", normalized(s["jobs"]["pages-deploy"]["if"]).replace("inputs.deploy_pages == true", "inputs.deploy_netlify == true"))
+        mutations["deploy || true"] = deploy_mask
+
+        def manual_not_main(spec):
+            spec["jobs"]["deploy-site"]["if"] = str(spec["jobs"]["deploy-site"]["if"]).replace(
+                "github.ref == 'refs/heads/main'", "true")
+        mutations["manual deploy not main"] = manual_not_main
+
+        def deploy_bypass_success(spec):
+            spec["jobs"]["deploy-site"]["if"] = str(spec["jobs"]["deploy-site"]["if"]).replace(
+                "needs.release.result == 'success'", "true")
+        mutations["deploy always bypass success"] = deploy_bypass_success
+
+        def remove_netlify_needs(spec):
+            spec["jobs"]["deploy-site"].pop("needs", None)
+        mutations["missing Netlify needs"] = remove_netlify_needs
+
+        def wrong_pages_input(spec):
+            spec["jobs"]["pages-deploy"]["if"] = str(spec["jobs"]["pages-deploy"]["if"]).replace(
+                "inputs.deploy_pages == true", "inputs.deploy_netlify == true")
+        mutations["wrong pages input"] = wrong_pages_input
+
+        def checkout_persist(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if str(x.get("uses", "")).startswith("actions/checkout@"))
+            step["with"].pop("persist-credentials", None)
+        mutations["checkout persistence"] = checkout_persist
+
+        def reintroduce_test_apk(spec):
+            spec["jobs"]["test-apk"] = {"runs-on": "ubuntu-latest", "steps": []}
+        mutations["reintroduce test-apk"] = reintroduce_test_apk
+
         for name, mutate in mutations.items():
             spec = load()
             mutate(spec)

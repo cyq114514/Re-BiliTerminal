@@ -445,16 +445,20 @@ jobs:
           VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' app/build.gradle | grep -oE '[0-9]+' | head -1)
           PREVIOUS_VERSION_CODE=""
           # 同 tag 补发没有可靠授权入口：旧 workflow_dispatch tag 重发已排除；
-          # 发现同 tag 已有 Release 时直接失败，避免删除/重建 tag 静默绕过。
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::已存在 $TAG 的 Release；同 tag 补发需独立授权的发布控制器（尚未启用），拒绝静默重发"
+          # 仅可信 HTTP 404 视为不存在；403/429/5xx/超时/畸形响应均 fail-closed。
+          STATE=$(python3 -B scripts/release-lookup.py release-state "$TAG") || {
+            echo "::error::无法可信确认 $TAG 的 Release 状态（403/429/5xx/超时均拒绝继续）"
+            exit 1
+          }
+          if [ "$STATE" != "absent" ]; then
+            echo "::error::已存在 $TAG 的 Release 或状态异常；同 tag 补发需独立授权的发布控制器（尚未启用），拒绝静默重发"
             exit 1
           fi
           LATEST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)
           if [ -n "$LATEST_TAG" ]; then
             TMPDIR=$(mktemp -d)
             trap 'rm -rf "$TMPDIR"' EXIT
-            if gh release download "$LATEST_TAG" --pattern update.json --dir "$TMPDIR" --clobber -R "$GITHUB_REPOSITORY" 2>/dev/null; then
+            if gh release download "$LATEST_TAG" --pattern update.json --dir "$TMPDIR" -R "$GITHUB_REPOSITORY" 2>/dev/null; then
               PREVIOUS_VERSION_CODE=$(jq -r '.versionCode // empty' "$TMPDIR/update.json" 2>/dev/null || true)
             fi
             if [ -z "$PREVIOUS_VERSION_CODE" ]; then
@@ -555,19 +559,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -Eeuo pipefail
+          # 真正创建前重新核验可信身份、精确 tag 与 SHA（防 tag 竞态/可变 ref）。
+          test "$GITHUB_REPOSITORY" = "cyq114514/Re-BiliTerminal"
+          test "$GITHUB_REF_TYPE" = "tag"
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          TAG_SHA=$(python3 -B scripts/release-lookup.py tag-commit "$TAG") || {
+            echo "::error::无法可信核验 tag $TAG 的精确 SHA"
+            exit 1
+          }
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG 指向的 SHA 与已核验提交不一致"
+            exit 1
+          fi
+          STATE=$(python3 -B scripts/release-lookup.py release-state "$TAG") || {
+            echo "::error::无法可信确认 $TAG 的 Release 状态（403/429/5xx/超时均拒绝继续）"
+            exit 1
+          }
+          if [ "$STATE" != "absent" ]; then
+            echo "::error::已存在 $TAG 的 Release 或状态异常；拒绝覆盖/补发"
+            exit 1
+          fi
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           if echo "$APK" | grep -q "unsigned"; then
-            NAME="Re-BiliTerminal-${TAG}-release-unsigned.apk"
-          else
-            NAME="Re-BiliTerminal-${TAG}-release.apk"
+            echo "::error::正式发布不允许 unsigned APK"
+            exit 1
           fi
+          NAME="Re-BiliTerminal-${TAG}-release.apk"
           cp "$APK" "/tmp/$NAME"
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "/tmp/$NAME" --clobber -R "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "/tmp/$NAME" -R "$GITHUB_REPOSITORY" \
-              --title "Re：哔哩终端 ${TAG}" --generate-notes
-          fi
+          # 只创建不存在的新 Release；--verify-tag 要求远端 tag 仍存在，禁止覆盖分支。
+          gh release create "$TAG" "/tmp/$NAME" -R "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Re：哔哩终端 ${TAG}" --generate-notes
 
           # versionCode 以**已构建 APK** 为准（与包体强一致）；解析失败才回退 build.gradle，并显式告警
           AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
@@ -602,8 +625,8 @@ jobs:
                 --arg htmlUrl "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
                 '{versionCode: (($versionCode | tonumber)? // 0), versionName: $versionName, sha256: $sha256, size: $size, fileName: $fileName, notes: $notes, htmlUrl: $htmlUrl}' \
             > update.json
-          gh release upload "$TAG" update.json --clobber -R "$GITHUB_REPOSITORY"
-
+          # 不覆盖既有资产：重复上传必须失败，由人工/后续控制器处理，禁止静默覆盖。
+          gh release upload "$TAG" update.json -R "$GITHUB_REPOSITORY"
 
       - name: 清理临时凭据与构建配置
         if: always()
@@ -826,7 +849,7 @@ jobs:
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/update-json"
           gh release download "$TAG" --pattern update.json \
-            --dir "$RUNNER_TEMP/update-json" --clobber -R "$GITHUB_REPOSITORY"
+            --dir "$RUNNER_TEMP/update-json" -R "$GITHUB_REPOSITORY"
 
       - name: 组装 Pages 产物（site/ + api/update.json + .nojekyll）
         env:
