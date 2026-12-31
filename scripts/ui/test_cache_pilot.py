@@ -205,7 +205,7 @@ class CachePilotTests(unittest.TestCase):
 
     def test_upload_points_only_at_new_report_output(self):
         y = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
-        block = y.split("  cache-pilot:\n", 1)[1].split("  test-apk:\n", 1)[0]
+        block = y.split("  cache-pilot:\n", 1)[1].split("\n  release:", 1)[0]
         upload = block.split("- name: Upload bounded cache evidence", 1)[1]
         self.assertIn("path: ${{ steps.report.outputs.artifact }}", upload)
         self.assertIn("mktemp -d", block)
