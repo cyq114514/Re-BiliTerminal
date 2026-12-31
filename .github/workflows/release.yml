@@ -1,0 +1,335 @@
+name: Release
+
+# 正式发布只允许可信仓库内由 v* tag 的“创建型 push”触发真实构建；
+# 同 tag 补发只能由 release-authorized.yml 在 main 上显式授权后经 workflow_call 进入。
+# 普通 PR/main/手动回归 CI 不在此工作流，也不接触签名、业务或部署 secrets。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_call:
+    inputs:
+      mode:
+        description: '显式授权的维护模式（仅 reissue）'
+        required: true
+        type: string
+      tag:
+        description: '已存在 Release 的目标 tag'
+        required: true
+        type: string
+    secrets:
+      KEYSTORE_B64:
+        required: true
+      KEY_PASSWORD:
+        required: true
+      ALIAS_NAME:
+        required: true
+      ALIAS_PASSWORD:
+        required: true
+      BGM_PROXY_AUTH:
+        required: false
+      BGM_RB_SECRET:
+        required: false
+      DANDAN_APP_ID:
+        required: false
+      DANDAN_APP_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.mode || 'push' }}-${{ inputs.tag || '' }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: 发布前置核验
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      tag_sha: ${{ steps.gate.outputs.tag_sha }}
+    steps:
+      - name: 检出可信门禁脚本
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核验可信仓库、tag 创建事件、候选回归与授权
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "reissue" ]; then
+            python3 -B scripts/release/release_gate.py reissue
+          else
+            test -z "$MODE"
+            python3 -B scripts/release/release_gate.py push
+          fi
+
+  checks:
+    name: 规范与环境检查
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出已核验的 tag 提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag_sha }}
+          persist-credentials: false
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: 准备 Android SDK（环境检查需要 ANDROID_HOME/platform 33）
+        run: ./scripts/ci-prepare-sdk.sh
+      - name: 环境与仓库自检（6 个只读脚本 + 宿主/发布契约测试）
+        run: |
+          set -o pipefail
+          ./scripts/check-env.sh
+          ./scripts/check-repo.sh
+          ./scripts/check-links.sh
+          ./scripts/validate-ci.sh
+          ./scripts/check-tests.sh
+          python3 -B -m unittest discover -s scripts/ui -p 'test_*.py'
+          python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
+
+  unit-test:
+    name: JVM 单元测试
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出已核验的 tag 提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag_sha }}
+          persist-credentials: false
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+      - name: 执行 JVM 单元测试（含 API19 兼容性守卫）
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+  release:
+    name: 发布（tag）
+    needs: [preflight, checks, unit-test]
+    if: github.repository == 'cyq114514/Re-BiliTerminal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: 检出已核验的 tag 提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preflight.outputs.tag_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+
+      - name: 预解析 Release 依赖（不注入 secrets）
+        run: |
+          set -Eeuo pipefail
+          test ! -e local.properties
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon -q > /dev/null
+
+      # P0 发版门禁：tag/versionCode/签名任一不满足就不进入构建，避免错版/未签名发布。
+      # preflight 已核验创建型 tag push / 显式授权、候选完整回归与 main 可达性；
+      # 同 tag 补发（已存在 Release）由显式授权的 reissue 路径进入。
+      - name: 发版前置校验（tag / versionCode / 签名配置）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          VERSION_NAME=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' app/build.gradle | grep -oE '[0-9]+' | head -1)
+          PREVIOUS_VERSION_CODE=""
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "已存在 $TAG 的 Release，按同 tag 补发处理：跳过 versionCode 递增校验"
+          else
+            LATEST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)
+            if [ -n "$LATEST_TAG" ]; then
+              TMPDIR=$(mktemp -d)
+              trap 'rm -rf "$TMPDIR"' EXIT
+              if gh release download "$LATEST_TAG" --pattern update.json --dir "$TMPDIR" --clobber -R "$GITHUB_REPOSITORY" 2>/dev/null; then
+                PREVIOUS_VERSION_CODE=$(jq -r '.versionCode // empty' "$TMPDIR/update.json" 2>/dev/null || true)
+              fi
+              if [ -z "$PREVIOUS_VERSION_CODE" ]; then
+                B64=$(gh api "repos/$GITHUB_REPOSITORY/contents/app/build.gradle?ref=$LATEST_TAG" --jq '.content' 2>/dev/null || true)
+                if [ -n "$B64" ]; then
+                  PREVIOUS_VERSION_CODE=$(printf '%s' "$B64" | base64 -d 2>/dev/null | grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' | grep -oE '[0-9]+' | head -1)
+                fi
+              fi
+              echo "最新 Release $LATEST_TAG 的 versionCode=${PREVIOUS_VERSION_CODE:-未知}"
+            fi
+          fi
+          TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" \
+            PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" ./scripts/check-release.sh
+
+      - name: 写入构建配置（签名 + Bangumi 反代 + 弹弹play 凭据）
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
+          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
+          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
+          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ALIAS_NAME" ] || [ -z "$ALIAS_PASSWORD" ]; then
+            echo "::error::签名 secrets 不完整，禁止进入 Release 构建"
+            exit 1
+          fi
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "$KEYSTORE_B64" | base64 -d > "$HOME/release.jks"
+            echo "KEY_PATH=$HOME/release.jks"
+            echo "KEY_PASSWORD=$KEY_PASSWORD"
+            echo "ALIAS_NAME=$ALIAS_NAME"
+            echo "ALIAS_PASSWORD=$ALIAS_PASSWORD"
+            if [ -n "$BGM_PROXY_AUTH" ]; then
+              echo "BGM_PROXY_AUTH=$BGM_PROXY_AUTH"
+            fi
+            if [ -n "$BGM_RB_SECRET" ]; then
+              echo "BGM_RB_SECRET=$BGM_RB_SECRET"
+            fi
+            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
+              echo "DANDAN_APP_ID=$DANDAN_APP_ID"
+              echo "DANDAN_APP_SECRET=$DANDAN_APP_SECRET"
+            fi
+          } > local.properties
+          if [ -z "$BGM_PROXY_AUTH" ] && [ -z "$BGM_RB_SECRET" ]; then
+            echo "::warning::未配置 BGM_RB_SECRET / BGM_PROXY_AUTH，包内 Bangumi 接口只能直连 api.bgm.tv（境内大概率不可用）"
+          elif [ -z "$BGM_RB_SECRET" ]; then
+            echo "::warning::未配置 BGM_RB_SECRET，包内只能走旧 /basic 通道（服务端计划下线）"
+          fi
+          if [ -z "$DANDAN_APP_ID" ] || [ -z "$DANDAN_APP_SECRET" ]; then
+            echo "::warning::未配置 DANDAN_APP_ID / DANDAN_APP_SECRET，第三方番剧不会有弹幕"
+          fi
+          sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
+
+      - name: 构建 Release 包
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: 校验正式包只包含新版 IJK
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          python3 scripts/ijk-api19/verify-ijk-package.py "$APK" armeabi-v7a
+
+      - name: 校验 Release 签名与 versionCode
+        run: |
+          set -Eeuo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          APK_CODE=$("$AAPT2" dump badging "$APK" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          EXPECTED_CODE=$(grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' app/build.gradle | grep -oE '[0-9]+' | head -1)
+          echo "APK versionCode=${APK_CODE}，build.gradle=$EXPECTED_CODE"
+          [ -n "$APK_CODE" ] && [ "$APK_CODE" = "$EXPECTED_CODE" ] || { echo "::error::APK versionCode 与构建配置不一致"; exit 1; }
+
+      - name: release 资源冒烟（教程插图不可被裁）
+        run: |
+          set -Eeuo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          N=$("$AAPT2" dump resources "$APK" | grep -cE 'mipmap/tutorial_')
+          echo "release 包内教程插图数量：$N/6"
+          [ "$N" -ge 6 ] || { echo "::error::release 包缺少教程插图（$N/6），检查 res/raw/keep.xml"; exit 1; }
+
+      - name: 上传 Release 包
+        uses: actions/upload-artifact@v4
+        with:
+          name: Re-BiliTerminal-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: 附加到 GitHub Release（不存在则自动创建）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: |
+          set -Eeuo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          if echo "$APK" | grep -q "unsigned"; then
+            echo "::error::正式发布不允许 unsigned APK"
+            exit 1
+          fi
+          NAME="Re-BiliTerminal-${TAG}-release.apk"
+          cp "$APK" "/tmp/$NAME"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "/tmp/$NAME" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "/tmp/$NAME" -R "$GITHUB_REPOSITORY" \
+              --title "Re：哔哩终端 ${TAG}" --generate-notes
+          fi
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
+          VERSION_CODE=$("$AAPT2" dump badging "/tmp/$NAME" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+          if [ -z "$VERSION_CODE" ]; then
+            VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' app/build.gradle | grep -oE '[0-9]+' | head -1)
+            echo "::warning::无法从 APK 解析 versionCode，回退 build.gradle 值 $VERSION_CODE"
+          fi
+          VERSION_CODE=${VERSION_CODE:-0}
+          SHA256=$(sha256sum "/tmp/$NAME" | awk '{print $1}')
+          SIZE=$(stat -c%s "/tmp/$NAME")
+          if ! BODY=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body' 2>/dev/null); then
+            echo "::error::无法读取 Release $TAG 的说明（gh api 失败），中止更新 update.json"
+            exit 1
+          fi
+          CLEAN_BODY=$(printf '%s' "$BODY" | sed -e 's/<!--ReBiliTerminal-update[^>]*-->//g')
+          META_COMMENT="<!--ReBiliTerminal-update versionCode=${VERSION_CODE} sha256=${SHA256}-->"
+          if [ -n "$CLEAN_BODY" ]; then
+            NEW_BODY="${CLEAN_BODY}
+          ${META_COMMENT}"
+          else
+            NEW_BODY="$META_COMMENT"
+          fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$NEW_BODY"
+          jq -n --arg versionCode "$VERSION_CODE" --arg versionName "${TAG#v}" \
+                --arg sha256 "$SHA256" --arg fileName "$NAME" --argjson size "$SIZE" \
+                --arg notes "$CLEAN_BODY" \
+                --arg htmlUrl "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+                '{versionCode: (($versionCode | tonumber)? // 0), versionName: $versionName, sha256: $sha256, size: $size, fileName: $fileName, notes: $notes, htmlUrl: $htmlUrl}' \
+            > update.json
+          gh release upload "$TAG" update.json --clobber -R "$GITHUB_REPOSITORY"
+
+      - name: 清理临时凭据与构建配置
+        if: always()
+        run: |
+          set -u
+          rm -f -- local.properties "$HOME/release.jks" /tmp/Re-BiliTerminal-v*-release*.apk /tmp/update.json || true

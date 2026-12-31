@@ -82,6 +82,11 @@ for f in "${files[@]}"; do
                 bad "纯宿主 workflow 契约不符或验证器无法运行"
             fi
             ;;
+        .github/workflows/deploy-site.yml|.github/workflows/release-authorized.yml)
+            # 部署/授权控制入口不做 Android 构建；权限与 secrets 边界由
+            # scripts/release/validate_workflows.py（checks job）离线真值矩阵校验。
+            ok "发布/部署控制工作流：不编译 Android，不做 Gradle 缓存要求"
+            ;;
         *)
             if grep -qE 'cache:[[:space:]]*gradle|gradle/actions/setup-gradle' "$f"; then ok "配置了 Gradle 缓存"; else bad "未配置 Gradle 缓存（每次重新下载依赖）"; fi
             if grep -qE 'retention-days:' "$f"; then ok "artifact 设置了 retention-days"; else bad "artifact 未设 retention-days（默认保留 90 天）"; fi

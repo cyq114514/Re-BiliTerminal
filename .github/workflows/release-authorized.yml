@@ -1,0 +1,94 @@
+name: Release authorization
+
+# 同 tag 补发 / 回滚的独立显式授权入口：
+# 只允许在 main 上手动触发，必须二次输入完全一致的 tag 与原因；
+# 真正权限执法仍需下一阶段的受保护 Environment / Ruleset / secrets 迁移。
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: '明确授权的受控操作（reissue 同 tag 补发 / rollback 回滚 Latest）'
+        required: true
+        type: choice
+        options:
+          - reissue
+          - rollback
+      tag:
+        description: '目标 Release tag（必须已存在且为 v<versionName>）'
+        required: true
+        type: string
+      confirm_tag:
+        description: '再次输入完全相同的 tag 以确认'
+        required: true
+        type: string
+      reason:
+        description: '授权原因（必填，写入运行记录）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-authorized-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: 核验显式授权
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+    steps:
+      - name: 检出可信门禁脚本
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核验 main、二次确认、原因、既有 Release 与候选回归
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ inputs.action }}
+          INPUT_TAG: ${{ inputs.tag }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          REASON: ${{ inputs.reason }}
+        run: python3 -B scripts/release/release_gate.py admin
+
+  reissue:
+    name: 授权同 tag 补发
+    needs: authorize
+    if: inputs.action == 'reissue'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      mode: reissue
+      tag: ${{ needs.authorize.outputs.tag }}
+    secrets: inherit
+
+  rollback:
+    name: 授权回滚 Latest Release
+    needs: authorize
+    if: inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 记录原因并将指定既有 Release 标为 Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.authorize.outputs.tag }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REPOSITORY" = "cyq114514/Re-BiliTerminal"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test -n "$REASON"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --latest
+          echo "已按显式授权把 $TAG 标为 Latest Release（run=$GITHUB_RUN_ID）"

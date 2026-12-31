@@ -37,7 +37,7 @@ Issue 或草稿 PR / 远程分支 / 已推送完整 SHA：
 
 本地先用官方 GitHub CLI 或经过验证的原生连接。分别在每个客户端自身的工具执行环境核查 `command -v git`、`command -v gh`、`gh auth status`、仓库/PR/CI 的访问；公开仓库读成功或系统终端通过，都不代表 Agent 已获授权。认证仅走官方交互流程；不打印 token、不拷贝本地凭据到云端。MCP 是可选补充，优先官方 OAuth 和只读工具集，不在配置里保存明文 token。
 
-普通 PR 触发 CI；纯文档可能被过滤，此时记录未触发。播放器/取流改动核对 [Indexed DASH](../../.github/workflows/indexed-dash-compat.yml)，第三方番剧核对 [Animeko 验收](../../.github/workflows/animeko-playback-acceptance.yml)。不要把普通 CI 的手动入口当无凭据的全设备复跑：它还运行签名测试包。专项缺失时应使用经审批且无签名、无部署、只读权限的隔离 QA 工作流；不能降低断言来放行，也不启用付费 runner。
+普通 PR 触发 CI；纯文档可能被过滤，此时记录未触发。播放器/取流改动核对 [Indexed DASH](../../.github/workflows/indexed-dash-compat.yml)，第三方番剧核对 [Animeko 验收](../../.github/workflows/animeko-playback-acceptance.yml)。普通 CI 的手动入口仅做无凭据回归（不再产出签名测试包）；私密可覆盖签名 QA 走独立分支的固定 commit/tree/branch + 官方 signer 核验 + 加密 `.cms` 交付流程。专项缺失时应使用经审批且无签名、无部署、只读权限的隔离 QA 工作流；不能降低断言来放行，也不启用付费 runner。
 
 `gh pr checks <PR>` 看状态；`gh run view <RUN_ID> --log-failed` 查失败；`gh run download <RUN_ID> -n <产物名> -D <新目录>` 下载指定的脱敏诊断产物。对照交接 SHA 和 checkout 日志；受控测试、模拟器和真机结果分开写。详见 [CI 指南](ci.md) 与 [UI 回归](ui-testing.md)。普通 PR 不得触发发版、部署或对真实账号写入。
 

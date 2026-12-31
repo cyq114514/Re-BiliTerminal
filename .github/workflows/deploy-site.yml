@@ -1,0 +1,257 @@
+name: Deploy site
+
+# 官网部署独立于签名：不接触正式签名或业务凭据。
+# 自动部署由已成功的 Release 工作流触发并再次核验既有 Release；
+# 手动部署只允许从 main 明确勾选，且目标 tag 必须是已发布 Release。
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      deploy_netlify:
+        description: '强制部署 Netlify 官网（忽略「每 4 个 release」的节奏）'
+        required: false
+        default: false
+        type: boolean
+      deploy_pages:
+        description: '部署 GitHub Pages 备用官网（取指定或最新 Release 的 site/ 内容）'
+        required: false
+        default: false
+        type: boolean
+      target_tag:
+        description: '手动部署的目标 Release tag；留空取最新 Release'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-netlify:
+    name: 官网部署（Netlify / 每 4 个 release）
+    if: >-
+      github.repository == 'cyq114514/Re-BiliTerminal' && (
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == 'cyq114514/Re-BiliTerminal' &&
+         startsWith(github.event.workflow_run.head_branch, 'v')) ||
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/main' &&
+         inputs.deploy_netlify == true)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SITE_URL: https://re-biliterminal.netlify.app
+    steps:
+      - name: 解析并核验本次部署对应的已发布 Release
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          TARGET_TAG: ${{ inputs.target_tag }}
+        run: |
+          set -Eeuo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            TAG="$WORKFLOW_RUN_TAG"
+            echo "自动部署：Release 工作流已成功，tag=$TAG"
+          elif [ -n "$TARGET_TAG" ]; then
+            TAG="$TARGET_TAG"
+            echo "手动部署：显式指定 Release tag=$TAG"
+          else
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty')
+            if [ -z "$TAG" ]; then
+              echo "::error::仓库还没有任何 Release，无法强制部署官网"
+              exit 1
+            fi
+            echo "手动部署：取最新 Release $TAG"
+          fi
+          TAG="$TAG" python3 -B -c 'import os,re,sys; sys.exit(0 if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-?fix[0-9]*)?", os.environ["TAG"]) else 1)' \
+            || { echo "::error::目标 tag 非法"; exit 1; }
+          REL=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease)
+          printf '%s' "$REL" | TAG="$TAG" python3 -B -c 'import json,os,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("tagName") == os.environ["TAG"] and d.get("isDraft") is False and d.get("isPrerelease") is False else 1)' \
+            || { echo "::error::目标不是已发布的正式 Release，拒绝部署"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: 检出目标 Release 的站点内容
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: 部署闸门（距上次部署是否已累积 4 个 release）
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          FORCE: ${{ inputs.deploy_netlify || 'false' }}
+        run: |
+          set -Eeuo pipefail
+          LAST_TAG=$(curl -fsSL --max-time 20 "$SITE_URL/deploy-manifest.json?v=$GITHUB_RUN_ID" \
+            | jq -r '.releaseTag // empty' 2>/dev/null || true)
+          gh release list --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft | not) | .tagName' > "$RUNNER_TEMP/releases.txt"
+          echo "release 列表：$(wc -l < "$RUNNER_TEMP/releases.txt") 个（最新在前）"
+          TAG="$TAG" LAST_TAG="$LAST_TAG" RELEASES_FILE="$RUNNER_TEMP/releases.txt" \
+            FORCE="$FORCE" ./scripts/site/should-deploy.sh
+
+      - name: 跳过本次部署（写入 Step Summary）
+        if: steps.gate.outputs.should != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          REASON: ${{ steps.gate.outputs.reason }}
+        run: |
+          {
+            echo "## 官网部署：本次跳过"
+            echo ""
+            echo "- 当前 tag：\`$TAG\`"
+            echo "- 原因：$REASON"
+            echo "- 需要立刻同步官网文案：Actions → Deploy site → Run workflow（仅 main，显式勾选 deploy_netlify）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 配置 Node 20
+        if: steps.gate.outputs.should == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 安装 Netlify CLI（在注入部署 secrets 之前）
+        if: steps.gate.outputs.should == 'true'
+        run: npm install --global netlify-cli@17.38.1
+
+      - name: 组装 Netlify 产物（site/ + deploy-manifest.json）
+        if: steps.gate.outputs.should == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          PENDING: ${{ steps.gate.outputs.pending }}
+        run: ./scripts/site/assemble.sh netlify site-dist
+
+      - name: 部署到 Netlify（生产）
+        if: steps.gate.outputs.should == 'true'
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -Eeuo pipefail
+          if [ -z "$NETLIFY_AUTH_TOKEN" ] || [ -z "$NETLIFY_SITE_ID" ]; then
+            echo "::error::缺少 NETLIFY_AUTH_TOKEN / NETLIFY_SITE_ID，官网未部署（APK 与 Release 已正常发布）"
+            exit 1
+          fi
+          netlify deploy \
+            --prod \
+            --dir=site-dist \
+            --functions=netlify/functions \
+            --message "release ${TAG}"
+
+      - name: 校验线上记录已指向本次 tag
+        if: steps.gate.outputs.should == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -Eeuo pipefail
+          for i in 1 2 3 4 5; do
+            LIVE=$(curl -fsSL --max-time 20 "$SITE_URL/deploy-manifest.json?v=$GITHUB_RUN_ID-$i" \
+              | jq -r '.releaseTag // empty' 2>/dev/null || true)
+            if [ "$LIVE" = "$TAG" ]; then
+              echo "线上 deploy-manifest.json 已指向 $TAG"
+              exit 0
+            fi
+            echo "第 $i 次校验：线上仍为 ${LIVE:-<读不到>}，5 秒后重试"
+            sleep 5
+          done
+          echo "::warning::线上 deploy-manifest.json 25 秒内未更新为 $TAG（CDN 缓存或发布延迟），部署本身已成功"
+
+  deploy-pages:
+    name: 备用官网（GitHub Pages）
+    if: >-
+      github.repository == 'cyq114514/Re-BiliTerminal' && (
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == 'cyq114514/Re-BiliTerminal' &&
+         startsWith(github.event.workflow_run.head_branch, 'v')) ||
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/main' &&
+         inputs.deploy_pages == true)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: 解析并核验本次部署对应的已发布 Release
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          TARGET_TAG: ${{ inputs.target_tag }}
+        run: |
+          set -Eeuo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            TAG="$WORKFLOW_RUN_TAG"
+            echo "自动部署：Release 工作流已成功，tag=$TAG"
+          elif [ -n "$TARGET_TAG" ]; then
+            TAG="$TARGET_TAG"
+            echo "手动部署：显式指定 Release tag=$TAG"
+          else
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty')
+            if [ -z "$TAG" ]; then
+              echo "::error::仓库还没有任何 Release，无法手动部署备用官网"
+              exit 1
+            fi
+            echo "手动部署：取最新 Release $TAG"
+          fi
+          TAG="$TAG" python3 -B -c 'import os,re,sys; sys.exit(0 if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-?fix[0-9]*)?", os.environ["TAG"]) else 1)' \
+            || { echo "::error::目标 tag 非法"; exit 1; }
+          REL=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease)
+          printf '%s' "$REL" | TAG="$TAG" python3 -B -c 'import json,os,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("tagName") == os.environ["TAG"] and d.get("isDraft") is False and d.get("isPrerelease") is False else 1)' \
+            || { echo "::error::目标不是已发布的正式 Release，拒绝部署"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: 检出目标 Release 的站点内容
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: 取当前 Release 的 update.json（Pages 无 Functions）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/update-json"
+          gh release download "$TAG" --pattern update.json \
+            --dir "$RUNNER_TEMP/update-json" --clobber -R "$GITHUB_REPOSITORY"
+
+      - name: 组装 Pages 产物（site/ + api/update.json + .nojekyll）
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: ./scripts/site/assemble.sh pages pages-dist --update-json "$RUNNER_TEMP/update-json/update.json"
+
+      - name: 配置 Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上传 Pages 产物
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-dist
+
+      - name: 部署到 GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
