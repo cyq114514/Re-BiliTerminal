@@ -65,6 +65,8 @@ jobs:
         id: selftests
         working-directory: scripts/ci_scope
         run: python3 -B -m unittest -v test_plan.ScopeTests test_host_workflow.ValidatorTests test_whitespace.WhitespaceTests test_risk
+      - name: Verify shadow verdict protocol (host only; no product verdict)
+        run: python3 -B -m unittest discover -s scripts/ci_verdict -p 'test_*.py' -v
       - name: Freeze risk and final evidence requirements (shadow; no jobs suppressed)
         env:
           RISK_OUTPUT: ${{ runner.temp }}/ci-risk-plan.json
