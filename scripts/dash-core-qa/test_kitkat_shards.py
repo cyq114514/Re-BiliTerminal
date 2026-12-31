@@ -148,6 +148,27 @@ class Test(unittest.TestCase):
         self.cli_export(19)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
         for f in EXPECTED:self.assertTrue((self.root/f).exists())
+    def test_launcher_ack_requires_complete_actual_default_lane_receipt_and_original_frame(self):
+        from kitkat_launcher_ack import MARKERS
+        core=self.root/"core"
+        p=core/"default.txt";good=p.read_bytes()
+        frame=core/"default-launcher-before.png"
+        image=(b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",320,640,8,2,0,0,0))
+               +png_chunk(b"IDAT",zlib.compress(b"\0"*(320*3+1)*640))+png_chunk(b"IEND",b""))
+        markers=b"\n".join(MARKERS)+b"\n"
+        for invalid in (markers+good+markers, markers[:-1]+good, good+markers,
+                        MARKERS[0]+b"\n"+good, good):
+            p.write_bytes(invalid);frame.write_bytes(image)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_bytes(markers+good);frame.unlink()
+        with self.assertRaises(ValueError):s.export(self.root)
+        frame.write_bytes(image)
+        other=core/"indexed.txt";before=other.read_bytes();other.write_bytes(markers+before)
+        with self.assertRaisesRegex(ValueError,"unexpected Launcher accommodation"):s.export(self.root)
+        other.write_bytes(before)
+        s.export(self.root)
+        self.assertEqual((self.root/frame.name).read_bytes(),image)
+
     def test_indexed_resume_requires_separate_correct_mode_and_intentional_replay(self):
         p=self.root/"core"/"midplay-indexed.txt"
         good=p.read_text()

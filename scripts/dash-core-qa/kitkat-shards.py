@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import cover_fixture
+from kitkat_launcher_ack import verify as verify_launcher_ack, read as read_launcher_receipt, MAX_PNG, MAX_TRACE
 
 def required(ok, msg):
     if not ok: raise ValueError(msg)
@@ -457,6 +458,16 @@ def export(root,api=19):
     for shard,f,marker in cases(api):
         d=root/shard;lines=(d/f).read_text().splitlines()
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
+        launcher_frame=core/"default-launcher-before.png"
+        if api==19 and f=="default.txt" and (any("DASH_KITKAT_LAUNCHER" in line for line in lines)
+                                               or launcher_frame.exists() or launcher_frame.is_symlink()):
+            status=verify_launcher_ack(read_launcher_receipt(d/f,MAX_TRACE),read_launcher_receipt(launcher_frame,MAX_PNG))
+            required(status=="ACKNOWLEDGED_ORIGINAL_OFF_ASSERTION","invalid Launcher before-frame/actual switch receipt")
+            copies.append((core,launcher_frame.name))
+        elif any("DASH_KITKAT_LAUNCHER" in line for line in lines):
+            required(False,"unexpected Launcher accommodation "+f)
+        elif api!=19:
+            required(not launcher_frame.exists() and not launcher_frame.is_symlink(),"unexpected Launcher accommodation frame")
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
         if f=="au-round-animation.txt":
             compact=[s.strip() for s in lines if s.strip()]
