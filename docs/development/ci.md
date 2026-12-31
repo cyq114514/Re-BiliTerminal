@@ -74,6 +74,19 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 失败定位顺序：先看 Job Summary（测试类/用例/消息）→ 再下载 `unit-test-results` 的 HTML/XML → 最后看 Gradle 日志。
 编译失败没有 XML，`scripts/summarize-tests.py` 会明确打印 **NOT RUN** 并以退出码 2 结束，不会把「没跑」误报成 PASS。
 
+### 2.4 专项工作流在同一 run 内复用 Debug APK
+
+部分专项的多个设备 Job 原本各自重复构建同一份 Debug APK。`KitKat short-video playback`
+（`short-video-legacy.yml`，PR #341）与 `Settings upgrade and watch UI`
+（`settings-acceptance.yml`）改为由一个 `pair` Job 构建一次并上传，设备 Job 按
+**不可变 artifact ID** 下载，在打开 ZIP 之前核对 GitHub 的 run / producer attempt / Job /
+上传步骤与归档摘要，再逐项复核 APK 的角色、来源提交、配方、工具链、签名者与版本，通过后
+才放回原安装路径。producer 失败时设备 Job 必须失败，不会变成 skipped 的绿灯；没有跨 run
+或缓存回退；Debug 密钥与 `local.properties`、正式签名、业务凭据都不进入产物。
+协议、绑定字段与宿主测试见 [`scripts/short-video-ci/README.md`](../../scripts/short-video-ci/README.md)
+与 [`scripts/ci_pair/README.md`](../../scripts/ci_pair/README.md)；
+复用带来的串行 producer 阶段会增加墙钟时间，取舍需按真实 Actions 数据评估。
+
 ## 3. 状态标记与失败分类
 
 统一使用以下状态（报告、交接、Issue 都按此写）：
