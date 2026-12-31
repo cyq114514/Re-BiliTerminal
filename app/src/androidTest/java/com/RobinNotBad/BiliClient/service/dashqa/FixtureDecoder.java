@@ -127,7 +127,10 @@ public final class FixtureDecoder {
         boolean tailOn="midplay-tail-on".equals(lane);
         boolean tail=tailOn || "midplay-tail-off".equals(lane);
         require(!tail || api>=21,"tailRequiresP2Support");
-        boolean p2Requested = tailOn || "p2".equals(lane) || "p2rapid".equals(lane);
+        boolean shortRefOn="short-ref-on".equals(lane);
+        boolean shortRef=shortRefOn || "short-ref-off".equals(lane);
+        require(!shortRefOn || api>=21,"shortReferenceP2RequiresSupport");
+        boolean p2Requested = tailOn || "p2".equals(lane) || "p2rapid".equals(lane) || shortRefOn;
         boolean p2Active = p2Requested && api >= 21;
         boolean supply="supply".equals(lane);
         boolean interrupted=tail || "midplay-indexed".equals(lane);
@@ -139,7 +142,7 @@ public final class FixtureDecoder {
         String launcherAck=args.getString("kitkatLauncherAcknowledgement");
         require(launcherAck==null||(api==19&&fresh&&KitkatLauncherCrash.ARG.equals(launcherAck)),"invalidLauncherAcknowledgementScope");
         boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst,launcherAck!=null);
-        boolean indexed=fresh ? optedInIndexed : interrupted||supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
+        boolean indexed=fresh ? optedInIndexed : interrupted||supply||shortRef||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"midplay".equals(lane)||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");
         tls.init(null,new TrustManager[]{tm},null);
@@ -147,7 +150,7 @@ public final class FixtureDecoder {
         OkHttpClient client=new OkHttpClient.Builder().sslSocketFactory(fixtureTLS,tm)
             .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).build();
         if(supply)client=client.newBuilder().addInterceptor(observation::intercept).build();
-        String prefix=BASE+(tail?"tail/":supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
+        String prefix=BASE+(shortRef?lane+"/":tail?"tail/":supply?"supply/":"indexed302".equals(lane)?"entry/":"cdn/");
         if ("midplay".equals(lane)) {
             try { return new MidplayResumeCheck(client,prefix,true).run(inst,null); }
             finally { client.connectionPool().evictAll(); }
@@ -178,7 +181,8 @@ public final class FixtureDecoder {
                 Object audio=ticket.newInstance(Collections.singletonList(prefix+"audio.mp4"),64000,"mp4a.40.2",args.getString("ai"),args.getString("ax"));
                 Object obs=java.lang.reflect.Proxy.newProxyInstance(loader,new Class[]{listener},(obj,m,v)->{
                     if("onEvent".equals(m.getName())){
-                        if("manifest_indexed".equals(v[0]))manifest.set(true);
+                        if("manifest_indexed".equals(v[0]))
+                            manifest.set(!shortRef || (((Number)v[3]).intValue()==84 && ((Number)v[4]).intValue()==81));
                         String n=String.valueOf(v[0]);
                         int trackId=Boolean.TRUE.equals(v[1])?0:1;
                         if (tail) cut.observe(n,trackId,((Number)v[3]).longValue(),((Number)v[4]).longValue());
@@ -208,7 +212,7 @@ public final class FixtureDecoder {
                 Constructor<?> make=core.getDeclaredConstructor(track,track,long.class,listener,
                     OkHttpClient.class,policy,boolean.class,long.class,int.class);
                 make.setAccessible(true);
-                proxy=(Closeable)make.newInstance(video,audio,supply?48000L:12000L,obs,client,permissions,p2Requested,tail?7500L:0L,api);
+                proxy=(Closeable)make.newInstance(video,audio,shortRef?404000L:supply?48000L:12000L,obs,client,permissions,p2Requested,shortRef?ShortReferenceCompletionCheck.START:tail?7500L:0L,api);
                 require(Boolean.valueOf(p2Active).equals(core.getMethod("optedIntoParallelExperiment").invoke(proxy)),
                     "wrongParallelActivation");
             }else{
@@ -245,8 +249,14 @@ public final class FixtureDecoder {
                 p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"packet-buffering",1L);
                 p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"max-buffer-size",1024L*1024);
             }
+            if(shortRef){
+                // Same analysis and VOD packet budget as the production PlayerActivity.
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT,"analyzeduration",100L);
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"packet-buffering",1L);
+                p.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER,"max-buffer-size",15L*1024*1024);
+            }
             CountDownLatch ready=new CountDownLatch(1),landed=new CountDownLatch(1);
-            if(p2Active) route = new NativeSeek(loader,p);
+            if(p2Active && !shortRef) route = new NativeSeek(loader,p);
             final NativeSeek seekRoute = route;
             p.setOnPreparedListener(m->ready.countDown());
             p.setOnSeekCompleteListener(m->{
@@ -269,6 +279,13 @@ public final class FixtureDecoder {
             boolean vt=false,at=false;
             for(ITrackInfo t:p.getTrackInfo()){vt|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_VIDEO;at|=t.getTrackType()==ITrackInfo.MEDIA_TRACK_TYPE_AUDIO;}
             require(at&&vt,"missingTrack");
+            if(shortRef){
+                String result=ShortReferenceCompletionCheck.run(inst,lane,api,proxy,p,px,manifest,
+                        audioOutput,nativeError,p2Origins,p2Served,p2Fallbacks,p2Retires,p2Active);
+                p.release();p=null;
+                proxy.close();proxy.close();requireLoopbackClosed(loop);proxy=null;
+                return result;
+            }
             p.start();waitFor(px.red,"noRedStartFrame");px.check();require(px.redMs>=start,"noStartFrameTime");
             long old=p.getCurrentPosition();require(old>=0 && old<1500,"seekTooLate");
             aBuf=p.getAudioCachedDuration();vBuf=p.getVideoCachedDuration();

@@ -21,11 +21,14 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.FileOutputStream;
 import java.util.List;
 
-/** One acknowledgement of an independently proved foreign KitKat HOME crash
+/** One acknowledgement of an independently proved foreign KitKat HOME or stock Email crash
  * in the initial real DASH switch observation of the disposable CI fixture.
  * Never used by the application, never retries the assertion or extends its deadline. */
 final class KitkatLauncherCrash {
@@ -35,12 +38,17 @@ final class KitkatLauncherCrash {
     private static final String BEFORE = "DASH_KITKAT_LAUNCHER before=1 systemOwner=true uniqueHomeCrash=true targetAlive=true targetUnfocused=true frameSaved=true";
     private static final String ACTION = "DASH_KITKAT_LAUNCHER acknowledgement=1";
     private static final String AFTER = "DASH_KITKAT_LAUNCHER after=1 sameTarget=true focused=true actualSwitchOff=true";
+    private static final String EMAIL = "com.android.email";
+    private static final String EMAIL_BEFORE = "DASH_KITKAT_EMAIL before=1 systemOwner=true uniqueEmailCrash=true stockSystemApp=true soleUid=true livePid=true targetAlive=true targetUnfocused=true frameSaved=true";
+    private static final String EMAIL_ACTION = "DASH_KITKAT_EMAIL acknowledgement=1";
+    private static final String EMAIL_AFTER = "DASH_KITKAT_EMAIL after=1 sameTarget=true focused=true actualSwitchOff=true";
     private static final Rect SCREEN = new Rect(0, 0, 320, 640);
     private final Instrumentation inst;
     private final Activity activity;
     private final UiAutomation ui;
     private Owner owner;
     private boolean attempted;
+    private boolean emailAcknowledgement;
 
     private KitkatLauncherCrash(Instrumentation inst, Activity activity) {
         this.inst = inst;
@@ -65,11 +73,15 @@ final class KitkatLauncherCrash {
     private static final class Crash {
         final String name, message, close;
         final int uid, pid;
+        final long startTicks;
         Crash(String name, int uid, int pid, String message, String close) {
-            this.name=name; this.uid=uid; this.pid=pid; this.message=message; this.close=close;
+            this(name,uid,pid,message,close,0);
         }
-        boolean same(Crash b) { return b!=null && uid==b.uid && pid==b.pid && name.equals(b.name)
-                && message.equals(b.message) && close.equals(b.close); }
+        Crash(String name, int uid, int pid, String message, String close, long startTicks) {
+            this.name=name; this.uid=uid; this.pid=pid; this.message=message; this.close=close; this.startTicks=startTicks;
+        }
+        boolean same(Crash b) { return b!=null && uid==b.uid && pid==b.pid && startTicks==b.startTicks
+                && name.equals(b.name) && message.equals(b.message) && close.equals(b.close); }
     }
 
     private static String systemText(String key, Object... args) {
@@ -84,7 +96,7 @@ final class KitkatLauncherCrash {
     // API19 AMS reports current same-user fatal/ANR process states without a
     // permission grant. Inspect only name, UID, PID, condition; never messages,
     // stack, package inventory, or raw error reports. Null/multiple is unknown.
-    private Crash currentCrash() {
+    private Crash currentLauncherCrash() {
         Context ctx=inst.getTargetContext();
         PackageManager pm=ctx.getPackageManager();
         Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
@@ -120,6 +132,113 @@ final class KitkatLauncherCrash {
         if (message==null || !message.contains(label) || close==null || wait==null || report==null
                 || close.equals(wait) || close.equals(report)) return null;
         return new Crash(p,e.uid,e.pid,message,close);
+    }
+
+    // API19 has no interactive-window title API. In addition to the unchanged
+    // exact framework message/button and active Android root gates, require the
+    // stock Email APK's sole UID, unique current CRASHED record, and live
+    // matching process/PID/package. A killed process, unavailable API, package
+    // update, shared UID, another error, or disagreement is UNKNOWN (no click).
+    private Crash currentEmailCrash(long deadline) {
+        Context ctx=inst.getTargetContext();
+        PackageManager pm=ctx.getPackageManager();
+        ApplicationInfo email;
+        try { email=pm.getApplicationInfo(EMAIL,0); }
+        catch (PackageManager.NameNotFoundException absent) { return null; }
+        if (email==null || !EMAIL.equals(email.packageName) || !EMAIL.equals(email.processName)
+                || !email.enabled || (email.flags&ApplicationInfo.FLAG_SYSTEM)==0
+                || (email.flags&ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)!=0
+                || !"/system/app/Email.apk".equals(email.sourceDir)
+                || email.uid<=0 || email.uid==Process.myUid()) return null;
+        String[] owners=pm.getPackagesForUid(email.uid);
+        if (owners==null || owners.length!=1 || !EMAIL.equals(owners[0])) return null;
+        CharSequence label=pm.getApplicationLabel(email);
+        if (label==null || !"Email".contentEquals(label)) return null;
+        ActivityManager am=(ActivityManager)ctx.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am==null) return null;
+        List<ActivityManager.ProcessErrorStateInfo> errors=am.getProcessesInErrorState();
+        if (errors==null || errors.size()!=1 || errors.get(0)==null) return null;
+        ActivityManager.ProcessErrorStateInfo e=errors.get(0);
+        if (e.condition!=ActivityManager.ProcessErrorStateInfo.CRASHED || !EMAIL.equals(e.processName)
+                || e.uid!=email.uid || e.pid<=0 || e.pid==Process.myPid()) return null;
+        // In AOSP KitKat getRunningAppProcesses deliberately excludes
+        // app.crashing. Corroborate only the known AMS crash PID's proc identity.
+        // No scanning other PIDs, no environment, no output of raw proc data.
+        long startTicks=emailProcIdentity(e.pid,e.uid,deadline);
+        if (startTicks<=0) return null;
+        String message=systemText("aerr_application",label.toString(),EMAIL);
+        String close=systemText("force_close"), wait=systemText("wait"), report=systemText("report");
+        if (message==null || !message.contains(label) || close==null || wait==null || report==null
+                || close.equals(wait) || close.equals(report)) return null;
+        return new Crash(EMAIL,e.uid,e.pid,message,close,startTicks);
+    }
+
+    private static byte[] readProc(int pid, String member, int limit) throws IOException {
+        // Only callers below can name a member, and only for an AMS-proved positive PID.
+        if (pid<=0 || !("stat".equals(member)||"status".equals(member)||"cmdline".equals(member)))
+            throw new IOException("invalid known crash identity probe");
+        try (FileInputStream in=new FileInputStream(new File("/proc/"+pid+"/"+member));
+             ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+            byte[] buffer=new byte[512];
+            int n;
+            while ((n=in.read(buffer,0,Math.min(buffer.length,limit+1-out.size())))!=-1) {
+                if (n<=0 || out.size()+n>limit) throw new IOException("bounded known crash identity unavailable");
+                out.write(buffer,0,n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    // proc stat field 2 may include spaces and parentheses. Use the final
+    // close parenthesis, then field 3 (state) ... field 22 (starttime).
+    private static long startTicks(int pid) throws IOException {
+        String raw=new String(readProc(pid,"stat",4096),"US-ASCII");
+        String prefix=pid+" (";
+        int close=raw.lastIndexOf(") ");
+        if (!raw.startsWith(prefix)||close<=prefix.length()||!raw.endsWith("\n")) return 0;
+        String[] fields=raw.substring(close+2,raw.length()-1).split(" ");
+        if (fields.length<20 || !fields[0].matches("[RSDTt]")) return 0;
+        for (int i=1;i<20;i++) if (!fields[i].matches("-?[0-9]+")) return 0;
+        if (!fields[19].matches("[0-9]+")) return 0;
+        try { return Long.parseLong(fields[19]); }
+        catch (NumberFormatException invalid) { return 0; }
+    }
+
+    private static long emailProcIdentity(int pid,int uid,long deadline) {
+        try {
+            if (!time(deadline)) return 0;
+            long first=startTicks(pid);
+            if (first<=0||!time(deadline)) return 0;
+            String status=new String(readProc(pid,"status",16384),"US-ASCII");
+            if(!time(deadline)||!status.endsWith("\n"))return 0;
+            int pids=0,tgids=0,uids=0;
+            for (String line:status.split("\n")) {
+                if (line.startsWith("Pid:")) {
+                    if (++pids!=1 || !line.matches("Pid:[ \t]+"+pid+"[ \t]*")) return 0;
+                } else if (line.startsWith("Tgid:")) {
+                    if (++tgids!=1 || !line.matches("Tgid:[ \t]+"+pid+"[ \t]*")) return 0;
+                } else if (line.startsWith("Uid:")) {
+                    String u=Integer.toString(uid);
+                    if (++uids!=1 || !line.matches("Uid:[ \t]+"+u+"[ \t]+"+u+"[ \t]+"+u+"[ \t]+"+u+"[ \t]*")) return 0;
+                }
+            }
+            if (pids!=1||tgids!=1||uids!=1||!time(deadline)) return 0;
+            byte[] cmd=readProc(pid,"cmdline",4096), name=EMAIL.getBytes("US-ASCII");
+            if (cmd.length<=name.length) return 0;
+            for (int i=0;i<name.length;i++) if(cmd[i]!=name[i]) return 0;
+            for (int i=name.length;i<cmd.length;i++) if(cmd[i]!=0) return 0;
+            return time(deadline)&&first==startTicks(pid)&&time(deadline)?first:0;
+        } catch (IOException|SecurityException unavailable) {
+            // API19 proc access may be denied or the dying process may already
+            // have vanished. No guessed identity, no acknowledgement.
+            return 0;
+        }
+    }
+
+    private Crash currentCrash(long deadline) {
+        if(!time(deadline))return null;
+        Crash launcher=currentLauncherCrash();
+        return launcher!=null?launcher:time(deadline)?currentEmailCrash(deadline):null;
     }
 
     private static final class Owner {
@@ -240,16 +359,19 @@ final class KitkatLauncherCrash {
         inst.sendStatus(2,status);
     }
 
+    private String ownerName() { return emailAcknowledgement?"Email":"Launcher"; }
+
     private void saveBefore() throws Exception {
         Bitmap shot=ui.takeScreenshot();
-        if (shot==null) throw new AssertionError("known Launcher blocker screenshot unavailable");
+        if (shot==null) throw new AssertionError("known "+ownerName()+" blocker screenshot unavailable");
         try {
-            File file=new File(inst.getTargetContext().getFilesDir(),"dash-settings-launcher-before.png.b64");
+            File file=new File(inst.getTargetContext().getFilesDir(),emailAcknowledgement
+                    ?"dash-settings-email-before.png.b64":"dash-settings-launcher-before.png.b64");
             if (shot.getWidth()!=320 || shot.getHeight()!=640 || !file.createNewFile())
-                throw new AssertionError("known Launcher blocker frame identity unavailable");
+                throw new AssertionError("known "+ownerName()+" blocker frame identity unavailable");
             try (FileOutputStream raw=new FileOutputStream(file);
                  android.util.Base64OutputStream encoded=new android.util.Base64OutputStream(raw,android.util.Base64.NO_WRAP)) {
-                if (!shot.compress(Bitmap.CompressFormat.PNG,100,encoded)) throw new AssertionError("known Launcher blocker frame save failed");
+                if (!shot.compress(Bitmap.CompressFormat.PNG,100,encoded)) throw new AssertionError("known "+ownerName()+" blocker frame save failed");
             }
         } finally { shot.recycle(); }
     }
@@ -263,38 +385,38 @@ final class KitkatLauncherCrash {
         Dialog observed;
         try {
             first=readOwner();
-            crash=currentCrash();
+            crash=currentCrash(deadline);
             if (first==null || first.focused || crash==null || !time(deadline)) return;
             observed=dialog(crash,first,deadline);
         } catch (RuntimeException unavailable) { return; }
         if (observed==null) return;
         try (Dialog prior=observed) {
             Owner again=readOwner();
-            Crash fresh=currentCrash();
+            Crash fresh=currentCrash(deadline);
             if (!first.same(again) || again.focused || !crash.same(fresh) || !time(deadline)) return;
             try (Dialog same=dialog(fresh,again,deadline)) {
                 if (!prior.same(same) || !time(deadline)) return;
                 // From this point, any failure stays red, including recording or
                 // changed identity. One attempt, no retry, no generic click.
-                attempted=true; owner=first;
+                attempted=true; owner=first; emailAcknowledgement=EMAIL.equals(crash.name);
                 saveBefore();
-                emit(BEFORE);
+                emit(emailAcknowledgement?EMAIL_BEFORE:BEFORE);
                 // A platform Binder/Accessibility call is synchronous and may
                 // return late; an expired budget never authorizes another input.
-                if(!time(deadline))throw new AssertionError("known Launcher blocker exceeded original switch deadline");
+                if(!time(deadline))throw new AssertionError("known "+ownerName()+" blocker exceeded original switch deadline");
                 Owner last=readOwner();
-                Crash still=currentCrash();
+                Crash still=currentCrash(deadline);
                 if (!owner.same(last) || last.focused || !crash.same(still) || !time(deadline))
-                    throw new AssertionError("known Launcher blocker changed before acknowledgement");
+                    throw new AssertionError("known "+ownerName()+" blocker changed before acknowledgement");
                 try (Dialog finalDialog=dialog(still,last,deadline)) {
                     if (!same.same(finalDialog) || !time(deadline)
                             || !node(finalDialog.button,finalDialog.root.getWindowId(),"android.widget.Button",
                                "android:id/button1",still.close,true) || !time(deadline)
                             || !finalDialog.button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                        throw new AssertionError("known Launcher blocker acknowledgement unavailable");
+                        throw new AssertionError("known "+ownerName()+" blocker acknowledgement unavailable");
                 }
-                emit(ACTION);
-                if (!time(deadline)) throw new AssertionError("known Launcher acknowledgement exceeded original switch deadline");
+                emit(emailAcknowledgement?EMAIL_ACTION:ACTION);
+                if (!time(deadline)) throw new AssertionError("known "+ownerName()+" acknowledgement exceeded original switch deadline");
             }
         }
     }
@@ -305,16 +427,16 @@ final class KitkatLauncherCrash {
         if (!attempted) return;
         Owner now=readOwner();
         if (!owner.same(now) || !now.focused || id!=owner.window)
-            throw new AssertionError("original DASH settings owner not restored after known Launcher acknowledgement");
+            throw new AssertionError("original DASH settings owner not restored after known "+ownerName()+" acknowledgement");
     }
 
     // Reached only after the original real CompoundButton checked-state and
     // exact currentWindow gates passed, never from the acknowledgement itself.
     void originalOffObserved(int id, long deadline) {
         if (!attempted) return;
-        if (!time(deadline)) throw new AssertionError("known Launcher acknowledgement exceeded original switch deadline");
+        if (!time(deadline)) throw new AssertionError("known "+ownerName()+" acknowledgement exceeded original switch deadline");
         verifyOwner(id);
-        emit(AFTER);
-        if (!time(deadline)) throw new AssertionError("known Launcher acknowledgement exceeded original switch deadline");
+        emit(emailAcknowledgement?EMAIL_AFTER:AFTER);
+        if (!time(deadline)) throw new AssertionError("known "+ownerName()+" acknowledgement exceeded original switch deadline");
     }
 }
