@@ -29,6 +29,21 @@ This matters because the untouched `scripts/ui/settings-acceptance.sh` runs the
 *candidate* instrumentation against the *baseline* app and then replaces it
 with `install -r`; Android requires one signature for both steps.
 
+## Recommendation card layout on small screens
+
+The two device lanes (API 19 `square`, API 30 `round`) used to build the same
+`-PkitkatWatchUiTest` app and instrumentation APK each. This is the
+single-source profile: the `pair` job builds the candidate once and both lanes
+consume `candidate-app-debug.apk` and `candidate-app-debug-androidTest.apk`.
+The matrix, the fresh `recommend-cards` AVD, the isolated-emulator preflight and
+`scripts/ui/recommend-cards.sh` are unchanged (the 16 device-side lines are
+pinned by hash in the host controls).
+
+The `pair` job keeps its id as display name in both workflows: the service
+binding finds the producer through the Jobs API `name`, which is the display
+name. The first real run of PR #358 gave the job a display name and every lane
+failed closed with "missing or ambiguous producer job".
+
 ## What is bound
 
 `subject.json` is canonical JSON and binds:
@@ -76,13 +91,20 @@ Baseline before the change, from real runs (GitHub `/actions/runs/{id}/jobs`):
 The Gradle cache hit on the primary key in all lanes (449 MB restored per lane);
 the evidence artifacts total 8.2 MB per run.
 
-After the change the build runs once (two app builds and one instrumentation
-build) and every lane downloads about 35 MB and inspects the three APKs instead
-of spending 100-155 seconds on Gradle. Expected from these numbers, **not
-measured**: about 20% fewer job seconds, and a wall-clock cost of the serial
-producer stage, as in the Short-video pilot (job seconds 850 -> 720-749, wall
-5.8 -> 7.5 minutes). Record the real producer, lane and wall times from Actions
-before claiming any saving.
+Recommendation before the change:
+
+| run | event | wall | job seconds | build step seconds | builds |
+|---|---|---|---|---|---|
+| 52951110994 | pull_request | 336 s | 613 | 134+111 = 245 | 2 x (app + test) |
+| 52938170049 | pull_request | 312 s | 570 | 101+115 = 216 | same |
+
+After the change the build runs once and every lane downloads the set and
+inspects its APKs instead of spending 100-155 seconds on Gradle (Settings,
+about 35 MB per lane). Expected from these numbers, **not measured**: about 20%
+fewer job seconds for Settings, and a wall-clock cost of the serial producer
+stage, as in the Short-video pilot (job seconds 850 -> 720-749, wall 5.8 -> 7.5
+minutes). Record the real producer, lane and wall times from Actions before
+claiming any saving.
 
 ## Host controls
 
@@ -93,6 +115,6 @@ python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py' -v
 They cover identity for all three events, bindings, service metadata, archive
 members, forged subjects, manifest/version/signer inspection, the two-build
 debug signer, the build/download/stage flows, the real `download` entry with a
-synthetic service, and the workflow/observer contract with negative controls.
-They do not replace the actual Actions artifact round trip or the Android
-19/21/28/30 lanes.
+synthetic service, the single-source profile, and the workflow/observer contract
+of both workflows with negative controls. They do not replace the actual Actions
+artifact round trip or the Android 19/21/28/30 lanes.

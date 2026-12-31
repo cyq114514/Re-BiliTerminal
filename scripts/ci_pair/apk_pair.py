@@ -1,4 +1,4 @@
-"""One same-run, read-only Debug APK set for the Settings device lanes.
+"""One same-run, read-only Debug APK set for the Settings and Recommendation lanes.
 
 The transfer protocol is the Short-video pilot's (scripts/short-video-ci/pair.py,
 PR #341): the archive is downloaded by its exact immutable ID, checked against
@@ -12,7 +12,8 @@ staging. What differs from the Short-video pair is explicit in PROFILES:
     and the candidate (app + instrumentation APK). The device harness runs the
     candidate instrumentation against the baseline and then replaces it, so
     all three APKs must share one disposable Debug certificate, and the two app
-    APKs must not be the same build.
+    APKs must not be the same build. The Recommendation profile is the
+    single-source shape: one candidate tree, two APKs.
 Nothing here attests a device test result, changes a fixture, or caches APKs.
 """
 import importlib.util
@@ -86,6 +87,24 @@ PROFILES = {
             "candidate-app-debug.apk": APP_APK,
             "candidate-app-debug-androidTest.apk": TEST_APK,
         },
+    },
+    ".github/workflows/recommend-card-layout.yml": {
+        "workflow": ".github/workflows/recommend-card-layout.yml",
+        "key": "recommend",
+        "workflow_name": "Recommendation card layout on small screens",
+        "events": ("pull_request", "workflow_dispatch"),
+        "producer": "pair",
+        "upload_step": "Upload immutable recommendation Debug APK set",
+        "consumer": "layout",
+        "lanes": {("19", "square"), ("30", "round")},
+        "artifact": "recommend-debug-apks-",
+        "evidence": "recommend-cards-pair",
+        "roles": ("candidate",),
+        "baseline": None,
+        "apks": {"candidate": {"candidate-app-debug.apk": APP_APK,
+                               "candidate-app-debug-androidTest.apk": TEST_APK}},
+        "staging": {"candidate-app-debug.apk": APP_APK,
+                    "candidate-app-debug-androidTest.apk": TEST_APK},
     },
 }
 
