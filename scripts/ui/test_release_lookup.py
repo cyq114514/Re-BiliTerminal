@@ -32,6 +32,7 @@ class SyntheticResponse:
         self.headers = message
         self._body = body.encode("utf-8") if isinstance(body, str) else bytes(body)
         self._pos = 0
+        self.closed = False
         self._url = url
 
     def info(self):
@@ -50,7 +51,7 @@ class SyntheticResponse:
         return chunk
 
     def close(self):
-        pass
+        self.closed = True
 
     def flush(self):
         pass
@@ -148,6 +149,8 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
     def test_untrusted_or_malformed_404_fails_closed(self):
         cases = [
             (404, {}, b""),
+            (404, {}, b'{"message":"Not Found","status":"403"}'),
+            (404, {}, b'{"message":"Not Found","status":false}'),
             (404, {}, b"not json"),
             (404, {}, b'{"message":"rate limited"}'),
             (404, {}, b'{"message":"Not Found "}'),
@@ -161,6 +164,19 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
                 lookup, _ = make_lookup(lambda u, h, c, s=status, hs=headers, b=body: (s, hs, b))
                 with self.assertRaises(LOOKUP.LookupError):
                     lookup.release_state(TAG)
+
+    def test_declared_length_must_match_complete_body(self):
+        for status, data, expected in (
+                (404, {"message": "Not Found", "status": "404"}, "absent"),
+                (200, {"tag_name": TAG, "draft": False}, "exists")):
+            body = body_json(data).encode()
+            for length in (str(len(body) + 1), str(LOOKUP.MAX_BODY + 1), "-1", "bad"):
+                with self.subTest(status=status, length=length):
+                    lookup, _ = make_lookup(lambda *_: (status, {"Content-Length": length}, body))
+                    with self.assertRaises(LOOKUP.LookupError):
+                        lookup.release_state(TAG)
+            lookup, _ = make_lookup(lambda *_: (status, {"Content-Length": str(len(body))}, body))
+            self.assertEqual(expected, lookup.release_state(TAG))
 
     def test_http_errors_and_transport_timeouts_fail_closed(self):
         for fault in (401, 403, 429, 500, 502, 503, 301,

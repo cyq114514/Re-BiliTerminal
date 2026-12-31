@@ -63,6 +63,22 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_308 = _reject
 
 
+def _read_body(response):
+    # A bounded HTTPResponse.read() can return a short body without raising.
+    lengths = response.headers.get_all("Content-Length", [])
+    if lengths:
+        if len(lengths) != 1 or "Transfer-Encoding" in response.headers or not re.fullmatch(
+                r"[0-9]+", lengths[0]):
+            _fail("invalid_content_length")
+        size = int(lengths[0])
+        if size > MAX_BODY:
+            _fail("invalid_content_length")
+    body = response.read(MAX_BODY + 1)
+    if lengths and len(body) != size:
+        _fail("incomplete_response")
+    return body
+
+
 def _parse_json_strict(body):
     if not isinstance(body, (bytes, bytearray)) or len(body) > MAX_BODY:
         _fail("invalid_response")
@@ -135,21 +151,16 @@ class ReleaseLookup:
             _fail("invalid_request_url")
         request = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            with self._opener.open(request, timeout=self.timeout) as response:
+            try:
+                response = self._opener.open(request, timeout=self.timeout)
+            except urllib.error.HTTPError as exc:
+                response = exc
+            with response:
                 if response.geturl() != url:
                     _fail("response_url_mismatch")
-                status = response.status
-                body = response.read(MAX_BODY + 1)
+                return response.code, _read_body(response)
         except LookupError:
             raise
-        except urllib.error.HTTPError as exc:
-            if exc.geturl() != url:
-                _fail("response_url_mismatch")
-            try:
-                body = exc.read(MAX_BODY + 1)
-            except Exception:
-                body = b""
-            status = exc.code
         except (TimeoutError, socket.timeout):
             _fail("timeout")
         except urllib.error.URLError as exc:
@@ -158,7 +169,6 @@ class ReleaseLookup:
             _fail("transport_error")
         except Exception:
             _fail("transport_error")
-        return status, body
 
     def _get(self, path, allowed=(200,)):
         url = self._validated_url(path)
@@ -184,7 +194,8 @@ class ReleaseLookup:
         path = "/repos/%s/releases/tags/%s" % (self.repository, urllib.parse.quote(tag, safe=""))
         status, data = self._get(path, allowed=(200, 404))
         if status == 404:
-            if not isinstance(data, dict) or data.get("message") != "Not Found":
+            if (not isinstance(data, dict) or data.get("message") != "Not Found" or
+                    data.get("status", "404") != "404"):
                 _fail("untrusted_404")
             return "absent"
         if not isinstance(data, dict) or type(data.get("tag_name")) is not str or \
