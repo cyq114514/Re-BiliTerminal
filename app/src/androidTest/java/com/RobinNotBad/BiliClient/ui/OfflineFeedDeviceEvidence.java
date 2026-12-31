@@ -411,7 +411,7 @@ final class OfflineFeedDeviceEvidence {
     static boolean inside(Activity a,int x,int y){
         return inside(ScreenProfile.current(a),x,y);
     }
-    private static boolean inside(ScreenProfile.Profile p,int x,int y){
+    static boolean inside(ScreenProfile.Profile p,int x,int y){
         return !p.roundUi||RoundGeometry.isInsideCircle(x,y,p.widthPx/2,p.heightPx/2,Math.max(1,p.radius-2));
     }
     static final class EntryTarget {

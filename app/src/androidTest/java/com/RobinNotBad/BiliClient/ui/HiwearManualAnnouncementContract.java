@@ -697,6 +697,19 @@ final class HiwearManualAnnouncementContract {
         if(height<3||width<8||(long)width*(height+2*margin)>200000)return null;
         int top=pos[1]+text.getTotalPaddingTop()-text.getScrollY()+layout.getLineTop(first);
         int left=pos[0]-margin;
+        // This entire glyph sample runs synchronously on the Activity's main
+        // thread. Query the real display/profile once, not the WindowManager
+        // and preferences for every ink pixel. Revalidate before accepting.
+        final ScreenProfile.Profile profile;
+        final int displayId;
+        if(diagnosticInk==null){
+            android.view.Display display=a.getWindowManager().getDefaultDisplay();
+            if(display==null||display.getDisplayId()<0)return null;
+            displayId=display.getDisplayId();
+            profile=ScreenProfile.current(a);
+            if(profile.widthPx<=0||profile.heightPx<=0||!(profile.density>0)
+                    ||Float.isInfinite(profile.density))return null;
+        }else{profile=null;displayId=-1;}
         // Actual Android Layout draws the wrapped lines; crop only the target line band.
         // Its horizontal margin reveals overhangs rather than clipping them in the mask.
         Bitmap mask=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -717,17 +730,31 @@ final class HiwearManualAnnouncementContract {
                     diagnosticInk.union(px, py, px + 1, py + 1);
                     continue;
                 }
-                if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(a,px,py))return null;
+                if(!shown.contains(px,py)||!OfflineFeedDeviceEvidence.inside(profile,px,py))return null;
                 ink.union(px,py,px+1,py+1);complete++;
             }
-            if(complete<8||ink.isEmpty()||!OfflineFeedDeviceEvidence.inside(a,ink.centerX(),ink.centerY()))return null;
+            if(complete<8||ink.isEmpty()||!OfflineFeedDeviceEvidence.inside(profile,ink.centerX(),ink.centerY()))return null;
             Rect crop=new Rect(ink);crop.inset(-2,-2);
             if(!crop.intersect(left,top,left+width,top+height)||!crop.intersect(shown))return null;
             int[] pixels=new int[crop.width()*crop.height()];
             for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
                 pixels[y*crop.width()+x]=alpha[(crop.top-top+y)*width+crop.left-left+x];
+            ScreenProfile.Profile latest=ScreenProfile.current(a);
+            android.view.Display latestDisplay=a.getWindowManager().getDefaultDisplay();
+            if(latestDisplay==null||latestDisplay.getDisplayId()!=displayId
+                    ||!sameMarkerProfile(profile,latest))return null;
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,pixels);
         }finally{mask.recycle();}
+    }
+
+    private static boolean sameMarkerProfile(ScreenProfile.Profile first,ScreenProfile.Profile last){
+        return first.mode==last.mode&&first.enabled==last.enabled&&first.deviceRound==last.deviceRound
+                &&first.roundUi==last.roundUi&&first.specialPagesRound==last.specialPagesRound
+                &&first.widthPx==last.widthPx&&first.heightPx==last.heightPx
+                &&Float.compare(first.density,last.density)==0&&first.radius==last.radius
+                &&first.contentInsetH==last.contentInsetH&&first.contentInsetV==last.contentInsetV
+                &&first.contentWidth==last.contentWidth&&first.bandHeight==last.bandHeight
+                &&first.topBarSidePadding==last.topBarSidePadding;
     }
     private OfflineFeedDeviceEvidence.EntryTarget glyph(Activity a,TextView text,String marker) {
         OfflineFeedDeviceEvidence.EntryTarget[] result={null};
@@ -765,19 +792,30 @@ final class HiwearManualAnnouncementContract {
         try{
             while(SystemClock.uptimeMillis()<until){
                 polls++;
+                long pollStart=SystemClock.uptimeMillis();
                 int id=ownedWindow(a);
+                long ownerBefore=SystemClock.uptimeMillis();
                 if(id>=0)owners++;
                 OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                long glyphBefore=SystemClock.uptimeMillis();
                 if(target!=null)targets++;
-                markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString());
+                markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString())
+                        +" ownerBeforeMs="+(ownerBefore-pollStart)+" glyphBeforeMs="+(glyphBefore-ownerBefore);
                 if(target!=null){
                     Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
+                    long captured=SystemClock.uptimeMillis();
+                    markerPaintDiagnostic+=" captureMs="+(captured-glyphBefore);
                     if(frame!=null){
                         boolean retain=false;
                         try{
                             OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
+                            long glyphAfter=SystemClock.uptimeMillis();
                             double[] score=target.score(frame);
+                            long scored=SystemClock.uptimeMillis();
                             int after=ownedWindow(a);
+                            long ownerAfter=SystemClock.uptimeMillis();
+                            markerPaintDiagnostic+=" glyphAfterMs="+(glyphAfter-captured)+" scoreMs="+(scored-glyphAfter)
+                                    +" ownerAfterMs="+(ownerAfter-scored)+" iterationMs="+(ownerAfter-pollStart);
                             frames++;
                             boolean same=target.same(latest)&&after==id;
                             if(same)stable++;

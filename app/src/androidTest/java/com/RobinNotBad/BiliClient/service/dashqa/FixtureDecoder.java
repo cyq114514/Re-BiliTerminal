@@ -109,16 +109,8 @@ public final class FixtureDecoder {
 
     private static void requireLoopbackClosed(String url) throws Exception {
         int port = new java.net.URI(url).getPort();
-        long end = SystemClock.elapsedRealtime() + 2000;
-        do {
-            try (java.net.Socket socket = new java.net.Socket()) {
-                socket.connect(new java.net.InetSocketAddress("127.0.0.1", port), 100);
-            } catch (java.net.ConnectException closed) {
-                return;
-            }
-            SystemClock.sleep(30);
-        } while (SystemClock.elapsedRealtime() < end);
-        throw new AssertionError("indexedListenerStillAcceptingAfterClose");
+        LoopbackClosureCheck.requireClosed(port, Build.VERSION.SDK_INT,
+                SystemClock::elapsedRealtime, SystemClock::sleep);
     }
 
     public static String run(Instrumentation inst, Bundle args)throws Exception {
