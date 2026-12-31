@@ -2,7 +2,7 @@ name: CI
 
 # 触发面：
 #   - push main：规范检查 + Debug 编译 + JVM 单元测试（不发版，也不更新官网）
-#   - pull_request → main：同上；纯文档变更跳过（paths-ignore）
+#   - pull_request → main：所有 PR 执行规范、编译、JVM；已核验原本跳过的纯 Markdown 仅免新增 UI
 #   - push tag v*：额外进入 release job，release 成功后按节奏部署官网：
 #       · Netlify（主站）：每 4 个 release 部署一次（线上 deploy-manifest.json 作记录器）
 #       · GitHub Pages（备用站）：每次 release 都部署（不占 Netlify 额度）
@@ -25,11 +25,8 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
-    # PR 只跳过纯文档变更；push/tag 不加 paths 过滤，避免影响发版判断
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'site/**'
+    # 不在 workflow 层跳过文档：所有 PR 都保留规范、编译、JVM 检查。
+    # 已核验原本完全跳过的纯文档 PR 可仅不新增模拟器；见 prepare-matrix。
   schedule:
     # 每周日 18:00 UTC（周一 02:00 Asia/Shanghai）跑完整 4 设备矩阵
     - cron: '0 18 * * 0'
@@ -186,6 +183,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_ui: ${{ steps.matrix.outputs.has_ui }}
+      ui_scope: ${{ steps.matrix.outputs.ui_scope }}
       cache_pilot: ${{ steps.cache-scope.outputs.decision }}
     steps:
       - name: 检出代码
