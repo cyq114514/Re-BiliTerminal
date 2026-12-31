@@ -77,8 +77,9 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 ### 2.4 专项工作流在同一 run 内复用 Debug APK
 
 部分专项的多个设备 Job 原本各自重复构建同一份 Debug APK。`KitKat short-video playback`
-（`short-video-legacy.yml`，PR #341）与 `Settings upgrade and watch UI`
-（`settings-acceptance.yml`）改为由一个 `pair` Job 构建一次并上传，设备 Job 按
+（`short-video-legacy.yml`，PR #341）、`Settings upgrade and watch UI`
+（`settings-acceptance.yml`）与 `Recommendation card layout on small screens`
+（`recommend-card-layout.yml`）改为由一个 `pair` Job 构建一次并上传，设备 Job 按
 **不可变 artifact ID** 下载，在打开 ZIP 之前核对 GitHub 的 run / producer attempt / Job /
 上传步骤与归档摘要，再逐项复核 APK 的角色、来源提交、配方、工具链、签名者与版本，通过后
 才放回原安装路径。producer 失败时设备 Job 必须失败，不会变成 skipped 的绿灯；没有跨 run
