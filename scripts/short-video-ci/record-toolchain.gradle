@@ -1,0 +1,26 @@
+// Observe the actual Gradle/AGP configuration, without adding or changing build tasks.
+import groovy.json.JsonOutput
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    def android = app.extensions.getByName('android')
+    def agp = app.extensions.getByName('androidComponents').pluginVersion.version
+    if (!app.hasProperty('kitkatWatchUiTest') ||
+            ['kitkatIjkTest', 'watchVideoPickerTest', 'mySpaceGridTest', 'emuArm64'].any { app.hasProperty(it) }) {
+        throw new GradleException('Not the exact KitKat Watch Debug recipe')
+    }
+    def destination = new File(System.getenv('SHORT_PAIR_TOOLCHAIN'))
+    if (destination.exists()) {
+        throw new GradleException('Existing short-video toolchain receipt')
+    }
+    def receipt = [
+        agp: agp,
+        gradle: gradle.gradleVersion,
+        java_vendor: System.getProperty('java.vendor'),
+        java_version: System.getProperty('java.version'),
+        java_runtime: System.getProperty('java.runtime.version'),
+        compile_sdk: android.compileSdk,
+        build_tools: android.buildToolsVersion
+    ]
+    destination.setText(JsonOutput.toJson(receipt), 'UTF-8')
+}
