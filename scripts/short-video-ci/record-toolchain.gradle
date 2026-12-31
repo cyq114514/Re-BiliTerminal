@@ -1,0 +1,75 @@
+// Observe the actual Gradle/AGP configuration, without adding or changing build tasks.
+import groovy.json.JsonOutput
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    def android = app.extensions.getByName('android')
+    def agp = app.extensions.getByName('androidComponents').pluginVersion.version
+    if (!app.hasProperty('kitkatWatchUiTest') ||
+            ['kitkatIjkTest', 'watchVideoPickerTest', 'mySpaceGridTest', 'emuArm64'].any { app.hasProperty(it) }) {
+        throw new GradleException('Not the exact KitKat Watch Debug recipe')
+    }
+    def destination = new File(System.getenv('SHORT_PAIR_TOOLCHAIN'))
+    if (destination.exists()) {
+        throw new GradleException('Existing short-video toolchain receipt')
+    }
+    def receipt = [
+        agp: agp,
+        gradle: gradle.gradleVersion,
+        java_vendor: System.getProperty('java.vendor'),
+        java_version: System.getProperty('java.version'),
+        java_runtime: System.getProperty('java.runtime.version'),
+        compile_sdk: android.compileSdk,
+        build_tools: android.buildToolsVersion
+    ]
+    destination.setText(JsonOutput.toJson(receipt), 'UTF-8')
+
+    // The producer has just created an empty private Android prefs directory.
+    // Record the actual selected debug config before ValidateSigningDebug can
+    // create its key. Never read the passwords or pass key material to CI.
+    def signerStage = 'home'
+    try {
+        def home = new File(System.getenv('ANDROID_USER_HOME'))
+        def expected = new File(home, 'debug.keystore')
+        if (!home.isDirectory() || home.absoluteFile != home.canonicalFile) {
+            throw new GradleException('Unexpected disposable debug home')
+        }
+        signerStage = 'debug-config'
+        def selected = android.buildTypes.getByName('debug').signingConfig
+        def declared = android.signingConfigs.getByName('debug')
+        def alias = selected?.keyAlias
+        if (selected?.name != 'debug' || declared?.name != 'debug' ||
+                !(alias ==~ /[A-Za-z]+/) || !alias.equalsIgnoreCase('AndroidDebugKey') ||
+                declared.keyAlias != alias) {
+            throw new GradleException('Unexpected disposable debug signing config')
+        }
+        signerStage = 'debug-path'
+        if (selected.storeFile?.absoluteFile != expected.absoluteFile ||
+                declared.storeFile?.absoluteFile != expected.absoluteFile ||
+                selected.storeFile.canonicalFile != expected.canonicalFile ||
+                Files.exists(expected.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw new GradleException('Unexpected disposable debug signer path')
+        }
+        signerStage = 'receipt'
+        def signerReceipt = new File(home, 'selected-debug-signer.json').toPath()
+        Files.createFile(signerReceipt, PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString('rw-------')))
+        Files.writeString(signerReceipt, JsonOutput.toJson([
+            schema: 1,
+            build_type: 'debug',
+            config: selected.name,
+            alias: alias,
+            store_file: selected.storeFile.absolutePath,
+            key_absent_before_build: true
+        ]), StandardCharsets.UTF_8, StandardOpenOption.WRITE)
+    } catch (Exception ignored) {
+        // Do not expose a selected path/alias or exception with private details.
+        throw new GradleException('Unable to verify the disposable debug signing selection: ' + signerStage)
+    }
+
+}
