@@ -124,7 +124,73 @@ class PassiveCloseProbe {
         sample(g,p,a,r,f,resumed,destroyed,attached,focused,motion,begin,begin+1);
         check(!g.complete(begin+2) && g.failure(end).equals(expected), expected);
     }
+    static ClannadCloseGate attachedInitial() {
+        ClannadCloseGate g=fresh();
+        check(g.signal("initial",begin),"initial");
+        sample(g,page,about,root,family,true,true,true,false,false,begin,begin+92);
+        check(!g.complete(begin+92),"attached initial passed");
+        return g;
+    }
+    static void finalPending(Object p, Object a, Object r, Object f,
+                             boolean resumed, boolean destroyed, boolean attached, boolean focused,
+                             boolean motion, String expected) {
+        ClannadCloseGate g=attachedInitial();
+        long finalAt=end-ClannadCloseGate.FINAL_SAMPLE_LEAD_MS;
+        check(g.requestFinalSample(finalAt),"final observation not requested");
+        sample(g,p,a,r,f,resumed,destroyed,attached,focused,motion,finalAt,finalAt+1);
+        check(!g.complete(finalAt+1) && g.failure(end).equals(expected),expected);
+        check(!g.requestFinalSample(finalAt+2) && !g.startSample(finalAt+2),"final observation repeated");
+    }
     public static void main(String[] args) {
+        long finalAt=end-ClannadCloseGate.FINAL_SAMPLE_LEAD_MS;
+        ClannadCloseGate silent=attachedInitial();
+        check(silent.waitBudget(begin+92)==finalAt-begin-92,"wrong final wake point");
+        check(!silent.requestFinalSample(finalAt-1),"early final observation");
+        check(silent.requestFinalSample(finalAt),"missing one final observation");
+        check(!silent.requestFinalSample(finalAt+1),"duplicate final observation");
+        normal(silent,finalAt+1);
+        check(silent.complete(finalAt+1) && !silent.complete(end),"silent exact close/late caller");
+        check(silent.diagnostics().contains("posts=2 samples=2") &&
+              silent.diagnostics().contains("finalConsidered=true finalPosted=true"),"not exactly one extra observation");
+
+        finalPending(page,about,root,family,true,true,true,false,false,"页面视图仍挂在窗口上");
+        finalPending(new Object(),about,root,family,true,true,false,false,false,"页面观察对象已变化");
+        finalPending(page,new Object(),root,family,true,true,false,false,false,"页面观察对象已变化");
+        finalPending(page,about,new Object(),family,true,true,false,false,false,"页面观察对象已变化");
+        finalPending(page,about,root,new Object(),true,true,false,false,false,"页面观察对象已变化");
+        finalPending(page,about,root,family,false,true,false,false,false,"关于页未保持 RESUMED");
+        finalPending(page,about,root,family,true,false,false,false,false,"页面还没有销毁（isFinishing=true）");
+        finalPending(page,about,root,family,true,true,false,true,false,"页面仍持有窗口焦点");
+        finalPending(page,about,root,family,true,true,false,false,true,"页面仍有动画运行中");
+
+        ClannadCloseGate lateStart=attachedInitial();
+        check(lateStart.requestFinalSample(finalAt),"final queued");
+        check(!lateStart.startSample(end) && !lateStart.complete(end),"late final read");
+        ClannadCloseGate lateFinish=attachedInitial();
+        check(lateFinish.requestFinalSample(finalAt),"final queued");
+        sample(lateFinish,page,about,root,family,true,true,false,false,false,end-1,end);
+        check(!lateFinish.complete(end-1)&&!lateFinish.complete(end),"late final completion");
+        ClannadCloseGate expired=attachedInitial();
+        check(!expired.requestFinalSample(end),"post-deadline final request");
+
+        ClannadCloseGate event=attachedInitial();
+        check(event.signal("real detach",finalAt-1),"real event pending");
+        check(!event.requestFinalSample(finalAt),"duplicate event and final post");
+        normal(event,finalAt);
+        check(event.complete(finalAt) && event.diagnostics().contains("posts=2 samples=2"),"event coalescing");
+        ClannadCloseGate observing=attachedInitial();
+        check(observing.signal("real detach",finalAt-1) && observing.startSample(finalAt-1),"real sample underway");
+        check(!observing.requestFinalSample(finalAt),"duplicate while sampling");
+        observing.observe(page,about,root,family,true,true,true,false,false,false,finalAt-1,finalAt);
+        check(observing.complete(finalAt),"ongoing event lost");
+        ClannadCloseGate done=fresh();
+        check(done.signal("initial",begin),"initial"); normal(done,begin);
+        check(!done.requestFinalSample(finalAt),"completed gate got extra work");
+        ClannadCloseGate cancelledFinal=attachedInitial();cancelledFinal.cancel();
+        check(!cancelledFinal.requestFinalSample(finalAt),"cancelled got final");
+        ClannadCloseGate rejectedFinal=attachedInitial();rejectedFinal.postRejected();
+        check(!rejectedFinal.requestFinalSample(finalAt),"rejected got final");
+
         for (long delay : new long[]{0,7900,7950,7999}) {
             ClannadCloseGate g = fresh();
             check(g.signal("actual event", begin+delay), "on-time event rejected");
@@ -233,6 +299,8 @@ class PassiveCloseProbe {
         # No production/idle API, repeated main-post polling, or second Back.
         self.assertEqual(observer.count("main.post(sample)"), 1)
         self.assertIn("gate.wait(left);", observer)
+        self.assertIn("postRequested(gate.requestFinalSample(now));", observer)
+        self.assertIn("long left = gate.waitBudget(now);", observer)
         for forbidden in ("waitForIdle", "postDelayed", "SystemClock.sleep", "pressBack(", "activityIdle("):
             self.assertNotIn(forbidden, observer)
         for bound in ("registerActivityLifecycleCallbacks(this)", "root.addOnAttachStateChangeListener(this)",
@@ -413,6 +481,14 @@ class ObserverProbe {
         Thread thread=new Thread(task); thread.setDaemon(true);thread.start();
         Handler.awaitPost(); return task;
     }
+    static void clockWake(ClannadPassiveCloseObserver watch,long time) throws Exception {
+        // Model the timed condition wake without sleeping for the 7.5s Android
+        // deadline. This is a host scheduler control, not a lifecycle event.
+        java.lang.reflect.Field field=ClannadPassiveCloseObserver.class.getDeclaredField("gate");
+        field.setAccessible(true);
+        Object gate=field.get(watch);
+        synchronized(gate){SystemClock.now=time;gate.notifyAll();}
+    }
     public static void main(String[] args) throws Exception {
         Application app=new Application();
         Activity page=new Activity(app),about=new Activity(app);
@@ -483,6 +559,42 @@ class ObserverProbe {
                 "late callback inspected or accepted actual state");
         }
         cleaned(third,app);
+
+        SystemClock.now=0; // the same observed no-event gap, controlled in host only
+        for (boolean silentlyDetached : new boolean[]{true,false}) {
+            Activity silent=new Activity(app),silentAbout=new Activity(app);
+            try(ClannadPassiveCloseObserver watch=observer(silent,silentAbout)){
+                watch.register();watch.beforeBack();
+                ActivityLifecycleMonitorRegistry.resumed=silentAbout;
+                silent.destroyed=true;silent.focus=false;silent.root.attached=true;
+                int initialPosts=Handler.posts;
+                FutureTask<String> result=start(watch,1000);
+                Handler.drain();
+                check(!result.isDone() && Handler.size()==0 && Handler.posts==initialPosts+1,
+                      "initial attached sample");
+                long last=1000+8000-ClannadCloseGate.FINAL_SAMPLE_LEAD_MS;
+                if(silentlyDetached){
+                    // The independent gate must discover actual closed state even
+                    // when no listener notification arrives in this host control.
+                    silent.root.attached=false;silent.family.attached=false;
+                }
+                clockWake(watch,last);
+                Handler.awaitPost();
+                check(Handler.posts==initialPosts+2 && Handler.size()==1,"one final actual post");
+                Handler.drain();
+                if(silentlyDetached){
+                    check(result.get(1,TimeUnit.SECONDS)==null,"silent exact close missed");
+                }else{
+                    check(!result.isDone(),"attached final sample accepted");
+                    clockWake(watch,9000);
+                    check(result.get(1,TimeUnit.SECONDS).equals("页面视图仍挂在窗口上"),
+                          "still attached at final observation not red");
+                }
+                check(Handler.posts==initialPosts+2 && Handler.size()==0,"extra final post");
+            }
+            cleaned(silent,app);
+            SystemClock.now=0;
+        }
 
         Activity cleanupFail=new Activity(app), cleanupAbout=new Activity(app);
         int attempts=app.unregisterAttempts;

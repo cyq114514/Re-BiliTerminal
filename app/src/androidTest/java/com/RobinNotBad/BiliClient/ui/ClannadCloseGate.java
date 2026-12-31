@@ -3,8 +3,12 @@ package com.RobinNotBad.BiliClient.ui;
 /** Test-only policy: a lifecycle event is a hint, never proof of closure. */
 final class ClannadCloseGate {
     static final long CLOSE_MS = 8000;
+    // One safety observation for a silent/missed relevant event, still inside
+    // the original absolute gate. Leave 500 ms for the ordinary main queue.
+    static final long FINAL_SAMPLE_LEAD_MS = 500;
     private final Object page, about, root, family;
     private boolean backIssued, begun, cancelled, queued, sampling, rejected;
+    private boolean finalConsidered, finalPosted;
     private long backAt, beganAt, deadline, sampleStart, signalAt, queuedAt;
     private long completeAt = -1, lastSampleAt = -1, maxQueueMs, maxReadMs;
     private int signals, posts, samples;
@@ -45,6 +49,24 @@ final class ClannadCloseGate {
         queuedAt = now;
         posts++;
         return true;
+    }
+
+    /** At most one final observation; never replay a pending/complete event. */
+    synchronized boolean requestFinalSample(long now) {
+        if (!begun || cancelled || rejected || finalConsidered || now >= deadline
+                || now < deadline - FINAL_SAMPLE_LEAD_MS || complete(now)) return false;
+        finalConsidered = true;
+        if (queued || sampling) return false; // existing actual observation suffices
+        finalPosted = signal("final-before-deadline", now);
+        return finalPosted;
+    }
+
+    /** Wake once at the last bounded observation point, otherwise at the original deadline. */
+    synchronized long waitBudget(long now) {
+        long left = remaining(now);
+        if (left <= 0 || finalConsidered) return left;
+        long untilFinal = deadline - FINAL_SAMPLE_LEAD_MS - now;
+        return untilFinal > 0 ? Math.min(left, untilFinal) : left;
     }
 
     synchronized void postRejected() {
@@ -126,7 +148,8 @@ final class ClannadCloseGate {
                 + " lastSampleStart=" + sampleStart + " lastSample=" + lastSampleAt
                 + " maxQueueMs=" + maxQueueMs + " maxReadMs=" + maxReadMs
                 + " pending=" + pending + " queued=" + queued + " sampling=" + sampling
-                + " complete=" + completeAt;
+                + " complete=" + completeAt + " finalConsidered=" + finalConsidered
+                + " finalPosted=" + finalPosted;
     }
 
     synchronized void cancel() {

@@ -85,9 +85,13 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
                 for (;;) {
                     long now = SystemClock.elapsedRealtime();
                     if (gate.complete(now)) return null;
-                    long left = gate.remaining(now);
+                    if (gate.remaining(now) <= 0) return gate.failure(now);
+                    // Normal relevant events remain the primary trigger. If the
+                    // state is silent, take one final exact in-budget observation.
+                    postRequested(gate.requestFinalSample(now));
+                    long left = gate.waitBudget(now);
                     if (left <= 0) return gate.failure(now);
-                    // A real pending event signals this condition; no main polling.
+                    // No periodic main polling and no deadline extension.
                     gate.wait(left);
                 }
             } catch (InterruptedException e) {
@@ -100,10 +104,13 @@ final class ClannadPassiveCloseObserver implements AutoCloseable,
 
     String diagnostics() { return gate.diagnostics(); }
 
+    private void postRequested(boolean requested) {
+        if (requested && !main.post(sample)) gate.postRejected();
+    }
+
     private void signal(String cause) {
         synchronized (gate) {
-            if (gate.signal(cause, SystemClock.elapsedRealtime()) && !main.post(sample))
-                gate.postRejected();
+            postRequested(gate.signal(cause, SystemClock.elapsedRealtime()));
         }
     }
 
