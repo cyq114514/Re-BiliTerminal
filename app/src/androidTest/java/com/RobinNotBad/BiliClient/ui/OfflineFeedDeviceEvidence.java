@@ -286,6 +286,75 @@ final class OfflineFeedDeviceEvidence {
         }
         // END OFFLINE ENTRY OVERLAP DIAGNOSTIC
 
+        // API 30 cached AccessibilityWindowInfo fields only, on an ALREADY
+        // rejected rectangle overlap. Never changes the decision or queries a
+        // fresh root/window. The active registry ID is not the decor's ID.
+        private static String entryOverlapWithRegion(Rect path,Rect bounds,int layer,int ownerLayer,
+                android.view.accessibility.AccessibilityWindowInfo owner,Rect ownerBounds,
+                android.view.accessibility.AccessibilityWindowInfo competitor,int from,int to) {
+            String original=entryOverlapFailure(path,bounds,layer,ownerLayer);
+            if(Build.VERSION.SDK_INT<30||original.equals(ENTRY_OVERLAP_ASSERTION))return original;
+            try{return original+EntryRegion30.describe(owner,ownerBounds,competitor,bounds,path,from,to);}
+            catch(Throwable unavailable){return original+" [entry-region-v2 type=unknown display=unknown owner-path=unknown"
+                    +" owner-decor=unknown path=unknown down=unknown moves=unknown]";}
+        }
+
+        @androidx.annotation.RequiresApi(30)
+        private static final class EntryRegion30 {
+            private static String type(int value) {
+                switch(value) {
+                    case android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION:return "application";
+                    case android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD:return "input-method";
+                    case android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM:return "system";
+                    case android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY:return "accessibility-overlay";
+                    case android.view.accessibility.AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER:return "split-screen-divider";
+                    default:return "unknown";
+                }
+            }
+            private static String result(String type,String display,String owner,String path,String down,String moves) {
+                return " [entry-region-v2 type="+type+" display="+display+" owner-path="+owner
+                        +" owner-decor=unknown path="+path+" down="+down+" moves="+moves+"]";
+            }
+            private static String unknown(String type,String display) {
+                return result(type,display,"unknown","unknown","unknown","unknown");
+            }
+            static String describe(android.view.accessibility.AccessibilityWindowInfo owner,Rect ownerBounds,
+                    android.view.accessibility.AccessibilityWindowInfo competitor,Rect competitorBounds,
+                    Rect path,int from,int to) {
+                try {
+                    if(owner==null||competitor==null||owner==competitor||ownerBounds==null||competitorBounds==null
+                            ||path==null||((long)path.right-path.left)!=1||path.top!=Math.min(from,to)
+                            ||(long)path.bottom!=(long)Math.max(from,to)+1
+                            ||Math.abs((long)to-from)>Integer.MAX_VALUE/7)return unknown("unknown","unknown");
+                    String kind=type(competitor.getType());
+                    int ownerDisplay=owner.getDisplayId(),otherDisplay=competitor.getDisplayId();
+                    if(ownerDisplay<0||otherDisplay<0)return unknown(kind,"unknown");
+                    if(ownerDisplay!=otherDisplay)return unknown(kind,"different");
+                    android.graphics.Region ownerRegion=new android.graphics.Region();
+                    android.graphics.Region competitorRegion=new android.graphics.Region();
+                    owner.getRegionInScreen(ownerRegion);
+                    competitor.getRegionInScreen(competitorRegion);
+                    // Check the same cached objects agree with the bounds that
+                    // caused rejection. Empty/inconsistent evidence is unknown.
+                    if(ownerRegion.isEmpty()||competitorRegion.isEmpty()
+                            ||!ownerBounds.equals(ownerRegion.getBounds())
+                            ||!competitorBounds.equals(competitorRegion.getBounds()))return unknown(kind,"same");
+                    android.graphics.Region missing=new android.graphics.Region(path);
+                    String coverage=missing.op(ownerRegion,android.graphics.Region.Op.DIFFERENCE)?"incomplete":"covered";
+                    android.graphics.Region overlap=new android.graphics.Region(competitorRegion);
+                    boolean hit=overlap.op(path,android.graphics.Region.Op.INTERSECT);
+                    boolean down=competitorRegion.contains(path.left,from);
+                    int moves=0;
+                    // Same integer sample positions as reach(); still only a
+                    // description of the planned gesture, not actual input.
+                    for(int n=1;n<=7;n++)if(competitorRegion.contains(path.left,from+(to-from)*n/7))moves++;
+                    if(!hit&&(down||moves>0))return unknown(kind,"same");
+                    return result(kind,"same",coverage,hit?"intersects":"disjoint",down?"hit":"miss",
+                            moves==7?"all":moves==0?"none":"some");
+                }catch(Throwable unavailable){return unknown("unknown","unknown");}
+            }
+        }
+
         void requirePath(Activity a,int x,int from,int to) {
             android.view.accessibility.AccessibilityNodeInfo active=ui.getRootInActiveWindow();
             assertNotNull("no actual active window for round entry drag",active);
@@ -300,10 +369,13 @@ final class OfflineFeedDeviceEvidence {
             try {
                 Rect path=new Rect(x,Math.min(from,to),x+1,Math.max(from,to)+1);
                 int ownerLayer=Integer.MIN_VALUE; int matches=0;
+                android.view.accessibility.AccessibilityWindowInfo owner=null;
+                Rect ownerBounds=null;
                 for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()==activeId){
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
                     assertTrue("actual round entry path outside active app window",w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
                             &&w.isActive()&&bounds.contains(path));ownerLayer=w.getLayer();matches++;
+                    owner=w;ownerBounds=bounds;
                 }
                 assertEquals("actual round entry active app window absent or ambiguous",1,matches);
                 for(android.view.accessibility.AccessibilityWindowInfo w:windows){
@@ -312,7 +384,7 @@ final class OfflineFeedDeviceEvidence {
                     if(layer<ownerLayer)continue;
                     Rect bounds=new Rect();w.getBoundsInScreen(bounds);
                     boolean overlap=Rect.intersects(path,bounds);
-                    assertFalse(overlap?entryOverlapFailure(path,bounds,layer,ownerLayer):ENTRY_OVERLAP_ASSERTION,overlap);
+                    assertFalse(overlap?entryOverlapWithRegion(path,bounds,layer,ownerLayer,owner,ownerBounds,w,from,to):ENTRY_OVERLAP_ASSERTION,overlap);
                 }
             } finally {for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
             main(()->assertTrue("actual cache owner lost focus before guarded round drag",
