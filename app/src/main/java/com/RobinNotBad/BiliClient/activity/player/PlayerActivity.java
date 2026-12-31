@@ -322,6 +322,22 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         return indexedDashCore != null ? indexedDashCore.demand() : dashProxy != null ? dashProxy.demand() : null;
     }
 
+    /** Sample eligibility applies ONLY to the current Indexed DASH native/proxy pair. */
+    private boolean mayObserveIndexedCompletion(IjkMediaPlayer player, IndexedDashCore core, long generation) {
+        if (core == null || core != indexedDashCore || player == null || player != ijkPlayer
+                || destroyed || !isPrepared || !isPlaying || userPaused || finishWatching || playerError
+                || refreshingSource || !isOnlineVideo || isLiveMode || isThirdPartyPlayback || isAudioOnlyMode
+                || dashAudio == null || castStarted || questionShown || pendingPausedSeekMs >= 0 || foregroundRepaintResumePosition >= 0
+                || pausedRepaintPlayer != null || seekHoldTargetMs >= 0 || !seekGuard.isSettled(generation)) return false;
+        IndexedDashSeekQueue q = indexedDashSeekQueue;
+        return q == null || indexedDashSeekPlayer == player && !q.isAwaitingNative();
+    }
+
+    private DashReadFailure prematureIndexedStop() {
+        DashReadFailure demand = indexedDashCore == null || ijkPlayer == null ? null : dashDemand();
+        return demand != null && demand.isPrematureNativeStop() ? demand : null;
+    }
+
     private void submitNativeSeek(IjkMediaPlayer player,long position) {
         DashReadFailure demand = dashDemand();
         if (demand != null && player == ijkPlayer) demand.reset();
@@ -1756,7 +1772,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             } else if (isPlaying) {
                 playerPause();
             } else {
-                playerResume();
+                playerResume(true);
             }
             return;
         }
@@ -1815,7 +1831,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 else if (isPlaying)
                     playerPause();
                 else
-                    playerResume();
+                    playerResume(true);
                 showcon();
             }
         } else {
@@ -3075,7 +3091,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
 
     private void repaintPausedFrame(boolean confirmForegroundFrame) {
         if (destroyed || inBackground || !isPrepared || isPlaying || isLiveMode
-                || isAudioOnlyMode || !hasPlaybackSurface() || ijkPlayer == null) return;
+                || isAudioOnlyMode || !hasPlaybackSurface() || ijkPlayer == null
+                || prematureIndexedStop() != null) return;
         finishPausedRepaint();
         long position = pendingPausedSeekMs >= 0 ? pendingPausedSeekMs : video_now;
         long target = video_all > 0 ? Math.min(position, video_all - 1L) : position;
@@ -3650,6 +3667,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // Native accurate seek to duration emits completion, not MEDIA_SEEK_COMPLETE.
             // If the user already moved away from the end, honor that target before auto-advance.
             IndexedDashSeekQueue q = indexedDashSeekQueue;
+            boolean indexedSeekWasPending = q != null && indexedDashSeekPlayer == iMediaPlayer && q.isAwaitingNative();
             if (q != null && indexedDashSeekPlayer == iMediaPlayer && q.onNativeComplete()) {
                 if (isPlaying && !userPaused) iMediaPlayer.start();
                 return;
@@ -3660,6 +3678,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 finishPausedRepaint();
                 return;
             }
+            // Repeated completion on an already-latched Indexed decoder is not a new episode end.
+            if (prematureIndexedStop() != null) return;
             firstFrameLoading.finish();
             clearBuffering();
             if (isLiveMode) {
@@ -3686,6 +3706,30 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 playerPause(false);
                 dashCoreEvent("interrupted", observed, video_all, 0);
                 return;
+            }
+            final IndexedDashCore completedCore = indexedDashCore;
+            final long completedSeek = seekGuard.generation();
+            // A completed demuxer can also drain cleanly with no outstanding Range gap.
+            // Use the existing background samples, not a synchronous native read here.
+            if (failed != null && completedCore != null && failed == completedCore.demand()
+                    && !indexedSeekWasPending && mayObserveIndexedCompletion(ijkPlayer, completedCore, completedSeek)) {
+                int recovery = -1;
+                synchronized (failed) {
+                    if (iMediaPlayer == ijkPlayer && completedCore == indexedDashCore && seekGuard.isSettled(completedSeek)) {
+                        recovery = failed.stopIfPrematureIndexedCompletion(failed.generation(), completedSeek,
+                                video_all, videoDurationMs, SystemClock.elapsedRealtime());
+                        if (recovery >= 0) {
+                            video_now = recovery;
+                            video_now_last = recovery;
+                        }
+                    }
+                }
+                if (recovery >= 0) {
+                    finishWatching = false;
+                    playerPause(false);
+                    dashCoreEvent("premature_completion", recovery, video_all, 0);
+                    return;
+                }
             }
             finishWatching = true;
             
@@ -4516,6 +4560,12 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     long generation = seekGuard.generation();
                     if (destroyed || player == null || !isPrepared || !isPlaying
                             || !seekGuard.isSettled(generation)) return;
+                    final IndexedDashCore sampledCore = indexedDashCore;
+                    final DashReadFailure sampledDemand = sampledCore == null ? null : sampledCore.demand();
+                    final long sampledTicket = sampledDemand == null ? -1 : sampledDemand.generation();
+                    final boolean indexedEligible = sampledDemand != null
+                            && mayObserveIndexedCompletion(player, sampledCore, generation);
+                    final long readStartedAt = sampledDemand == null ? -1 : SystemClock.elapsedRealtime();
                     int position = (int) player.getCurrentPosition();
                     if (player != ijkPlayer || !seekGuard.isSettled(generation)) return;
                     long sampledAt = SystemClock.elapsedRealtime();
@@ -4532,7 +4582,20 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                         }
                     }
                     if (shouldHoldSeekPosition(position) || !seekGuard.isSettled(generation)) return;
-                    video_now = position;
+                    if (sampledDemand != null) {
+                        // No queue or native lock while holding this per-proxy evidence lock.
+                        final boolean settled = indexedEligible && mayObserveIndexedCompletion(player, sampledCore, generation);
+                        synchronized (sampledDemand) {
+                            if (player != ijkPlayer || sampledCore != indexedDashCore || !seekGuard.isSettled(generation)
+                                    || sampledTicket != sampledDemand.generation() || sampledDemand.isPrematureNativeStop()) return;
+                            if (settled) sampledDemand.observeIndexedPosition(sampledTicket, generation,
+                                    position, readStartedAt, sampledAt);
+                            else sampledDemand.discardIndexedPosition(sampledTicket);
+                            video_now = position;
+                        }
+                    } else {
+                        video_now = position;
+                    }
                     if (video_now_last != video_now) { // 检测进度是否在变动
                         video_now_last = video_now;
                         maybeReportProgress();
@@ -4651,7 +4714,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             if (wantCard && manual != null && clipSkipText != null)
                 clipSkipText.setText("跳过" + manual.displayName());
             if (hintNow && hint != null) MsgUtil.showMsg("即将进入" + hint.displayName() + "（仅显示，不自动跳过）");
-            if (target > 0) {
+            if (target > 0 && prematureIndexedStop() == null) {
                 seekToPosition(target);
                 Logu.w("clip-skip", "自动跳过至 " + target + "ms");
             }
@@ -5886,7 +5949,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             playerPause();
         } else {
             finishPausedRepaint();
-            if (video_all > 0 && video_now >= video_all - 250) {
+            if (prematureIndexedStop() == null && video_all > 0 && video_now >= video_all - 250) {
                 pendingPausedSeekMs = -1;
                 if (interactionData != null && interactionData.edges != null &&
                     interactionData.edges.questions != null && !questionShown) {
@@ -5901,7 +5964,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                     Logu.v("播完重播");
                 }
             }
-            playerResume();
+            playerResume(true);
         }
         autohideReset();
     }
@@ -6489,6 +6552,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     }
 
     private void playerResume() {
+        playerResume(false);
+    }
+
+    private void playerResume(boolean explicitPlay) {
         if (isLiveMode) {
             if (!isPlaying && (isPrepared || playerError || liveReconnectDeferred)) {
                 if (playerError && liveRouteAttempt != null) liveRouteAttempt.resetForManualRetry();
@@ -6497,6 +6564,19 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             return;
         }
         finishPausedRepaint();
+        // A gapless premature native end leaves a drained demuxer, not a failed Range.
+        // Rebuild the same stream on explicit play only. A newer paused seek takes priority.
+        DashReadFailure premature = prematureIndexedStop();
+        if (premature != null) {
+            if (!explicitPlay || destroyed || isFinishing() || !isPrepared || !userPaused || finishWatching
+                    || playerError || refreshingSource || isAudioOnlyMode || castStarted) return;
+            IndexedDashSeekQueue q = indexedDashSeekQueue;
+            if (q != null && (indexedDashSeekPlayer != ijkPlayer || q.isAwaitingNative())) return;
+            if (seekGuard.isSeeking() && pendingPausedSeekMs < 0 && foregroundRepaintResumePosition < 0) return;
+            long target = premature.prematureResumeTarget(pendingPausedSeekMs, foregroundRepaintResumePosition);
+            if (target >= 0) retryAfterPlayerError(target);
+            return;
+        }
         // Seeking the drained single-file demuxer can leave its failed input
         // open without another Range. Reopen the same source once on resume,
         // after retiring its proxy and native owner via the normal retry path.
@@ -7123,7 +7203,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             public void onPlay() {
                 runOnUiThread(() -> {
                     if (!isPlaying) {
-                        playerResume();
+                        playerResume(true);
                         updateMediaSessionPlaybackState();
                     }
                 });

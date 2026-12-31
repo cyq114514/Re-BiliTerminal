@@ -24,11 +24,13 @@ build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
 ui-prepare 生成 UI 设备矩阵        PR 2 台 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
-test-apk   workflow_dispatch    签名测试包，不是无凭据的普通 PR 测试
-release    仅 tag v*              原有发布链（签名/资源冒烟/Release/update.json）
-deploy-site   仅 tag v*（每 4 个 release）  Netlify 主站部署（记录器闸门见 §5.1）
-pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发版都部署）
+cache-pilot 部分 PR 的离线缓存试点
+release    仅可信仓库 v* tag 创建型 push   既有发布链（未迁入独立签名控制器）
+deploy-site   tag 创建型 push 的 Release 成功（每 4 个 release）/ main 手动勾选 deploy_netlify
+pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_pages
 ```
+
+> **安全止血说明（2026-12-31 返修）**：当前 PR 只做最小源码止血，不提供新的发布特权入口。`test-apk` 已从通用 `CI` 移除；同 tag 补发与回滚暂无可靠授权入口，旧 tag 手动 dispatch 路径已排除且发现既有 Release 直接失败；完整独立签名/发布/部署控制器仍待设计审核。以下 `if` 条件只是防误触，不能阻止有写权限者修改 workflow 读取仓库级 secrets——真实隔离依赖受保护 Environment、Ruleset 与 secrets 迁移，尚未配置。
 
 | Job | 触发 | 超时 | 关键动作 | 失败意味着 |
 |---|---|---|---|---|
@@ -37,9 +39,9 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 | `unit-test` | 全部触发 | 25m | `./gradlew :app:testDebugUnitTest --stacktrace`；汇总 XML；上传报告 | 测试失败（真实代码缺陷或测试代码缺陷） |
 | `ui-prepare` | 非 tag | 5m | 按事件生成 AVD 矩阵（PR 圆屏+小屏；main 标准+方屏；schedule/dispatch 全部） | 矩阵脚本/事件分支错误 |
 | `ui-smoke` | 矩阵非空 | 40m/设备 | 独占 runner+AVD；安装 build artifact；执行 `UiSmokeTest`；上传截图/Logcat/XML/HTML/差异 | UI 失败或模拟器基础设施失败（报告区分） |
-| `release` | 仅 `refs/tags/v*` | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；测试/规范失败会阻止发布 |
-| `deploy-site` | tag 发布成功 / 手动勾选 `deploy_netlify` | 20m | 读线上 `deploy-manifest.json` → `scripts/site/should-deploy.sh` 判断 → `scripts/site/assemble.sh` → `netlify deploy --prod` → 回读 manifest 校验 | 到了部署节奏但 Netlify 部署失败（secrets 缺失/额度耗尽） |
-| `pages-deploy` | tag 发布成功 | 15m | `gh release download update.json` → `assemble.sh pages` → `upload-pages-artifact` → `deploy-pages` | Pages 未启用（Settings → Pages）、或产物组装失败 |
+| `release` | 仅可信仓库 `v*` tag 的创建型 `push`（排除手动 tag dispatch/强制更新/删除） | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；任一日常 job 失败或 tag 条件不符会阻止发布；同 tag 已有 Release 直接失败 |
+| `deploy-site` | 可信仓库 tag 创建型 push 且 Release 成功 / 可信 main 手动勾选 `deploy_netlify` | 20m | 读线上 `deploy-manifest.json` → `scripts/site/should-deploy.sh` 判断 → `scripts/site/assemble.sh` → `netlify deploy --prod` → 回读 manifest 校验 | 到了部署节奏但 Netlify 部署失败（secrets 缺失/额度耗尽） |
+| `pages-deploy` | 可信仓库 tag 创建型 push 且 Release 成功 / 可信 main 手动勾选 `deploy_pages` | 15m | `gh release download update.json` → `assemble.sh pages` → `upload-pages-artifact` → `deploy-pages` | Pages 未启用（Settings → Pages）、或产物组装失败 |
 
 `build` 与 `unit-test` **并行**、互不 `needs`：编译失败与测试失败在 Actions 页面上是两条独立结果，
 不会因为其中一个失败而看不到另一个的真实状态。`release` 现为 `needs: [build, checks, unit-test]`：任一日常 job 失败，release 不会执行。
@@ -47,20 +49,20 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 ### 2.1 触发面
 
 - `push` → `main`：完整日常 CI。
-- `push` → tag `v*`：日常 CI + 发布链。
+- `push` → tag `v*`：日常 CI + 既有发布链；只有可信仓库的创建型 tag push 能满足 `release`/部署 job 的源码级条件（这不是真实权限执法）。
 - `pull_request` → `main`：当变更全部匹配 `docs/**`、`**.md` 或 `site/**` 时，当前 `ci.yml` 不启动。这是路径过滤，不是风险判定：`site/**` 包含可执行的官网 JavaScript、CSS 和页面，需要针对变更另验站点行为；主 CI 未跑不等于官网通过。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
-- `workflow_dispatch`：手动启动 `CI` 会运行带签名与业务凭据的 `test-apk`。`ui_devices` 只筛 UI 作业，不关闭签名；不要对不受信任分支使用此入口。选 `v*` tag 还会进入发布链。普通候选走自动 PR 检查或经审核的无凭据专项。
-  另有布尔输入 `deploy_netlify`：勾选后跳过「每 4 个 release」的闸门，直接部署 Netlify 官网（取 `releases/latest` 的 tag），用于错别字等紧急文案修正。
-  以及 `deploy_pages`：手动部署 GitHub Pages 备用站（同样取 `releases/latest` 的 tag）。
+- `workflow_dispatch`：手动启动 `CI` 只做无凭据回归（`ui_devices` 筛 UI 设备），**不再包含签名测试包 `test-apk`**；tag dispatch 不进入 `release`。`deploy_netlify`/`deploy_pages` 仅允许可信 `main` 上的手动部署（保留紧急刷新文案能力）。
+- 同 tag 补发/回滚：旧 `workflow_dispatch` tag 重发路径已排除；同 tag 已有 Release 时 `release` 直接失败；**暂无受支持的补发/回滚入口**，待独立授权控制器与受保护 Environment 迁移后再启用。
+- 私密签名可覆盖 QA：继续由独立 `qa/*` 分支固定 commit/tree/branch + 官方 signer 核验 + 加密 `.cms` 工作流交付，不产出公开 APK artifact，不依赖 `ci.yml` 的 `test-apk`。
 
 ### 2.2 并发、缓存、权限
 
 - `concurrency.group = ci-${{ github.ref }}`：同一 ref 连推时取消旧任务；**tag 发布不取消**（`cancel-in-progress` 对 tag 为 false），避免两条发布链互相覆盖。
 - `actions/setup-java@v4` 的 `cache: gradle` 复用 `~/.gradle/caches`；SDK 由 runner 预装 + `scripts/ci-prepare-sdk.sh` 补齐 platform 33。
-- 顶层 `permissions: contents: read`；只有 tag-only 的 `release` job 单独申请 `contents: write`，
-  `pages-deploy` 单独申请 `pages: write` + `id-token: write`（其余 job 仍只读）。
-- 普通 PR/main push 的测试不注入签名、部署或业务凭据。签名与业务凭据同时用于 `release` 和手动 `test-apk`；不要向 fork、普通 PR、不受信任的构建脚本、日志或 QA 产物传递凭据。
+- 顶层 `permissions: contents: read`；只有 tag 发布专用 `release` job 单独申请 `contents: write`，`pages-deploy` 单独申请 `pages: write` + `id-token: write`（其余 job 仍只读）。
+- 普通 PR/main/手动回归的测试 job 不引用 secrets；签名与业务凭据仍只存在于 `release` job，部署 secrets 仅存在于 `deploy-site`/`pages-deploy` job。所有 checkout 均设置 `persist-credentials: false`。
+- **未解决风险**：`release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets，且未接入完整 RC 证据/受保护 Environment；普通 CI 与发布仍处于同一 workflow。完整迁移方案见 `docs/audit/ci-2.1-stopgap-and-controller-20261231.md`，在迁移前不得将当前发布路径视为已授权的生产发布控制。
 
 ### 2.3 产物与日志
 
@@ -143,16 +145,18 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
 
 ## 5. 发布链（P0 门禁）
 
-- 只有 tag `v*` 会进入 `release` job；普通 PR/main push 永远拿不到写权限与 secrets。
+- `release` job 仅当可信仓库、`push` 事件、`ref_type == tag`、`refs/tags/v*`、`created == true`、`forced == false`、`deleted == false` 全部满足时才可能执行；普通 PR/main push 拿不到写权限与 secrets。**这些是 YAML 条件，不是真实权限执法**。
 - `release` 依赖 `[build, checks, unit-test]`：任一日常 job 失败，发布不执行。
 - 发版前置校验 `scripts/check-release.sh`（任一 FAIL 即中止）：
   - tag 必须严格等于 `v<versionName>`（历史 `-fix`/`fix` tag 白名单放行，base 版本仍需一致）；
-  - 新 tag 的 `versionCode` 必须大于当前最新 Release；同 tag 补发跳过递增检查；
+  - 新 tag 的 `versionCode` 必须大于当前最新 Release；
+  - 同 tag 已有 Release 时直接失败：旧同 tag 静默补发路径已停用，补发需独立授权控制器（尚未提供）；
   - 签名 4 个 secrets 必须齐全，正式 tag **禁止 unsigned 发布**。
-- 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致。
-- 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）供 tag `release` 与手动 `test-apk` 使用；普通 `build`、`unit-test`、`ui-smoke` 不需要它们。
-- `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；Release 资源冒烟（教程插图 ≥6）保留。
-- `update.json` 生成/上传逻辑未改；签名缺失不再是“降级发布”，而是直接失败。
+- 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致；release 资源冒烟（教程插图 ≥6）保留；**不再上传原始签名 APK artifact**（仅附加到 GitHub Release）；`release` job 不保存 Gradle 缓存，并以 `always()` 清理 `local.properties`、`$HOME/release.jks` 与 `/tmp` 临时 APK。
+- **同 tag 拒绝在写入端同样 fail-closed**：`scripts/release-lookup.py` 仅把可信 JSON 404 视为不存在，403/429/5xx/超时/畸形响应/重复键/NaN 一律失败；显式拒绝所有重定向（300/301/302/303/305/306/307/308），请求前校验 canonical `https://api.github.com/repos/cyq114514/Re-BiliTerminal/...` 路径、响应 URL 必须与请求一致，tag ref/annotated tag 身份及 SHA 类型与精确 40 位格式严格绑定；`发版前置校验` 与 `附加到 GitHub Release` 都拒绝非 `absent`；真正创建前再次核验 `GITHUB_REPOSITORY`、`ref`、`git rev-parse HEAD == GITHUB_SHA` 与远端 `tag-commit == GITHUB_SHA`，拒绝 unsigned APK，使用 `gh release create --verify-tag`，无任何 `--clobber`/覆盖上传分支，`update.json` 上传不带覆盖；中途失败会留下部分 Release 并需人工清理（非原子发布仍为未解决阻塞，由第二阶段控制器处理）。
+- 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）仅由 tag `release` job 使用；普通 `checks`/`build`/`unit-test`/`ui-smoke`/`cache-pilot` 不需要它们。手动 `test-apk` 已移除。
+- `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；`update.json` 生成/上传逻辑未改；签名缺失直接失败。
+- **未解决迁移阻塞（不得当作已授权生产发布控制）**：当前 `release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 回归证据、仍用 `gh release` 多步写入（非原子发布）；受保护 Environment、Ruleset、secrets 迁移与独立签名/发布/部署控制器设计见 [../audit/ci-2.1-stopgap-and-controller-20261231.md](../audit/ci-2.1-stopgap-and-controller-20261231.md)，需维护者明确批准后另行实施。
 - **不要**在普通测试 job 里执行发布动作，也不要把 release secrets 提升到 workflow 级 `env`。
 
 > 关于 `BuildConfig` 里的静态凭据：`DANDAN_APP_ID`/`DANDAN_APP_SECRET`/`BGM_PROXY_AUTH`/`BGM_RB_SECRET` 都会打进 APK，
@@ -171,7 +175,7 @@ pages-deploy  仅 tag v*                    GitHub Pages 备用站（每次发�
   判断「比它更新的 release 数（含当前）是否 ≥ 4」。
 - **为什么不用 release 总数取模**：撤销/删除 Release 会让总数前移，节奏会整体错位（本项目 2026-11-21 撤销过 v1.4.0）。
 - **保守分支**：读不到 manifest，或记录里的 tag 已不在 release 列表（被撤销）→ 照常部署。宁可多花一次额度，也不让官网停在旧文案。
-- **同 tag 补发**：`LAST_TAG == TAG` 直接跳过，不重复消耗额度；要同步文案就用手动 `deploy_netlify`。
+- **同 tag 补发**：`LAST_TAG == TAG` 直接跳过，不重复消耗额度；要同步文案就在可信 `main` 手动运行 `CI` 并勾选 `deploy_netlify`（旧 Release tag 源码不用于手动刷新）。
 - **降频不影响版本号**：`/api/update.json` 是 Functions 运行时回源 `releases/latest`（`netlify/functions/update.mjs`），
   与站点文案新旧无关；页面上的版本号与下载链接永远是最新 Release。
 - **Pages 没有 Functions**：产物里的 `api/update.json` 是部署时从当前 Release 资产复制来的静态快照，

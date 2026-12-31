@@ -82,7 +82,7 @@ def event(name="pull_request"):
                                  "base": {"ref": "main", "sha": B, "repo": repo},
                                  "head": {"sha": H, "repo": {"id": 999, "full_name": "fork/test"}}}}
     if name == "push":
-        return {"repository": repo, "ref": "feature/settings-reglass", "after": M}
+        return {"repository": repo, "ref": "refs/heads/feature/settings-reglass", "after": M}
     return {"repository": repo, "ref": "main"}
 
 
@@ -322,6 +322,10 @@ class IdentityTests(unittest.TestCase):
                     ("push", event("push"), dict(environment("push"), GITHUB_WORKFLOW_REF=REF + "@refs/heads/other")),
                     ("push", mutate(event("push"), (("after",), H)), environment("push")),
                     ("push", mutate(event("push"), (("ref",), "other")), environment("push")),
+                    ("push", mutate(event("push"), (("ref",), "feature/settings-reglass")), environment("push")),
+                    ("push", mutate(event("push"), (("ref",), "refs/tags/v1.6.1")),
+                     dict(environment("push"), GITHUB_REF="refs/tags/v1.6.1",
+                          GITHUB_WORKFLOW_REF=REF + "@refs/tags/v1.6.1")),
                     ("push", mutate(event("push"), (("after",), None)), environment("push")),
                     ("workflow_dispatch", mutate(event(), (("ref",), "dev")), environment("workflow_dispatch")),
                     ("workflow_dispatch", mutate(event(), (("repository", "id"), 99)), environment("workflow_dispatch")),

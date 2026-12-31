@@ -3,20 +3,20 @@ name: CI
 # 触发面：
 #   - push main：规范检查 + Debug 编译 + JVM 单元测试（不发版，也不更新官网）
 #   - pull_request → main：同上；纯文档变更跳过（paths-ignore）
-#   - push tag v*：额外进入 release job，release 成功后按节奏部署官网：
-#       · Netlify（主站）：每 4 个 release 部署一次（线上 deploy-manifest.json 作记录器）
-#       · GitHub Pages（备用站）：每次 release 都部署（不占 Netlify 额度）
-#   - schedule：每周完整 UI 矩阵（圆屏/方屏手表 + 小屏/标准手机），不阻断发版
-#   - workflow_dispatch：手动跑完整 CI；可选 ui_devices 只跑指定 UI 设备；
-#     勾选 deploy_netlify 可强制立刻部署 Netlify 主站，勾选 deploy_pages 可手动部署
-#     GitHub Pages 备用站（取最新 Release 的 site/ 内容）
+#   - push tag v*：仅“创建型 push”可进入现有 release job（排除手动 tag dispatch/强制更新/删除）
+#   - schedule：每周完整 UI 矩阵（圆屏/方屏手表 + 小屏/标准手机）
+#   - workflow_dispatch：无凭据手动回归 CI（ui_devices）；官网手动部署输入仅允许可信 main
 #
-# 降低部署频率不影响版本号：官网 /api/update.json 是 Functions 运行时回源 GitHub 最新
-# Release（netlify/functions/update.mjs），不会因为站点文案很久没重新部署而停在旧版本。
+# 安全止血（源码级，不等于真实权限隔离）：
+#   - 通用 workflow_dispatch 不再包含签名测试包 test-apk；私密可覆盖签名 QA 由独立
+#     qa/* 分支的固定源码 + 官方 signer 核验 + 加密 .cms 流程交付，不产出公开 APK。
+#   - 普通 CI job 不引用 secrets；签名/业务 secrets 仅保留在既有 tag release job；
+#     部署 secrets 仅保留在既有官网部署 job。
+#   - 同 tag 补发无可靠授权入口：旧 workflow_dispatch tag 重发路径已排除，release 发现
+#     同 tag 已有 Release 时直接失败；补发/完整发布控制器待独立设计审核后再迁移。
+#   - 以上 if 条件只是防误触，不能阻止有写权限者修改 workflow 读取仓库级 secrets；
+#     真实隔离需受保护 Environment / Ruleset / secrets 迁移（尚未配置）。
 #
-# 权限最小化：workflow 默认只读；发布需要的 contents: write 只挂在 tag 专用的 release job 上，
-# Pages 需要的 pages/id-token 只挂在 pages-deploy 上。
-# 普通 PR/main push 不接触任何 secrets，也不执行 Release 发布 / 官网部署。
 # Netlify 侧已停止自动构建（netlify.toml 里 ignore 也兜底跳过）。
 
 on:
@@ -71,6 +71,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 配置 JDK 17（含 Gradle 缓存）
         uses: actions/setup-java@v4
@@ -100,6 +102,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 配置 JDK 17（含 Gradle 缓存）
         uses: actions/setup-java@v4
@@ -142,6 +146,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 配置 JDK 17（含 Gradle 缓存）
         uses: actions/setup-java@v4
@@ -191,6 +197,7 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # The watch opt-in reads the PR merge checkout and its head parent.
           fetch-depth: 2
       - name: 生成矩阵
@@ -238,6 +245,7 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           # The watch opt-in reads the PR merge checkout and its head parent.
           fetch-depth: 2
 
@@ -388,91 +396,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # 手动触发的「测试包」：注入签名与全部凭据（Bangumi / 弹弹play）、产出签名 APK 上传 artifact，
-  # 但**不创建 Release、不部署官网、不改 versionCode** —— 仅用于真机验证凭据相关功能。
-  # 用法：Actions → CI → Run workflow（可选分支）→ 下载 artifact test-apk-<run_number>。
-  test-apk:
-    name: 测试包（手动 / 含凭据 / 不发版）
-    if: github.event_name == 'workflow_dispatch'
-    needs: [checks]
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      - name: 配置 JDK 17（含 Gradle 缓存）
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-          cache: gradle
-
-      - name: 准备 Android SDK（platform 33 / build-tools）
-        run: ./scripts/ci-prepare-sdk.sh
-
-      - name: 写入构建配置（签名 + Bangumi + 弹弹play 凭据）
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          ALIAS_NAME: ${{ secrets.ALIAS_NAME }}
-          ALIAS_PASSWORD: ${{ secrets.ALIAS_PASSWORD }}
-          BGM_PROXY_AUTH: ${{ secrets.BGM_PROXY_AUTH }}
-          BGM_RB_SECRET: ${{ secrets.BGM_RB_SECRET }}
-          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
-          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
-        run: |
-          set -Eeuo pipefail
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ] || [ -z "$ALIAS_NAME" ] || [ -z "$ALIAS_PASSWORD" ]; then
-            echo "::error::签名 secrets 不完整，无法产出可安装的测试包"
-            exit 1
-          fi
-          {
-            echo "sdk.dir=$ANDROID_HOME"
-            echo "$KEYSTORE_B64" | base64 -d > "$HOME/release.jks"
-            echo "KEY_PATH=$HOME/release.jks"
-            echo "KEY_PASSWORD=$KEY_PASSWORD"
-            echo "ALIAS_NAME=$ALIAS_NAME"
-            echo "ALIAS_PASSWORD=$ALIAS_PASSWORD"
-            if [ -n "$BGM_PROXY_AUTH" ]; then
-              echo "BGM_PROXY_AUTH=$BGM_PROXY_AUTH"
-            fi
-            if [ -n "$BGM_RB_SECRET" ]; then
-              echo "BGM_RB_SECRET=$BGM_RB_SECRET"
-            fi
-            if [ -n "$DANDAN_APP_ID" ] && [ -n "$DANDAN_APP_SECRET" ]; then
-              echo "DANDAN_APP_ID=$DANDAN_APP_ID"
-              echo "DANDAN_APP_SECRET=$DANDAN_APP_SECRET"
-            fi
-          } > local.properties
-          if [ -z "$DANDAN_APP_ID" ] || [ -z "$DANDAN_APP_SECRET" ]; then
-            echo "::warning::未配置 DANDAN_APP_ID / DANDAN_APP_SECRET，测试包不会有第三方弹幕"
-          fi
-          # 只打印键名，值一律抹掉
-          sed -E 's/(KEY_PASSWORD|ALIAS_PASSWORD|BGM_PROXY_AUTH|BGM_RB_SECRET|DANDAN_APP_ID|DANDAN_APP_SECRET)=.*/\1=***/' local.properties
-
-      - name: 构建测试包（Release 变体、同签名、versionCode 不变）
-        run: ./gradlew :app:assembleRelease --stacktrace
-
-      - name: 校验签名
-        run: |
-          set -Eeuo pipefail
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs "$APK" | head -6
-
-      - name: 上传测试包
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-apk-${{ github.run_number }}
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
   release:
     name: 发布（tag）
-    # 只有 tag 推送才进入发布链；普通 PR / main push 永远不会拿到写权限与 secrets
-    if: startsWith(github.ref, 'refs/tags/v')
+    # 仅可信仓库中 v* tag 的创建型 push 可进入；排除手动 tag dispatch、强制更新与删除。
+    # 注意：这是源码级防误触，不是真实权限隔离；真实隔离待受保护 Environment/Ruleset 迁移。
+    if: >-
+      github.repository == 'cyq114514/Re-BiliTerminal' &&
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.event.created == true &&
+      github.event.forced == false &&
+      github.event.deleted == false
     needs: [build, checks, unit-test]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -481,13 +416,14 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: 配置 JDK 17（含 Gradle 缓存）
+      - name: 配置 JDK 17（release job 不保存 Gradle 缓存，避免含凭据构建缓存外泄）
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
 
       - name: 准备 Android SDK（platform 33 / build-tools）
         run: ./scripts/ci-prepare-sdk.sh
@@ -508,25 +444,30 @@ jobs:
           VERSION_NAME=$(grep -m1 -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' app/build.gradle | grep -oE '[0-9]+' | head -1)
           PREVIOUS_VERSION_CODE=""
-          # 已存在同 tag 的 Release：视为补发，允许沿用 versionCode；新 tag 必须递增。
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "已存在 $TAG 的 Release，按同 tag 补发处理：跳过 versionCode 递增校验"
-          else
-            LATEST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)
-            if [ -n "$LATEST_TAG" ]; then
-              TMPDIR=$(mktemp -d)
-              trap 'rm -rf "$TMPDIR"' EXIT
-              if gh release download "$LATEST_TAG" --pattern update.json --dir "$TMPDIR" --clobber -R "$GITHUB_REPOSITORY" 2>/dev/null; then
-                PREVIOUS_VERSION_CODE=$(jq -r '.versionCode // empty' "$TMPDIR/update.json" 2>/dev/null || true)
-              fi
-              if [ -z "$PREVIOUS_VERSION_CODE" ]; then
-                B64=$(gh api "repos/$GITHUB_REPOSITORY/contents/app/build.gradle?ref=$LATEST_TAG" --jq '.content' 2>/dev/null || true)
-                if [ -n "$B64" ]; then
-                  PREVIOUS_VERSION_CODE=$(printf '%s' "$B64" | base64 -d 2>/dev/null | grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' | grep -oE '[0-9]+' | head -1)
-                fi
-              fi
-              echo "最新 Release $LATEST_TAG 的 versionCode=${PREVIOUS_VERSION_CODE:-未知}"
+          # 同 tag 补发没有可靠授权入口：旧 workflow_dispatch tag 重发已排除；
+          # 仅可信 HTTP 404 视为不存在；403/429/5xx/超时/畸形响应均 fail-closed。
+          STATE=$(python3 -B scripts/release-lookup.py release-state "$TAG") || {
+            echo "::error::无法可信确认 $TAG 的 Release 状态（403/429/5xx/超时均拒绝继续）"
+            exit 1
+          }
+          if [ "$STATE" != "absent" ]; then
+            echo "::error::已存在 $TAG 的 Release 或状态异常；同 tag 补发需独立授权的发布控制器（尚未启用），拒绝静默重发"
+            exit 1
+          fi
+          LATEST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)
+          if [ -n "$LATEST_TAG" ]; then
+            TMPDIR=$(mktemp -d)
+            trap 'rm -rf "$TMPDIR"' EXIT
+            if gh release download "$LATEST_TAG" --pattern update.json --dir "$TMPDIR" -R "$GITHUB_REPOSITORY" 2>/dev/null; then
+              PREVIOUS_VERSION_CODE=$(jq -r '.versionCode // empty' "$TMPDIR/update.json" 2>/dev/null || true)
             fi
+            if [ -z "$PREVIOUS_VERSION_CODE" ]; then
+              B64=$(gh api "repos/$GITHUB_REPOSITORY/contents/app/build.gradle?ref=$LATEST_TAG" --jq '.content' 2>/dev/null || true)
+              if [ -n "$B64" ]; then
+                PREVIOUS_VERSION_CODE=$(printf '%s' "$B64" | base64 -d 2>/dev/null | grep -m1 -E '^[[:space:]]*versionCode[[:space:]]' | grep -oE '[0-9]+' | head -1)
+              fi
+            fi
+            echo "最新 Release $LATEST_TAG 的 versionCode=${PREVIOUS_VERSION_CODE:-未知}"
           fi
           TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" \
             PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" ./scripts/check-release.sh
@@ -613,32 +554,43 @@ jobs:
           echo "release 包内教程插图数量：$N/6"
           [ "$N" -ge 6 ] || { echo "::error::release 包缺少教程插图（$N/6），检查 res/raw/keep.xml"; exit 1; }
 
-      - name: 上传 Release 包
-        uses: actions/upload-artifact@v4
-        with:
-          name: Re-BiliTerminal-release
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 7
-
       - name: 附加到 GitHub Release（不存在则自动创建）
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -Eeuo pipefail
+          # 真正创建前重新核验可信身份、精确 tag 与 SHA（防 tag 竞态/可变 ref）。
+          test "$GITHUB_REPOSITORY" = "cyq114514/Re-BiliTerminal"
+          test "$GITHUB_REF_TYPE" = "tag"
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          TAG_SHA=$(python3 -B scripts/release-lookup.py tag-commit "$TAG") || {
+            echo "::error::无法可信核验 tag $TAG 的精确 SHA"
+            exit 1
+          }
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG 指向的 SHA 与已核验提交不一致"
+            exit 1
+          fi
+          STATE=$(python3 -B scripts/release-lookup.py release-state "$TAG") || {
+            echo "::error::无法可信确认 $TAG 的 Release 状态（403/429/5xx/超时均拒绝继续）"
+            exit 1
+          }
+          if [ "$STATE" != "absent" ]; then
+            echo "::error::已存在 $TAG 的 Release 或状态异常；拒绝覆盖/补发"
+            exit 1
+          fi
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           if echo "$APK" | grep -q "unsigned"; then
-            NAME="Re-BiliTerminal-${TAG}-release-unsigned.apk"
-          else
-            NAME="Re-BiliTerminal-${TAG}-release.apk"
+            echo "::error::正式发布不允许 unsigned APK"
+            exit 1
           fi
+          NAME="Re-BiliTerminal-${TAG}-release.apk"
           cp "$APK" "/tmp/$NAME"
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "/tmp/$NAME" --clobber -R "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "/tmp/$NAME" -R "$GITHUB_REPOSITORY" \
-              --title "Re：哔哩终端 ${TAG}" --generate-notes
-          fi
+          # 只创建不存在的新 Release；--verify-tag 要求远端 tag 仍存在，禁止覆盖分支。
+          gh release create "$TAG" "/tmp/$NAME" -R "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Re：哔哩终端 ${TAG}" --generate-notes
 
           # versionCode 以**已构建 APK** 为准（与包体强一致）；解析失败才回退 build.gradle，并显式告警
           AAPT2=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -1)
@@ -673,7 +625,14 @@ jobs:
                 --arg htmlUrl "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
                 '{versionCode: (($versionCode | tonumber)? // 0), versionName: $versionName, sha256: $sha256, size: $size, fileName: $fileName, notes: $notes, htmlUrl: $htmlUrl}' \
             > update.json
-          gh release upload "$TAG" update.json --clobber -R "$GITHUB_REPOSITORY"
+          # 不覆盖既有资产：重复上传必须失败，由人工/后续控制器处理，禁止静默覆盖。
+          gh release upload "$TAG" update.json -R "$GITHUB_REPOSITORY"
+
+      - name: 清理临时凭据与构建配置
+        if: always()
+        run: |
+          set -u
+          rm -f -- local.properties "$HOME/release.jks" /tmp/Re-BiliTerminal-v*-release*.apk /tmp/update.json || true
 
   # Job E：官网部署（Netlify）——每 4 个 release 一次。
   #
@@ -687,11 +646,25 @@ jobs:
   deploy-site:
     name: 官网部署（Netlify / 每 4 个 release）
     needs: [release]
-    # tag 发版要求 release 成功；手动强制部署时 release 被 skip，必须用 always() 兜住
+    # 自动部署仅绑定可信仓库 tag 创建型 push 的成功 Release；
+    # 手动部署仅允许可信 main（保留紧急刷新文案能力）；others 不进入含部署 secrets 的 job。
     if: |-
+      github.repository == 'cyq114514/Re-BiliTerminal' &&
       always() && (
-        (startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.deploy_netlify)
+        (
+          github.event_name == 'push' &&
+          github.ref_type == 'tag' &&
+          startsWith(github.ref, 'refs/tags/v') &&
+          github.event.created == true &&
+          github.event.forced == false &&
+          github.event.deleted == false &&
+          needs.release.result == 'success'
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.deploy_netlify == true
+        )
       )
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -701,6 +674,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 解析本次部署对应的 tag
         id: tag
@@ -814,11 +789,24 @@ jobs:
   pages-deploy:
     name: 备用官网（GitHub Pages）
     needs: [release]
-    # tag 发版要求 release 成功；手动部署（deploy_pages）时 release 被 skip，用 always() 兜住
+    # 自动部署仅绑定可信仓库 tag 创建型 push 的成功 Release；手动仅允许可信 main。
     if: |-
+      github.repository == 'cyq114514/Re-BiliTerminal' &&
       always() && (
-        (startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && inputs.deploy_pages)
+        (
+          github.event_name == 'push' &&
+          github.ref_type == 'tag' &&
+          startsWith(github.ref, 'refs/tags/v') &&
+          github.event.created == true &&
+          github.event.forced == false &&
+          github.event.deleted == false &&
+          needs.release.result == 'success'
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.deploy_pages == true
+        )
       )
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -832,6 +820,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: 解析本次部署对应的 tag
         id: tag
@@ -859,7 +849,7 @@ jobs:
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/update-json"
           gh release download "$TAG" --pattern update.json \
-            --dir "$RUNNER_TEMP/update-json" --clobber -R "$GITHUB_REPOSITORY"
+            --dir "$RUNNER_TEMP/update-json" -R "$GITHUB_REPOSITORY"
 
       - name: 组装 Pages 产物（site/ + api/update.json + .nojekyll）
         env:
