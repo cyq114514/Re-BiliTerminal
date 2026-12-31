@@ -396,6 +396,9 @@ final class OfflineFeedDeviceEvidence {
             main(()->assertTrue("actual cache owner lost focus before guarded round drag",
                     a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()));
         }
+        @Override public void close() {
+            if(info.flags!=priorFlags){info.flags=priorFlags;ui.setServiceInfo(info);}
+        }
         void refreshObserver() {
             int tracking=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             int active=priorFlags|tracking;
@@ -406,9 +409,6 @@ final class OfflineFeedDeviceEvidence {
                 info.flags=active;
                 ui.setServiceInfo(info);
             }
-        }
-        @Override public void close() {
-            if(info.flags!=priorFlags){info.flags=priorFlags;ui.setServiceInfo(info);}
         }
     }
 
