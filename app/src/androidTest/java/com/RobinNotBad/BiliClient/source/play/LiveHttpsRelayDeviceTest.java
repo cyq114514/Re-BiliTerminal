@@ -127,8 +127,9 @@ public final class LiveHttpsRelayDeviceTest {
 
     @Test(timeout = 125000) public void manualResyncViaPhysicalMenu() throws Exception {
         String shape = InstrumentationRegistry.getArguments().getString("manualShape", "");
-        assertTrue("manual lane requires actual square or round fixture", "square".equals(shape) || "round".equals(shape));
-        exerciseActivityRecovery(true, "round".equals(shape));
+        assertTrue("manual lane requires square, native round, or forced 240 round fixture",
+                "square".equals(shape) || "round".equals(shape) || "round240".equals(shape));
+        exerciseActivityRecovery(true, !"square".equals(shape));
     }
 
     private void exerciseActivityRecovery(boolean manual, boolean round) throws Exception {
@@ -276,7 +277,8 @@ public final class LiveHttpsRelayDeviceTest {
             if (manual) verifyVodHidesManualEntry(context, round);
             Bundle result = new Bundle();
             result.putString("stream", manual
-                    ? "\nLIVE_RECOVERY_QA lane=manual shape=" + (round ? "round" : "square")
+                    ? "\nLIVE_RECOVERY_QA lane=manual shape="
+                        + InstrumentationRegistry.getArguments().getString("manualShape", "")
                         + " actual_touch=1 cancel_dismiss_race=1 background_closed=1 manual_replacements=1 old_capability_revoked=1 exit_drained=1 vod_hidden=1\n"
                     : "\nLIVE_RECOVERY_QA lane=activity exact_route=1 renders=2"
                         + " coalesced=1 stale_ignored=1 retired=2\n");
@@ -327,6 +329,42 @@ public final class LiveHttpsRelayDeviceTest {
             original.set(activeIjk.get(a));
             assertNotNull(original.get());
         });
+        if (round) {
+            // The new details action is separate from the confirmation. A saved
+            // action on an already closed info modal must not create that modal.
+            for (boolean cancel : new boolean[]{true, false}) {
+                Dialog closedInfo = openRoundResyncInfo(player, red);
+                onActivity(player, a -> {
+                    View saved = action(closedInfo.getWindow().getDecorView(), "重连直播");
+                    assertNotNull(saved);
+                    if (cancel) closedInfo.cancel(); else closedInfo.dismiss();
+                    saved.performClick();
+                    Object confirmation = field(PlayerActivity.class,"liveResyncDialog").get(a);
+                    assertTrue("closed details must not open a confirmation",
+                            confirmation == null || !((Dialog) confirmation).isShowing());
+                    assertSame(original.get(), activeIjk.get(a));
+                    assertEquals(1, starts.get());
+                });
+            }
+            // Back must cancel the separate confirmation without starting a native
+            // replacement, and any queued old positive action must stay stale.
+            Dialog backed = openManualResync(player, true, red);
+            AtomicReference<View> backedAction = new AtomicReference<>();
+            onActivity(player, a -> {
+                backedAction.set(action(backed.getWindow().getDecorView(), "重连"));
+                assertNotNull(backedAction.get());
+            });
+            awaitActivity(player,"back target must own focus",
+                    a -> backed.isShowing() && backed.getWindow().getDecorView().hasWindowFocus());
+            requireTargetAppWindow(red);
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            awaitActivity(player,"Back must close compact confirmation", a -> !backed.isShowing());
+            onActivity(player, a -> {
+                backedAction.get().performClick();
+                assertSame(original.get(), activeIjk.get(a));
+                assertEquals(1, starts.get());
+            });
+        }
         Dialog cancelled = openManualResync(player, round, red);
         onActivity(player, a -> {
             View confirm = action(cancelled.getWindow().getDecorView(), "重连");
@@ -428,9 +466,14 @@ public final class LiveHttpsRelayDeviceTest {
     private static void assertGeometry(Activity a, boolean round) {
         DisplayMetrics physical = new DisplayMetrics();
         a.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+        boolean forced240 = "round240".equals(InstrumentationRegistry.getArguments().getString("manualShape", ""));
         if (!round) {
             assertEquals("actual square test display width", 240, physical.widthPixels);
             assertEquals("actual square test display height", 240, physical.heightPixels);
+        } else if (forced240) {
+            assertEquals("actual forced-round test display width", 240, physical.widthPixels);
+            assertEquals("actual forced-round test display height", 240, physical.heightPixels);
+            assertEquals("actual forced-round density", 160, physical.densityDpi);
         } else {
             assertTrue("native round display profile",
                     android.os.Build.VERSION.SDK_INT >= 23 && a.getResources().getConfiguration().isScreenRound());
@@ -441,18 +484,88 @@ public final class LiveHttpsRelayDeviceTest {
         assertEquals("effective player UI zoom", round ? 1.8f : 1f, ratio, .04f);
     }
 
-    private static Dialog openManualResync(ActivityScenario<PlayerActivity> scenario, boolean round, RedTrace red) throws Exception {
-        Field dialog = field(PlayerActivity.class, round ? "liveResyncInfoDialog" : "liveResyncDialog");
+    private static Dialog openRoundResyncInfo(ActivityScenario<PlayerActivity> scenario, RedTrace red) throws Exception {
+        Field hud = field(PlayerActivity.class, "qookieHud");
+        Field details = field(PlayerActivity.class, "liveResyncInfoDialog");
         Method showControls = method(PlayerActivity.class, "showcon");
         onActivity(scenario, a -> showControls.invoke(a));
+        tapMeasured(scenario, a -> {
+            Object view = hud.get(a);
+            assertNotNull("real qookie live HUD absent", view);
+            return (View) field(view.getClass(), "btnPlusTop").get(view);
+        }, true, "live round info", red);
+        AtomicReference<Dialog> result = new AtomicReference<>();
+        awaitActivity(scenario, "physical info action did not open details", a -> {
+            Object d = details.get(a);
+            if (!(d instanceof Dialog) || !((Dialog) d).isShowing()) return false;
+            result.set((Dialog) d);
+            return true;
+        });
+        onActivity(scenario, a -> {
+            View root = result.get().getWindow().getDecorView();
+            View bar = root.findViewById(R.id.dialog_buttons);
+            View custom = root.findViewById(R.id.dialog_custom);
+            assertNotNull(bar);
+            View reconnect = action(root, "重连直播");
+            assertNotNull("details reconnect action missing", reconnect);
+            assertTrue("reconnect belongs to the actual details action bar", descendant(reconnect, bar));
+            assertNotNull(custom);
+            assertTrue(custom instanceof ViewGroup);
+            ViewGroup body = (ViewGroup) custom.getParent();
+            // Either a visible fixed bar, or a scrolling bar BEFORE the long
+            // original details. The old 1710px tail-of-content action fails this.
+            if (bar.getParent() == body) {
+                assertTrue("scrolling reconnect must precede long details",
+                        body.indexOfChild(bar) < body.indexOfChild(custom));
+            } else {
+                assertFalse("fixed bar must not be inside the details", descendant(bar, custom));
+            }
+            ViewGroup rows = (ViewGroup) ((ViewGroup) custom).getChildAt(0);
+            String[] prefixes = {"标题：", "UP主 ID：", "BV号：", "AV号：", "CID：",
+                    "时长：", "清晰度：", "画质值(qn)："};
+            assertEquals("all original live detail rows retained", prefixes.length, rows.getChildCount());
+            for (int i=0; i<prefixes.length; i++) {
+                TextView row = (TextView) rows.getChildAt(i);
+                assertTrue("original detail order", row.getText().toString().startsWith(prefixes[i]));
+                assertTrue("original detail still individually copyable", row.isLongClickable());
+            }
+        });
+        return result.get();
+    }
+
+    private static Dialog openManualResync(ActivityScenario<PlayerActivity> scenario, boolean round, RedTrace red) throws Exception {
+        Field dialog = field(PlayerActivity.class, "liveResyncDialog");
         if (round) {
-            Field hud = field(PlayerActivity.class, "qookieHud");
-            tapMeasured(scenario, a -> {
-                Object view = hud.get(a);
-                assertNotNull("real qookie live HUD absent", view);
-                return (View) field(view.getClass(), "btnPlusTop").get(view);
-            }, round, "live round info", red);
+            Dialog info = openRoundResyncInfo(scenario, red);
+            Field active = field(PlayerActivity.class,"ijkPlayer");
+            Field generation = field(PlayerActivity.class,"retirementGeneration");
+            AtomicReference<Object> before = new AtomicReference<>();
+            long[] wasGeneration = new long[1];
+            AtomicReference<View> savedAction = new AtomicReference<>();
+            onActivity(scenario, a -> {
+                before.set(active.get(a));
+                wasGeneration[0] = generation.getLong(a);
+                savedAction.set(action(info.getWindow().getDecorView(), "重连直播"));
+                assertNotNull(savedAction.get());
+            });
+            // Real measured touch, same nine swipes/physical gates as before.
+            tapDialogAction(scenario, info, "重连直播", true, red);
+            awaitActivity(scenario, "physical details action did not open separate confirmation", a ->
+                    dialog.get(a) instanceof Dialog && ((Dialog) dialog.get(a)).isShowing());
+            onActivity(scenario, a -> {
+                Dialog current = (Dialog) dialog.get(a);
+                assertFalse("old details must close before confirmation", info.isShowing());
+                assertNull(field(PlayerActivity.class,"liveResyncInfoDialog").get(a));
+                assertSame(current, field(PlayerActivity.class,"qookieOpenDialog").get(a));
+                savedAction.get().performClick(); // obsolete info action cannot replace new modal
+                assertSame(current, dialog.get(a));
+                assertTrue(current.isShowing());
+                assertSame("opening confirmation must not replace native owner", before.get(), active.get(a));
+                assertEquals("opening confirmation must not retire player", wasGeneration[0], generation.getLong(a));
+            });
         } else {
+            Method showControls = method(PlayerActivity.class, "showcon");
+            onActivity(scenario, a -> showControls.invoke(a));
             AtomicReference<Boolean> shown = new AtomicReference<>(false);
             onActivity(scenario, a -> shown.set(a.findViewById(R.id.right_second).isShown()));
             if (!shown.get()) tapMeasured(scenario, a -> a.findViewById(R.id.menu_btn), round, "live more", red);
@@ -479,7 +592,7 @@ public final class LiveHttpsRelayDeviceTest {
         awaitActivity(scenario, "live confirmation never owned focus",
                 a -> dialog.isShowing() && dialog.getWindow().getDecorView().hasWindowFocus());
         for (int step = 0; step < 9; step++) {
-            RedStep sample = redStep(red, step);
+            RedStep sample = redStep(red, step, label);
             AtomicReference<Rect> target = new AtomicReference<>();
             AtomicReference<Rect> scroll = new AtomicReference<>();
             AtomicReference<Boolean> down = new AtomicReference<>();
@@ -512,7 +625,7 @@ public final class LiveHttpsRelayDeviceTest {
                 }
             });
             if (target.get() != null) {
-                tapMeasured(scenario, a -> action(dialog.getWindow().getDecorView(), label), round, "confirm " + label, red);
+                tapMeasured(scenario, a -> action(dialog.getWindow().getDecorView(), label), round, "重连直播".equals(label) ? "details reconnect" : "confirm " + label, red);
                 return;
             }
             Rect r = scroll.get();
@@ -691,11 +804,14 @@ public final class LiveHttpsRelayDeviceTest {
         try { return new RedTrace(); } catch (Throwable ignored) { return null; }
     }
 
-    private static RedStep redStep(RedTrace red, int index) {
+    private static RedStep redStep(RedTrace red, int index, String label) {
         if (red == null) return null;
         try {
-            red.action = "dialog_confirmation_scroll";
-            if (index == 0) red.tap = null;
+            red.action = "重连直播".equals(label) ? "dialog_details_action_scroll" : "dialog_confirmation_scroll";
+            if (index == 0) {
+                red.tap = null;
+                java.util.Arrays.fill(red.steps, null);
+            }
             RedStep step = new RedStep(index);
             red.steps[index] = step;
             return step;
@@ -915,6 +1031,7 @@ public final class LiveHttpsRelayDeviceTest {
                     field(PlayerActivity.class,"POPUP_INFO").getInt(null));
             Dialog d=(Dialog)open.get(a); assertNotNull(d);
             assertNull("VOD detail must not have a live resync action",action(d.getWindow().getDecorView(),"重连"));
+            assertNull("VOD detail must not have the new live-only entry",action(d.getWindow().getDecorView(),"重连直播"));
             d.dismiss();
         });
     }

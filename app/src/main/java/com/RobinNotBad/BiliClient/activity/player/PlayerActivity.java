@@ -2516,10 +2516,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             // AdaptiveDialog already scrolls its content; avoid a nested ScrollView in
             // the height-constrained live confirmation (especially a zoomed round watch).
             LiveManualResync.Request request = liveManualResync.begin(ijkPlayer, retirementGeneration);
-            info.fitWatchConfirmation().setView(box)
-                    .setMessage("音画不同步？重连将短暂中断播放并尝试恢复同步。")
-                    .setNegativeButton("重连", (dialog, which) ->
-                            confirmLiveResync(request, dialog, liveResyncInfoDialog))
+            info.fitWatchConfirmationBeforeDetails().setView(box)
+                    .setMessage("音画不同步？可尝试重连。")
+                    .setNegativeButton("重连直播", (dialog, which) ->
+                            openLiveResyncFromInfo(request, dialog))
                     .setPositiveButton("关闭", (dialog, which) -> liveManualResync.cancel(request))
                     .setOnCancelListener(dialog -> liveManualResync.cancel(request))
                     .setOnDismissListener(dialog -> {
@@ -3374,12 +3374,27 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 .setOnCancelListener(dialog -> liveManualResync.cancel(request))
                 .setOnDismissListener(dialog -> {
                     if (liveResyncDialog == dialog) liveResyncDialog = null;
+                    if (qookieOpenDialog == dialog) qookieOpenDialog = null;
                     liveManualResync.cancel(request);
                 }).show();
     }
 
-    private void confirmLiveResync(LiveManualResync.Request request,
-                                   DialogInterface caller, Dialog expected) {
+    /** The detail action only opens a new, compact confirmation, never reconnects.
+     * Consume the info request before dismissing it: a queued stale info tap
+     * cannot open a second modal or authorize a different native player. */
+    private void openLiveResyncFromInfo(LiveManualResync.Request request, DialogInterface caller) {
+        Dialog info = liveResyncInfoDialog;
+        if (!claimLiveResyncRequest(request, caller, info)) return;
+        liveResyncInfoDialog = null;
+        if (qookieOpenDialog == info) qookieOpenDialog = null;
+        info.dismiss();
+        showLiveResyncDialog();
+        if (liveResyncDialog != null && liveResyncDialog.isShowing())
+            qookieOpenDialog = liveResyncDialog;
+    }
+
+    private boolean claimLiveResyncRequest(LiveManualResync.Request request,
+                                           DialogInterface caller, Dialog expected) {
         // Android posts dismiss/cancel listeners. A queued click before either
         // listener runs must not authorize a closed or superseded modal.
         boolean owned = LiveManualResync.matchesShownDialog(caller, expected,
@@ -3388,8 +3403,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
                 owned && canManuallyResyncLive())) {
             if (owned && !destroyed && !isFinishing() && !inBackground)
                 MsgUtil.showMsg("直播状态已变化，请重新打开重连");
-            return;
+            return false;
         }
+        return true;
+    }
+
+    private void confirmLiveResync(LiveManualResync.Request request,
+                                   DialogInterface caller, Dialog expected) {
+        if (!claimLiveResyncRequest(request, caller, expected)) return;
         // Keep the working route and relay choice. Do not reset retry budgets, seek,
         // or change playback settings; the existing reconnect owns all native teardown.
         Logu.i("live-sync", "user_requested_same_route_reconnect");
@@ -6780,7 +6801,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         Logu.v("onPause");
         inBackground = true;
         liveManualResync.invalidate();
-        if (liveResyncDialog != null) liveResyncDialog.dismiss();
+        if (liveResyncDialog != null) {
+            if (qookieOpenDialog == liveResyncDialog) qookieOpenDialog = null;
+            liveResyncDialog.dismiss();
+        }
         Dialog oldLiveInfo = liveResyncInfoDialog;
         liveResyncInfoDialog = null;
         if (oldLiveInfo != null) {

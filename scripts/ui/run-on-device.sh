@@ -301,6 +301,8 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     if [[ "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231 && "$UI_DEVICE_ID" == round-watch ]]; then
         stage "manual live reconnect via physical 1.8x round Qookie controls"
         bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-resync-round" manual round
+        stage "manual live reconnect via forced 240x240 round 1.8x Qookie controls"
+        bash scripts/live-recovery-qa/run-device.sh "$PKG" "$TEST_PKG" "$REPORT/live-resync-round240" manual round240
     fi
     if [[ ("${GITHUB_HEAD_REF:-}" == fix/live-verified-java-recovery || "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231) && "$UI_DEVICE_ID" == small-phone ]]; then
         stage "play live FLV and sliding HLS through verified Java recovery"

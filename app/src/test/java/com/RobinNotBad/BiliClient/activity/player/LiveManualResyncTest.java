@@ -68,4 +68,24 @@ public class LiveManualResyncTest {
         assertFalse(gate.claim(paused, player, 1, false));
         assertFalse(gate.claim(paused, player, 1, true));
     }
+    @Test public void detailsRequestOnlyAuthorizesOpeningANewConfirmation() {
+        LiveManualResync gate = new LiveManualResync();
+        Object player = new Object();
+        LiveManualResync.Request info = gate.begin(player, 1);
+        assertTrue(gate.claim(info, player, 1, true));
+        LiveManualResync.Request confirmation = gate.begin(player, 1);
+        gate.cancel(info); // delayed dismissal from the first stage
+        assertFalse(gate.claim(info, player, 1, true));
+        assertTrue(gate.claim(confirmation, player, 1, true));
+        assertFalse(gate.claim(confirmation, player, 1, true));
+    }
+
+    @Test public void ownerRetirementBetweenDetailAndConfirmationRejectsResync() {
+        LiveManualResync gate = new LiveManualResync();
+        Object player = new Object();
+        assertTrue(gate.claim(gate.begin(player, 1), player, 1, true));
+        LiveManualResync.Request confirmation = gate.begin(player, 1);
+        assertFalse(gate.claim(confirmation, player, 2, true));
+        assertFalse(gate.claim(confirmation, player, 1, true));
+    }
 }

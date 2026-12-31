@@ -4,7 +4,12 @@ set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)
 pkg=${1:?test app package}; test_pkg=${2:?instrumentation package}; out=${3:?report directory}
 mode=${4:-legacy}; shape=${5:-}
-[[ "$mode" == legacy && -z "$shape" || "$mode" == manual && ("$shape" == square || "$shape" == round) ]]
+[[ "$mode" == legacy && -z "$shape" || "$mode" == manual && ("$shape" == square || "$shape" == round || "$shape" == round240) ]]
+if [[ "$shape" == round240 ]]; then
+  # Only the already selected native round API30 PR lane may override display.
+  [[ "${GITHUB_HEAD_REF:-}" == fix/live-manual-resync-1231 && "${UI_DEVICE_ID:-}" == round-watch
+     && "${UI_ROUND:-}" == 1 && "${UI_API:-}" == 30 ]]
+fi
 [[ "$pkg" == com.RobinNotBad.BiliClient.re.test && "$test_pkg" == "$pkg.test" ]]
 # Verify the exact selected disposable guest before any host/guest fixture work.
 source "$script/reverse.sh"
@@ -13,7 +18,10 @@ python3 -B "$script/test_reverse.py"
 live_qa_select_guest
 mkdir -p "$out"
 priv=$(mktemp -d)
-pid=; display_override=0; old_size=; old_density=; vod_created=0
+pid=; display_override=0; old_size=; old_density=; old_size_state=; old_density_state=; vod_created=0
+wm_state() {
+  timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell wm "$1" | tr -d '\r'
+}
 cleanup() {
   local status=$? restore_failed=0
   if [[ "$LIVE_QA_REVERSE_OWNED" == 1 ]]; then
@@ -26,9 +34,26 @@ cleanup() {
     adb shell run-as "$pkg" rm -f files/live-resync-vod.mp4 || restore_failed=1
   fi
   if [[ "$display_override" == 1 ]]; then
-    adb shell am force-stop "$pkg" || restore_failed=1
-    adb shell wm size "${old_size:-reset}" || restore_failed=1
-    adb shell wm density "${old_density:-reset}" || restore_failed=1
+    local display_restore_failed=0 restored_size= restored_density=
+    if live_qa_guest "$LIVE_QA_REVERSE_OWNER"; then
+      timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell am force-stop "$pkg" || display_restore_failed=1
+      timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell wm size "${old_size:-reset}" || display_restore_failed=1
+      timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell wm density "${old_density:-reset}" || display_restore_failed=1
+      # A failing adb command may emit matching stdout; independently require
+      # successful restore commands and BOTH independent successful readbacks.
+      restored_size=$(wm_state size) || display_restore_failed=1
+      restored_density=$(wm_state density) || display_restore_failed=1
+      if (( display_restore_failed != 0 )) ||
+         [[ "$restored_size" != "$old_size_state" || "$restored_density" != "$old_density_state" ]]; then
+        echo 'LIVE_QA_DISPLAY restore command/readback mismatch' >&2
+        restore_failed=1
+      else
+        printf '%s\n' 'LIVE_QA_DISPLAY_RESTORED original_size_density=verified'
+      fi
+    else
+      echo 'LIVE_QA_DISPLAY restore guest not verified' >&2
+      restore_failed=1
+    fi
   fi
   rm -rf -- "$priv"
   if (( status == 0 && restore_failed != 0 )); then exit 1; fi
@@ -88,16 +113,28 @@ if [[ "$mode" == legacy ]]; then
   done
 else
   adb shell am force-stop "$pkg"
-  if [[ "$shape" == square ]]; then
-    # Disposable small-phone guest only: actual effective 240×240 display,
-    # not merely a rescaled screenshot. Restore the original overrides on exit.
-    old_size=$(adb shell wm size | tr -d '\r' | sed -n 's/^Override size: \([0-9]*x[0-9]*\)$/\1/p')
-    old_density=$(adb shell wm density | tr -d '\r' | sed -n 's/^Override density: \([0-9]*\)$/\1/p')
+  if [[ "$shape" == square || "$shape" == round240 ]]; then
+    # Actual effective 240×240 display in the disposable guest, not a scaled
+    # screenshot. For round240 verify the native round profile BEFORE override.
+    # Restore the exact original physical/override state on every exit.
+    live_qa_guest "$LIVE_QA_REVERSE_OWNER"
+    old_size_state=$(wm_state size) || { echo 'LIVE_QA_DISPLAY original size read failed' >&2; exit 1; }
+    old_density_state=$(wm_state density) || { echo 'LIVE_QA_DISPLAY original density read failed' >&2; exit 1; }
+    [[ "$old_size_state" =~ ^Physical\ size:\ [0-9]+x[0-9]+($'\n'Override\ size:\ [0-9]+x[0-9]+)?$ ]]
+    [[ "$old_density_state" =~ ^Physical\ density:\ [0-9]+($'\n'Override\ density:\ [0-9]+)?$ ]]
+    if [[ "$shape" == round240 ]]; then
+      [[ "$old_size_state" == 'Physical size: 384x384' && "$old_density_state" == 'Physical density: 320' ]]
+    fi
+    old_size=$(sed -n 's/^Override size: \([0-9]*x[0-9]*\)$/\1/p' <<< "$old_size_state")
+    old_density=$(sed -n 's/^Override density: \([0-9]*\)$/\1/p' <<< "$old_density_state")
     display_override=1
-    adb shell wm size 240x240
-    adb shell wm density 160
-    [[ $(adb shell wm size | tr -d '\r' | sed -n 's/^.* size: //p' | tail -1) == 240x240 ]]
-    [[ $(adb shell wm density | tr -d '\r' | sed -n 's/^.* density: //p' | tail -1) == 160 ]]
+    timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell wm size 240x240
+    timeout -k 2 8 adb -s "$LIVE_QA_REVERSE_OWNER" shell wm density 160
+    applied_size=$(wm_state size) || { echo 'LIVE_QA_DISPLAY applied size read failed' >&2; exit 1; }
+    applied_density=$(wm_state density) || { echo 'LIVE_QA_DISPLAY applied density read failed' >&2; exit 1; }
+    [[ "$applied_size" == "$(head -1 <<< "$old_size_state")"$'\n''Override size: 240x240' ]]
+    [[ "$applied_density" == "$(head -1 <<< "$old_density_state")"$'\n''Override density: 160' ]]
+    printf '%s\n' "LIVE_QA_DISPLAY effective=240x240 density=160 shape=$shape"
   fi
   ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=green:s=160x96:r=15 \
     -t 25 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -an "$priv/vod.mp4"
