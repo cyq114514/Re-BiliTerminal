@@ -582,7 +582,10 @@ def check_steps(spec):
         run = str(precheck[0].get("run", ""))
         if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+release-state\s+"\$TAG"'):
             problems.append("precheck must run strict release-state lookup")
-        if not actual_command(run, r"(^|\s)\./scripts/check-release\.sh(\s|$)"):
+        # The workflow invokes this script directly on a standalone line.
+        # Match the entire command after assignments, never an argument or comment.
+        if not any(ASSIGNMENT_RE.sub("", line) == "./scripts/check-release.sh"
+                   for line in logical_lines(run)):
             problems.append("precheck must actually run check-release.sh")
         if not re.search(r'if \[ "\$STATE" != "absent" \]; then[\s\S]*?exit 1', run):
             problems.append("precheck must reject non-absent state")
@@ -732,6 +735,17 @@ class StopgapContractTests(unittest.TestCase):
         # 8192 bit-vectors collapse into 2048 distinct context classes, not 8192
         # independent real events and not a complete GitHub expression proof.
         self.assertEqual(2048, len(contexts))
+
+    def test_precheck_requires_script_as_command(self):
+        script = "./scripts/check-release.sh"
+        for fake in ("printf '%s' " + script, "env echo " + script,
+                     "echo 'x; " + script + " '", "true # " + script):
+            with self.subTest(fake=fake):
+                spec = load()
+                for step in steps(spec, "release"):
+                    if script in step.get("run", ""):
+                        step["run"] = step["run"].replace(script, fake)
+                self.assertIn("precheck must actually run check-release.sh", check_steps(spec))
 
     def test_review_semantics_and_mutations_are_rejected(self):
         mutations = {}
