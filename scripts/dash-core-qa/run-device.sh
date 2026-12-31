@@ -5,7 +5,11 @@ api=${1:?19/21/28}; debug=${2:?Debug APK}; tests=${3:?instrumentation APK}
 mode=${4:?au/core}
 shard=$mode
 case "$api/$mode" in 19/au|19/core|21/au|21/core|28/au|28/core) ;;*) echo 'unexpected API/shard'; exit 2;;esac
-script="$(cd "$(dirname "$0")" && pwd)"
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Both hosted guests spend the same clock, including setup and the first guest.
+if [[ ${GITHUB_ACTIONS:-} == true && ${BASH_SOURCE[0]} == "$0" ]]; then
+    exec python3 -B "$script/device_budget.py" "$0" "$@"
+fi
 source "$script/queue-first-black.sh"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
@@ -122,14 +126,24 @@ for shape in square round; do
         adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
         adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
+        if [[ -n ${DASH_STATE:-} ]]; then touch "$DASH_STATE/restore"; fi
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
         adb logcat -c
-        if ! timeout -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
-            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
+        if [[ -n ${DASH_STATE:-} ]]; then touch "$DASH_STATE/animation"; fi
+        echo "AU_HOST animation enter api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())')" | tee "$out/animation-host.txt" || echo "AU_HOST enter diagnostic unavailable"
+        # Keep the timer, adb and both pipe readers in the supervisor's group.
+        # Flush complete status lines even if the last writer never closes.
+        if timeout --foreground -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | stdbuf -oL tr -d '\r' | tee "$out/au-round-animation.txt"; then
+            animation_rc=("${PIPESTATUS[@]}")
+        else
+            animation_rc=("${PIPESTATUS[@]}")
             au_failed=1
         fi
+        echo "AU_HOST animation returned api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())') pipe=${animation_rc[*]}" | tee -a "$out/animation-host.txt" || echo "AU_HOST return diagnostic unavailable"
         adb shell settings put global animator_duration_scale 0.0
+        if [[ -n ${DASH_STATE:-} ]]; then rm "$DASH_STATE/restore"; fi
         adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
         # Supplement the same original raw artifact with only allowlisted numeric
         # lifecycle categories from the isolated cover fixture. Never publish raw
@@ -366,7 +380,7 @@ for track in ("video","audio"):
     if [[ "$api/$lane" == 19/default && ${#launcher_ack[@]} != 0 ]]; then
         launcher_frame="$out/default-launcher-before.png"
         if grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
-            if ! timeout -k 2 10 adb shell run-as "$dp" cat files/dash-settings-launcher-before.png.b64 </dev/null |
+            if ! timeout --foreground -k 2 10 adb shell run-as "$dp" cat files/dash-settings-launcher-before.png.b64 </dev/null |
                     tr -d '\r\n' | python3 -B "$script/kitkat_launcher_ack.py" png "$launcher_frame"; then
                 lane_failed=1
             fi
@@ -428,7 +442,7 @@ adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/short-offline
 modes=(relay-refresh)
 if [[ "$api" == 19 || "$api" == 21 ]]; then modes=(transport native-soft); fi
 for mode in "${modes[@]}"; do
-    timeout 100 adb shell am instrument "${instrument_args[@]}" -e shortTransport "$mode" -e expectedSdk "$api" \
+    timeout --foreground 100 adb shell am instrument "${instrument_args[@]}" -e shortTransport "$mode" -e expectedSdk "$api" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
@@ -437,7 +451,7 @@ midplay_lanes=(midplay midplay-indexed)
 if [[ "$api" != 19 ]]; then midplay_lanes+=(midplay-tail-off midplay-tail-on); fi
 for lane in "${midplay_lanes[@]}"; do
     evidence="$out/$lane.txt"
-    if ! timeout 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+    if ! timeout --foreground 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${short_spec[0]}" -e vx "${short_spec[1]}" -e ai "${short_spec[2]}" -e ax "${short_spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then midplay_failed=1; fi
     if ! grep -F "PASS DASH-MIDPLAY api=$api " "$evidence"; then midplay_failed=1; fi

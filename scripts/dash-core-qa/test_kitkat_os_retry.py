@@ -6,6 +6,7 @@ import json
 import subprocess
 import socket
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,12 @@ spec.loader.exec_module(retry)
 WORKFLOW = BASE.parent.parent / ".github/workflows/indexed-dash-compat.yml"
 
 
+def clock():
+    start = str(time.monotonic_ns())
+    return dict(GITHUB_JOB="device", GITHUB_SHA="a"*40, GITHUB_RUN_ID="17", GITHUB_RUN_ATTEMPT="2",
+                DASH_START_NS=start, DASH_ANCHOR=f"device:19:{'a'*40}:17:2:{start}")
+
+
 class KitKatOsRetryTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -26,7 +33,7 @@ class KitKatOsRetryTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.env = {"DASH_REWRITE_OUTPUT": str(self.root), "ANDROID_SERIAL":"emulator-5554",
                     "GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted",
-                    "GITHUB_SHA":"a"*40,"GITHUB_RUN_ID":"17","GITHUB_RUN_ATTEMPT":"2"}
+                    **clock()}
 
     def boot_failure(self, out, retry_count=0):
         (out / "kitkat-os-failed.txt").write_bytes(retry.MARKER)
@@ -134,6 +141,74 @@ class KitKatOsRetryTest(unittest.TestCase):
                 code, restarts = self.retry(attempt)
                 self.assertEqual((code, restarts), (4, []))
                 self.assertFalse((self.root / "kitkat-os-retry").exists())
+
+    def test_late_or_unbound_restart_keeps_first_failure(self):
+        for late in (True, False):
+            with self.subTest(late=late), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                env = self.env.copy()
+                if not late:
+                    env.pop("DASH_ANCHOR")
+                calls = []
+                def attempt(*args):
+                    calls.append(args[2])
+                    (root / "au").mkdir()
+                    self.boot_failure(root / "au")
+                    return 1
+                restart = mock.Mock()
+                now = int(env["DASH_START_NS"]) + (2039 if late else 1)*10**9
+                with mock.patch.object(time, "monotonic_ns", return_value=now):
+                    rc = retry.retry_once("debug", "tests", "au", env, root=root,
+                                          run_attempt_fn=attempt, restart_fn=restart)
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(calls, ["au"])
+                restart.assert_not_called()
+                self.assertEqual((root/"kitkat-os-retry/au-attempt1/kitkat-os-failed.txt").read_bytes(),
+                                 retry.MARKER)
+
+    def test_elapsed_after_shutdown_never_spawns(self):
+        env = dict(self.env, ANDROID_SDK_ROOT="/sdk", KITKAT_RETRY_EMULATOR_OPTIONS="-no-window")
+        spawn = mock.Mock()
+        now = int(env["DASH_START_NS"]) + 1700*10**9
+        def run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, "List of devices attached\n\n")
+        with mock.patch.object(Path, "is_file", return_value=True), \
+                mock.patch.object(retry, "_avd_lock_count", return_value=0), \
+                mock.patch.object(retry, "_observe_shutdown_start"), \
+                mock.patch.object(time, "monotonic_ns", return_value=now), \
+                self.assertRaisesRegex(RuntimeError, "insufficient shared launch"):
+            retry.restart_emulator(env, "au", self.root, run=run, popen=spawn,
+                                   sleep=lambda _: None, port_state=lambda _: "free")
+        spawn.assert_not_called()
+
+    def test_shortened_probe_window_is_not_reset_after_emulator_spawn(self):
+        sdk = self.root / "sdk"; (sdk / "emulator").mkdir(parents=True)
+        (sdk / "emulator/emulator").touch()
+        (self.root / "dash_au19.avd").mkdir()
+        env = dict(self.env, ANDROID_SDK_ROOT=str(sdk), ANDROID_AVD_HOME=str(self.root),
+                   KITKAT_RETRY_EMULATOR_OPTIONS="-no-window", GITHUB_ACTIONS="false")
+        start_ns = int(env["DASH_START_NS"])
+        # At post-close t=1688, exactly 12s for boot; spawn consumes 4s.
+        t = [1686.0]; probes = []; setup = []
+        def sleep(seconds):
+            t[0] += seconds
+        def run(cmd, **kwargs):
+            if "getprop" in cmd:
+                probes.append(kwargs["timeout"])
+                sleep(kwargs["timeout"])
+                return subprocess.CompletedProcess(cmd,0,"1")  # a late positive is NOT boot proof
+            if "settings" in cmd or "input" in cmd:
+                setup.append(cmd)
+            return subprocess.CompletedProcess(cmd,0,"List of devices attached\n\n")
+        def spawn(*args,**kwargs):
+            sleep(4)
+            return mock.Mock(poll=lambda: None)
+        with mock.patch.object(time, "monotonic_ns", side_effect=lambda: start_ns+int(t[0]*10**9)), \
+                self.assertRaisesRegex(RuntimeError,"boot timed out"):
+            retry.restart_emulator(env,"au",self.root,run=run,popen=spawn,sleep=sleep,
+                                   monotonic=lambda:t[0],port_state=lambda _: "free")
+        self.assertEqual(probes,[8])
+        self.assertEqual(setup,[])
 
     def test_exact_marker_retries_once_and_preserves_the_failed_shard(self):
         calls = []
@@ -520,6 +595,7 @@ class KitKatOsRetryTest(unittest.TestCase):
             self.assertIn("emulator-options: " + options[shard] + "\n", part)
             self.assertIn(
                 "script: export ANDROID_SERIAL=emulator-" + serial
+                + " && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} " + shard
                 + " && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard " + shard
                 + " --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk",
                 part,
@@ -530,6 +606,7 @@ class KitKatOsRetryTest(unittest.TestCase):
         for shard, serial in (("au", "5554"), ("core", "5556")):
             self.assertIn(
                 "script: export ANDROID_SERIAL=emulator-" + serial
+                + " && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} " + shard
                 + " && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture"
                 + " && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }}"
                 + " dash-compat-apks/debug.apk dash-compat-apks/tests.apk " + shard + "\n",
@@ -762,7 +839,7 @@ class ShutdownObservationTest(unittest.TestCase):
         traces=[]
         for mode in ("disabled","observed","diagnostic-error"):
             with self.subTest(mode=mode):
-                current_env=dict(env,GITHUB_ACTIONS="false" if mode=="disabled" else "true")
+                current_env=dict(env,**clock(),GITHUB_ACTIONS="false" if mode=="disabled" else "true")
                 calls=[];ports=[];sleeps=[]
                 def run(command,**kwargs):
                     calls.append(command)

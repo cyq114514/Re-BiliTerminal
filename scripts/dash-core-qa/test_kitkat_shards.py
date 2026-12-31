@@ -262,6 +262,18 @@ class Test(unittest.TestCase):
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
                          (EXPECTED-{"ugc-mirror.txt","native-single-file-proxy.txt","native-single-file-proxy-fails.txt","short-transport.txt","short-native-soft.txt"})|
                          {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt"})
+    def test_animation_phases_never_substitute_for_real_acceptance(self):
+        self.native(28)
+        path=self.root/"au"/"au-round-animation.txt"
+        phase="INSTRUMENTATION_STATUS: stream=\nAU_ANIMATION_PHASE phase=COVER_START_ACTIVITY_ENTER\nINSTRUMENTATION_STATUS_CODE: 2\n"
+        good=path.read_text().replace("PASS AU-ANIMATION",phase+"PASS AU-ANIMATION")
+        terminal="INSTRUMENTATION_CODE: -1\n"
+        for replacement in ("",terminal*2,"INSTRUMENTATION_CODE: -10\n",
+                            "INSTRUMENTATION_RESULT: stack=AssertionError\n"+terminal,phase):
+            path.write_text(good.replace(terminal,replacement))
+            with self.assertRaises(ValueError):s.export(self.root,28)
+        path.write_text(good)
+        self.cli_export(28)
     def test_native_missing_or_contradictory_raw_terminal_rejected(self):
         self.native(28);p=self.root/"core"/"p2rapid-7.txt";good=p.read_text()
         for bad in (good.splitlines()[0]+"\n",good+"INSTRUMENTATION_CODE: -1\n",
@@ -474,13 +486,13 @@ class Test(unittest.TestCase):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()
         for shard,serial in (("au","5554"),("core","5556")):
             self.assertIn("avd-name: dash_"+shard+"19\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
-            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard "+shard+" --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk\n",wf)
+            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} "+shard+" && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard "+shard+" --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk\n",wf)
         self.assertIn('test "$AU/$CORE" = success/success',wf)
         self.assertNotIn('continue-on-error:',wf)
         self.assertIn("if: matrix.api != 19",wf)
         for shard,serial in (("au","5554"),("core","5556")):
             self.assertIn("avd-name: dash_"+shard+"${{ matrix.api }}\n          emulator-port: "+serial+"\n          force-avd-creation: true",wf)
-            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
+            self.assertIn("export ANDROID_SERIAL=emulator-"+serial+" && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} "+shard+" && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk "+shard+"\n",wf)
         self.assertIn("python3 scripts/dash-core-qa/kitkat-shards.py dash-core-qa-device ${{ matrix.api }}",wf)
 
 class CoverLifecycleEvidenceTest(unittest.TestCase):

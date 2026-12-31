@@ -101,6 +101,12 @@ jobs:
       matrix:
         api: [19, 21, 28]
     steps:
+      - name: Anchor shared device budget before checkout
+        id: device-clock
+        run: |
+          start=$(python3 -c 'import time; print(time.monotonic_ns())')
+          echo "DASH_START_NS=$start" >> "$GITHUB_ENV"
+          echo "anchor=$GITHUB_JOB:${{ matrix.api }}:$GITHUB_SHA:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$start" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -121,12 +127,19 @@ jobs:
           command -v ffprobe
           ffmpeg -version
           ffprobe -version
+      - name: Check remaining time before starting watch AU
+        id: au-admission
+        env:
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
+        run: python3 -B scripts/dash-core-qa/device_budget.py launch ${{ matrix.api }} au
       # Native watch framebuffer: old UiAutomation can resample an overridden display
       # and capture a stale/letterboxed frame. Preserve stock core acceptance separately.
       - name: Android 5/9 native watch guest (both AU shapes)
         id: legacy-au
         if: matrix.api != 19
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
         with:
           api-level: ${{ matrix.api }}
           target: default
@@ -134,13 +147,21 @@ jobs:
           avd-name: dash_au${{ matrix.api }}
           emulator-port: 5554
           force-avd-creation: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: ${{ steps.au-admission.outputs.boot_seconds }}
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5554 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+          script: export ANDROID_SERIAL=emulator-5554 && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} au && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk au
+      - name: Check remaining time before starting stock CORE
+        id: legacy-admission
+        if: ${{ !cancelled() && matrix.api != 19 && (steps.legacy-au.outcome == 'success' || steps.legacy-au.outcome == 'failure') }}
+        env:
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
+        run: python3 -B scripts/dash-core-qa/device_budget.py launch ${{ matrix.api }} core
       - name: Android 5/9 fresh stock guest (all UGC, DASH and short-video cases)
         id: legacy-core
-        if: ${{ !cancelled() && matrix.api != 19 && (steps.legacy-au.outcome == 'success' || steps.legacy-au.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.legacy-admission.outcome == 'success' && matrix.api != 19 && (steps.legacy-au.outcome == 'success' || (steps.legacy-au.outcome == 'failure' && env.DASH_AU_EXHAUSTED != 'true')) }}
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
         with:
           api-level: ${{ matrix.api }}
           target: default
@@ -148,9 +169,9 @@ jobs:
           avd-name: dash_core${{ matrix.api }}
           emulator-port: 5556
           force-avd-creation: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: ${{ steps.legacy-admission.outputs.boot_seconds }}
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5556 && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
+          script: export ANDROID_SERIAL=emulator-5556 && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} core && CI_EXPECTED_API=${{ matrix.api }} bash scripts/ci-isolate-emulator.sh dash-fixture && bash scripts/dash-core-qa/run-device.sh ${{ matrix.api }} dash-compat-apks/debug.apk dash-compat-apks/tests.apk core
       - name: Require both terminal Android 5/9 shards before exporting unified evidence
         if: ${{ !cancelled() && matrix.api != 19 }}
         env:
@@ -171,6 +192,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           KITKAT_RETRY_EMULATOR_OPTIONS: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
         with:
           api-level: 19
           target: default
@@ -178,15 +200,22 @@ jobs:
           avd-name: dash_au19
           emulator-port: 5554
           force-avd-creation: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: ${{ steps.au-admission.outputs.boot_seconds }}
           emulator-options: -skin 240x240 -dpi-device 160 -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5554 && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard au --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
+          script: export ANDROID_SERIAL=emulator-5554 && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} au && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard au --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
+      - name: Check remaining time before starting stock CORE
+        id: kitkat-admission
+        if: ${{ !cancelled() && matrix.api == 19 && (steps.kitkat-au.outcome == 'success' || steps.kitkat-au.outcome == 'failure') }}
+        env:
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
+        run: python3 -B scripts/dash-core-qa/device_budget.py launch ${{ matrix.api }} core
       - name: KitKat fresh stock guest (all UGC, DASH and short-video cases)
         id: kitkat-core
-        if: ${{ !cancelled() && matrix.api == 19 && (steps.kitkat-au.outcome == 'success' || steps.kitkat-au.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.kitkat-admission.outcome == 'success' && matrix.api == 19 && (steps.kitkat-au.outcome == 'success' || (steps.kitkat-au.outcome == 'failure' && env.DASH_AU_EXHAUSTED != 'true')) }}
         uses: reactivecircus/android-emulator-runner@v2
         env:
           KITKAT_RETRY_EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          DASH_ANCHOR: ${{ steps.device-clock.outputs.anchor }}
         with:
           api-level: 19
           target: default
@@ -194,9 +223,9 @@ jobs:
           avd-name: dash_core19
           emulator-port: 5556
           force-avd-creation: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: ${{ steps.kitkat-admission.outputs.boot_seconds }}
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
-          script: export ANDROID_SERIAL=emulator-5556 && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard core --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
+          script: export ANDROID_SERIAL=emulator-5556 && python3 -B scripts/dash-core-qa/device_budget.py fence ${{ matrix.api }} core && python3 scripts/dash-core-qa/kitkat-os-retry.py --shard core --debug dash-compat-apks/debug.apk --tests dash-compat-apks/tests.apk
       - name: Require both terminal KitKat shards before exporting unified evidence
         if: ${{ !cancelled() && matrix.api == 19 }}
         env:
