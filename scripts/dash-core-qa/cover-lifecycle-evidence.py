@@ -6,6 +6,7 @@ copy a raw audio-diag message, even when the test fails.
 """
 import re
 import sys
+from cover_fixture import LEASE_PATTERN, RECEIPT_SCHEMA
 
 THREADTIME = re.compile(
     r"^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\s+\d+\s+\d+\s+[VDIWEF]\s+(AU-QA|audio-diag)\s*:\s*(.*)$"
@@ -16,6 +17,7 @@ BOOL = r"(?:true|false)"
 STAGE = r"(?:fixture-start|pixel-pair|pause-(?:before|inject|observation|after|sample)|resume-(?:before|inject|observation|after))"
 RECT = rf"{NUM},{NUM},{NUM},{NUM}"
 QA = (
+    LEASE_PATTERN,
     re.compile(rf"COVER_NATIVE_STATE stage={STAGE} mono=\d+ service={NUM} expected={NUM}"
                rf" native={NUM} song={NUM} expectedSong={NUM} queue={NUM} index={NUM}"
                rf" generation={NUM} position={NUM} duration={NUM} remaining={NUM}"
@@ -85,7 +87,7 @@ def extract(lines):
             continue
         if tag == "AU-QA":
             known = message.startswith(("COVER_NATIVE_STATE","COVER_TOUCH_TARGET","COVER_TOUCH_EVENT",
-                                        "COVER_TOUCH_DONE","COVER_FIXTURE_BEGIN","COVER_FIXTURE_END"))
+                                        "COVER_TOUCH_DONE","COVER_FIXTURE_BEGIN","COVER_FIXTURE_END","COVER_FIXTURE_LEASE"))
             if not known:
                 continue
             if active and any(pattern.fullmatch(message) for pattern in QA):
@@ -104,7 +106,7 @@ def extract(lines):
                 malformed += 1
                 result.append(f"COVER_DIAG {stamp} rejected=malformed-audio")
     complete = begins == ends == 1 and malformed == 0 and not active and not invalid
-    result.append(f"COVER_DIAG summary begin={begins} end={ends} malformed={malformed} complete={str(complete).lower()}")
+    result.append(f"COVER_DIAG summary schema={RECEIPT_SCHEMA} begin={begins} end={ends} malformed={malformed} complete={str(complete).lower()}")
     return result, complete
 
 # Failure-only console projection, separate from extract() and the original
@@ -154,6 +156,10 @@ def transition_failure_summary(lines):
                 else:
                     invalid |= active_pid != pid
                     active_pid = None
+            elif msg.startswith(("COVER_FIXTURE_BEGIN", "COVER_FIXTURE_END")):
+                # An extra malformed boundary is still evidence of an
+                # ambiguous owner scope, not an ignorable diagnostic.
+                invalid = True
             elif msg.startswith("AU_COVER_TRANSITION "):
                 state = TRANSITION.fullmatch(msg)
                 if active_pid != pid or state is None:
@@ -164,6 +170,9 @@ def transition_failure_summary(lines):
                     invalid |= rank < last_stage
                     last_stage = rank
                     states[stage].append(evidence)
+        elif line.startswith("I/AU-QA") and any(
+                marker in line for marker in ("COVER_FIXTURE_BEGIN", "COVER_FIXTURE_END")):
+            invalid = True
         if line.startswith("COVER_DIAG summary "):
             clean_invalid |= clean_active or bool(clean_summaries)
             clean_summaries.append(line)
@@ -181,18 +190,25 @@ def transition_failure_summary(lines):
                 else:
                     clean_invalid |= not clean_active
                     clean_active = False
-            elif TRANSITION_EVENTS.fullmatch(msg):
-                clean_invalid |= not clean_active
-                events.append((stamp, msg))
-            elif msg.startswith("event="):
+            elif not clean_active:
                 clean_invalid = True
+            elif TRANSITION_EVENTS.fullmatch(msg):
+                events.append((stamp, msg))
+            elif not any(pattern.fullmatch(msg) for pattern in QA):
+                # Every sanitized record in the scope must have been
+                # admitted by the original grammar. Never trust a
+                # contradictory complete receipt over rejected or unknown
+                # rows, including malformed extra boundaries.
+                clean_invalid = True
+        elif line.startswith("COVER_DIAG"):
+            clean_invalid = True
     raw_scope = (not invalid and active_pid is None and len(raw_boundaries) == 2
                  and raw_boundaries[0][0] == raw_boundaries[1][0]
                  and [b[1] for b in raw_boundaries] == ["BEGIN", "END"]
-                 and raw_boundaries[0][2] <= raw_boundaries[1][2])
+                 and raw_boundaries[0][2] < raw_boundaries[1][2])
     clean_scope = (raw_scope and not clean_invalid and not clean_active
                    and clean_boundaries == [(b[1], b[2]) for b in raw_boundaries]
-                   and clean_summaries == ["COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"])
+                   and clean_summaries == [f"COVER_DIAG summary schema={RECEIPT_SCHEMA} begin=1 end=1 malformed=0 complete=true"])
     out = ["AU_COVER_FAILURE ownerScope=" + ("complete" if raw_scope else "unknown")
            + " eventScope=" + ("complete" if clean_scope else "unknown")]
     for stage in TRANSITION_STAGES:

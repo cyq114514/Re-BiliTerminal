@@ -2224,13 +2224,45 @@ final class AudioGainDeviceChecks {
         tap(inst,choice[0],false,.5f);
     }
 
+    // Match the bounded host fixture: whole 38-minute animation command plus
+    // 120-second actual initial remaining reserve. Never reset the clock or
+    // re-pin a replacement native player to make an exhausted fixture pass.
+    private static final long COVER_MIN_DURATION_MS=2430000L;
+    private static final long COVER_MAX_DURATION_MS=2460000L;
+    private static final long COVER_MIN_REMAINING_MS=2400000L;
+    private static IjkMediaPlayer pinCoverFixture(Instrumentation inst,VideoCard expectedItem)throws Exception {
+        IjkMediaPlayer[] initial={null};
+        ui(inst,()->{
+            // No Activity is opened yet. song(null) reads the actual service
+            // queue, not a page-owned/synthetic player. This is the exact
+            // singleton the later native/pointer owner records must retain.
+            CoverOwnerState lease=coverOwnerState(null);
+            com.RobinNotBad.BiliClient.model.AudioQueue queue=com.RobinNotBad.BiliClient.model.AudioQueue.get();
+            require(lease.current!=null&&lease.service!=null&&lease.item==expectedItem&&queue.size()==1
+                            &&lease.index==0&&lease.queueGeneration>=0&&lease.resolving>=0
+                            &&lease.readable&&lease.nativePlaying&&lease.servicePlaying,
+                    "initial cover actual singleton native owner is not playing");
+            long duration=lease.duration,position=lease.position;
+            require(duration>=COVER_MIN_DURATION_MS&&duration<=COVER_MAX_DURATION_MS
+                            &&position>=0&&position<duration&&duration-position>=COVER_MIN_REMAINING_MS,
+                    "cover fixture initial actual native remaining time outside bound");
+            initial[0]=lease.current;
+            android.util.Log.i("AU-QA","COVER_FIXTURE_LEASE mono="+SystemClock.elapsedRealtime()
+                    +" service="+System.identityHashCode(lease.service)+" native="+System.identityHashCode(lease.current)
+                    +" song="+System.identityHashCode(lease.item)+" queue="+lease.queueGeneration
+                    +" index="+lease.index+" generation="+lease.resolving
+                    +" duration="+duration+" position="+position+" remaining="+(duration-position));
+        });
+        return initial[0];
+    }
+
     /** The original motion-on suite already starts this actual local queue/IJK.
      * Test the new round artwork motion without replacing the old gesture/gain checks. */
     private static void verifyRoundCoverMotion(Instrumentation inst,AudioPlayerActivity player,
-                                                SharedPreferences prefs,Context ctx) throws Exception {
+                                                SharedPreferences prefs,Context ctx,IjkMediaPlayer expected) throws Exception {
         Object owner=song(player);
-        IjkMediaPlayer expected=coverNative();
         require(expected!=null&&expected.getDuration()>=60000,"cover fixture is too short for same-native lifecycle test");
+        coverNativeClock(inst,expected,true,"round fixture start");
         ui(inst,()->android.util.Log.i("AU-QA",coverOwnerState(player).receipt("fixture-start",expected,owner)));
         float angle=awaitCoverRotation(inst,player,expected,coverAngle(inst,player),"playing");
         CoverPhaseFit.PlayDisk stationary=verifyCoverPixels(inst,player,expected);
@@ -2382,12 +2414,12 @@ final class AudioGainDeviceChecks {
             while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
                     &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
             require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,"long cover fixture not playing");
+            IjkMediaPlayer expected=pinCoverFixture(inst,item);
+            Object expectedItem=item;
             player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(player);
-            verifyRoundCoverMotion(inst,player,prefs,ctx);
-            IjkMediaPlayer expected=coverNative();
-            Object expectedItem=AudioPlayerService.getCurrentItem();
+            verifyRoundCoverMotion(inst,player,prefs,ctx,expected);
             AudioPlayerActivity roundPlayer=player;
             ui(inst,()->{
                 coverTransitionReceipt(expected,expectedItem,"round-closing",null,false);

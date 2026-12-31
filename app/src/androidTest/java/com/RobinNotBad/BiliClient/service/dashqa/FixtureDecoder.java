@@ -136,7 +136,9 @@ public final class FixtureDecoder {
         require(!rapid || p2Active, "rapidNeedsSupportedP2");
         boolean fresh="default".equals(lane);
         boolean settingsRoundTrip=fresh||"indexed".equals(lane);
-        boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst);
+        String launcherAck=args.getString("kitkatLauncherAcknowledgement");
+        require(launcherAck==null||(api==19&&fresh&&KitkatLauncherCrash.ARG.equals(launcherAck)),"invalidLauncherAcknowledgementScope");
+        boolean optedInIndexed=settingsRoundTrip && SettingsEntryCheck.run(inst,launcherAck!=null);
         boolean indexed=fresh ? optedInIndexed : interrupted||supply||p2Requested||"indexed".equals(lane)||"indexed302".equals(lane);
         require(indexed||"midplay".equals(lane)||"old".equals(lane),"invalidLane");
         X509TrustManager tm=trust(args.getString("fixtureCa"));SSLContext tls=SSLContext.getInstance("TLSv1.2");

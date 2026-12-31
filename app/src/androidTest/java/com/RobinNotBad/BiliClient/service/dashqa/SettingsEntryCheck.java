@@ -222,12 +222,21 @@ public final class SettingsEntryCheck {
 
     // Query and click the actual Android CompoundButton. Older Android accessibility bridges
     // do not consistently expose the checkable state of this Material widget.
-    private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click) {
+    private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click) throws Exception {
+        return dashSwitch(inst,activity,expected,click,null);
+    }
+    // Only the first initial OFF observation may acknowledge a proved foreign
+    // KitKat system HOME crash. Every original assertion and its deadline stays.
+    private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click,
+                                      KitkatLauncherCrash blocker) throws Exception {
         long end = SystemClock.elapsedRealtime() + CLICK_TIMEOUT_MS;
         while (SystemClock.elapsedRealtime() < end) {
-            if (PlayerMoreSortTouch.currentWindow(inst, activity) < 0) {
+            int owned=PlayerMoreSortTouch.currentWindow(inst, activity);
+            if (owned < 0) {
+                if (blocker!=null) blocker.whileBlocked(end);
                 SystemClock.sleep(100); continue;
             }
+            if (blocker!=null) blocker.verifyOwner(owned);
             final boolean[] done = {false};
             inst.runOnMainSync(() -> {
                 CompoundButton toggle = findDashSwitch(activity.getWindow().getDecorView());
@@ -239,6 +248,15 @@ public final class SettingsEntryCheck {
             });
             if (done[0]) {
                 inst.waitForIdleSync();
+                if (blocker!=null && blocker.attempted()) {
+                    boolean[] stillOff={false};
+                    inst.runOnMainSync(()->{
+                        CompoundButton actual=findDashSwitch(activity.getWindow().getDecorView());
+                        stillOff[0]=activity.hasWindowFocus()&&actual!=null&&!actual.isChecked();
+                    });
+                    if(!stillOff[0])throw new AssertionError("original DASH OFF switch changed after known Launcher acknowledgement");
+                    blocker.originalOffObserved(PlayerMoreSortTouch.currentWindow(inst,activity),end);
+                }
                 return true;
             }
             SystemClock.sleep(100);
@@ -261,7 +279,7 @@ public final class SettingsEntryCheck {
         }
     }
 
-    static boolean run(Instrumentation inst) throws Exception {
+    static boolean run(Instrumentation inst, boolean launcherAck) throws Exception {
         Context ctx = inst.getTargetContext();
         ClassLoader loader = ctx.getClassLoader();
         Class<?> prefs = loader.loadClass("com.RobinNotBad.BiliClient.util.SharedPreferencesUtil");
@@ -284,7 +302,8 @@ public final class SettingsEntryCheck {
              AutoCloseable finish = () -> inst.runOnMainSync(activity::finish)) {
             try {
                 inst.waitForIdleSync();
-                if (!dashSwitch(inst, activity, false, false)) throw new AssertionError("DASH switch does not initially show off");
+                KitkatLauncherCrash blocker=KitkatLauncherCrash.create(inst,activity,launcherAck);
+                if (!dashSwitch(inst, activity, false, false,blocker)) throw new AssertionError("DASH switch does not initially show off");
                 requireFreshOff(inst); // Binding the screen may not persist defaults over existing settings.
                 if (!dashSwitch(inst, activity, false, true) || !dashSwitch(inst, activity, true, false)
                         || !stored.getBoolean("player_dash_manual_v2", false) || stored.contains("player_dash_core")

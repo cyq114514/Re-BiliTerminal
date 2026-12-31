@@ -152,3 +152,220 @@ class NativeDiagnostic(unittest.TestCase):
                               new.replace(f"I/HiwearAutoStep( 1234): {shape} menu-frame-check\n", "")):
                 self.assertIsNone(classify(RESULT, suite, malformed+debug))
             self.assertIsNone(classify(RESULT.replace(b": 0", b": -1"), suite, new+debug))
+
+
+class CollectorPrefix(unittest.TestCase):
+    # Android 5 debuggerd sends HEADER and BACKTRACE to logcat, not STACK or MAPS.
+    trace = LOG.split("signal 11")[0] + """signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0xdeadbeef
+I/DEBUG   (   99): backtrace:
+I/DEBUG   (   99):     #00 pc 00123456  /system/lib/libart.so
+I/DEBUG   (   99):     #01 pc 00123456  /system/lib/libart.so (art::gc::collector::MarkSweep::ScanObject(art::mirror::Object*)+26)
+I/DEBUG   (   99):     #02 pc 00123456  /system/lib/libart.so (art::gc::collector::MarkSweep::ProcessMarkStack(bool)+78)
+I/DEBUG   (   99):     #03 pc 00123456  /system/lib/libart.so (art::gc::collector::MarkSweep::MarkingPhase()+10)
+"""
+    old = ("API21 native lastStep=menu-open thread=render signal=SIGSEGV libs=libart,libart,libart,libart"
+           " art=1-gc,2-gc,3-gc gcScope=1-collector,2-collector,3-collector")
+
+    def test_same_old_summary_distinct_fault_and_operation(self):
+        for code, method, expected in (
+                ("1 (SEGV_MAPERR)", "MarkingPhase", "unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark"),
+                ("2 (SEGV_ACCERR)", "ReclaimPhase", "protection gcSites=1-ms-scan,2-ms-stack,3-ms-reclaim")):
+            raw = self.trace.replace("1 (SEGV_MAPERR)", code).replace("MarkingPhase", method)
+            with patch("hiwear_native.subprocess.check_output", return_value=raw.encode()) as read:
+                self.assertEqual(collect(RESULT, SUITE), self.old + " fault=" + expected)
+                read.assert_called_once()
+                self.assertEqual(read.call_args.args[0][-5:], ["brief","-s","HiwearAutoStep:I","DEBUG:I","*:S"])
+            with self.assertRaises(ValueError):
+                verify_result(RESULT, "21", SUITE, "180")
+
+    def test_only_exact_symbols_and_numeric_code_pairs(self):
+        for fake in ("SECRET", "MarkingPhaseSECRET", "SECRET(art::gc::collector::MarkSweep::MarkingPhase)"):
+            raw = self.trace.replace("MarkingPhase", fake)
+            self.assertEqual(classify(RESULT, SUITE, raw), self.old + " fault=unmapped gcSites=1-ms-scan,2-ms-stack")
+        for invalid in ("2 (SEGV_MAPERR)", "1 (SEGV_ACCERR)", "1 (SECRET)"):
+            self.assertEqual(classify(RESULT, SUITE, self.trace.replace("1 (SEGV_MAPERR)", invalid)), self.old)
+
+    def test_reject_incomplete_interleaved_or_replayed_prefix(self):
+        for raw in (self.trace.rstrip(), self.trace.rsplit("I/DEBUG", 1)[0],
+                    self.trace.replace("#03", "#02"), self.trace.replace("99):     #02", "98):     #02"),
+                    self.trace.replace("#02", "SECRET\x00\nI/DEBUG   (   99):     #02"),
+                    self.trace.replace("pid: 1234", "pid: 1235"), self.trace.replace(".test <<<", ".other <<<"),
+                    self.trace + self.trace, self.trace + self.trace[self.trace.index("I/DEBUG"):],
+                    self.trace.replace("libart.so", "libart.so.SECRET")):
+            report = classify(RESULT, SUITE, raw) or ""
+            for denied in (" fault=", " gcSites=", "SECRET", "deadbeef", "1234", "RenderThread", "MarkSweep", "art::"):
+                self.assertNotIn(denied, report)
+        with patch("hiwear_native.subprocess.check_output") as read:
+            self.assertIsNone(collect(RESULT + RESULT, SUITE))
+            read.assert_not_called()
+
+    def test_prefix_bound_to_both_real_checkpoint_patterns(self):
+        from hiwear_native import STEPS
+        for shape, phase, thread in (("round", "menu-collect", "UnknownFixture"),
+                                     ("square", "recommend-button", "GCDaemon")):
+            steps = "".join(f"I/HiwearAutoStep( 1234): {shape} {step}\n"
+                            for step in STEPS[:STEPS.index(phase)+1])
+            debug = self.trace[self.trace.index("I/DEBUG"):].replace("RenderThread", thread)
+            raw = steps + debug + "I/DEBUG   (   99):     #04 pc 00001234  /private/SECRET\n"
+            prefix = self.old.replace("menu-open", phase).replace("render", "gc" if shape == "square" else "other")
+            suite = "hiwear-auto-" + shape
+            self.assertEqual(classify(RESULT, suite, raw.replace("\n", "\r\n")),
+                             prefix + " fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark")
+            self.assertEqual(classify(RESULT, suite, raw.replace("#04", "#00")), prefix)
+            self.assertIsNone(classify(RESULT, suite, raw.replace("menu-open", "menu-title")))
+            self.assertEqual(classify(RESULT, suite, raw.replace("MarkSweep", "SECRET")), prefix+" fault=unmapped")
+
+    def test_logger_cannot_be_crashing_thread(self):
+        raw = self.trace.replace("tid: 1235", "tid: 99")
+        self.assertEqual(classify(RESULT, SUITE, raw), self.old)
+        main = self.trace.replace("tid: 1235", "tid: 1234")
+        self.assertEqual(classify(RESULT, SUITE, main), self.old.replace("render", "main")
+                         + " fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark")
+
+    def test_only_complete_square_before_round_observer(self):
+        from hiwear_native import STEPS
+        previous = "".join(f"I/HiwearAutoStep( 4321): square {s}\n" for s in STEPS)
+        boundary = "--------- beginning of crash\n"
+        current = self.trace.replace("I/DEBUG", boundary+"I/DEBUG", 1)
+        expected = self.old+" fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark"
+        square = current.replace("round", "square")
+        for suite, raw in ((SUITE, current), ("hiwear-auto-square", square), (SUITE, previous+current)):
+            self.assertEqual(classify(RESULT, suite, "--------- beginning of main\n"+raw), expected)
+        reverse = previous.replace("square", "round")+square
+        self.assertEqual(classify(RESULT, "hiwear-auto-square", reverse), self.old)
+        for bad in (previous.replace("4321", "1234"), previous.replace("4321", "4322", 1),
+                    previous.replace("4321", "99"), previous.replace("menu-open", "menu-title"),
+                    previous.split("\n", 1)[1], previous.rsplit("I/HiwearAutoStep", 1)[0],
+                    previous*2, previous+"I/DEBUG   (   99): SECRET\n", "I/DEBUG (98): \n"+previous,
+                    previous+boundary, previous.replace("square", "other")):
+            self.assertEqual(classify(RESULT, SUITE, bad+current), self.old)
+        self.assertEqual(classify(RESULT, SUITE, current.replace("I/DEBUG", previous+"I/DEBUG", 1)), self.old)
+
+    def test_contiguous_debuggerd_block(self):
+        tag = "I/DEBUG   (   99): "
+        empty = tag+"\n"
+        banner = "--------- beginning of crash\n"
+        regs = "".join(tag+"    "+"  ".join(k+" 00000000" for k in keys.split())+"\n" for keys in
+                       ("eax ebx ecx edx", "esi edi", "xcs xds xes xfs xss", "eip ebp esp flags"))
+        preamble = "".join(tag+s+"\n" for s in (" ".join(["***"]*16), "Build fingerprint: 'fixture'",
+                                                  "Revision: '0'", "ABI: 'x86'"))
+        trace = self.trace.replace(tag, preamble+tag, 1).replace(tag+"backtrace:", regs+empty+tag+"backtrace:")
+        self.assertEqual(classify(RESULT, SUITE, trace), self.old+" fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark")
+        for marker in ("pid:", "signal", "    eax", "    esi", "    xcs", "    eip", "backtrace:",
+                       "    #00", "    #01", "    #02", "    #03"):
+            for gap in (empty, "I/DEBUG (98): \n", "\n", banner, tag+"SECRET\n", "bad\x00\n"):
+                raw = trace.replace(tag+marker, gap+tag+marker)
+                # An unknown code disables only the extra hints. The old
+                # parser can legitimately shorten its own summary on noise.
+                historical = classify(RESULT, SUITE, raw.replace("SEGV_MAPERR", "OTHER"))
+                self.assertEqual(classify(RESULT, SUITE, raw), historical)
+        for bad in (trace.replace("    xcs", "    SECRET"), trace.replace(empty, "I/DEBUG (98): \n"),
+                    trace.replace("ABI: 'x86'", "ABI: 'other'"), trace.replace(preamble, preamble*2),
+                    trace.replace(tag, "I/DEBUG (1234): "), trace.replace(tag, "I/DEBUG (98): ", 1)):
+            self.assertEqual(classify(RESULT, SUITE, bad), self.old)
+
+
+
+class IntegratedCollectorSequence(unittest.TestCase):
+    # A single AVD executes complete square before round. The current prefix
+    # can be unambiguous or precede the historical/natural divergence.
+    detail = " fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark"
+    debug = CollectorPrefix.trace[CollectorPrefix.trace.index("I/DEBUG"):]
+
+    @staticmethod
+    def prefix(order, shape, pid, phase=None):
+        selected = order if phase is None else order[:order.index(phase)+1]
+        return "".join(f"I/HiwearAutoStep( {pid}): {shape} {step}\n" for step in selected)
+
+    def old_summary(self, phase):
+        return CollectorPrefix.old.replace("menu-open", phase)
+
+    def assert_primary_red(self, suite=SUITE):
+        with self.assertRaises(ValueError):
+            verify_result(RESULT, "21", suite, "180")
+
+    def test_matching_complete_square_then_round_both_exact_sequences(self):
+        from hiwear_native import STEPS, NATURAL_STEPS
+        for order, phases in ((STEPS, ("menu-gc-returned", "recommend-feed")),
+                              (NATURAL_STEPS, ("menu-frames-released", "recommend-feed"))):
+            previous = self.prefix(order, "square", 4321)
+            for phase in phases:
+                with self.subTest(natural=order is NATURAL_STEPS, phase=phase):
+                    current = self.prefix(order, "round", 1234, phase)
+                    for raw in (current+self.debug, previous+current+self.debug,
+                                ("--------- beginning of main\n"+previous+current+self.debug).replace("\n", "\r\n")):
+                        self.assertEqual(classify(RESULT, SUITE, raw),
+                                         self.old_summary(phase)+self.detail)
+                    self.assert_primary_red()
+
+    def test_pre_divergence_complete_prior_both_exact_sequences(self):
+        from hiwear_native import STEPS, NATURAL_STEPS
+        phase = "menu-open"
+        current = self.prefix(STEPS, "round", 1234, phase)
+        self.assertEqual(current, self.prefix(NATURAL_STEPS, "round", 1234, phase))
+        for order in (STEPS, NATURAL_STEPS):
+            with self.subTest(natural=order is NATURAL_STEPS):
+                previous = self.prefix(order, "square", 4321)
+                self.assertEqual(classify(RESULT, SUITE, previous+current+self.debug),
+                                 self.old_summary(phase)+self.detail)
+                self.assert_primary_red()
+
+    def test_mixed_post_divergence_does_not_gain_detail(self):
+        from hiwear_native import STEPS, NATURAL_STEPS
+        for prior_order, current_order, phase in (
+                (STEPS, NATURAL_STEPS, "menu-frame-check"),
+                (STEPS, NATURAL_STEPS, "recommend-feed"),
+                (NATURAL_STEPS, STEPS, "menu-collect"),
+                (NATURAL_STEPS, STEPS, "recommend-feed")):
+            with self.subTest(prior_natural=prior_order is NATURAL_STEPS, phase=phase):
+                raw = (self.prefix(prior_order, "square", 4321)
+                       + self.prefix(current_order, "round", 1234, phase)+self.debug)
+                self.assertEqual(classify(RESULT, SUITE, raw), self.old_summary(phase))
+                self.assert_primary_red()
+
+    def test_natural_prior_corruption_never_gains_detail(self):
+        from hiwear_native import NATURAL_STEPS
+        phase = "recommend-feed"
+        previous = self.prefix(NATURAL_STEPS, "square", 4321)
+        current = self.prefix(NATURAL_STEPS, "round", 1234, phase)
+        for bad in (
+                previous.replace("4321", "1234"), previous.replace("4321", "99"),
+                previous.replace("4321", "4322", 1),
+                previous.replace("menu-frame-check", "menu-collect"),
+                previous.replace("menu-frames-released", "menu-gc-returned"),
+                previous.replace("menu-frame-check", "SECRET"),
+                previous.replace("square", "other"),
+                previous.split("\n", 1)[1], previous.rsplit("I/HiwearAutoStep", 1)[0],
+                previous*2, previous+"I/DEBUG (99): SECRET\n",
+                "I/DEBUG (98): \n"+previous,
+                previous+"--------- beginning of crash\n--------- beginning of crash\n"):
+            with self.subTest(bad=bad):
+                report = classify(RESULT, SUITE, bad+current+self.debug) or ""
+                self.assertNotIn(" fault=", report)
+                self.assertNotIn(" gcSites=", report)
+                self.assertNotIn("SECRET", report)
+                self.assertNotIn("4321", report)
+                self.assert_primary_red()
+        # Even a complete natural square receipt is invalid if the current
+        # round has begun before it or if the previous shape was round.
+        misplaced = current+previous+self.debug
+        reverse = previous.replace("square", "round")+current.replace("round", "square")+self.debug
+        self.assertEqual(classify(RESULT, SUITE, misplaced), self.old_summary(phase))
+        self.assertEqual(classify(RESULT, "hiwear-auto-square", reverse), self.old_summary(phase))
+        self.assert_primary_red("hiwear-auto-square")
+
+    def test_hybrid_current_or_invalid_primary_never_gains_detail(self):
+        from hiwear_native import STEPS, NATURAL_STEPS
+        previous = self.prefix(NATURAL_STEPS, "square", 4321)
+        current = self.prefix(NATURAL_STEPS, "round", 1234, "recommend-feed")
+        for hybrid in (current.replace("menu-frame-check", "menu-collect"),
+                       current.replace("menu-frames-released", "menu-gc-returned"),
+                       self.prefix(STEPS, "round", 1234, "recommend-feed").replace(
+                           "menu-gc-returned", "menu-frames-released")):
+            self.assertIsNone(classify(RESULT, SUITE, previous+hybrid+self.debug))
+        valid = previous+current+self.debug
+        self.assertIsNone(classify(RESULT+RESULT, SUITE, valid))
+        with patch("hiwear_native.subprocess.check_output") as read:
+            self.assertIsNone(collect(RESULT+RESULT, SUITE))
+            read.assert_not_called()
+        self.assert_primary_red()
