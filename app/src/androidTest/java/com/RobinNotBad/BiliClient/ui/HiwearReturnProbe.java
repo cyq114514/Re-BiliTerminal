@@ -32,6 +32,9 @@ final class HiwearReturnProbe {
     private static final long BUDGET=500;
     private final long end=SystemClock.uptimeMillis()+BUDGET;
     private final Activity host,retired;
+    // Set only by the post-failure notice reader. Other consumers retain
+    // the original round-device and 384px requirements.
+    private Rect rejectedNoticeDisplay;
     private View decor;
     private IBinder token;
     private final int current,old;
@@ -72,9 +75,14 @@ final class HiwearReturnProbe {
         FutureTask<String> job=new FutureTask<>(()->{
             android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
             host.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            if(dm.widthPixels!=384||dm.heightPixels!=384||
-                    (!sort()&&!"account-above".equals(HiwearAccountVisualEvidence.returnIdentity(old,current,384,384,first,second))))
+            // Only Sort uses the fixed round display. The rejected HiWear pair
+            // was classified using the announcement's actual physical display.
+            int width=dm.widthPixels,height=dm.heightPixels;
+            if(sort() ? width!=384||height!=384 :
+                    !host.getPackageManager().hasSystemFeature("android.hardware.type.watch")||
+                    !"account-above".equals(HiwearAccountVisualEvidence.returnIdentity(old,current,width,height,first,second)))
                 return null;
+            if(!sort())rejectedNoticeDisplay=new Rect(0,0,width,height);
             check();
             Sample one=sample(ui),two=sample(ui);
             check();
@@ -121,6 +129,7 @@ final class HiwearReturnProbe {
     }
 
     private Sample sample(UiAutomation ui)throws Exception{
+        Rect display=rejectedNoticeDisplay!=null?rejectedNoticeDisplay:new Rect(0,0,384,384);
         check();
         Sample s=new Sample();
         List<AccessibilityWindowInfo> windows=ui.getWindows();
@@ -135,7 +144,7 @@ final class HiwearReturnProbe {
                 Region r=lower?s.notice:s.retired;
                 need(r.isEmpty());
                 w.getRegionInScreen(r);
-                need(r.getBounds().equals(new Rect(0,0,384,384)));
+                need(r.getBounds().equals(display));
                 android.graphics.RegionIterator parts=new android.graphics.RegionIterator(r);
                 Rect part=new Rect();
                 for(int n=0;parts.next(part);n++)need(n<512);
@@ -150,7 +159,7 @@ final class HiwearReturnProbe {
                 need(root.refresh()&&root.getWindowId()==current&&PKG.equals(root.getPackageName())
                         &&!root.isVisibleToUser());
                 root.getBoundsInScreen(s.bounds);
-                need(!s.bounds.isEmpty()&&new Rect(0,0,384,384).contains(s.bounds));
+                need(!s.bounds.isEmpty()&&display.contains(s.bounds));
                 check();
                 s.local=local(root,s.bounds,s);
             }finally{root.recycle();}
@@ -174,7 +183,7 @@ final class HiwearReturnProbe {
                     &&decor.getDisplay().getDisplayId()==0&&host.hasWindowFocus()&&!host.isFinishing()&&!host.isDestroyed()
                     &&decor.isShown()&&decor.getWindowVisibility()==View.VISIBLE);
             ScreenProfile.Profile screen=ScreenProfile.current(host);
-            need(screen.deviceRound&&(!sort()?!screen.roundUi:
+            need((screen.deviceRound||rejectedNoticeDisplay!=null)&&(!sort()?!screen.roundUi:
                     sortResumed.get()==host&&host.getSharedPreferences("default",0).getFloat("dpi",0f)==1.8f));
             View oldView=sort()?sortRetiredDecor:retired.getWindow().peekDecorView();
             need(oldView!=decor);
