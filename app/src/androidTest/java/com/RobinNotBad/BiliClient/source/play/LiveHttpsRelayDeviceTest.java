@@ -304,6 +304,22 @@ public final class LiveHttpsRelayDeviceTest {
     private static int exerciseManualMenu(ActivityScenario<PlayerActivity> player, boolean round,
             AtomicInteger starts, AtomicReference<LiveHttpsRelay> relays, LiveHttpsRelay first,
             Field activeIjk, Field render, Field frames, Field videoUrl, String route, Field error) throws Exception {
+        RedTrace red = newRedTrace();
+        try {
+            return exerciseManualMenu(player, round, starts, relays, first, activeIjk, render, frames,
+                    videoUrl, route, error, red);
+        } catch (AssertionError failure) {
+            // Attach only after the original assertion chose failure; never publish
+            // via a second instrumentation IPC or replace the original throwable.
+            attachRedFailure(failure, red);
+            throw failure;
+        }
+    }
+
+    private static int exerciseManualMenu(ActivityScenario<PlayerActivity> player, boolean round,
+            AtomicInteger starts, AtomicReference<LiveHttpsRelay> relays, LiveHttpsRelay first,
+            Field activeIjk, Field render, Field frames, Field videoUrl, String route, Field error,
+            RedTrace red) throws Exception {
         AtomicReference<Object> original = new AtomicReference<>();
         AtomicReference<View> late = new AtomicReference<>();
         onActivity(player, a -> {
@@ -311,7 +327,7 @@ public final class LiveHttpsRelayDeviceTest {
             original.set(activeIjk.get(a));
             assertNotNull(original.get());
         });
-        Dialog cancelled = openManualResync(player, round);
+        Dialog cancelled = openManualResync(player, round, red);
         onActivity(player, a -> {
             View confirm = action(cancelled.getWindow().getDecorView(), "重连");
             assertNotNull(confirm);
@@ -320,7 +336,7 @@ public final class LiveHttpsRelayDeviceTest {
             assertSame("cancelled modal must be unauthorized immediately", original.get(), activeIjk.get(a));
             assertSame(first, relays.get());
         });
-        Dialog dismissed = openManualResync(player, round);
+        Dialog dismissed = openManualResync(player, round, red);
         onActivity(player, a -> {
             View confirm = action(dismissed.getWindow().getDecorView(), "重连");
             assertNotNull(confirm);
@@ -333,7 +349,7 @@ public final class LiveHttpsRelayDeviceTest {
 
         // Real ActivityScenario lifecycle pause, not a direct call to the gate.
         // A resync-bearing modal must close even while background audio is allowed.
-        Dialog backgrounded = openManualResync(player, round);
+        Dialog backgrounded = openManualResync(player, round, red);
         AtomicReference<View> backgroundConfirm = new AtomicReference<>();
         onActivity(player, a -> backgroundConfirm.set(action(backgrounded.getWindow().getDecorView(), "重连")));
         assertNotNull(backgroundConfirm.get());
@@ -361,7 +377,7 @@ public final class LiveHttpsRelayDeviceTest {
         if (beforeManual != first) assertRevoked(first.url());
         onActivity(player, a -> original.set(activeIjk.get(a)));
 
-        Dialog confirmed = openManualResync(player, round);
+        Dialog confirmed = openManualResync(player, round, red);
         long[] beforeFrames = new long[1];
         AtomicReference<Object> routePolicy = new AtomicReference<>();
         AtomicInteger retries = new AtomicInteger();
@@ -378,7 +394,7 @@ public final class LiveHttpsRelayDeviceTest {
             assertNotNull(late.get());
             beforeFrames[0] = frames.getLong(a);
         });
-        tapDialogAction(player, confirmed, "重连", round);
+        tapDialogAction(player, confirmed, "重连", round, red);
         onActivity(player, a -> late.get().performClick()); // repeated, queued confirmation
         awaitActivity(player, "one manual replacement never rendered", a ->
                 starts.get() == baseline + 1 && render.getBoolean(a) && frames.getLong(a) >= beforeFrames[0] + 2);
@@ -398,7 +414,7 @@ public final class LiveHttpsRelayDeviceTest {
         // A fresh, current modal is eligible, but immediately exiting in its callback
         // turn must suppress the FIFO release continuation. The successful touch above
         // exercises the real UI delivery; this saved callback injects the exit race.
-        Dialog exiting = openManualResync(player, round);
+        Dialog exiting = openManualResync(player, round, red);
         onActivity(player, a -> {
             View confirm = action(exiting.getWindow().getDecorView(), "重连");
             assertNotNull(confirm);
@@ -425,7 +441,7 @@ public final class LiveHttpsRelayDeviceTest {
         assertEquals("effective player UI zoom", round ? 1.8f : 1f, ratio, .04f);
     }
 
-    private static Dialog openManualResync(ActivityScenario<PlayerActivity> scenario, boolean round) throws Exception {
+    private static Dialog openManualResync(ActivityScenario<PlayerActivity> scenario, boolean round, RedTrace red) throws Exception {
         Field dialog = field(PlayerActivity.class, round ? "liveResyncInfoDialog" : "liveResyncDialog");
         Method showControls = method(PlayerActivity.class, "showcon");
         onActivity(scenario, a -> showControls.invoke(a));
@@ -435,16 +451,16 @@ public final class LiveHttpsRelayDeviceTest {
                 Object view = hud.get(a);
                 assertNotNull("real qookie live HUD absent", view);
                 return (View) field(view.getClass(), "btnPlusTop").get(view);
-            }, round, "live round info");
+            }, round, "live round info", red);
         } else {
             AtomicReference<Boolean> shown = new AtomicReference<>(false);
             onActivity(scenario, a -> shown.set(a.findViewById(R.id.right_second).isShown()));
-            if (!shown.get()) tapMeasured(scenario, a -> a.findViewById(R.id.menu_btn), round, "live more");
+            if (!shown.get()) tapMeasured(scenario, a -> a.findViewById(R.id.menu_btn), round, "live more", red);
             tapMeasured(scenario, a -> {
                 assertEquals("ordinary jump stays hidden", View.GONE,
                         a.findViewById(R.id.jump_time_btn).getVisibility());
                 return a.findViewById(R.id.live_reconnect_btn);
-            }, round, "live reconnect");
+            }, round, "live reconnect", red);
         }
         AtomicReference<Dialog> result = new AtomicReference<>();
         awaitActivity(scenario, "physical menu action did not open confirmation", a -> {
@@ -457,12 +473,13 @@ public final class LiveHttpsRelayDeviceTest {
     }
 
     private static void tapDialogAction(ActivityScenario<PlayerActivity> scenario, Dialog dialog,
-                                        String label, boolean round) throws Exception {
+                                        String label, boolean round, RedTrace red) throws Exception {
         // AdaptiveDialog may place these original buttons in the message scroll.
         // Only that exact dialog's visible physical viewport licenses a real swipe.
         awaitActivity(scenario, "live confirmation never owned focus",
                 a -> dialog.isShowing() && dialog.getWindow().getDecorView().hasWindowFocus());
         for (int step = 0; step < 9; step++) {
+            RedStep sample = redStep(red, step);
             AtomicReference<Rect> target = new AtomicReference<>();
             AtomicReference<Rect> scroll = new AtomicReference<>();
             AtomicReference<Boolean> down = new AtomicReference<>();
@@ -472,9 +489,13 @@ public final class LiveHttpsRelayDeviceTest {
                 assertTrue("confirmation window not focused", root.hasWindowFocus());
                 View action = action(root, label);
                 assertNotNull("confirmation action missing", action);
-                target.set(safeTarget(a, action, round));
+                target.set(safeTarget(a, action, round, sample == null ? null : sample.target));
                 View v = root.findViewById(R.id.dialog_scroll);
+                // The next EXISTING loop callback observes the previous gesture.
+                // No extra ActivityScenario callbacks or waits are introduced.
+                redScroll(red, sample, v);
                 if (target.get() == null && v instanceof ScrollView && descendant(action, v)) {
+                    if (sample != null) sample.targetInScroll = "true";
                     Rect r = screenRect(v);
                     DisplayMetrics m = real(a);
                     int left = m.widthPixels / 2 - Math.min(m.widthPixels,m.heightPixels) / 5;
@@ -486,18 +507,26 @@ public final class LiveHttpsRelayDeviceTest {
                         down.set(location[1] + action.getHeight()/2 > r.centerY());
                         scroll.set(r);
                     }
+                } else if (sample != null && target.get() == null) {
+                    sample.targetInScroll = "false";
                 }
             });
             if (target.get() != null) {
-                tapMeasured(scenario, a -> action(dialog.getWindow().getDecorView(), label), round, "confirm " + label);
+                tapMeasured(scenario, a -> action(dialog.getWindow().getDecorView(), label), round, "confirm " + label, red);
                 return;
             }
             Rect r = scroll.get();
             assertNotNull("button outside safe target and not in its physical scroll viewport", r);
             int from = down.get() ? r.bottom-5 : r.top+5;
             int to = down.get() ? r.top+5 : r.bottom-5;
-            requireTargetAppWindow();
+            requireTargetAppWindow(red);
+            if (sample != null) {
+                sample.stroke = r;
+                sample.from = from;
+                sample.to = to;
+            }
             touch(r.centerX(), from, r.centerX(), to, true);
+            if (sample != null) sample.swiped = true;
             SystemClock.sleep(160);
         }
         fail("confirm action did not enter a safe physical touch target");
@@ -535,51 +564,290 @@ public final class LiveHttpsRelayDeviceTest {
         return r;
     }
 
-    private static Rect safeTarget(Activity a, View v, boolean round) {
-        if (v == null || !v.isAttachedToWindow() || !v.hasWindowFocus() || !v.isClickable()
-                || !v.isEnabled() || v.getAlpha() < .8f || v.isLayoutRequested()) return null;
+    private static Rect safeTarget(Activity a, View v, boolean round, RedTarget sample) {
+        // Same short-circuit predicate and evaluation order as the original;
+        // recording the first rejected condition costs no extra Android query.
+        if (v == null) return redRejectedView(sample, "missing");
+        if (!v.isAttachedToWindow()) return redRejectedView(sample, "detached");
+        if (!v.hasWindowFocus()) return redRejectedView(sample, "unfocused");
+        if (!v.isClickable()) return redRejectedView(sample, "not_clickable");
+        if (!v.isEnabled()) return redRejectedView(sample, "disabled");
+        if (v.getAlpha() < .8f) return redRejectedView(sample, "alpha");
+        if (v.isLayoutRequested()) return redRejectedView(sample, "layout_pending");
         Rect clip = screenRect(v);
         int[] xy = new int[2]; v.getLocationOnScreen(xy);
-        if (clip.width() < 20 || clip.height() < 20) return null;
+        if (clip.width() < 20 || clip.height() < 20)
+            return redTarget(sample, "clip_small", clip, null, xy, -1, -1, null, null);
         // Hit the actual button center; a 16px safe touch patch must be visible.
-        int x = xy[0] + v.getWidth()/2, y = xy[1] + v.getHeight()/2;
+        int width = v.getWidth(), height = v.getHeight();
+        int x = xy[0] + width/2, y = xy[1] + height/2;
         Rect hit = new Rect(x-8,y-8,x+8,y+8);
         DisplayMetrics m = real(a);
-        if (!clip.contains(hit) || !new Rect(2,2,m.widthPixels-2,m.heightPixels-2).contains(hit)) return null;
+        if (!clip.contains(hit))
+            return redTarget(sample, "clipped_center", clip, hit, xy, width, height, m, null);
+        if (!new Rect(2,2,m.widthPixels-2,m.heightPixels-2).contains(hit))
+            return redTarget(sample, "display_edge", clip, hit, xy, width, height, m, null);
         if (round) {
             double radius = Math.min(m.widthPixels,m.heightPixels)/2.0 - 2;
             for (int px : new int[]{hit.left,hit.right}) for (int py : new int[]{hit.top,hit.bottom})
-                if (Math.hypot(px-m.widthPixels/2.0,py-m.heightPixels/2.0)>radius) return null;
+                if (Math.hypot(px-m.widthPixels/2.0,py-m.heightPixels/2.0)>radius)
+                    return redTarget(sample, "circle", clip, hit, xy, width, height, m, null);
         }
-        return hit;
+        return redTarget(sample, "accepted", clip, hit, xy, width, height, m, hit);
     }
 
     private static void tapMeasured(ActivityScenario<PlayerActivity> scenario, ActivityObservation<View> view,
-                                    boolean round, String name) throws Exception {
+                                    boolean round, String name, RedTrace red) throws Exception {
         AtomicReference<Rect> hit = new AtomicReference<>();
+        RedTarget sample = redTap(red, name);
         awaitActivity(scenario, "no safe measured physical target: " + name, a -> {
-            hit.set(safeTarget(a, view.observe(a), round)); return hit.get()!=null;
+            hit.set(safeTarget(a, view.observe(a), round, sample)); return hit.get()!=null;
         });
         Rect exact = hit.get();
         // Recheck that the same target remains at the same screen location immediately
         // before dispatching real MotionEvents; no performClick for the happy path.
-        requireTargetAppWindow();
+        requireTargetAppWindow(red);
         onActivity(scenario, a -> assertEquals("target moved before physical tap: "+name,
-                exact, safeTarget(a,view.observe(a),round)));
+                exact, safeTarget(a,view.observe(a),round,sample)));
         touch(exact.centerX(),exact.centerY(),exact.centerX(),exact.centerY(),false);
     }
 
-    private static void requireTargetAppWindow() {
+    private static void requireTargetAppWindow(RedTrace red) {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        resetRedWindow(red);
         long deadline = SystemClock.uptimeMillis()+1500;
         do {
             android.view.accessibility.AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
             if (root != null) try {
-                if (inst.getTargetContext().getPackageName().contentEquals(root.getPackageName())) return;
+                // Same evaluation order, equality and null-package behavior as
+                // before. Only classify values the real gate already obtained.
+                String expected = inst.getTargetContext().getPackageName();
+                CharSequence observed = root.getPackageName();
+                if (expected.contentEquals(observed)) {
+                    if (red != null) red.windowVerified = true;
+                    return;
+                }
+                redMiss(red, observed, expected);
             } finally { root.recycle(); }
+            else if (red != null) red.windowAbsent++;
             SystemClock.sleep(40);
         } while (SystemClock.uptimeMillis() < deadline);
         fail("physical input requires the target app's active window");
+    }
+
+    // Only fixed-size observations of the synthetic manual lane. No UI content,
+    // window IDs, tokens, packages, arbitrary exception messages or raw dumps.
+    private static final class RedTarget {
+        String decision = "unobserved";
+        Rect clip, hit;
+        int[] xy;
+        int width = -1, height = -1;
+        DisplayMetrics display;
+        String describe() {
+            return " decision=" + decision + " clip=" + redRect(clip) + " hit=" + redRect(hit)
+                    + " origin=" + (xy == null ? "none" : xy[0] + "," + xy[1])
+                    + " size=" + width + "x" + height + " display=" + (display == null ? "none" : display.widthPixels + "x" + display.heightPixels);
+        }
+    }
+
+    private static final class RedStep {
+        final int index;
+        final RedTarget target = new RedTarget();
+        int y = Integer.MIN_VALUE, delta = Integer.MIN_VALUE, viewportH = -1, childH = -1;
+        String targetInScroll = "UNOBSERVED";
+        boolean swiped;
+        View scrollOwner; // identity comparison only, never serialized
+        Rect stroke;
+        int from, to;
+        RedStep(int index) { this.index = index; }
+        String describe() {
+            return "step=" + index + target.describe() + " inScroll=" + targetInScroll
+                    + " y=" + redNumber(y) + " viewportH=" + viewportH + " childH=" + childH
+                    + " strokeViewport=" + redRect(stroke)
+                    + " from=" + from + " to=" + to + " swiped=" + swiped
+                    + " nextObservedDelta=" + redNumber(delta);
+        }
+    }
+
+    private static final class RedTrace {
+        final RedStep[] steps = new RedStep[9];
+        String action = "unobserved";
+        RedTarget tap;
+        int windowSystem, windowOther, windowAbsent;
+        boolean windowVerified;
+        String describe() {
+            StringBuilder out = new StringBuilder("action=").append(action);
+            if (tap != null) out.append(tap.describe());
+            out.append("\nLIVE_RESYNC_RED active_gate verified=").append(windowVerified)
+                    .append(" system=").append(windowSystem).append(" other=").append(windowOther)
+                    .append(" none=").append(windowAbsent);
+            for (RedStep step : steps)
+                if (step != null) out.append("\nLIVE_RESYNC_RED ").append(step.describe());
+            return out.toString();
+        }
+    }
+
+    private static RedTrace newRedTrace() {
+        try { return new RedTrace(); } catch (Throwable ignored) { return null; }
+    }
+
+    private static RedStep redStep(RedTrace red, int index) {
+        if (red == null) return null;
+        try {
+            red.action = "dialog_confirmation_scroll";
+            if (index == 0) red.tap = null;
+            RedStep step = new RedStep(index);
+            red.steps[index] = step;
+            return step;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private static RedTarget redTap(RedTrace red, String name) {
+        if (red == null) return null;
+        try {
+            // name comes only from the fixed, synthetic manual-menu calls.
+            red.action = name;
+            red.tap = new RedTarget();
+            return red.tap;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private static Rect redRejectedView(RedTarget sample, String decision) {
+        return redTarget(sample, decision, null, null, null, -1, -1, null, null);
+    }
+
+    private static Rect redTarget(RedTarget sample, String decision, Rect clip, Rect hit, int[] xy,
+                                  int width, int height, DisplayMetrics display, Rect originalResult) {
+        if (sample != null) try {
+            // Inputs are the already-computed safety predicate values, never
+            // another getGlobalVisibleRect, getRealMetrics or focus query.
+            sample.decision = decision; sample.clip = clip; sample.hit = hit;
+            sample.xy = xy; sample.width = width; sample.height = height; sample.display = display;
+        } catch (Throwable ignored) {}
+        return originalResult;
+    }
+
+    private static void redScroll(RedTrace red, RedStep sample, View view) {
+        if (red == null || sample == null || !(view instanceof ScrollView)) return;
+        try {
+            ScrollView scroll = (ScrollView) view;
+            sample.y = scroll.getScrollY();
+            sample.scrollOwner = scroll;
+            if (sample.index > 0) {
+                RedStep prior = red.steps[sample.index - 1];
+                if (prior != null && prior.swiped && prior.scrollOwner == scroll && prior.y != Integer.MIN_VALUE)
+                    prior.delta = sample.y - prior.y;
+            }
+            sample.viewportH = scroll.getHeight();
+            sample.childH = scroll.getChildCount() == 0 ? -1 : scroll.getChildAt(0).getHeight();
+        } catch (Throwable ignored) {}
+    }
+
+    private static String redNumber(int n) { return n == Integer.MIN_VALUE ? "UNOBSERVED" : Integer.toString(n); }
+    private static String redRect(Rect r) {
+        return r == null ? "none" : r.left + "," + r.top + "," + r.right + "," + r.bottom;
+    }
+    private static void resetRedWindow(RedTrace red) {
+        if (red != null) {
+            red.windowSystem = red.windowOther = red.windowAbsent = 0;
+            red.windowVerified = false;
+        }
+    }
+    private static String redPackage(CharSequence observed, String expected) {
+        if (observed == null) return "none";
+        if (expected.contentEquals(observed)) return "app";
+        return "android".contentEquals(observed) || "com.android.systemui".contentEquals(observed)
+                ? "system" : "other";
+    }
+    private static void redMiss(RedTrace red, CharSequence observed, String expected) {
+        if (red != null) try {
+            String category = redPackage(observed, expected);
+            if ("none".equals(category)) red.windowAbsent++;
+            else if ("system".equals(category)) red.windowSystem++;
+            else red.windowOther++;
+        } catch (Throwable ignored) {}
+    }
+
+    private interface RedPermit { boolean active(); }
+    private interface RedRead { String read(RedPermit permit) throws Exception; }
+
+    private static final class RedProbeState implements RedPermit {
+        final long deadline;
+        boolean open = true;
+        String result;
+        RedProbeState(long deadline) { this.deadline = deadline; }
+        public synchronized boolean active() {
+            return open && System.nanoTime() - deadline < 0;
+        }
+        synchronized void finish(String value) {
+            if (active()) result = "app".equals(value) || "system".equals(value)
+                    || "none".equals(value) || "other".equals(value) ? value : "unknown";
+        }
+        synchronized String close(boolean completed) {
+            open = false;
+            return completed && result != null ? result : "unknown";
+        }
+    }
+
+    /** Caller owns publication. A blocked Android IPC may outlive the cap but
+     * cannot start a subsequent observation or publish any late result. */
+    private static String boundedRedProbe(RedRead read, long millis) {
+        RedProbeState state = new RedProbeState(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis));
+        CountDownLatch done = new CountDownLatch(1);
+        Thread worker = null;
+        boolean completed = false;
+        String value;
+        try {
+            worker = new Thread(() -> {
+                try { if (state.active()) state.finish(read.read(state)); }
+                catch (Throwable ignored) {}
+                finally { done.countDown(); }
+            }, "live-resync-red-owner");
+            worker.setDaemon(true);
+            worker.start();
+            long remaining = state.deadline - System.nanoTime();
+            if (remaining > 0) completed = done.await(remaining, TimeUnit.NANOSECONDS);
+        } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        catch (Throwable ignored) {}
+        finally {
+            // Seal before attempting cancellation; never join the daemon.
+            value = state.close(completed);
+            try { if (worker != null) worker.interrupt(); } catch (Throwable ignored) {}
+        }
+        return value;
+    }
+
+    private static String redActiveOwner(RedPermit permit) {
+        if (!permit.active()) return "unknown";
+        Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+        if (!permit.active()) return "unknown";
+        String expected = inst.getTargetContext().getPackageName();
+        if (!permit.active()) return "unknown";
+        android.app.UiAutomation automation = inst.getUiAutomation();
+        if (!permit.active()) return "unknown";
+        android.view.accessibility.AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+        if (root == null) return permit.active() ? "none" : "unknown";
+        try {
+            if (!permit.active()) return "unknown";
+            return redPackage(root.getPackageName(), expected);
+        } finally { root.recycle(); } // dispose the already-returned local object only
+    }
+
+    private static void attachRedFailure(AssertionError failure, RedTrace red) {
+        try {
+            attachRedFailure(failure, red == null ? "geometry=unknown" : red.describe(),
+                    LiveHttpsRelayDeviceTest::redActiveOwner, 450L);
+        } catch (Throwable ignored) {} // the original assertion always wins
+    }
+
+    private static void attachRedFailure(AssertionError failure, String rows, RedRead read, long millis) {
+        try {
+            String owner = boundedRedProbe(read, millis);
+            // Standard JUnit failure trace prints suppressed exceptions. No
+            // extra sendStatus/binder call, no late worker-side publication.
+            failure.addSuppressed(new AssertionError("LIVE_RESYNC_RED " + rows
+                    + "\nLIVE_RESYNC_RED post_failure_active_owner=" + owner));
+        } catch (Throwable ignored) {}
     }
 
     private static void touch(int x,int y,int tx,int ty,boolean swipe) {
