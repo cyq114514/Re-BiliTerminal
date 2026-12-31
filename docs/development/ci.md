@@ -149,14 +149,14 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 - `release` 依赖 `[build, checks, unit-test]`：任一日常 job 失败，发布不执行。
 - 发版前置校验 `scripts/check-release.sh`（任一 FAIL 即中止）：
   - tag 必须严格等于 `v<versionName>`（历史 `-fix`/`fix` tag 白名单放行，base 版本仍需一致）；
-  - 新 tag 的 `versionCode` 必须大于当前最新 Release；
-  - 同 tag 已有 Release 时直接失败：旧同 tag 静默补发路径已停用，补发需独立授权控制器（尚未提供）；
+  - 新 tag 的 `versionCode` 必须大于当前最新 Release；`latest-release` 与前版 `versionCode` 查询严格 fail-closed，仅当 `latest-release` 明确返回可信 404（`none`）并传入 `ALLOW_INITIAL_RELEASE=true` 时允许首个 Release 跳过递增校验；
+  - 同 tag 已有 Release 或草稿 Release（`exists`/`draft_exists`）时直接失败：旧同 tag 静默补发路径已停用，补发需独立授权控制器（尚未提供）；
   - 签名 4 个 secrets 必须齐全，正式 tag **禁止 unsigned 发布**。
-- 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致；release 资源冒烟（教程插图 ≥6）保留；**不再上传原始签名 APK artifact**（仅附加到 GitHub Release）；`release` job 不保存 Gradle 缓存，并以 `always()` 清理 `local.properties`、`$HOME/release.jks` 与 `/tmp` 临时 APK。
-- **同 tag 拒绝在写入端同样 fail-closed**：`scripts/release-lookup.py` 仅把可信 JSON 404 视为不存在，403/429/5xx/超时/畸形响应/重复键/NaN 一律失败；显式拒绝所有重定向（300/301/302/303/305/306/307/308），请求前校验 canonical `https://api.github.com/repos/cyq114514/Re-BiliTerminal/...` 路径、响应 URL 必须与请求一致，tag ref/annotated tag 身份及 SHA 类型与精确 40 位格式严格绑定；`发版前置校验` 与 `附加到 GitHub Release` 都拒绝非 `absent`；真正创建前再次核验 `GITHUB_REPOSITORY`、`ref`、`git rev-parse HEAD == GITHUB_SHA` 与远端 `tag-commit == GITHUB_SHA`，拒绝 unsigned APK，使用 `gh release create --verify-tag`，无任何 `--clobber`/覆盖上传分支，`update.json` 上传不带覆盖；中途失败会留下部分 Release 并需人工清理（非原子发布仍为未解决阻塞，由第二阶段控制器处理）。
+- 构建后额外硬校验：断言产物目录恰好 1 个 APK，以 SHA-256 贯穿验签→资源冒烟→上传；`apksigner verify` 固定校验官方证书 SHA-256 指纹，核对 `applicationId=com.RobinNotBad.BiliClient.re`、`minSdk=19`、`targetSdk=26`、APK `versionCode` 与 `versionName` 均与 `app/build.gradle` 一致；release 资源冒烟（教程插图 ≥6）保留；**不再上传原始签名 APK artifact**（仅附加到 GitHub Release）；`release` job 不保存 Gradle 缓存，并以 `always()` 清理 `local.properties`、`update.json`、`$HOME/release.jks` 与 `/tmp` 临时 APK。
+- **同 tag 拒绝与 Draft 原子发布均 fail-closed**：`scripts/release-lookup.py` 仅把可信 JSON 404 且分页扫描 `/releases` 无同 tag 草稿视为 `absent`，403/429/5xx/超时/畸形响应/重复键/NaN/分页截断一律失败；显式拒绝所有重定向（300/301/302/303/305/306/307/308），请求前校验 canonical `https://api.github.com/repos/cyq114514/Re-BiliTerminal/...` 路径、响应 URL 必须与请求一致，tag ref/annotated tag 身份及 SHA 类型与精确 40 位格式严格绑定；`发版前置校验` 与 `附加到 GitHub Release` 都拒绝非 `absent`；真正创建前再次核验 `GITHUB_REPOSITORY`、`ref`、`git rev-parse HEAD == GITHUB_SHA`、远端 `tag-commit == GITHUB_SHA` 与已验签 APK SHA-256，拒绝 unsigned APK 与 `versionCode:-0` 回退；采用 **Draft 原子发布**（`gh release create --draft --verify-tag --target "$GITHUB_SHA"` → 生成并校验 `update.json` → 无覆盖上传 `update.json` 并写入元数据注释 → 核验草稿资产清单与字节大小一致 → `gh release edit --draft=false` 原子公开），避免中途失败对外暴露半成品 Release；`release`/`deploy-site`/`pages-deploy` 配置串行非取消 `concurrency` 防止跨 tag 并发竞态。
 - 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）仅由 tag `release` job 使用；普通 `checks`/`build`/`unit-test`/`ui-smoke`/`cache-pilot` 不需要它们。手动 `test-apk` 已移除。
-- `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；`update.json` 生成/上传逻辑未改；签名缺失直接失败。
-- **未解决迁移阻塞（不得当作已授权生产发布控制）**：当前 `release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 回归证据、仍用 `gh release` 多步写入（非原子发布）；受保护 Environment、Ruleset、secrets 迁移与独立签名/发布/部署控制器设计见 [../audit/ci-2.1-stopgap-and-controller-20261231.md](../audit/ci-2.1-stopgap-and-controller-20261231.md)，需维护者明确批准后另行实施。
+- `versionCode` 严格取自已验签 APK 的 `aapt2 dump badging`（拒绝回退为 0）；`update.json` 校验字段一致后上传；签名缺失直接失败。
+- **未解决迁移阻塞（不得当作已授权生产发布控制）**：当前 `release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 回归证据；受保护 Environment、Ruleset、secrets 迁移与独立签名/发布/部署控制器设计见 [../audit/ci-2.1-stopgap-and-controller-20261231.md](../audit/ci-2.1-stopgap-and-controller-20261231.md)，需维护者明确批准后另行实施。
 - **不要**在普通测试 job 里执行发布动作，也不要把 release secrets 提升到 workflow 级 `env`。
 
 > 关于 `BuildConfig` 里的静态凭据：`DANDAN_APP_ID`/`DANDAN_APP_SECRET`/`BGM_PROXY_AUTH`/`BGM_RB_SECRET` 都会打进 APK，

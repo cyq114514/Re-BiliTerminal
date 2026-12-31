@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 用途：发版前置校验（release job 专用）。
 #   1. tag 与 versionName 严格一致；仅放行历史遗留的 vX.Y.Z-fix / vX.Y.Zfix 命名；
-#   2. 新 tag 的 versionCode 必须大于当前最新 Release（同 tag 补发由调用方跳过本项）；
+#   2. 新 tag 的 versionCode 必须大于当前最新 Release（仅当明确传入
+#      ALLOW_INITIAL_RELEASE=true 时允许首个 Release 跳过本项）；
 #   3. 签名 secrets 4 键必须齐全，避免静默产出未签名正式包。
 # 用法：TAG=... VERSION_NAME=... VERSION_CODE=... PREVIOUS_VERSION_CODE=... \
+#        ALLOW_INITIAL_RELEASE=false|true \
 #        KEYSTORE_B64=... KEY_PASSWORD=... ALIAS_NAME=... ALIAS_PASSWORD=... \
 #        scripts/check-release.sh
 # 退出码：0 = 通过；1 = 任一硬条件不满足。
@@ -21,10 +23,11 @@ TAG=${TAG:-}
 VERSION_NAME=${VERSION_NAME:-}
 VERSION_CODE=${VERSION_CODE:-}
 PREVIOUS_VERSION_CODE=${PREVIOUS_VERSION_CODE:-}
+ALLOW_INITIAL_RELEASE=${ALLOW_INITIAL_RELEASE:-false}
 
 if [ -z "$TAG" ]; then no "TAG 为空"; fail=1; fi
 if [ -z "$VERSION_NAME" ]; then no "VERSION_NAME 为空"; fail=1; fi
-if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]; then no "VERSION_CODE 不是数字：[$VERSION_CODE]"; fail=1; fi
+if ! [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then no "VERSION_CODE 不是正整数：[$VERSION_CODE]"; fail=1; fi
 
 # 1. tag 与 versionName
 if [ -n "$TAG" ] && [ -n "$VERSION_NAME" ]; then
@@ -52,11 +55,11 @@ if [ -n "$TAG" ] && [ -n "$VERSION_NAME" ]; then
     fi
 fi
 
-# 2. versionCode 必须递增（同 tag 补发由 workflow 传空 PREVIOUS_VERSION_CODE 跳过）
+# 2. versionCode 必须递增（仅 ALLOW_INITIAL_RELEASE=true 时允许首个 Release 跳过）
 if [ "$fail" -eq 0 ]; then
     if [ -n "$PREVIOUS_VERSION_CODE" ]; then
-        if ! [[ "$PREVIOUS_VERSION_CODE" =~ ^[0-9]+$ ]]; then
-            no "PREVIOUS_VERSION_CODE 不是数字：[$PREVIOUS_VERSION_CODE]"
+        if ! [[ "$PREVIOUS_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            no "PREVIOUS_VERSION_CODE 不是正整数：[$PREVIOUS_VERSION_CODE]"
             fail=1
         elif [ "$VERSION_CODE" -le "$PREVIOUS_VERSION_CODE" ]; then
             no "versionCode 未递增：当前 $VERSION_CODE <= 最新 Release $PREVIOUS_VERSION_CODE"
@@ -64,8 +67,11 @@ if [ "$fail" -eq 0 ]; then
         else
             ok "versionCode 递增：$PREVIOUS_VERSION_CODE -> $VERSION_CODE"
         fi
+    elif [ "$ALLOW_INITIAL_RELEASE" = "true" ]; then
+        info "已确认仓库尚无历史 Release（ALLOW_INITIAL_RELEASE=true）；跳过递增校验"
     else
-        info "未提供 previous versionCode（同 tag 补发或首个 Release）；跳过递增校验"
+        no "缺少 PREVIOUS_VERSION_CODE 且未声明首个 Release（ALLOW_INITIAL_RELEASE=true），拒绝静默跳过 versionCode 递增校验"
+        fail=1
     fi
 fi
 
