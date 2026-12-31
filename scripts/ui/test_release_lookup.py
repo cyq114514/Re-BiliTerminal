@@ -76,6 +76,8 @@ class SyntheticHTTPSHandler(urllib.request.HTTPSHandler):
         headers = dict(req.header_items())
         self.requests.append((url, headers))
         result = self.responder(url, headers, len(self.requests))
+        if isinstance(result, Exception):
+            raise result
         if isinstance(result, SyntheticResponse):
             return result
         status, response_headers, body = result
@@ -95,8 +97,6 @@ def route(routes):
             if path == prefix:
                 if callable(value):
                     value = value(url, headers, count)
-                if isinstance(value, Exception):
-                    raise value
                 return value
         return 404, {}, json.dumps({"message": "Not Found"})
     return responder
@@ -108,7 +108,8 @@ def body_json(data):
 
 class ReleaseLookupSecurityTests(unittest.TestCase):
     def test_trusted_404_is_absent(self):
-        lookup, handler = make_lookup(route({}))
+        lookup, handler = make_lookup(lambda *_: (404, {}, body_json(
+            {"message": "Not Found", "documentation_url": "x"})))
         self.assertEqual("absent", lookup.release_state(TAG))
         self.assertEqual(1, len(handler.requests))
         url, headers = handler.requests[0]
@@ -162,27 +163,26 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
                     lookup.release_state(TAG)
 
     def test_http_errors_and_transport_timeouts_fail_closed(self):
-        for status in (401, 403, 429, 500, 502, 503, 301):
-            with self.subTest(status=status):
-                lookup, handler = make_lookup(lambda u, h, c, s=status: (s, {}, b"{}"))
-                with self.assertRaises(LOOKUP.LookupError):
-                    lookup.release_state(TAG)
-                self.assertEqual(1, len(handler.requests))
-        for error in (TimeoutError("t"), OSError("net")):
-            with self.subTest(error=type(error).__name__):
-                lookup, handler = make_lookup(lambda u, h, c, e=error: e)
-                with self.assertRaises(LOOKUP.LookupError):
-                    lookup.release_state(TAG)
-                self.assertEqual(1, len(handler.requests))
+        for fault in (401, 403, 429, 500, 502, 503, 301,
+                      TimeoutError("t"), OSError("net"), RuntimeError("boom")):
+            for method in ("release_state", "tag_commit"):
+                with self.subTest(fault=fault, method=method):
+                    result = (fault, {}, b"{}") if isinstance(fault, int) else fault
+                    lookup, handler = make_lookup(lambda u, h, c: result)
+                    with self.assertRaises(LOOKUP.LookupError):
+                        getattr(lookup, method)(TAG)
+                    self.assertEqual(1, len(handler.requests))
 
     def test_response_url_must_equal_request_url(self):
-        def responder(url, headers, count):
-            return SyntheticResponse(200, {}, body_json({"tag_name": TAG, "draft": False}),
-                                     "https://synthetic.invalid/other")
-        lookup, _ = make_lookup(responder)
-        with self.assertRaises(LOOKUP.LookupError) as caught:
-            lookup.release_state(TAG)
-        self.assertEqual("response_url_mismatch", str(caught.exception))
+        for status, data in ((200, {"tag_name": TAG, "draft": False}),
+                             (404, {"message": "Not Found"})):
+            with self.subTest(status=status):
+                def responder(url, headers, count):
+                    return SyntheticResponse(status, {}, body_json(data),
+                                             "https://synthetic.invalid/other")
+                lookup, _ = make_lookup(responder)
+                with self.assertRaisesRegex(LOOKUP.LookupError, "response_url_mismatch"):
+                    lookup.release_state(TAG)
 
     def test_existing_release_requires_exact_payload_identity(self):
         valid = route({"/repos/%s/releases/tags/%s" % (REPO, TAG):
@@ -247,6 +247,13 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
         lookup, handler = make_lookup(route(routes))
         self.assertEqual(SHA, lookup.tag_commit(TAG))
         self.assertEqual(2, len(handler.requests))
+        for path, (_, headers, payload) in routes.items():
+            with self.subTest(non_success_path=path):
+                current = dict(routes)
+                current[path] = (404, headers, payload)
+                lookup, _ = make_lookup(route(current))
+                with self.assertRaises(LOOKUP.LookupError):
+                    lookup.tag_commit(TAG)
         bad_tags = [
             {"sha": TAG_OBJ_SHA, "tag": "v9.9.9", "object": {"type": "commit", "sha": SHA}},
             {"sha": TAG_OBJ_SHA, "object": {"type": "commit", "sha": SHA}},

@@ -38,7 +38,16 @@ def _fail(code):
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject every redirect at the handler stage; never issue a second request."""
 
+    def https_response(self, req, response):
+        # HTTPDefaultErrorHandler builds HTTPError with req.full_url, masking
+        # a mismatched response URL. Check before HTTPErrorProcessor runs.
+        if response.geturl() != req.full_url:
+            response.close()
+            _fail("response_url_mismatch")
+        return response
+
     def _reject(self, req, fp, code, msg, headers):
+        fp.close()
         _fail("redirect_forbidden")
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -151,7 +160,7 @@ class ReleaseLookup:
             _fail("transport_error")
         return status, body
 
-    def _get(self, path):
+    def _get(self, path, allowed=(200,)):
         url = self._validated_url(path)
         headers = {
             "Accept": "application/vnd.github+json",
@@ -164,7 +173,7 @@ class ReleaseLookup:
             raise
         except Exception:
             _fail("transport_error")
-        if type(status) is not int or status not in (200, 404):
+        if type(status) is not int or status not in allowed:
             _fail("unexpected_http_%s" % (str(status) if type(status) is int else "invalid"))
         return status, _parse_json_strict(body)
 
@@ -173,7 +182,7 @@ class ReleaseLookup:
         if type(tag) is not str or not TAG_RE.fullmatch(tag):
             _fail("invalid_tag")
         path = "/repos/%s/releases/tags/%s" % (self.repository, urllib.parse.quote(tag, safe=""))
-        status, data = self._get(path)
+        status, data = self._get(path, allowed=(200, 404))
         if status == 404:
             if not isinstance(data, dict) or data.get("message") != "Not Found":
                 _fail("untrusted_404")
@@ -225,7 +234,7 @@ def main(argv=None):
     env = os.environ
     repository = env.get("GITHUB_REPOSITORY", "")
     token = env.get("GH_TOKEN") or env.get("GITHUB_TOKEN") or ""
-    api_url = env.get("GITHUB_API_URL", TRUSTED_API_URL).rstrip("/")
+    api_url = env.get("GITHUB_API_URL", TRUSTED_API_URL)
     timeout = env.get("RELEASE_LOOKUP_TIMEOUT", "20")
     try:
         lookup = ReleaseLookup(repository, token, api_url, timeout)
