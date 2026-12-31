@@ -2380,21 +2380,27 @@ final class AudioGainDeviceChecks {
             VideoCard item=new VideoCard();item.title="cover motion offline fixture";
             item.localPath=media.getAbsolutePath();item.cover=android.net.Uri.fromFile(art).toString();
             AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            auAnimationPhase(inst,AuAnimationPhase.COVER_QUEUE_STARTED);
             until=SystemClock.elapsedRealtime()+18000;
             while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
                     &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
             require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,"long cover fixture not playing");
             IjkMediaPlayer expected=pinCoverFixture(inst,item);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_LEASE_PIN_RETURNED);
             player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(player);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_PAGE_READY);
             verifyRoundCoverMotion(inst,player,prefs,ctx,expected);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_MOTION_RETURNED);
             AudioPlayerActivity roundPlayer=player;
             ui(inst,roundPlayer::finish);
             awaitCoverDisposed(inst,roundPlayer);
             player=null;
             coverNativeClock(inst,expected,true,"round page closed");
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_DISPOSE_RETURNED);
             verifySquareCoverMotion(inst,prefs,ctx,expected);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_SQUARE_MOTION_RETURNED);
         }finally{
             try{
                 if(player!=null)ui(inst,player::finish);
@@ -2403,6 +2409,7 @@ final class AudioGainDeviceChecks {
                 while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
                 require(!AudioPlayerService.isRunning(),"cover native service cleanup");
                 require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+                auAnimationPhase(inst,AuAnimationPhase.COVER_CLEANUP_RETURNED);
             }finally{android.util.Log.i("AU-QA","COVER_FIXTURE_END mono="+SystemClock.elapsedRealtime());}
         }
     }
@@ -2451,9 +2458,11 @@ final class AudioGainDeviceChecks {
                     &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
             require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,
                     "wrapped lyric native fixture not playing");
+            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_NATIVE_READY);
             player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(player);
+            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_PAGE_READY);
             final AudioPlayerActivity a=player;
             tap(inst,a.findViewById(R.id.btnPlay),false,.5f);
             until=SystemClock.elapsedRealtime()+3500;
@@ -2536,6 +2545,34 @@ final class AudioGainDeviceChecks {
         }
     }
 
+    // BEGIN AU AFTER STALE PHASE RECEIPTS (diagnostic only)
+    private enum AuAnimationPhase {
+        STALE_SEEK_RETURNED,
+        QUEUE_FINISH_BEFORE, QUEUE_FINISH_AFTER,
+        QUEUE_STOP_BEFORE, QUEUE_STOP_AFTER,
+        QUEUE_FIXTURE_DELETE_BEFORE, QUEUE_FIXTURE_DELETE_AFTER,
+        COVER_BEFORE, COVER_QUEUE_STARTED, COVER_LEASE_PIN_RETURNED,
+        COVER_ROUND_PAGE_READY, COVER_ROUND_MOTION_RETURNED, COVER_ROUND_DISPOSE_RETURNED,
+        COVER_SQUARE_MOTION_RETURNED, COVER_CLEANUP_RETURNED, COVER_AFTER,
+        WRAPPED_BEFORE, WRAPPED_NATIVE_READY, WRAPPED_PAGE_READY, WRAPPED_AFTER
+    }
+
+    /** Live fixed phase categories for the API28 animation hang. Existing
+     * instrumentation stdout is already retained if the outer job is cancelled.
+     * No phase is a pass, native lease proof or prerequisite for acceptance.
+     */
+    private static void auAnimationPhase(Instrumentation inst, AuAnimationPhase phase) {
+        if(Build.VERSION.SDK_INT!=28)return;
+        try {
+            Bundle report=new Bundle();
+            report.putString("stream","\nAU_ANIMATION_PHASE phase="+phase.name()+"\n");
+            inst.sendStatus(2,report);
+        }catch(RuntimeException | LinkageError | OutOfMemoryError unavailable){
+            // Best effort only; keep the original operation and its verdict.
+        }
+    }
+    // END AU AFTER STALE PHASE RECEIPTS
+
     /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
     static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
@@ -2563,6 +2600,7 @@ final class AudioGainDeviceChecks {
         try(java.io.FileOutputStream file=new java.io.FileOutputStream(lyrics)){file.write(json.getBytes("UTF-8"));}
         VideoCard item=new VideoCard();item.title="cached lyrics fixture";item.localPath=media.getAbsolutePath();
         AudioPlayerActivity cached=null;
+        boolean reportAfterStale=false;
         try {
             AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
             long until=SystemClock.elapsedRealtime()+15000;
@@ -2579,13 +2617,25 @@ final class AudioGainDeviceChecks {
             verifyMore(inst,cached,AudioPlayerActivity.class);
             rejectStaleOverlayTap(inst,cached,AudioPlayerActivity.class,"停止并退出");
             rejectReplacedSeekOwner(inst,cached,ctx,media);
+            reportAfterStale=Build.VERSION.SDK_INT==28;
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.STALE_SEEK_RETURNED);
         } finally {
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_BEFORE);
             if(cached!=null)ui(inst,cached::finish);
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_BEFORE);
             AudioPlayerService.stopService(ctx);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_BEFORE);
             require(lyrics.delete(),"temporary fixture lyric cleanup");
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_AFTER);
         }
+        auAnimationPhase(inst,AuAnimationPhase.COVER_BEFORE);
         runCoverFixture(inst,prefs,ctx);
+        auAnimationPhase(inst,AuAnimationPhase.COVER_AFTER);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_BEFORE);
         verifyWrappedFocus(inst,ctx,media);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_AFTER);
     }
 
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {

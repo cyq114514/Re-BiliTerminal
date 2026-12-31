@@ -73,6 +73,127 @@ def wrapped_records(boundary=BOUNDARY):
 
 def paired(line):return "INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n"
 
+# Diagnostic categories never stand in for any AU assertion, native owner,
+# cover lease, wrapped frame or terminal receipt.
+AU_PHASES = (
+    "STALE_SEEK_RETURNED",
+    "QUEUE_FINISH_BEFORE", "QUEUE_FINISH_AFTER", "QUEUE_STOP_BEFORE", "QUEUE_STOP_AFTER",
+    "QUEUE_FIXTURE_DELETE_BEFORE", "QUEUE_FIXTURE_DELETE_AFTER",
+    "COVER_BEFORE", "COVER_QUEUE_STARTED", "COVER_LEASE_PIN_RETURNED",
+    "COVER_ROUND_PAGE_READY", "COVER_ROUND_MOTION_RETURNED", "COVER_ROUND_DISPOSE_RETURNED",
+    "COVER_SQUARE_MOTION_RETURNED", "COVER_CLEANUP_RETURNED", "COVER_AFTER",
+    "WRAPPED_BEFORE", "WRAPPED_NATIVE_READY", "WRAPPED_PAGE_READY", "WRAPPED_AFTER",
+)
+
+class AuPhaseSourceTest(unittest.TestCase):
+    def test_exact_java_phase_reporter_fixed_api_and_best_effort(self):
+        source=(DIR.parent.parent/"app/src/androidTest/java/com/RobinNotBad/BiliClient/activity/music/AudioGainDeviceChecks.java").read_text()
+        begin=source.index("    // BEGIN AU AFTER STALE PHASE RECEIPTS")
+        end=source.index("    // END AU AFTER STALE PHASE RECEIPTS",begin)
+        actual=source[begin:end]
+        self.assertEqual(actual.count("inst.sendStatus(2,report);"),1)
+        for forbidden in ("getUiAutomation", "runOnMainSync", "waitForIdle", "SystemClock",
+                          "Thread.sleep", "getPackageName", "identityHashCode"):
+            self.assertNotIn(forbidden,actual)
+        program=r'''import java.util.*;
+class AuPhaseControl {
+    static class Build {static class VERSION {static int SDK_INT;}}
+    static class Bundle {
+        final Map<String,String> values=new HashMap<>();
+        void putString(String key,String value){values.put(key,value);}
+    }
+    static class Instrumentation {
+        int attempts,fail;
+        final List<String> seen=new ArrayList<>();
+        void sendStatus(int code,Bundle report) {
+            attempts++;
+            if(fail==1)throw new IllegalStateException("private runtime");
+            if(fail==2)throw new LinkageError("private linkage");
+            if(fail==3)throw new OutOfMemoryError("private allocation");
+            if(code!=2||report.values.size()!=1||!report.values.containsKey("stream"))
+                throw new AssertionError("not the existing progress transport");
+            seen.add(report.values.get("stream"));
+        }
+    }
+    ACTUAL_SOURCE
+    static void need(boolean b,String m){if(!b)throw new AssertionError(m);}
+    public static void main(String[] args){
+        String[] expected=EXPECTED_PHASES;
+        need(AuAnimationPhase.values().length==expected.length,"fixed phase count");
+        for(int i=0;i<expected.length;i++)need(AuAnimationPhase.values()[i].name().equals(expected[i]),"fixed phase order");
+        for(int api:new int[]{19,21,26,28,29,30,33}){
+            Build.VERSION.SDK_INT=api;Instrumentation recorder=new Instrumentation();
+            for(AuAnimationPhase phase:AuAnimationPhase.values())auAnimationPhase(recorder,phase);
+            need(recorder.attempts==(api==28?expected.length:0),"SDK gate changed");
+            need(recorder.seen.size()==recorder.attempts,"missing report");
+            if(api==28)for(int i=0;i<expected.length;i++)
+                need(recorder.seen.get(i).equals("\nAU_ANIMATION_PHASE phase="+expected[i]+"\n"),"unbounded phase payload");
+        }
+        Build.VERSION.SDK_INT=28;
+        for(int fault=1;fault<=3;fault++){
+            Instrumentation recorder=new Instrumentation();recorder.fail=fault;
+            auAnimationPhase(recorder,AuAnimationPhase.QUEUE_FINISH_BEFORE);
+            need(recorder.attempts==1&&recorder.seen.isEmpty(),"reporter failure retried or changed control");
+            // A subsequent original assertion is not in the observer's catch.
+            boolean originalRejected=false;
+            try{need(false,"original failure");}catch(AssertionError expectedFailure){originalRejected=true;}
+            need(originalRejected,"observer masked original failure");
+        }
+        System.out.println("Fixed 20 phases, API28 only, 3 transport-failure controls");
+    }
+}
+'''.replace("ACTUAL_SOURCE",actual).replace("EXPECTED_PHASES",
+                  "new String[]{"+",".join(json.dumps(x) for x in AU_PHASES)+"}")
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"AuPhaseControl.java"
+            path.write_text(program)
+            subprocess.run(["java",str(path)],check=True,timeout=30)
+
+    def test_phase_calls_only_bracket_the_existing_stale_cleanup_and_following_steps(self):
+        source=(DIR.parent.parent/"app/src/androidTest/java/com/RobinNotBad/BiliClient/activity/music/AudioGainDeviceChecks.java").read_text()
+        for phase in AU_PHASES:
+            self.assertEqual(source.count("auAnimationPhase(inst,AuAnimationPhase."+phase+");"),1)
+        self.assertEqual(source.count("runCoverFixture(inst,prefs,ctx);"),1)
+        self.assertEqual(source.count("verifyWrappedFocus(inst,ctx,media);"),1)
+        run=source[source.index("static void runAnimated("):source.index("    static void run(Instrumentation")]
+        self.assertIn("boolean reportAfterStale=false;",run)
+        self.assertIn('''            rejectReplacedSeekOwner(inst,cached,ctx,media);
+            reportAfterStale=Build.VERSION.SDK_INT==28;
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.STALE_SEEK_RETURNED);
+        } finally {
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_BEFORE);
+            if(cached!=null)ui(inst,cached::finish);
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_BEFORE);
+            AudioPlayerService.stopService(ctx);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_BEFORE);
+            require(lyrics.delete(),"temporary fixture lyric cleanup");
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_AFTER);
+        }
+        auAnimationPhase(inst,AuAnimationPhase.COVER_BEFORE);
+        runCoverFixture(inst,prefs,ctx);
+        auAnimationPhase(inst,AuAnimationPhase.COVER_AFTER);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_BEFORE);
+        verifyWrappedFocus(inst,ctx,media);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_AFTER);''',run)
+        # Internal markers are in the already-reached cover/wrapped paths only,
+        # after their original calls and assertions, not on earlier failure.
+        cover=source[source.index("private static void runCoverFixture("):source.index("private static String selectedLyricText(")]
+        wrap=source[source.index("private static void verifyWrappedFocus("):source.index("// BEGIN AU AFTER STALE PHASE RECEIPTS")]
+        for preceding,phase in (
+                ("AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,\"\",\"fixture\");","COVER_QUEUE_STARTED"),
+                ("IjkMediaPlayer expected=pinCoverFixture(inst,item);","COVER_LEASE_PIN_RETURNED"),
+                ("requireWatchViewport(player);","COVER_ROUND_PAGE_READY"),
+                ("verifyRoundCoverMotion(inst,player,prefs,ctx,expected);","COVER_ROUND_MOTION_RETURNED"),
+                ("coverNativeClock(inst,expected,true,\"round page closed\");","COVER_ROUND_DISPOSE_RETURNED"),
+                ("verifySquareCoverMotion(inst,prefs,ctx,expected);","COVER_SQUARE_MOTION_RETURNED"),
+                ("require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),\"cover fixture cleanup\");","COVER_CLEANUP_RETURNED")):
+            self.assertIn(preceding+"\n"+" "*(16 if phase=="COVER_CLEANUP_RETURNED" else 12)
+                          +"auAnimationPhase(inst,AuAnimationPhase."+phase+");",cover)
+        self.assertIn('"wrapped lyric native fixture not playing");\n            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_NATIVE_READY);',wrap)
+        self.assertIn("requireWatchViewport(player);\n            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_PAGE_READY);",wrap)
+
 class Test(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
@@ -262,6 +383,37 @@ class Test(unittest.TestCase):
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
                          (EXPECTED-{"ugc-mirror.txt","native-single-file-proxy.txt","native-single-file-proxy-fails.txt","short-transport.txt","short-native-soft.txt"})|
                          {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt"})
+    def test_api28_phase_receipts_are_not_success_or_lease_evidence(self):
+        self.native(28)
+        p=self.root/"au"/"au-round-animation.txt";good=p.read_text()
+        stale=paired(s.MORE_RECEIPTS[-1])
+        phases="".join(paired("AU_ANIMATION_PHASE phase="+phase) for phase in AU_PHASES)
+        with_phases=good.replace(stale,stale+phases,1)
+        # A partial cancellation receipt, every phase without a real terminal,
+        # invalid terminal, explicit failure, missing old More or wrapped witness
+        # all remain red even if the diagnostic phase stream claims completion.
+        for red in (
+                with_phases.split(phases,1)[0]+paired("AU_ANIMATION_PHASE phase=QUEUE_FINISH_BEFORE"),
+                with_phases.replace("INSTRUMENTATION_CODE: -1", ""),
+                with_phases.replace("INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: -10"),
+                with_phases.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_STATUS_CODE: -2\nINSTRUMENTATION_CODE: -1"),
+                with_phases.replace("INSTRUMENTATION_CODE: -1","INSTRUMENTATION_RESULT: stack=failed\nINSTRUMENTATION_CODE: -1"),
+                with_phases.replace(stale,""),
+                with_phases.replace(paired(BOUNDARY),"")):
+            self.assertNotEqual(red,with_phases)
+            p.write_text(red)
+            with self.subTest(last=red[-80:]),self.assertRaises(ValueError):s.export(self.root,28)
+            self.assertFalse((self.root/"legacy-native-combined.json").exists())
+        p.write_text(with_phases)
+        lease=self.root/"au"/"au-cover-lifecycle.json";prior=lease.read_bytes();lease.unlink()
+        with self.assertRaisesRegex(ValueError,"missing/oversized cover v2 receipt"):s.export(self.root,28)
+        self.assertFalse((self.root/"legacy-native-combined.json").exists())
+        lease.write_bytes(prior)
+        # Real exporter accepts the original good synthetic gate with optional
+        # extra progress, but cannot substitute it for a missing receipt.
+        self.cli_export(28)
+        self.assertTrue((self.root/"legacy-native-combined.json").is_file())
+
     def test_native_missing_or_contradictory_raw_terminal_rejected(self):
         self.native(28);p=self.root/"core"/"p2rapid-7.txt";good=p.read_text()
         for bad in (good.splitlines()[0]+"\n",good+"INSTRUMENTATION_CODE: -1\n",
