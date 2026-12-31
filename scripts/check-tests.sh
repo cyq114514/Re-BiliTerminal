@@ -25,8 +25,10 @@ no()   { printf '[WARN] %s\n' "$*"; warn=$((warn + 1)); }
 bad()  { printf '[FAIL] %s\n' "$*"; fail=$((fail + 1)); }
 
 TEST_DIR=app/src/test/java
+ANDROID_TEST_DIR=app/src/androidTest/java
 AUDIO_SERVICE=app/src/main/java/com/RobinNotBad/BiliClient/service/AudioPlayerService.java
 WF=.github/workflows/ci.yml
+WF_DIR=.github/workflows
 
 echo "== 测试体系不变量检查 =="
 
@@ -87,12 +89,18 @@ else
     ok "测试源码未包含真实凭据"
 fi
 
-ignored=$(grep -rnE '@Ignore([^A-Za-z]|$)' "$TEST_DIR" 2>/dev/null || true)
+ignored=""
+for dir in "$TEST_DIR" "$ANDROID_TEST_DIR"; do
+    [ -d "$dir" ] || continue
+    hits=$(grep -rnE '@Ignore([^A-Za-z]|$)' "$dir" 2>/dev/null || true)
+    [ -z "$hits" ] || ignored="${ignored}${ignored:+
+}${hits}"
+done
 if [ -n "$ignored" ]; then
-    no "存在 @Ignore 跳过的用例：必须说明原因，不能用来让门禁变绿"
-    printf '%s\n' "$ignored" | head -5 | sed 's/^/       /'
+    no "存在 @Ignore 跳过的用例（JVM 与 androidTest 均检查）：必须说明原因，不能用来让门禁变绿"
+    printf '%s\n' "$ignored" | head -8 | sed 's/^/       /'
 else
-    ok "没有 @Ignore 跳过用例"
+    ok "JVM 与 androidTest 均没有 @Ignore 跳过用例"
 fi
 
 # 4. 播放页「底部文字贴底」不得绕开 PlayerBottomTextPolicy
@@ -132,13 +140,18 @@ if [ -f "$WF" ]; then
     else
         bad "CI 未执行 :app:testDebugUnitTest（测试无法成为质量门禁）"
     fi
-    if grep -nE 'continue-on-error:[[:space:]]*true' "$WF" >/dev/null 2>&1; then
-        bad "CI 使用 continue-on-error: true：可能隐藏核心测试/构建失败"
-    else
-        ok "CI 未使用 continue-on-error 隐藏失败"
-    fi
 else
     bad "缺少 $WF"
+fi
+hidden=""
+if [ -d "$WF_DIR" ]; then
+    hidden=$(grep -rnE --include='*.yml' --include='*.yaml' 'continue-on-error:[[:space:]]*true' "$WF_DIR" 2>/dev/null || true)
+fi
+if [ -n "$hidden" ]; then
+    bad "存在 workflow 使用 continue-on-error: true：可能隐藏核心测试/构建/发布失败"
+    printf '%s\n' "$hidden" | head -10 | sed 's/^/       /'
+else
+    ok "全部 workflow 未使用 continue-on-error 隐藏失败"
 fi
 
 # 6. 旧版 Android（minSdk 19）兼容性守卫
