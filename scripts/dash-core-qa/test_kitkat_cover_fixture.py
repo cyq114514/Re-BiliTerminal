@@ -105,15 +105,23 @@ class CoverFixtureTest(unittest.TestCase):
             self.assertLessEqual(checked["duration_ms"],cover.MAX_DURATION_MS)
             self.assertLess(checked["bytes"],cover.MAX_BYTES)
             # Preserve the older real-PCM exhaustion controls without building
-            # a second, shorter fixture: old input is silent at 120 seconds,
+            # a second, shorter fixture: old input is exhausted at 120 seconds,
             # the authoritative long stream-copy decodes at both 120 and 240.
             def pcm_at(path, seconds):
+                # Count actual 48 kHz decoded samples, not rounded AAC loop
+                # timestamps. The trim only removes samples; it cannot pad EOF.
                 return subprocess.check_output(["ffmpeg","-nostdin","-v","error","-ss",str(seconds),
-                    "-i",str(path),"-map","0:a:0","-t","0.25","-f","s16le","-acodec","pcm_s16le",
-                    "-ac","1","-ar","48000","-"],timeout=30)
+                    "-i",str(path),"-map","0:a:0","-af","aresample=48000,atrim=end_sample=12000",
+                    "-f","s16le","-acodec","pcm_s16le","-ac","1","-ar","48000","-"],timeout=30)
             self.assertEqual(len(pcm_at(old, 120)),0)
             self.assertEqual(len(pcm_at(new, 120)),24000)
             self.assertEqual(len(pcm_at(new, 240)),24000)
+            # Seek into a deliberately short real tail of the old fixture:
+            # a nonempty but incomplete quarter-second must stay incomplete.
+            partial = pcm_at(old, f"{old_duration - 0.125:.6f}")
+            self.assertGreater(len(partial),0)
+            self.assertLess(len(partial),24000)
+            self.assertEqual(len(partial) % 2,0)
             # Compressed packet payloads from the first actual AAC interval are
             # byte-identical: this is stream-copy, not a different audio source.
             def packets(path):

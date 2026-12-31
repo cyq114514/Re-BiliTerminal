@@ -251,6 +251,8 @@ I/DEBUG   (   99):     #03 pc 00123456  /system/lib/libart.so (art::gc::collecto
                                                   "Revision: '0'", "ABI: 'x86'"))
         trace = self.trace.replace(tag, preamble+tag, 1).replace(tag+"backtrace:", regs+empty+tag+"backtrace:")
         self.assertEqual(classify(RESULT, SUITE, trace), self.old+" fault=unmapped gcSites=1-ms-scan,2-ms-stack,3-ms-mark")
+        terminal = empty+tag+"Tombstone written to: /data/tombstones/tombstone_03\n"
+        self.assertEqual(classify(RESULT, SUITE, trace+terminal), classify(RESULT, SUITE, trace))
         for marker in ("pid:", "signal", "    eax", "    esi", "    xcs", "    eip", "backtrace:",
                        "    #00", "    #01", "    #02", "    #03"):
             for gap in (empty, "I/DEBUG (98): \n", "\n", banner, tag+"SECRET\n", "bad\x00\n"):
@@ -369,3 +371,34 @@ class IntegratedCollectorSequence(unittest.TestCase):
             self.assertIsNone(collect(RESULT+RESULT, SUITE))
             read.assert_not_called()
         self.assert_primary_red()
+
+    def test_api21_debuggerd_terminal_pair_after_complete_frames(self):
+        from hiwear_native import NATURAL_STEPS, STEPS
+        tag = "I/DEBUG   (   99): "
+        trailer = tag+"\n"+tag+"Tombstone written to: /data/tombstones/tombstone_00\n"
+        phase = "recommend-button"
+        suite = "hiwear-auto-square"
+        current = self.prefix(NATURAL_STEPS, "square", 1234, phase)
+        debug = self.debug.replace("RenderThread", "GCDaemon")
+        old = self.old_summary(phase).replace("render", "gc")
+        for end in ("", trailer, trailer.replace("_00", "_09")):
+            raw = current+debug+end
+            self.assertEqual(classify(RESULT, suite, raw), old+self.detail)
+            self.assertEqual(classify(RESULT, suite, raw.replace("\n", "\r\n")), old+self.detail)
+        self.assert_primary_red(suite)
+        previous = self.prefix(STEPS, "square", 4321)
+        raw = previous+self.prefix(STEPS, "round", 1234, "menu-collect")+self.debug+trailer
+        self.assertEqual(classify(RESULT, SUITE, raw), self.old_summary("menu-collect")+self.detail)
+        self.assert_primary_red()
+
+        for end in (tag+"\n", trailer.split("\n", 1)[1], trailer.replace("99", "98", 1),
+                    trailer.replace("99", "98"), trailer.replace("I/DEBUG", "F/DEBUG"),
+                    trailer.replace("   99", "  99", 1), trailer.replace("   99", "  99"),
+                    trailer.replace("_00", "_10"), trailer.replace("_00", "_00SECRET"),
+                    trailer.replace("tombstones/", "private/"), trailer+trailer, trailer+"\n"):
+            hint = classify(RESULT, suite, current+debug+end)
+            self.assertIn(hint, (old, "API21 native lastStep="+phase))
+        for marker in ("#00", "#01", "#02", "#03"):
+            frame = tag+"    "+marker
+            broken = debug.replace(frame, trailer+frame)
+            self.assertNotIn(" fault=", classify(RESULT, suite, current+broken))

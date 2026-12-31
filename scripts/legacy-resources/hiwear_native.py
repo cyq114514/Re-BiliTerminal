@@ -44,7 +44,15 @@ def intact_prefix(raw, shape, steps, logger, header, compatible_orders):
     pid = steps[0][0]
     prior, banners, block = [], set(), []
     seen = 0
-    for line in raw.replace("\r\n", "\n")[:-1].split("\n"):
+    records = raw.replace("\r\n", "\n")[:-1].split("\n")
+    # android-5.0.2_r1 debuggerd/tombstone.cpp:776 emits one final ALOGI
+    # with a leading newline. Brief format prefixes both lines identically.
+    tag = "I/DEBUG   ("+logger.rjust(5)+"): "
+    if (len(records) >= 2 and records[-2] == tag and records[-1].startswith(tag)
+            and re.fullmatch(r"Tombstone written to: /data/tombstones/tombstone_0[0-9]",
+                             records[-1][len(tag):])):
+        del records[-2:]
+    for line in records:
         if not block:
             banner = re.fullmatch(r"--------- beginning of (main|system|crash)", line)
             if banner:
