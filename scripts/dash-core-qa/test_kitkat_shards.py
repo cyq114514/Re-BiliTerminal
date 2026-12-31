@@ -288,6 +288,53 @@ class Test(unittest.TestCase):
         s.export(self.root)
         self.assertEqual((self.root/frame.name).read_bytes(),image)
 
+    def test_email_ack_requires_original_default_lane_terminal_and_exclusive_frame(self):
+        from kitkat_email_ack import MARKERS
+        from kitkat_launcher_ack import MARKERS as LAUNCHER
+        core=self.root/"core"
+        p=core/"default.txt";good=p.read_bytes()
+        frame=core/"default-email-before.png"
+        image=(b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",320,640,8,2,0,0,0))
+               +png_chunk(b"IDAT",zlib.compress(b"\0"*(320*3+1)*640))+png_chunk(b"IEND",b""))
+        markers=b"\n".join(MARKERS)+b"\n"
+        for invalid in (markers+good+markers, good+markers, MARKERS[0]+b"\n"+good, good,
+                        markers+good+b"FAIL: original product failure\n"):
+            p.write_bytes(invalid);frame.write_bytes(image)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_bytes(markers+good);frame.unlink()
+        with self.assertRaises(ValueError):s.export(self.root)
+        frame.write_bytes(image)
+        # Even allowing KitKat's legitimate absent success terminal, explicit
+        # negative runner records must never be hidden behind an Email receipt.
+        terminal=b"INSTRUMENTATION_CODE: -1\n"
+        clean=(markers+good).replace(terminal,b"")
+        for suffix in (b"INSTRUMENTATION_STATUS_CODE: -2\n",b"  INSTRUMENTATION_STATUS_CODE: -2\n",
+                       b"INSTRUMENTATION_RESULT: stack=java.lang.AssertionError: actual failed\n",
+                       b"java.lang.AssertionError: actual failed\n",b"java.lang.RuntimeException: actual failed\n",
+                       b"FAIL: actual failed\n",b"INSTRUMENTATION_RESULT: shortMsg=process crashed\n",
+                       b"INSTRUMENTATION_FAILED\n",terminal+terminal,terminal+b"trailing unrelated line\n",
+                       b"INSTRUMENTATION_CODE: 0\n"):
+            p.write_bytes(clean+suffix)
+            with self.subTest(suffix=suffix),self.assertRaises(ValueError):s.export(self.root)
+        import shutil
+        for ending in (b"",terminal):
+            # Exporter intentionally refuses overwriting a prior combined result.
+            # Validate each clean variant in a separate fresh copy.
+            p.write_bytes(clean+ending)
+            with tempfile.TemporaryDirectory() as tmp:
+                fresh=Path(tmp)/"fresh"
+                shutil.copytree(self.root,fresh)
+                s.export(fresh)
+        launch=core/"default-launcher-before.png";launch.write_bytes(image)
+        p.write_bytes(b"\n".join(LAUNCHER)+b"\n"+markers+good)
+        with self.assertRaises(ValueError):s.export(self.root)
+        launch.unlink();p.write_bytes(markers+good)
+        other=core/"indexed.txt";before=other.read_bytes();other.write_bytes(markers+before)
+        with self.assertRaisesRegex(ValueError,"unexpected Email accommodation"):s.export(self.root)
+        other.write_bytes(before)
+        s.export(self.root)
+        self.assertEqual((self.root/frame.name).read_bytes(),image)
+
     def test_indexed_resume_requires_separate_correct_mode_and_intentional_replay(self):
         p=self.root/"core"/"midplay-indexed.txt"
         good=p.read_text()

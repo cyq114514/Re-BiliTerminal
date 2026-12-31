@@ -156,6 +156,21 @@ Indexed DASH compatibility 的短引用固定用例分别在 API19/21/28（API19
 完整 Range 证据。完整原有 AU、DASH、MP4、缓存、触控门禁仍保留。该候选的 Android
 设备结果必须由实际 CI 独立提供，不以任何主机结果标记通过。
 
+实际 #354 的 Indexed DASH CI（[52983885148](https://github.com/cyq114514/Re-BiliTerminal/actions/runs/52983885148)）：
+API21/28 的并行关闭、开启四组均真实跨过 122 秒并在约 404.45 秒完成，有原始
+Surface、音频和 Range 证据；API19 AU/UGC 已通过，原有首次 DASH 设置检查被
+“Unfortunately, Email has stopped.” 系统窗口遮挡，短引用用例尚未执行。原始
+失败截图保存在该运行的 API19 产物。仅在 fresh fenced CORE19 的首次 OFF 等待中，
+原有 7 秒期限内，精确系统 Email APK、独占 UID、唯一 CRASHED 进程及同 PID
+的受限 /proc 身份（PID/Tgid、UID、cmdline、前后 starttime 一致）、同一活跃系统
+窗体和唯一系统 OK 控件全部证实后，允许一次关闭该已知
+无关崩溃窗口。必须保留原始遮挡截图、独立完整收据并验证同一真实设置窗体恢复
+焦点且原开关为 OFF；后续设置及所有播放器断言照常执行。不可重跑失败断言、
+禁用系统应用或把未知/应用自身崩溃标成基础设施故障。API19 的
+getRunningAppProcesses 会排除 CRASHED 进程；如同 PID 的 proc 身份不可读或不符，
+按未知失败处理，不能凭弹窗文字关闭。此次专门处置在实际设备
+发生该弹窗并验证回归前仍为未验证；未出现弹窗只代表未覆盖该处置。
+
 ### 原生仪器测试
 
 准备一个支持 HTTP Range 的本地服务，在同一目录提供 15 秒的 H.264 视频 `v.mp4` 和 AAC 音频 `a.mp4`（独立 fMP4 文件）。例如用 FFmpeg 生成测试素材：

@@ -357,6 +357,9 @@ for track in ("video","audio"):
         test "$(adb emu avd name | tr -d '\r')" = "$(printf 'dash_core19\nOK')"
         adb shell "run-as $dp sh -c 'test ! -e files/dash-settings-launcher-before.png.b64 && echo DASH_LAUNCHER_FRAME_FRESH'" |
             tr -d '\r' | grep -Fx DASH_LAUNCHER_FRAME_FRESH
+        # The separate Email evidence belongs to the same one-shot guard.
+        adb shell "run-as $dp sh -c 'test ! -e files/dash-settings-email-before.png.b64 && echo DASH_EMAIL_FRAME_FRESH'" |
+            tr -d '\r' | grep -Fx DASH_EMAIL_FRAME_FRESH
         launcher_ack=(-e kitkatLauncherAcknowledgement hosted-fenced-core19-default)
     fi
     if ! adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
@@ -373,7 +376,15 @@ for track in ("video","audio"):
             fi
         fi
         python3 -B "$script/kitkat_launcher_ack.py" verify "$evidence" "$launcher_frame" || lane_failed=1
-    elif grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
+        email_frame="$out/default-email-before.png"
+        if grep -Fq 'DASH_KITKAT_EMAIL' "$evidence"; then
+            if ! timeout -k 2 10 adb shell run-as "$dp" cat files/dash-settings-email-before.png.b64 </dev/null |
+                    tr -d '\r\n' | python3 -B "$script/kitkat_launcher_ack.py" png "$email_frame"; then
+                lane_failed=1
+            fi
+        fi
+        python3 -B "$script/kitkat_email_ack.py" "$evidence" "$email_frame" || lane_failed=1
+    elif grep -Eq 'DASH_KITKAT_(LAUNCHER|EMAIL)' "$evidence"; then
         lane_failed=1
     fi
     if ! grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"; then lane_failed=1; fi

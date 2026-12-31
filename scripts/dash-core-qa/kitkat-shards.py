@@ -10,6 +10,7 @@ import sys
 import cover_fixture
 import short_reference_fixture
 from kitkat_launcher_ack import verify as verify_launcher_ack, read as read_launcher_receipt, MAX_PNG, MAX_TRACE
+from kitkat_email_ack import verify as verify_email_ack
 
 def required(ok, msg):
     if not ok: raise ValueError(msg)
@@ -472,6 +473,16 @@ def export(root,api=19):
             required(False,"unexpected Launcher accommodation "+f)
         elif api!=19:
             required(not launcher_frame.exists() and not launcher_frame.is_symlink(),"unexpected Launcher accommodation frame")
+        email_frame=core/"default-email-before.png"
+        if api==19 and f=="default.txt" and (any("DASH_KITKAT_EMAIL" in line for line in lines)
+                                              or email_frame.exists() or email_frame.is_symlink()):
+            status=verify_email_ack(read_launcher_receipt(d/f,MAX_TRACE),read_launcher_receipt(email_frame,MAX_PNG))
+            required(status=="ACKNOWLEDGED_ORIGINAL_OFF_ASSERTION","invalid Email before-frame/actual switch receipt")
+            copies.append((core,email_frame.name))
+        elif any("DASH_KITKAT_EMAIL" in line for line in lines):
+            required(False,"unexpected Email accommodation "+f)
+        elif api!=19:
+            required(not email_frame.exists() and not email_frame.is_symlink(),"unexpected Email accommodation frame")
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
         if f in {lane+".txt" for lane in short_reference_fixture.LANES}:
             lane=f[:-4]
