@@ -1,0 +1,140 @@
+name: QA pilot - DASH native early completion and export (API28)
+# One dedicated new branch only. Supplemental diagnostic evidence, never a required
+# verdict, release, normal CI substitute or publication route.
+# Diagnostic product R3 = be482fa90629447d0a205580d640158874b8ac21 (commit eabd1a7d9051905ecb85e65496464a10ac87f87f).
+# TEST composition = 8ada9e9ed0811846fae47366a60f8eda43e17a5a; this exact tree, not the
+# stale R2 label in scripts/dash-core-qa/diagnostic-export/README.md, is the subject.
+on:
+  push:
+    branches: ['qa/dash-eof-export-api28-20261231']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-dash-eof-export-api28-20261231
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    name: API28 synthetic diagnostic pilot (non-production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - name: Guard dedicated one-shot event before checkout/build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dash-diagnostic-evidence"
+          python3 -B - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          env=os.environ
+          assert env["GITHUB_REPOSITORY"]=="cyq114514/Re-BiliTerminal"
+          assert env["GITHUB_REF"]=="refs/heads/qa/dash-eof-export-api28-20261231"
+          assert env["GITHUB_EVENT_NAME"]=="push" and env["GITHUB_RUN_ATTEMPT"]=="1"
+          event=json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+          assert event["ref"]==env["GITHUB_REF"] and event["created"] is True
+          assert event["forced"] is False and event["deleted"] is False and event["before"]=="0"*40
+          assert event["after"]==env["GITHUB_SHA"] and re.fullmatch("[0-9a-f]{40}",env["GITHUB_SHA"])
+          work=Path(env["RUNNER_TEMP"])/"dash-diagnostic-evidence"
+          info={"workflow_event_sha":env["GITHUB_SHA"],"run":env["GITHUB_RUN_ID"],"attempt":env["GITHUB_RUN_ATTEMPT"],
+                "subject":"bab2560c0e9956e5ec98df78ab3c8339f7e24bda","subject_tree":"8ada9e9ed0811846fae47366a60f8eda43e17a5a",
+                "diagnostic_tree":"be482fa90629447d0a205580d640158874b8ac21","api":28,"abi":"x86","merge_authorized":False}
+          (work/"subject.json").write_text(json.dumps(info,sort_keys=True)+"\n")
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: bab2560c0e9956e5ec98df78ab3c8339f7e24bda
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact test subject and diagnostic parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = bab2560c0e9956e5ec98df78ab3c8339f7e24bda
+          test "$(git rev-parse 'HEAD^{tree}')" = 8ada9e9ed0811846fae47366a60f8eda43e17a5a
+          test "$(git rev-parse 'HEAD^')" = eabd1a7d9051905ecb85e65496464a10ac87f87f
+          test "$(git rev-parse 'HEAD^1^{tree}')" = be482fa90629447d0a205580d640158874b8ac21
+          test -z "$(git status --porcelain)"
+          test ! -e local.properties
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4 resolved in validated CI
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Prepare SDK and focused host acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/dash-core-qa/diagnostic-export -p 'test_*.py' -v
+          bash scripts/ci-prepare-sdk.sh
+      - name: Build unsigned ordinary Release and isolated Debug test APKs
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e local.properties
+          ./gradlew -PkitkatIjkTest :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/dash-diagnostic-evidence/build.log"
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          aapt="$(find "$sdk/build-tools" -name aapt -print | sort -V | tail -1)"
+          release="$(find app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -n "$release"
+          test "$(basename "$release")" = app-release-unsigned.apk
+          "$aapt" dump badging "$release" > "$RUNNER_TEMP/release-badging"
+          grep -F "package: name='com.RobinNotBad.BiliClient.re'" "$RUNNER_TEMP/release-badging"
+          grep -F "sdkVersion:'19'" "$RUNNER_TEMP/release-badging"
+          python3 scripts/ijk-api19/verify-ijk-package.py "$release" armeabi-v7a
+          debug=app/build/outputs/apk/debug/app-debug.apk
+          tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          debug_sha="$(sha256sum "$debug" | cut -d' ' -f1)"
+          tests_sha="$(sha256sum "$tests" | cut -d' ' -f1)"
+          printf '%s\n%s\n' "$debug_sha" "$tests_sha" > "$RUNNER_TEMP/dash-diagnostic-evidence/built-apks-sha256.txt"
+          printf 'debug_sha=%s\ntests_sha=%s\n' "$debug_sha" "$tests_sha" >> "$GITHUB_OUTPUT"
+      - name: Enable KVM and local synthetic media tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -qq update
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+      - name: Execute focused old-version native diagnostic export
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2 resolved in validated CI
+        env:
+          DEBUG_SHA: ${{ steps.build.outputs.debug_sha }}
+          TESTS_SHA: ${{ steps.build.outputs.tests_sha }}
+        with:
+          api-level: 28
+          target: default
+          arch: x86
+          avd-name: dash_core28
+          emulator-port: 5556
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-snapshot
+          # Bound the driver's own process group; the action controls its own scoped guest.
+          # This is intentionally not a claim that action SDK/AVD setup has a hard wall clock.
+          script: bash -o pipefail -c 'timeout --kill-after=15s 420s env ANDROID_SERIAL=emulator-5556 bash scripts/dash-core-qa/diagnostic-export/run.sh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$DEBUG_SHA" "$TESTS_SHA" "$RUNNER_TEMP/dash-diagnostic-evidence/device" 2>&1 | tee "$RUNNER_TEMP/dash-diagnostic-evidence/driver.log"'
+      - name: Require exact terminal and independently matched receiver receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dash-diagnostic-evidence"
+          cmp "$root/built-apks-sha256.txt" "$root/device/apk-sha256.txt"
+          test "$(cat "$root/device/terminal.txt")" = 'device_exit=0 instrumentation_rc=0'
+          test "$(wc -l < "$root/device/verified.txt")" -eq 1
+          grep -Ex 'PASS DASH-DIAGNOSTIC-EXPORT api=28 early=true parallel=false pressure=true receiver=true bytes=[1-9][0-9]* sha256=[0-9a-f]{64}' "$root/device/verified.txt"
+      - name: Preserve synthetic evidence only (no APKs, keys or user data)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dash-diagnostic-api28-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dash-diagnostic-evidence/
+          if-no-files-found: error
+          retention-days: 7
