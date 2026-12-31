@@ -225,6 +225,7 @@ jobs:
       UI_LABEL: ${{ matrix.label }}
       UI_API: ${{ matrix.api }}
       CI_EXPECTED_API: ${{ matrix.api }}
+      CI_EXPECTED_ABI: ${{ matrix.arch }}
       CI_EXPECTED_SERIAL: emulator-5554
       UI_TARGET: ${{ matrix.target }}
       UI_ARCH: ${{ matrix.arch }}
