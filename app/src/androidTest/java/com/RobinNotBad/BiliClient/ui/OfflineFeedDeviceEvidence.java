@@ -166,6 +166,7 @@ final class OfflineFeedDeviceEvidence {
                     && feed.hasWindowFocus() && !feed.isFinishing() && !feed.isDestroyed()));
             BlockerTrace trace=null;
             if(diagnoseRoundLowZoom)try{trace=new BlockerTrace();}catch(Throwable unavailable){/* keep original gate */}
+            boolean refreshedObserver=false;
             long deadline = SystemClock.uptimeMillis() + 3000;
             do {
                 int owner = trace==null?PlayerMoreSortTouch.currentWindow(inst, feed)
@@ -179,6 +180,11 @@ final class OfflineFeedDeviceEvidence {
                     for (android.view.accessibility.AccessibilityWindowInfo window : snapshot) window.recycle();
                 }
                 if(trace!=null)trace.rejected(stage);
+                if(trace!=null&&!refreshedObserver&&stage==BlockerStage.INITIAL_OWNER
+                        &&trace.initial.result==PlayerMoreSortTouch.BlockerOwnerResult.ROOT_HIDDEN){
+                    refreshedObserver=true;
+                    windows.refreshObserver();
+                }
                 SystemClock.sleep(90);
             } while (SystemClock.uptimeMillis() < deadline);
             String failure="offline feed did not recover its active application window";
@@ -389,6 +395,17 @@ final class OfflineFeedDeviceEvidence {
             } finally {for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
             main(()->assertTrue("actual cache owner lost focus before guarded round drag",
                     a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()));
+        }
+        void refreshObserver() {
+            int tracking=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            int active=priorFlags|tracking;
+            try {
+                info.flags=active&~tracking;
+                ui.setServiceInfo(info);
+            } finally {
+                info.flags=active;
+                ui.setServiceInfo(info);
+            }
         }
         @Override public void close() {
             if(info.flags!=priorFlags){info.flags=priorFlags;ui.setServiceInfo(info);}
