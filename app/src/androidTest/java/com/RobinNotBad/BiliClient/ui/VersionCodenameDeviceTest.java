@@ -349,13 +349,20 @@ public class VersionCodenameDeviceTest {
 
                     // 新一轮真实长按，离开页面时检查其动效状态不残留；不是前一次失败的重试。
                     centerInScroll(page, family);
-                    touchClannad(page, first, true);
-                    if (animation) awaitMotion(family, true);
-                    else assertMotionDisabled(family);
-                    device.pressBack();
-                    awaitResumed(about);
-                    awaitClosed(page);
-                    assertFalse("detached page still animating", callOnMain(family::hasTransientState));
+                    try (ClannadPassiveCloseObserver observer = new ClannadPassiveCloseObserver(
+                            page, about, page.findViewById(R.id.codename_root), family)) {
+                        // Register before the fresh hold, never consume motion time after
+                        // the actual interaction has been proven.
+                        observer.register();
+                        touchClannad(page, first, true);
+                        if (animation) awaitMotion(family, true);
+                        else assertMotionDisabled(family);
+                        observer.beforeBack();
+                        device.pressBack();
+                        awaitResumed(about);
+                        awaitClannadClosed(observer);
+                        assertFalse("detached page still animating", callOnMain(family::hasTransientState));
+                    }
                     System.out.println("CLANNAD_RENDER tag=" + tag + " round=" + ScreenProfile.isRoundUi(about)
                             + " animation=" + animation + " tap=true long=true closed=true");
                 } finally {
@@ -884,6 +891,15 @@ public class VersionCodenameDeviceTest {
             SystemClock.sleep(100);
         } while (SystemClock.elapsedRealtime() < deadline);
         throw new AssertionError("代号页 15s 内没有完成渲染");
+    }
+
+    /** Same eight-second close gate; passive events replace repeated main posts for Clannad. */
+    private static void awaitClannadClosed(ClannadPassiveCloseObserver observer) {
+        long beganAt = SystemClock.elapsedRealtime();
+        String passivePending = observer.awaitClosed(beganAt);
+        if (passivePending == null) return;
+        System.out.println("CLANNAD_CLOSE_WITNESS " + observer.diagnostics());
+        fail("代号页退出后 8s 内没有收尾：" + passivePending);
     }
 
     /**
