@@ -12,6 +12,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.base.BaseActivity;
 import com.RobinNotBad.BiliClient.api.AppInfoApi;
 import com.RobinNotBad.BiliClient.util.LegacyDanmakuXml;
+import com.RobinNotBad.BiliClient.util.AudioCacheWriteBoundary;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.CenterThreadPool;
 import com.RobinNotBad.BiliClient.util.FileUtil;
@@ -82,51 +83,82 @@ public class DownloadActivity extends BaseActivity {
 
         timer.schedule(showText, 100, 100);
         CenterThreadPool.run(() -> {
+            String dataDir = getApplicationInfo().dataDir;
+            AudioCacheWriteBoundary boundary = new AudioCacheWriteBoundary(
+                    dataDir == null ? null : new File(dataDir));
             if (type == 0) {
-                rootPath = new File(intent.getStringExtra("path"));
-                if (!rootPath.exists()) rootPath.mkdirs();
+                String captured = intent.getStringExtra("path");
+                rootPath = captured == null ? null : boundary.prepareDirectory(new File(captured));
+                if (rootPath == null) {
+                    downloadPathRefused();
+                    return;
+                }
                 downFile = new File(rootPath, FileUtil.getFileNameFromLink(link));
-                download(link, downFile, "下载文件中", true);
+                download(link, downFile, "下载文件中", true, boundary);
             } else {
                 String title = intent.getStringExtra("title");
                 String parent = type == 2 ? intent.getStringExtra("parent_title") : title;
                 long aid = intent.getLongExtra("aid", 0);
                 long cid = intent.getLongExtra("cid", 0);
-                downPath = DownloadDestination.media(FileUtil.getVideoDownloadPath(), parent,
+                File configured = FileUtil.configuredVideoPath(getApplicationContext());
+                File checkedRoot = boundary.directory(configured);
+                if (checkedRoot == null) {
+                    downloadPathRefused();
+                    return;
+                }
+                // Preserve the existing .nomedia behavior, but never touch a reserved path.
+                FileUtil.prepareVideoDownloadPath(checkedRoot, boundary);
+                File requestedDownPath = DownloadDestination.media(checkedRoot, parent,
                         type == 2 ? title : null, aid, cid, 0, false, aid > 0 && cid > 0 ? "" : link);
-                rootPath = type == 2 ? downPath.getParentFile() : downPath;
-                if (!downPath.isDirectory() && !downPath.mkdirs()) {
-                    downloadFailed();
+                File requestedRootPath = type == 2 ? requestedDownPath.getParentFile() : requestedDownPath;
+                if (boundary.directory(requestedRootPath) == null) {
+                    downloadPathRefused();
+                    return;
+                }
+                downPath = boundary.prepareDirectory(requestedDownPath);
+                rootPath = boundary.directory(requestedRootPath);
+                if (downPath == null || rootPath == null || !rootPath.isDirectory()) {
+                    downloadPathRefused();
                     return;
                 }
 
-                DownloadDestination.mark(rootPath);
-                if (!rootPath.equals(downPath)) DownloadDestination.mark(downPath);
+                DownloadDestination.mark(requestedRootPath, boundary);
+                if (!requestedRootPath.equals(requestedDownPath)) DownloadDestination.mark(requestedDownPath, boundary);
                 String danmaku = intent.getStringExtra("danmaku");
                 String cover = intent.getStringExtra("cover");
                 File dmFile = new File(downPath, "danmaku.xml");
                 File coverFile = new File(rootPath, "cover.png");
                 File videoFile = new File(downPath, "video.mp4");
-                downdanmu(danmaku, dmFile);
-                if (!coverFile.exists()) download(cover, coverFile, "下载封面", false);
-                download(link, videoFile, "下载视频", true);
+                downdanmu(danmaku, dmFile, boundary);
+                if (!coverFile.exists()) download(cover, coverFile, "下载封面", false, boundary);
+                download(link, videoFile, "下载视频", true, boundary);
             }
         });
 
     }
 
-    private void download(String url, File file, String desc, boolean exitOnFinish) {
+    private void download(String url, File file, String desc, boolean exitOnFinish,
+                          AudioCacheWriteBoundary boundary) {
         if (canceled) return;
+        AudioCacheWriteBoundary.BoundFile bound = boundary.bind(file);
+        if (bound == null) {
+            if (exitOnFinish) downloadPathRefused();
+            return;
+        }
         dldText = desc;
         CompletedDownload.Result result;
         try (Response response = NetWorkUtil.get(url,
                 no_bili_headers ? AppInfoApi.customHeaders : NetWorkUtil.webHeaders)) {
-            result = CompletedDownload.save(response, file, true, () -> !canceled,
+            result = CompletedDownload.saveOutsideAudioCache(response, bound, true, () -> !canceled,
                     (done, total) -> dldPercent = total > 0 ? 1f * done / total : 0);
         } catch (IOException | RuntimeException e) {
             result = CompletedDownload.Result.FILE_ERROR;
         }
         if (!exitOnFinish || canceled) return;
+        if (result == CompletedDownload.Result.PATH_REFUSED) {
+            downloadPathRefused();
+            return;
+        }
         if (result != CompletedDownload.Result.OK) {
             downloadFailed();
             return;
@@ -141,21 +173,31 @@ public class DownloadActivity extends BaseActivity {
     }
 
     private void downloadFailed() {
+        downloadFailed("下载失败");
+    }
+
+    private void downloadPathRefused() {
+        downloadFailed("下载路径与音频缓存冲突或无法确认，请修改下载路径");
+    }
+
+    private void downloadFailed(String message) {
         runOnUiThread(() -> {
             if (canceled || isFinishing() || isDestroyed()) return;
-            MsgUtil.showMsg("下载失败");
+            MsgUtil.showMsg(message);
             finish();
         });
     }
 
-    private void downdanmu(String danmaku, File danmakuFile) {
+    private void downdanmu(String danmaku, File danmakuFile, AudioCacheWriteBoundary boundary) {
         if (danmaku == null || danmaku.isEmpty() || canceled) return;
+        AudioCacheWriteBoundary.BoundFile bound = boundary.bind(danmakuFile);
+        if (bound == null) return;
         // 可选弹幕失败不能关闭下载页面或丢弃已经下载的主媒体。
         try (Response response = NetWorkUtil.get(danmaku,
                 no_bili_headers ? AppInfoApi.customHeaders : NetWorkUtil.webHeaders)) {
             if (!response.isSuccessful() || response.body() == null) return;
-            LegacyDanmakuXml.write(response.body().byteStream(), response.body().contentLength(),
-                    danmakuFile, () -> !canceled);
+            LegacyDanmakuXml.writeOutsideAudioCache(response.body().byteStream(),
+                    response.body().contentLength(), bound, () -> !canceled);
         } catch (IOException | RuntimeException e) {
             Logu.w("下载弹幕", "跳过不可用的弹幕：" + e.getClass().getSimpleName());
         }
