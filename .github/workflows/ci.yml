@@ -235,6 +235,10 @@ jobs:
       UI_APK_DIR: ui-apk
       UI_REPORT_DIR: ui-report
     steps:
+      - name: Record round job monotonic budget start
+        if: ${{ matrix.id == 'round-watch' }}
+        run: python3 -c 'import time; print("CI_UI_JOB_START_NS=" + str(time.monotonic_ns()))' >> "$GITHUB_ENV"
+
       - name: 检出代码
         uses: actions/checkout@v4
         with:
