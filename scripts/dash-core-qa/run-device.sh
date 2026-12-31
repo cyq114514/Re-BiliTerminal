@@ -115,17 +115,17 @@ for shape in square round; do
     adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'IJKMEDIA:V' 'AndroidRuntime:E' \
         > "$out/au-$shape-logcat.txt"
     if [[ "$shape" == round ]]; then
-        # Stream-copy the existing offline audio fixture repeatedly (no new audio/source).
-        # A long track leaves the same native IJK instance active across cover lifecycle checks.
-        ffmpeg -nostdin -loglevel error -stream_loop 7 -i "$priv/au.m4a" -map 0:a:0 \
-            -c copy -movflags +faststart "$priv/au-cover-motion.m4a"
+        # Only the cover motion fixture: same synthetic AAC stream-copy, with
+        # actual duration/size verified above the 38 min instrumentation cap + reserve.
+        python3 -B "$script/cover_fixture.py" create "$priv/au.m4a" "$priv/au-cover-motion.m4a" > "$out/au-cover-fixture.json"
+        cover_timeout=$(python3 -B "$script/cover_fixture.py" timeout-seconds)
         adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
         adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
         adb logcat -c
-        if ! adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+        if ! timeout -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
             "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
             au_failed=1
         fi
@@ -138,6 +138,13 @@ for shape in square round; do
         if ! adb logcat -d -v threadtime -s 'AU-QA:D' 'audio-diag:E' \
             | python3 "$script/cover-lifecycle-evidence.py" >> "$out/au-round-animation-logcat.txt"; then
             echo "cover lifecycle receipt incomplete"
+            au_failed=1
+            cover_receipt_failed=1
+        fi
+        # The receipt must prove a single native lease without actual completion
+        # or reprepare throughout cover motion. A short track used to loop the
+        # same singleton and replace IJK before the square-owner assertion.
+        if ! python3 -B "$script/cover_fixture.py" lifecycle "$out/au-round-animation-logcat.txt" > "$out/au-cover-lifecycle.json"; then
             au_failed=1
             cover_receipt_failed=1
         fi
@@ -339,9 +346,35 @@ for track in ("video","audio"):
     print(x[track]["initialization"]);print(x[track]["indexRange"])' "$out/supply-fixture.json")
     fi
     lane_failed=0
+    launcher_ack=()
+    if [[ "$api/$lane" == 19/default && "${CI_KITKAT_LAUNCHER_ACK:-}" == verified-fenced-core19 ]]; then
+        # Only the original actual fresh/fenced default core guest. Never
+        # allow the second indexed SETTINGS lane, other APIs or physical devices.
+        [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+           "${ANDROID_SERIAL:-}" == emulator-5556 && "${CI_EXPECTED_API:-}" == 19 ]]
+        test "$(adb get-serialno | tr -d '\r')" = emulator-5556
+        test "$(adb emu avd name | tr -d '\r')" = "$(printf 'dash_core19\nOK')"
+        adb shell "run-as $dp sh -c 'test ! -e files/dash-settings-launcher-before.png.b64 && echo DASH_LAUNCHER_FRAME_FRESH'" |
+            tr -d '\r' | grep -Fx DASH_LAUNCHER_FRAME_FRESH
+        launcher_ack=(-e kitkatLauncherAcknowledgement hosted-fenced-core19-default)
+    fi
     if ! adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
-        -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" \
+        -e vi "${spec[0]}" -e vx "${spec[1]}" -e ai "${spec[2]}" -e ax "${spec[3]}" "${launcher_ack[@]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then lane_failed=1; fi
+    # Retain exact before-frame evidence on actual acknowledgement or partial
+    # failure. Any missing/malformed receipt is red; no second invocation.
+    if [[ "$api/$lane" == 19/default && ${#launcher_ack[@]} != 0 ]]; then
+        launcher_frame="$out/default-launcher-before.png"
+        if grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
+            if ! timeout -k 2 10 adb shell run-as "$dp" cat files/dash-settings-launcher-before.png.b64 </dev/null |
+                    tr -d '\r\n' | python3 -B "$script/kitkat_launcher_ack.py" png "$launcher_frame"; then
+                lane_failed=1
+            fi
+        fi
+        python3 -B "$script/kitkat_launcher_ack.py" verify "$evidence" "$launcher_frame" || lane_failed=1
+    elif grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
+        lane_failed=1
+    fi
     if ! grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"; then lane_failed=1; fi
     if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then lane_failed=1; fi
     if [[ $lane == supply ]]; then

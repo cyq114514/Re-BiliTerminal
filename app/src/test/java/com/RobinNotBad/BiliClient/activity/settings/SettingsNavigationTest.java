@@ -184,6 +184,94 @@ public class SettingsNavigationTest {
         }
     }
 
+    /** Capture the real, already-bound AdaptiveDialog choice callback, not a fresh
+     * adapter lookup after detach. The holder position may become NO_POSITION
+     * after close; a previously admitted callback must still be denied by the owner.
+     */
+    private Runnable captureHomeChoice(String label) throws Exception {
+        Dialog owner = ShadowDialog.getLatestDialog();
+        RecyclerView list = owner.findViewById(R.id.dialog_list);
+        View row = homeAction(label);
+        assertNotNull(row);
+        RecyclerView.Adapter<?> adapter = list.getAdapter();
+        assertNotNull(adapter);
+        RecyclerView.ViewHolder holder = list.getChildViewHolder(row);
+        int position = holder.getAdapterPosition();
+        assertTrue("actual bound row before closure", position != RecyclerView.NO_POSITION);
+        java.lang.reflect.Method header = adapter.getClass().getDeclaredMethod("headerCount");
+        header.setAccessible(true);
+        int index = position - (Integer) header.invoke(adapter);
+        java.lang.reflect.Field items = adapter.getClass().getDeclaredField("items");
+        items.setAccessible(true);
+        String[] labels = (String[]) items.get(adapter);
+        assertTrue(index >= 0 && index < labels.length);
+        assertEquals(label, labels[index]);
+        java.lang.reflect.Field field = adapter.getClass().getDeclaredField("pick");
+        field.setAccessible(true);
+        Object admittedChoice = field.get(adapter);
+        assertNotNull(admittedChoice);
+        java.lang.reflect.Method dispatch = field.getType().getDeclaredMethod("onPick", int.class, adapter.getClass());
+        dispatch.setAccessible(true);
+        return () -> {
+            try {
+                // Exact production boundary after a valid row delivers its position:
+                // AdapterPick -> current ChoiceAdapter selection -> itemPickListener.
+                dispatch.invoke(admittedChoice, index, adapter);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("Could not deliver the retained actual choice callback", e);
+            }
+        };
+    }
+
+    @Test public void closedOrSupersededHomeDraftCannotDispatchSavedRow() throws Exception {
+        String key = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
+        try (var controller = Robolectric.buildActivity(SettingMainActivity.class).setup()) {
+            SettingMainActivity home = controller.get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            View editor = home.findViewById(R.id.editSettingsHome);
+            for (int close = 0; close < 3; close++) {
+                editor.performClick();
+                pickHomeAction("播放与音频");
+                pickHomeAction("分类下移");
+                Runnable admitted = captureHomeChoice("保存排列");
+                Dialog closed = ShadowDialog.getLatestDialog();
+                if (close == 0) closed.cancel();
+                else if (close == 1) closed.onBackPressed();
+                else closed.dismiss();
+                assertFalse(closed.isShowing());
+                // Same turn, before a posted dismiss listener can invalidate the draft.
+                admitted.run();
+                assertFalse("Cancelled or closed draft cannot write", prefs.contains(key));
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+            }
+
+            editor.performClick();
+            pickHomeAction("播放与音频");
+            pickHomeAction("分类下移");
+            Runnable backgroundedSave = captureHomeChoice("保存排列");
+            Dialog backgrounded = ShadowDialog.getLatestDialog();
+            controller.pause();
+            assertFalse(backgrounded.isShowing());
+            backgroundedSave.run();
+            assertFalse("Paused owner's draft cannot write", prefs.contains(key));
+            controller.resume();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+            editor.performClick();
+            Dialog first = ShadowDialog.getLatestDialog();
+            Runnable previousChoice = captureHomeChoice("播放与音频");
+            pickHomeAction("播放与音频"); // actual current RecyclerView row, unchanged
+            Dialog next = ShadowDialog.getLatestDialog();
+            assertTrue(next != first && next.isShowing());
+            previousChoice.run();
+            assertTrue("A duplicate callback must not replace the current menu",
+                    ShadowDialog.getLatestDialog() == next && next.isShowing());
+            pickHomeAction("分类下移");
+            pickHomeAction("保存排列");
+            assertTrue("An explicit current Save must still persist", prefs.contains(key));
+        }
+    }
+
     @Test public void importedHiddenCardsKeepAccessConditionsAndBecomeEditableWhenAuthorized() {
         String key = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
         String layout = "v1;homeGroupAppearance:test,login_cookie,account_switch,uiSetting";

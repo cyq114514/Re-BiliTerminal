@@ -83,12 +83,14 @@ final class SettingsHomeLayoutEditor {
     }
 
     void open() {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         if (dialog == null || !dialog.isShowing()) new Session(current()).home();
     }
 
     void close() {
-        if (dialog != null) dialog.dismiss();
+        Dialog closing = dialog;
         dialog = null;
+        if (closing != null) closing.dismiss();
     }
 
     private String label(String key) {
@@ -115,9 +117,20 @@ final class SettingsHomeLayoutEditor {
                 close();
                 dialog = new AdaptiveDialog.Builder(activity).fitWatchActions().setTitle(title)
                         .setItems(names.toArray(new String[0]), (d, n) -> {
-                            d.dismiss();
+                            // A retained row can still deliver its callback after Back,
+                            // Cancel, a newer menu, or the Activity has paused.
+                            Dialog owned = dialog;
+                            if (owned == null || d != owned || !owned.isShowing()
+                                    || activity.isFinishing() || activity.isDestroyed()
+                                    || n < 0 || n >= actions.size()) return;
+                            // Consume the exact current dialog before dismissal and dispatch.
+                            dialog = null;
+                            owned.dismiss();
                             actions.get(n).run();
-                        }).setNegativeButton("取消", null).show();
+                        }).setNegativeButton("取消", null)
+                        .setOnDismissListener(d -> {
+                            if (dialog == d) dialog = null;
+                        }).show();
             }
         }
 

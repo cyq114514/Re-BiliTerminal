@@ -3,6 +3,8 @@ import importlib.util
 import json
 import hashlib
 import struct
+import subprocess
+import sys
 import zlib
 from pathlib import Path
 import tempfile
@@ -101,10 +103,14 @@ class Test(unittest.TestCase):
         def native(stage,playing,mono):
             return ("COVER_NATIVE_STATE stage="+stage+" mono="+str(mono)
                     +" service=1 expected=2 native=2 song=3 expectedSong=3 queue=4 index=0 generation=5"
-                    " position=1000 duration=96000 remaining=95000"
+                    " position=1000 duration=2452000 remaining=2451000"
                     " servicePlaying="+playing+" nativePlaying="+playing+" readable=true")
-        rows=["COVER_FIXTURE_BEGIN mono=100",native("fixture-start","true",101),
-              native("pixel-pair","true",104)]
+        rows=["COVER_FIXTURE_BEGIN mono=100","event=serviceCreate",
+              "event=track item=coverFixture index=0 size=1","event=localOpen",
+              "event=prepare local=true index=0 candidates=1","event=prepared duration=2452000 local=true",
+              "COVER_FIXTURE_LEASE mono=100 service=1 native=2 song=3 queue=4 index=0 generation=5"
+              " duration=2452000 position=300 remaining=2451700",
+              native("fixture-start","true",101),native("pixel-pair","true",104)]
         for stage,playing,base in (("pause","true",110),("resume","false",140)):
             rows.extend([native(stage+"-before",playing,base),
                          native(stage+"-observation",playing,base+1),
@@ -121,16 +127,48 @@ class Test(unittest.TestCase):
         rows.append("COVER_FIXTURE_END mono=200")
         (self.root/"au"/"au-round-animation-logcat.txt").write_text(
             "\n".join("COVER_DIAG 12-25 05:00:01.000 "+row for row in rows)
-            +"\nCOVER_DIAG summary begin=1 end=1 malformed=0 complete=true\n")
+            +"\nCOVER_DIAG summary schema=cover-lease-v2 begin=1 end=1 malformed=0 complete=true\n")
+        (self.root/"au"/"au-cover-fixture.json").write_text(json.dumps({
+            "schema":"cover-lease-v2","duration_ms":2452000,"bytes":20100000,
+            "instrument_timeout_seconds":2280,"initial_remaining_ms":2400000,"stream_loop":203}))
+        (self.root/"au"/"au-cover-lifecycle.json").write_text(json.dumps({
+            "schema":"cover-lease-v2","duration_ms":2452000,"initial_remaining_ms":2451700,
+            "preparations":1,"completions":0,"ignored_completion_pairs":0,"actual_initial_lease":True}))
         for shape in ("square","round"):
             (self.root/"au"/("au-queue-"+shape+"-logcat.txt")).touch()
             for stage in ("pause","resume","repeat","once"):
                 (self.root/"au"/f"au-queue-{shape}-{stage}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
+    def cli_export(self,api):
+        # Exactly the workflow's real script entry point (not an import-only
+        # test), on the same synthetic shard fixtures for each supported API.
+        subprocess.run([sys.executable,"-B",str(DIR/"kitkat-shards.py"),str(self.root),str(api)],
+                       cwd=DIR.parent.parent,check=True,timeout=30)
     def test_complete_set_and_projection(self):
-        s.export(self.root)
+        self.cli_export(19)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
         for f in EXPECTED:self.assertTrue((self.root/f).exists())
+    def test_launcher_ack_requires_complete_actual_default_lane_receipt_and_original_frame(self):
+        from kitkat_launcher_ack import MARKERS
+        core=self.root/"core"
+        p=core/"default.txt";good=p.read_bytes()
+        frame=core/"default-launcher-before.png"
+        image=(b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",320,640,8,2,0,0,0))
+               +png_chunk(b"IDAT",zlib.compress(b"\0"*(320*3+1)*640))+png_chunk(b"IEND",b""))
+        markers=b"\n".join(MARKERS)+b"\n"
+        for invalid in (markers+good+markers, markers[:-1]+good, good+markers,
+                        MARKERS[0]+b"\n"+good, good):
+            p.write_bytes(invalid);frame.write_bytes(image)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_bytes(markers+good);frame.unlink()
+        with self.assertRaises(ValueError):s.export(self.root)
+        frame.write_bytes(image)
+        other=core/"indexed.txt";before=other.read_bytes();other.write_bytes(markers+before)
+        with self.assertRaisesRegex(ValueError,"unexpected Launcher accommodation"):s.export(self.root)
+        other.write_bytes(before)
+        s.export(self.root)
+        self.assertEqual((self.root/frame.name).read_bytes(),image)
+
     def test_indexed_resume_requires_separate_correct_mode_and_intentional_replay(self):
         p=self.root/"core"/"midplay-indexed.txt"
         good=p.read_text()
@@ -216,11 +254,11 @@ class Test(unittest.TestCase):
         (self.root/"au"/"au-queue-round-repeat.png").unlink()
         with self.assertRaises(FileNotFoundError):s.export(self.root)
     def test_native21_complete_including_proxy_and_rapid_cases(self):
-        self.native(21);s.export(self.root,21)
+        self.native(21);self.cli_export(21)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
                          EXPECTED|{"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt"})
     def test_native28_complete_including_relay(self):
-        self.native(28);s.export(self.root,28)
+        self.native(28);self.cli_export(28)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
                          (EXPECTED-{"ugc-mirror.txt","native-single-file-proxy.txt","native-single-file-proxy-fails.txt","short-transport.txt","short-native-soft.txt"})|
                          {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt"})
@@ -344,7 +382,7 @@ class Test(unittest.TestCase):
         p=self.root/"au"/"au-round-animation-logcat.txt";good=p.read_text()
         line=next(row for row in good.splitlines() if "stage=pause action=down" in row)
         startup=next(row for row in good.splitlines() if "stage=fixture-start" in row)
-        summary="COVER_DIAG summary begin=1 end=1 malformed=0 complete=true"
+        summary="COVER_DIAG summary schema=cover-lease-v2 begin=1 end=1 malformed=0 complete=true"
         noncenter="\n".join(row.replace("x=120 y=103","x=89 y=68") if "stage=pause " in row else row
                              for row in good.splitlines())+"\n"
         cases=(good.replace(line+"\n",""),good.replace(line,line+"\n"+line),
@@ -353,7 +391,7 @@ class Test(unittest.TestCase):
                good.replace("complete=true","complete=false"),noncenter,
                good.replace("eventMono=70 receiveMono=114","eventMono=50000 receiveMono=0",1),
                good.replace("service=1 expected=2","service=0 expected=2"),
-               good.replace("index=0 generation=5","index=1 generation=5",1),
+               good.replace(startup,startup.replace("index=0 generation=5","index=1 generation=5")),
                good.replace(summary,"COVER_DIAG 12-25 05:00:01.000 rejected=malformed-qa\n"+summary),
                good.replace(summary,"COVER_DIAG\n"+summary),
                good.replace(summary,"COVER_DIAG\ttruncated\n"+summary),
@@ -365,6 +403,72 @@ class Test(unittest.TestCase):
             p.write_text(bad)
             with self.subTest(bad=bad[:60]),self.assertRaises(ValueError):s.export(self.root)
         p.write_text(good)
+
+    def test_new_cover_v2_lifecycle_and_actual_strict_exporter_agree(self):
+        # Regression: the isolated lifecycle parser once accepted the new
+        # lease while the actual final AU/core exporter rejected that same
+        # receipt as an unknown COVER_DIAG union member.
+        p=self.root/"au"/"au-round-animation-logcat.txt";good=p.read_text()
+        expected=json.loads((self.root/"au"/"au-cover-lifecycle.json").read_text())
+        self.assertEqual(s.cover_fixture.validate_lifecycle(good.splitlines()),expected)
+        self.assertEqual(s.cover_transport_receipt(good.splitlines()),expected)
+        lease=next(row for row in good.splitlines() if "COVER_FIXTURE_LEASE " in row)
+        startup=next(row for row in good.splitlines() if "stage=fixture-start" in row)
+        # These altered receipts pass the bounded lifecycle helper, but MUST
+        # fail the actual stricter cross-witness owner/timeline validation.
+        after_start=good.replace(lease+"\n","").replace(startup,startup+"\n"+lease)
+        wrong_duration=good.replace("event=prepared duration=2452000","event=prepared duration=2453000")
+        wrong_duration=wrong_duration.replace(lease,lease.replace("duration=2452000","duration=2453000")
+                                                    .replace("remaining=2451700","remaining=2452700"))
+        cross_witness=(good.replace(lease,lease.replace("service=1","service=9")),
+                       good.replace(lease,lease.replace("native=2","native=9")),
+                       good.replace(lease,lease.replace("song=3","song=9")),
+                       good.replace(lease,lease.replace("queue=4","queue=9")),
+                       good.replace(lease,lease.replace("generation=5","generation=9")),
+                       good.replace(lease,lease.replace("mono=100","mono=103")),
+                       after_start,wrong_duration)
+        for bad in cross_witness:
+            self.assertNotEqual(bad,good)
+            s.cover_fixture.validate_lifecycle(bad.splitlines())
+            with self.subTest(lease=bad.splitlines()[6]),self.assertRaisesRegex(ValueError,"initial cover fixture lease"):
+                s.cover_transport_receipt(bad.splitlines())
+        invalid_schema_or_lease=(good.replace(lease+"\n",""),good.replace(lease,lease+"\n"+lease),
+            good.replace("schema=cover-lease-v2 ",""),good.replace("cover-lease-v2","cover-lease-v1"),
+            good.replace(lease,lease.replace("index=0","index=1")),
+            good.replace(lease,lease.replace("mono=100","mono=99")),
+            good.replace(lease,lease.replace("position=300 remaining=2451700","position=60000 remaining=2392000")),
+            good.replace(lease,lease.replace("position=300 remaining=2451700","position=300 remaining=2451701")),
+            good.replace(lease,lease.replace("duration=2452000","duration=96000")))
+        for bad in invalid_schema_or_lease:
+            with self.assertRaises(ValueError):s.cover_transport_receipt(bad.splitlines())
+        # Old receipt structure with old-duration native states and no v2
+        # lease was previously admissible; never treat it as new evidence.
+        old="\n".join(row.replace("duration=2452000 remaining=2451000","duration=96000 remaining=95000")
+                         .replace("schema=cover-lease-v2 ","")
+                         for row in good.splitlines() if "COVER_FIXTURE_LEASE " not in row and " event=" not in row)
+        with self.assertRaises(ValueError):s.cover_transport_receipt(old.splitlines())
+        s.export(self.root)
+        for name in ("au-cover-fixture.json","au-cover-lifecycle.json"):
+            self.assertTrue((self.root/name).is_file())
+
+    def test_export_requires_preflight_and_matching_actual_v2_receipts(self):
+        for name in ("au-cover-fixture.json","au-cover-lifecycle.json"):
+            path=self.root/"au"/name;good=path.read_text()
+            path.unlink()
+            with self.subTest(missing=name),self.assertRaisesRegex(ValueError,"missing/oversized cover v2"):
+                s.export(self.root)
+            path.write_text(good)
+        preflight=self.root/"au"/"au-cover-fixture.json";good=preflight.read_text()
+        bad=json.loads(good);bad["duration_ms"]=96000
+        preflight.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(ValueError,"cover fixture preflight contract mismatch"):s.export(self.root)
+        preflight.write_text(good)
+        lifecycle=self.root/"au"/"au-cover-lifecycle.json";good=lifecycle.read_text()
+        bad=json.loads(good);bad["initial_remaining_ms"]-=1
+        lifecycle.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(ValueError,"mismatched actual cover v2 lifecycle"):s.export(self.root)
+        lifecycle.write_text(good)
+        s.export(self.root)
 
     def test_wiring_each_guest_fixed_serial_fence_and_joint_requirement(self):
         wf=(DIR.parent.parent/".github/workflows/indexed-dash-compat.yml").read_text()

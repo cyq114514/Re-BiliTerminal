@@ -121,9 +121,19 @@ def run_attempt(debug: str, tests: str, shard: str, env: dict[str, str]) -> int:
     )
     if isolate.returncode != 0:
         return isolate.returncode
+    # Only this real successful fence, on the pinned hosted stock core guest,
+    # may authorize the optional API19 initial-switch blocker accommodation.
+    # Do not inherit an asserted receipt from a caller.
+    device_env = dict(env)
+    device_env.pop("CI_KITKAT_LAUNCHER_ACK", None)
+    if (shard == "core" and env.get("GITHUB_ACTIONS") == "true"
+            and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and env.get("ANDROID_SERIAL") == "emulator-5556"
+            and env.get("CI_EXPECTED_API") == "19"):
+        device_env["CI_KITKAT_LAUNCHER_ACK"] = "verified-fenced-core19"
     device = subprocess.run(
         ["bash", str(script_dir / "run-device.sh"), "19", debug, tests, shard],
-        env=env,
+        env=device_env,
     )
     return device.returncode
 
