@@ -198,7 +198,10 @@ def source(root, env, profile):
         require(re.fullmatch(r"refs/(?:heads|tags)/[A-Za-z0-9._/-]+", ref)
                 and env.get("GITHUB_SHA") == actual["commit"],
                 "checkout is not the triggered ref tip")
-        expected = ref[len("refs/heads/"):] if name == "push" else ref.split("/", 2)[2]
+        # push carries the full branch ref; workflow_dispatch carries the short name.
+        if name == "push":
+            require(ref.startswith("refs/heads/"), "push must target a branch")
+        expected = ref if name == "push" else ref.split("/", 2)[2]
         require(event.get("ref") == expected
                 and (name != "push" or event.get("after") == actual["commit"]),
                 "event payload does not match the checkout")
