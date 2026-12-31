@@ -253,6 +253,9 @@ class Progress:
         if row.startswith((b"INSTRUMENTATION_STATUS:",b"INSTRUMENTATION_STATUS_CODE:",b"INSTRUMENTATION_CODE:")):
             self.valid=False
 
+    def accepts_completion(self,code,name):
+        return code==0 or code==-4 and name==ROTATION
+
     def status(self,code,now):
         f,self.fields=self.fields,{}
         if self.finish:
@@ -280,7 +283,7 @@ class Progress:
             self.valid=False;return
         if code==1 and self.active is None:
             self.active=(name,pos,now)
-        elif (code==0 or code==-4 and name==ROTATION) and self.active is not None and self.active[:2]==(name,pos):
+        elif self.accepts_completion(code,name) and self.active is not None and self.active[:2]==(name,pos):
             self.completed.add(name)
             if code==-4:self.skipped.add(name)
             self.active=None

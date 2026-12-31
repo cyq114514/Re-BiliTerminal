@@ -442,6 +442,14 @@ if (( ORIGINAL_FAILURE != 0 )); then
         fi
         python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
         python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
+        # An interrupted runner may have no complete XML. Emit only an exact
+        # source-bound transcript observation; never infer the failure's cause
+        # or change its original rc, and never replay a test.
+        if (( INSTRUMENT_EXIT != 0 )) && [[ -n "${METHOD_CONTRACT:-}" ]]; then
+            python3 -B scripts/ui/interrupted_runner_summary.py "$REPORT/instrumentation.txt" \
+                "$REPORT/TEST-ui-smoke.xml" "$METHOD_CONTRACT" "$TEST_CSV" >&2 2>/dev/null || \
+                printf '%s\n' 'Standard interrupted runner: cause=UNKNOWN last=NONE status=UNKNOWN terminal=UNKNOWN' >&2
+        fi
         timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$REPORT/.interrupted-shots" >/dev/null 2>&1 || :
         if [[ -d "$REPORT/.interrupted-shots" ]]; then
             find "$REPORT/.interrupted-shots" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || :
