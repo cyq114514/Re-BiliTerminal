@@ -113,7 +113,12 @@ Debug 和 Release 都从 `app/libs` 打包同一套新版 IJK（`libijkffmpeg.so
 
 原生库来自 [AktuelleKamera/ijkplayer fcd780d](https://github.com/AktuelleKamera/ijkplayer/commit/fcd780d737aa71ff4bd50f23353b77f73ab6a655)
 和 [wolfSSL 3c5eead](https://github.com/wolfSSL/wolfssl/tree/3c5eead44904df64e6a5a1f4ebdce377d35a849a) 构建（wolfSSL 的 [GPLv3 许可全文](../../app/src/main/res/raw/wolfssl_gpl_v3.txt) 随应用提供），以 API 19 为 JNI 兼容目标。此版本包含大尺寸 YUV 纹理渲染和 EGL 恢复修复。
-入库的 ARMv7、x86 库使用 macOS 版 NDK r10e（Rosetta）构建，沿用项目兼容补丁和 FFmpeg 配置。
+原有 ARMv7、x86 库使用 macOS 版 NDK r10e（Rosetta）构建。内部短 SIDX 引用提前结束修复
+沿用同一 API 19 兼容补丁、IJK/wolfSSL 源码版本和 FFmpeg 配置，回补
+[FFmpeg f606872ed0e2224c6809870c2116273f768a80b0](https://github.com/FFmpeg/FFmpeg/commit/f606872ed0e2224c6809870c2116273f768a80b0)
+（jiangjie，2024-09-02，FFmpeg 原有 LGPL 许可）：在重开分片解封装器**之前**清除旧的
+is_restart_needed 标志，以便探测一个内部短分片时能正确设置下一分片标志。
+未整体升级 FFmpeg、改变解码选项或默认 DASH/并行设置。
 在 Linux x86_64 使用官方 NDK r10e 归档
 （SHA-256：`ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c`）可重建：
 
@@ -132,6 +137,24 @@ CI 核对打包输入 SHA-256、APK 架构与库名，不打包独立的 DASH �
 新版保留 VP9 软解/Opus、VP8、H.263、MPEG‑4 Part 2、FLV、HLS、WebM 和 MPEG-TS，
 使用 Android 系统 CA 验证 HTTPS。旧库的 RTMPE/RTMPTE 不在此构建中；不能据此认定旧协议完全等价。
 真实直播可起播，但现有模拟器未通过 10 分钟实时长播，尚无真机结论。
+
+### 短分片提前完成回归
+
+合成夹具使用 404.6875 秒 H.264/404.671333 秒静音 AAC，84/81 条完整 SIDX 引用、
+视频第 24 条仅一帧（119.75 秒，0.0625 秒，合法 free box 补齐 24430 字节）。
+主机使用相同 FFmpeg 4.4.8 和精确旧 IJK dashdec.c，在生产分析参数
+analyzeduration=100、每次 HTTP 206 完整的条件下，旧代码 rc=0 却只解出
+119.75/119.765333 秒；仅该上游顺序修复后解到 404.625/404.629333 秒。
+无短片段对照双方通过；把短片段移到 179.75 秒时旧代码改在约 180 秒结束。
+这些为主机解封装证据，不是 Android 或真实 B 站播放证明。
+
+Indexed DASH compatibility 的短引用固定用例分别在 API19/21/28（API19 仅关闭并行）
+使用已打包 IJK，按生产历史起播路径从 110 秒真实定位，必须自然播放过第 24 条并
+读取绿色 Surface 像素、真实音频渲染和 122 秒之后的时钟；不得在此过程中跳过短引用
+或出现提前完成。随后真实定位 397 秒，必须看到蓝色末段像素与真正完成回调；同时
+校验首个定位阶段并行模式实际是否消费预取，以及源端第 24、25 条与轨道末尾的
+完整 Range 证据。完整原有 AU、DASH、MP4、缓存、触控门禁仍保留。该候选的 Android
+设备结果必须由实际 CI 独立提供，不以任何主机结果标记通过。
 
 ### 原生仪器测试
 

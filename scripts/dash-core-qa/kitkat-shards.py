@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import cover_fixture
+import short_reference_fixture
 from kitkat_launcher_ack import verify as verify_launcher_ack, read as read_launcher_receipt, MAX_PNG, MAX_TRACE
 
 def required(ok, msg):
@@ -47,6 +48,8 @@ def cases(api=19):
     for suffix,indexed in (("","false"),("-indexed","true")):
         owner="samePlayer=true sameProxy=true" if suffix else "retired=true sameTracks=true"
         yield "core","midplay"+suffix+".txt",f"PASS DASH-MIDPLAY api={api} indexed={indexed} replay=true {owner} "
+    for lane in ("short-ref-off",) if api==19 else short_reference_fixture.LANES:
+        yield "core",lane+".txt",f"PASS DASH-SHORT-REFERENCE api={api} lane={lane} "
     for mode in (("transport","native-soft") if api in (19,21) else ("relay-refresh",)):
         yield "core","short-"+mode+".txt",f"PASS SHORT-TRANSPORT api={api} pixels+clock credentials=0 mode={mode}"
 
@@ -454,7 +457,8 @@ def export(root,api=19):
     required(a==b,"different APK pair")
     af,cf=j(au/"fixture.json"),j(core/"fixture.json")
     required(af==cf and all(re.fullmatch(r"[0-9a-f]{64}",af[k]["sha256"]) for k in ("audio","video")),"different/missing media fixture")
-    copies=[(core,"fixture.json"),(core,"origin.jsonl"),(au,"au-screen.txt"),(au,"au-square-logcat.txt"),(au,"au-round-logcat.txt")]
+    copies=[(core,"fixture.json"),(core,"origin.jsonl"),(core,"short-reference-fixture.json"),
+            (au,"au-screen.txt"),(au,"au-square-logcat.txt"),(au,"au-round-logcat.txt")]
     for shard,f,marker in cases(api):
         d=root/shard;lines=(d/f).read_text().splitlines()
         required(sum(s.startswith(marker) for s in lines)==1 and not any(contradicted(s) for s in lines),"missing/contradicted "+f)
@@ -469,6 +473,12 @@ def export(root,api=19):
         elif api!=19:
             required(not launcher_frame.exists() and not launcher_frame.is_symlink(),"unexpected Launcher accommodation frame")
         if api!=19 or f=="au-round-animation.txt" or f.startswith("au-queue-"):required(raw_terminal(lines),"missing/contradicted raw terminal "+f)
+        if f in {lane+".txt" for lane in short_reference_fixture.LANES}:
+            lane=f[:-4]
+            origin=lane+"-origin.json"
+            receipt=short_reference_fixture.verify_device(core,api,lane)
+            required(j(core/origin)==receipt,"mismatched actual short-reference receipt "+f)
+            copies.append((core,origin))
         if f=="au-round-animation.txt":
             compact=[s.strip() for s in lines if s.strip()]
             terminal=compact.index("INSTRUMENTATION_CODE: -1")

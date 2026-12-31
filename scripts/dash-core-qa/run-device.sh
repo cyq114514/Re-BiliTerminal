@@ -52,6 +52,7 @@ sha256sum "$debug" "$tests" | cut -d' ' -f1 > "$out/apk-sha256.txt"
 bash "$script/fixture.sh" "$priv/media" > "$out/fixture.json"
 if [[ $mode == core ]]; then
     bash "$script/fixture.sh" "$priv/media/supply" supply > "$out/supply-fixture.json"
+    python3 -B "$script/short_reference_fixture.py" create "$priv/media/short-reference" > "$out/short-reference-fixture.json"
 fi
 openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
@@ -448,4 +449,20 @@ for lane in "${midplay_lanes[@]}"; do
     if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then midplay_failed=1; fi
 done
 test "$midplay_failed" = 0
+# One startup seek before the internal short reference, natural playback across
+# it, then an explicit second seek and native completion at the true end.
+# Separate lanes so the parallel path is witnessed before the interactive seek.
+readarray -t short_ref_spec < <(python3 -c 'import json,sys
+x=json.load(open(sys.argv[1]))
+for track in ("video","audio"):
+    print(x[track]["initialization"]);print(x[track]["indexRange"])' "$out/short-reference-fixture.json")
+short_ref_lanes=(short-ref-off)
+if [[ "$api" != 19 ]]; then short_ref_lanes+=(short-ref-on); fi
+for lane in "${short_ref_lanes[@]}"; do
+    evidence="$out/$lane.txt"
+    timeout -k 5s 100s adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+        -e vi "${short_ref_spec[0]}" -e vx "${short_ref_spec[1]}" -e ai "${short_ref_spec[2]}" -e ax "${short_ref_spec[3]}" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
+    python3 -B "$script/short_reference_fixture.py" verify "$out" "$api" "$lane" > "$out/$lane-origin.json"
+done
 if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" core-end "$out"; else native_geometry end; fi
