@@ -419,12 +419,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: 配置 JDK 17（含 Gradle 缓存）
+      - name: 配置 JDK 17（release job 不保存 Gradle 缓存，避免含凭据构建缓存外泄）
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
 
       - name: 准备 Android SDK（platform 33 / build-tools）
         run: ./scripts/ci-prepare-sdk.sh
@@ -550,14 +549,6 @@ jobs:
           N=$("$AAPT2" dump resources "$APK" | grep -cE 'mipmap/tutorial_')
           echo "release 包内教程插图数量：$N/6"
           [ "$N" -ge 6 ] || { echo "::error::release 包缺少教程插图（$N/6），检查 res/raw/keep.xml"; exit 1; }
-
-      - name: 上传 Release 包
-        uses: actions/upload-artifact@v4
-        with:
-          name: Re-BiliTerminal-release
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 1
 
       - name: 附加到 GitHub Release（不存在则自动创建）
         env:

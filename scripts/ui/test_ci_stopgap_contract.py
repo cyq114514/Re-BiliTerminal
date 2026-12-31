@@ -118,6 +118,14 @@ def check_ci(spec):
     if "exit 1" not in rel_runs:
         problems.append("existing release rejection missing")
     release_steps = steps(spec, "release")
+    uploads = [s for s in release_steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    if uploads:
+        problems.append("raw signed release APK artifact upload must stay removed")
+    if "Re-BiliTerminal-release" in str(spec):
+        problems.append("release artifact name must stay removed")
+    java_steps = [s for s in release_steps if str(s.get("uses", "")).startswith("actions/setup-java@")]
+    if len(java_steps) != 1 or "cache" in (java_steps[0].get("with") if isinstance(java_steps[0].get("with"), dict) else {}):
+        problems.append("release job Gradle cache must be disabled")
     cleanup = [s for s in release_steps if "清理临时凭据" in str(s.get("name", ""))]
     if len(cleanup) != 1 or "always()" not in str(cleanup[0].get("if", "")):
         problems.append("release cleanup step missing or not always()")
@@ -125,12 +133,6 @@ def check_ci(spec):
         text = str(cleanup[0].get("run", ""))
         if "rm -f -- local.properties" not in text or "$HOME/release.jks" not in text:
             problems.append("release cleanup incomplete")
-    uploads = [s for s in release_steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-    if len(uploads) != 1 or uploads[0].get("with", {}).get("retention-days") != "1":
-        problems.append("release artifact must be the only upload and expire in 1 day")
-    else:
-        if "local.properties" in str(uploads[0].get("with", {})):
-            problems.append("must not upload local.properties")
     # Deployment jobs: existing cadence and scripts preserved, manual only on main.
     netlify = jobs.get("deploy-site", {})
     netlify_if = normalized(netlify.get("if", ""))
@@ -229,12 +231,14 @@ class StopgapContractTests(unittest.TestCase):
         mutations["skip existing release check"] = lambda s: next(
             x for x in s["jobs"]["release"]["steps"] if "已存在" in str(x.get("run", ""))
         ).__setitem__("run", "echo ok")
-        mutations["upload local.properties"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "upload-artifact" in str(x.get("uses", ""))
-        )["with"].__setitem__("path", "local.properties")
-        mutations["long retention"] = lambda s: next(
-            x for x in s["jobs"]["release"]["steps"] if "upload-artifact" in str(x.get("uses", ""))
-        )["with"].__setitem__("retention-days", "7")
+        mutations["re-add raw release artifact upload"] = lambda s: s["jobs"]["release"]["steps"].append({
+            "name": "bad upload", "uses": "actions/upload-artifact@v4",
+            "with": {"path": "app/build/outputs/apk/release/*.apk", "retention-days": "1"},
+        })
+        mutations["enable release Gradle cache"] = lambda s: next(
+            x for x in s["jobs"]["release"]["steps"]
+            if str(x.get("uses", "")).startswith("actions/setup-java@")
+        )["with"].__setitem__("cache", "gradle")
         mutations["remove cleanup always"] = lambda s: next(
             x for x in s["jobs"]["release"]["steps"] if "清理临时凭据" in str(x.get("name", ""))
         ).pop("if")

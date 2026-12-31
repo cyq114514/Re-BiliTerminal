@@ -10,9 +10,9 @@
 
 | 文件 | 变更 |
 |---|---|
-| `.github/workflows/ci.yml` | 删除 `test-apk` Job（不再存在通用 `workflow_dispatch` 签名测试包路径，也不上传原始签名测试 APK）；`release` 仅在可信仓库 `push`、`ref_type=tag`、`refs/tags/v*`、`created=true`、`forced=false`、`deleted=false` 同时满足时可能执行；发现同 tag 已有 Release 直接失败（停用静默补发）；`deploy-site`/`pages-deploy` 自动路径绑定可信仓库创建型 tag push + 成功的 `release`，手动路径仅允许可信 `main` 且显式输入 `deploy_netlify`/`deploy_pages`；全部 checkout `persist-credentials: false`；Release artifact 保留 1 天；`release` 增加 `always()` 临时凭据清理；其余既有测试矩阵、断言与发布/部署合法路径保持不变。 |
+| `.github/workflows/ci.yml` | 删除 `test-apk` Job（不再存在通用 `workflow_dispatch` 签名测试包路径，也不上传原始签名测试 APK）；`release` 仅在可信仓库 `push`、`ref_type=tag`、`refs/tags/v*`、`created=true`、`forced=false`、`deleted=false` 同时满足时可能执行；发现同 tag 已有 Release 直接失败（停用静默补发）；删除 `release` 的原始签名 APK artifact 上传且关闭该 job 的 Gradle 缓存保存；`deploy-site`/`pages-deploy` 自动路径绑定可信仓库创建型 tag push + 成功的 `release`，手动路径仅允许可信 `main` 且显式输入 `deploy_netlify`/`deploy_pages`；全部 checkout `persist-credentials: false`；`release` 增加 `always()` 临时凭据清理；其余既有测试矩阵、断言与发布/部署合法路径保持不变。 |
 | `scripts/ui/test_cache_pilot.py` | 移除 `test-apk` 后，缓存试点上传断言的分段边界改用 `release:`，不改变测试语义。 |
-| `scripts/ui/test_ci_stopgap_contract.py` | 新增离线 A/B 变异反例测试：对当前 `ci.yml` 做 20 类审核指出的无效门禁变异（复活 test-apk、bracket secrets、ordinary job token、write-all、表达式 continue-on-error、echo 替换校验、手动 tag dispatch、forced 更新、release `always()`、跳过已存在 Release、上传 local.properties、过长 retention、删除清理 `always()`、deploy `\|\| true`、手动部署脱离 main、always 绕过成功依赖、checkout 凭据持久化、删除部署 needs、手动输入映射错误等），要求变异全部被拒且正常配置通过。 |
+| `scripts/ui/test_ci_stopgap_contract.py` | 新增离线变异反例测试：对当前 `ci.yml` 做 20 类审核指出的无效门禁变异（复活 test-apk、bracket secrets、ordinary job token、write-all、表达式 continue-on-error、echo 替换 check-release/apksigner、手动 tag dispatch、forced 更新、release `always()`、跳过已存在 Release、复活原始签名 Release artifact 上传、打开 release Gradle 缓存、删除清理 `always()`、deploy `\|\| true`、手动部署脱离 main、always 绕过成功依赖、checkout 凭据持久化、删除部署 needs、手动输入映射错误等），要求变异全部被拒且正常配置通过。 |
 | `docs/development/ci.md`、`docs/development/agent-handoff.md` | 同步最小止血后的实际触发/条件/阻塞状态，删除旧 `test-apk` 描述。 |
 
 **明确不宣称：** YAML `if` 只是防误触，不是真实权限隔离；有写权限者仍可通过其他 ref 修改 workflow 读取仓库级 secrets。既有 `release` Job 仍存在以下**未解决阻塞**：在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 证据、`gh release` 多步非原子写入、`--clobber` 覆盖风险、缺少 signer/applicationId/SDK 完整校验；既有部署 Job 仍从 tag 检出站点脚本（可变 tag 源码执行风险）；这些须在第二阶段独立控制器与真实 GitHub 权限执法中解决，当前不得将其视为已授权生产发布控制。
