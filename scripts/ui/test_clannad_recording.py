@@ -117,6 +117,14 @@ sudo(){
                     self.assertIn("Clannad native recording verifier ready", result.stdout)
                 else:
                     self.assertNotIn("Clannad native recording verifier ready", result.stdout)
+        for mode, status in (("present", 0), ("missing", 2)):
+            with self.subTest(standard=mode), tempfile.TemporaryDirectory() as folder:
+                directory = Path(folder)
+                result = self.execute(harness, directory, mode, METHOD_CONTRACT="standard.json")
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertFalse((directory / "provisioning.txt").exists())
+                if status:
+                    self.assertIn("Standard host media tool missing", result.stdout)
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)
             result = self.execute(harness, directory, "failed_install", RECORD_ENABLED="false")

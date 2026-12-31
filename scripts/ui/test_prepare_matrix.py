@@ -150,6 +150,7 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/ui/contracts/lane.json", True, "[watch-regression]", ALL),
             (".github/workflows/ci.yml", False, "workflow", ALL),
             ("scripts/ui/run-on-device.sh", False, "common runner", ALL),
+            ("scripts/ui/prepare-media-tools.sh", False, "host media prerequisites", ALL),
             ("scripts/ui/make-report.py", False, "reporter", ALL),
             ("scripts/junit_evidence.py", False, "parser", ALL),
             ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),
