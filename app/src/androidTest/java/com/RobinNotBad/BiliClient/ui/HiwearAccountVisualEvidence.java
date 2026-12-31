@@ -637,12 +637,21 @@ public final class HiwearAccountVisualEvidence {
     }
     public int awaitOwner(Activity a){
         long end=SystemClock.uptimeMillis()+6500;int last=-1,samples=0;
+        boolean refreshedStaleObserver=false;
         int[] counts=new int[OwnerProbe.values().length];
         while(SystemClock.uptimeMillis()<end){
             int id=ownedWindow(a);
             samples++;counts[lastOwnerProbe.ordinal()]++;
             if(id>=0&&last==id&&beforeManualDeadline(a,end))return id;
             last=id;
+            if(id<0&&!refreshedStaleObserver&&Build.VERSION.SDK_INT==30&&manualNoticeStage(a)
+                    &&lastOwnerProbe==OwnerProbe.REGISTRY&&"root-or-focus".equals(manualRejection)
+                    &&"1,1,true,true,false".equals(manualFocusFields(manualFirstFocus))
+                    &&"1,1,true,true,false".equals(manualFocusFields(manualSecondFocus))){
+                refreshedStaleObserver=true;
+                if(HiwearWindowObserver.refresh(runner.getUiAutomation()))
+                    ownerNote("API30 stale-observer refreshed once");
+            }
             if(decorWindow(a)<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(90);
         }

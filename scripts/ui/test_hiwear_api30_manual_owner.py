@@ -243,4 +243,15 @@ class Api30ManualOwnerTest(unittest.TestCase):
         self.assertIn("guardManualGesture(a,owner,down,x,previous);event(down,MotionEvent.ACTION_MOVE",s)
         self.assertIn("guardManualGesture(a,owner,down,x,to);event(down,MotionEvent.ACTION_UP",s)
 
+    def test_api30_stale_observer_refresh_is_bounded_and_scoped(self):
+        s=SRC.read_text()
+        await_block=s[s.index("    public int awaitOwner(Activity a){"):s.index("    private static Rect pointPath(")]
+        self.assertEqual(1, await_block.count("HiwearWindowObserver.refresh("))
+        self.assertIn("boolean refreshedStaleObserver=false;", await_block)
+        self.assertIn("!refreshedStaleObserver&&Build.VERSION.SDK_INT==30&&manualNoticeStage(a)", await_block)
+        self.assertIn('lastOwnerProbe==OwnerProbe.REGISTRY&&"root-or-focus".equals(manualRejection)', await_block)
+        self.assertIn('"1,1,true,true,false".equals(manualFocusFields(manualFirstFocus))', await_block)
+        self.assertIn('"1,1,true,true,false".equals(manualFocusFields(manualSecondFocus))', await_block)
+        self.assertIn("refreshedStaleObserver=true;", await_block)
+
 if __name__=="__main__":unittest.main()

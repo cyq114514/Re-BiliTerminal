@@ -34,6 +34,21 @@ public final class HiwearWindowObserver implements AutoCloseable {
         }
     }
 
+    /** Re-subscribe once when API 30 holds a stale retired window in the active observer. */
+    public static boolean refresh(UiAutomation ui) {
+        if (ui == null) return false;
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        if (info == null || (info.flags & WINDOWS) == 0) return false;
+        try {
+            info.flags &= ~WINDOWS;
+            ui.setServiceInfo(info);
+        } finally {
+            info.flags |= WINDOWS;
+            ui.setServiceInfo(info);
+        }
+        return true;
+    }
+
     @Override public void close() {
         AccessibilityServiceInfo info = current();
         if ((info.flags & WINDOWS) != 0) {

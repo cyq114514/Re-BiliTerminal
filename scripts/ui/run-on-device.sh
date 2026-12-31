@@ -388,9 +388,14 @@ fi
 INSTRUMENT_EXIT=0
 # Explicitly capture expected command failures. set +e alone does not disable
 # the ERR trap and previously discarded the original JUnit/diagnostics.
-# Both Watch Later and HiWear now collect complete paired frames. Keep
-# individual deadlines unchanged and reserve time for both suites.
-timeout 1650 adb shell am instrument -w -r \
+# Both Watch Later and HiWear now collect complete paired frames. Round watch
+# runs 98 tests (~1555s on hosted runners); give it 2100s (35m) so normal CPU
+# jitter does not trigger premature exit 124 while keeping all gates strict.
+INSTRUMENT_TIMEOUT="${UI_INSTRUMENT_TIMEOUT:-1650}"
+if [[ "$UI_DEVICE_ID" == round-watch && -z "${UI_INSTRUMENT_TIMEOUT:-}" ]]; then
+    INSTRUMENT_TIMEOUT=2100
+fi
+timeout "$INSTRUMENT_TIMEOUT" adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
