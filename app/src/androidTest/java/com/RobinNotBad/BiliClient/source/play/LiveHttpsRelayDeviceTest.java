@@ -129,7 +129,71 @@ public final class LiveHttpsRelayDeviceTest {
         String shape = InstrumentationRegistry.getArguments().getString("manualShape", "");
         assertTrue("manual lane requires square, native round, or forced 240 round fixture",
                 "square".equals(shape) || "round".equals(shape) || "round240".equals(shape));
-        exerciseActivityRecovery(true, !"square".equals(shape));
+        if (!"square".equals(shape) || android.os.Build.VERSION.SDK_INT != 26) {
+            exerciseActivityRecovery(true, !"square".equals(shape));
+            return;
+        }
+        // API 26 can keep a removed dialog as the accessibility active window
+        // when focus leaves and returns between two player traversals. Subscribe
+        // before launch so WindowManager reports removals independently of traversal.
+        WindowObserverReceipt receipt = new WindowObserverReceipt();
+        try {
+            android.app.UiAutomation automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+            android.accessibilityservice.AccessibilityServiceInfo info = automation.getServiceInfo();
+            assertNotNull("manual window observer unavailable", info);
+            int previous = info.flags;
+            int requested = previous | android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            receipt.prior = previous == requested ? "already_set" : "newly_requested";
+            receipt.capability = (info.getCapabilities()
+                    & android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT) != 0
+                    ? "present" : "absent";
+            if (previous != requested) receipt.restore = "unverified";
+            try (AutoCloseable restore = () -> {
+                if (previous != requested) {
+                    info.flags = previous;
+                    automation.setServiceInfo(info);
+                    assertEquals("manual interactive-windows flag not restored", previous, automation.getServiceInfo().flags);
+                    receipt.restore = "verified";
+                }
+            }) {
+                if (previous != requested) {
+                    info.flags = requested;
+                    automation.setServiceInfo(info);
+                }
+                assertEquals("manual interactive-windows flag readback mismatch", requested, automation.getServiceInfo().flags);
+                receipt.readback = "verified";
+                exerciseActivityRecovery(true, false);
+            }
+        } catch (Exception | Error failure) {
+            // Failure evidence is local, fixed-category and cannot mask the
+            // original physical assertion or its suppressed cleanup exception.
+            attachWindowObserverReceipt(failure, receipt);
+            throw failure;
+        }
+        // Only after the original exercise AND any required restoration pass.
+        // A flag readback does not prove an actual WMS callback was delivered.
+        reportWindowObserverReceipt(receipt);
+    }
+
+    private static final class WindowObserverReceipt {
+        String prior = "unknown", capability = "unknown", readback = "unverified", restore = "not_applicable";
+        String describe() {
+            return "LIVE_RESYNC_WINDOW_OBSERVER profile=api26_square prior=" + prior
+                    + " capability=" + capability + " flag_readback=" + readback + " restore=" + restore;
+        }
+    }
+
+    private static void attachWindowObserverReceipt(Throwable failure, WindowObserverReceipt receipt) {
+        try { failure.addSuppressed(new AssertionError(receipt.describe())); }
+        catch (Throwable ignored) {} // never replace the primary failure
+    }
+
+    private static void reportWindowObserverReceipt(WindowObserverReceipt receipt) {
+        try {
+            Bundle result = new Bundle();
+            result.putString("stream", "\n" + receipt.describe() + "\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, result);
+        } catch (Throwable ignored) {} // a missing receipt is unverified, not a fabricated result
     }
 
     private void exerciseActivityRecovery(boolean manual, boolean round) throws Exception {
