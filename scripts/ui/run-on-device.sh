@@ -390,10 +390,19 @@ INSTRUMENT_EXIT=0
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
+INSTRUMENT_START=$SECONDS
 timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+INSTRUMENT_ELAPSED=$((SECONDS - INSTRUMENT_START))
+# The cold-start snapshot predates instrumentation. Sample the current guest
+# before IME cleanup can change focus. Diagnostic failure must not replace rc.
+if (( INSTRUMENT_EXIT != 0 )) && [[ "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 ]]; then
+    foreground=$(timeout -k 1 3 adb shell dumpsys activity activities 2>/dev/null |
+        python3 -B scripts/ui/interrupted_runner_summary.py --foreground 2>/dev/null) || foreground=UNKNOWN
+    stage "round interruption elapsed_s=$INSTRUMENT_ELAPSED limit_s=1650 foreground=$foreground" || :
+fi
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
@@ -430,6 +439,17 @@ if (( ORIGINAL_FAILURE != 0 )); then
         fi
         python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
         python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
+        # An interrupted runner may have no complete XML. Emit only an exact
+        # source-bound transcript observation; never infer the failure's cause
+        # or change its original rc, and never replay a test.
+        if (( INSTRUMENT_EXIT != 0 )) && [[ -n "${METHOD_CONTRACT:-}" ]]; then
+            observation=$(python3 -B scripts/ui/interrupted_runner_summary.py "$REPORT/instrumentation.txt" \
+                "$REPORT/TEST-ui-smoke.xml" "$METHOD_CONTRACT" "$TEST_CSV" 2>/dev/null) || \
+                observation='Standard interrupted runner: cause=UNKNOWN last=NONE status=UNKNOWN terminal=UNKNOWN'
+            if [[ -n "$observation" ]]; then
+                stage "$observation" >&2 || :
+            fi
+        fi
         timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$REPORT/.interrupted-shots" >/dev/null 2>&1 || :
         if [[ -d "$REPORT/.interrupted-shots" ]]; then
             find "$REPORT/.interrupted-shots" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || :
