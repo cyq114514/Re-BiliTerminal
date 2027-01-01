@@ -63,6 +63,24 @@ class StandardFailureSummaryTest(unittest.TestCase):
         single = trace.replace("count=2", "count=1").replace("oldPresent=true", "oldPresent=false").replace(
             " [17/1 layer=2 active=false focus=false bounds=Rect(0, 0 - 384, 384)]", "").replace(
             " retiredRootAbsent=true", "")
+        empty = single.replace("384, 384", "0, 0")
+        suffix = (" [sort-empty-v1 polls=65 hits=61 streak=60 resumed=true"
+                  " decorRecheck=true secondEmpty=true]")
+        bound = empty.replace("rootVisible=false", "rootVisible=false"+suffix)
+        for receipt, target in ((bound, "audio"), (bound.replace("AudioPlayer", "MusicPlayer"), "music"),
+                                (bound.replace("streak=60", "streak=0").replace("decorRecheck=true", "decorRecheck=false"), "audio")):
+            result, = s.failure_ids(suite([row(*key, "failure", receipt)], failures=1), self.selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertIn("sort recreation scale=100", result)
+            self.assertTrue(result.endswith(" target="+target+receipt.splitlines()[0].split("rootVisible=false")[1]), result)
+            self.assertNotIn("nextId=", result)
+        for bad in (bound.replace("0, 0 - 0, 0", "0, 0 - 384, 384"), bound.replace("hits=61", "hits=66"),
+                    bound.replace("polls=65", "polls=109"), bound.replace("streak=60", "streak=0"),
+                    bound.replace("streak=60", "streak=62"), bound.replace("resumed=true", "resumed=false"),
+                    bound.replace("windowRoot=18", "windowRoot=19"), bound.replace("detached=true", "detached=false"),
+                    bound.replace("secondEmpty=true", "secondEmpty=SECRET"), bound.replace(suffix, suffix*2),
+                    bound.replace("rootVisible=false", "rootVisible=true"), header+suffix+"\n"+primary):
+            self.assertEqual(s.sort_recreate_primary(key, bad), "")
         high = site("UiSmokeTest", {"PlayerMoreSortTouch.runSettings(inst,1.8f,false);"})
         single = single.replace(f"UiSmokeTest.java:{call}", f"UiSmokeTest.java:{high}")
         for size, empty in (("384, 384", "false"), ("0, 0", "true"), ("0, 384", "true")):
