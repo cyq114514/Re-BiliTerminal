@@ -35,7 +35,6 @@ printf '%s\n' "$*" >> "$EVENTS"
 limit=$5
 shift 5
 for arg in env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get \
-    -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
     -o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false \
     -o APT::Get::AllowUnauthenticated=false; do
     [[ "$1" == "$arg" ]]
@@ -92,7 +91,6 @@ else
 fi
 '''
 APT_PREFIX = (" env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get "
-              "-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 "
               "-o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false "
               "-o APT::Get::AllowUnauthenticated=false ")
 TIMEOUT = r'''#!/bin/bash
@@ -173,6 +171,27 @@ printf '%s\n' next-stage >> "$EVENTS"
                 self.assertIn("phase=BEFORE_APK stage=END outcome=READY_FOR_NEXT_STAGE", post)
                 self.assertNotIn("PASS", pre + post)
                 self.assertFalse((root / "ui-report").exists())
+
+    def test_apt_preserves_runner_managed_acquire_policy(self):
+        # The hosted image already manages mirror failover. The exact fake
+        # privileged APT command must accept all three stages without local
+        # retry/transport overrides; these cannot leak into any phase.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.environment(root, "normal", ())
+            result = self.call(root, env, "provision")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            commands = [line for line in (root / "events").read_text().splitlines()
+                        if "apt-get" in line]
+            self.assertEqual(len(commands), 3)
+            for command in commands:
+                for option in ("Acquire::Retries", "Acquire::http::Timeout", "Acquire::https::Timeout"):
+                    self.assertNotIn(option, command)
+                self.assertIn("-o Acquire::AllowInsecureRepositories=false", command)
+                self.assertIn("-o APT::Get::AllowUnauthenticated=false", command)
+            self.assertTrue(commands[0].startswith("-n timeout -k 5 180"))
+            self.assertTrue(commands[1].startswith("-n timeout -k 5 150"))
+            self.assertTrue(commands[2].startswith("-n timeout -k 5 167"))
 
     def test_failure_at_exact_prerequisite_never_reaches_guest(self):
         cases = (
