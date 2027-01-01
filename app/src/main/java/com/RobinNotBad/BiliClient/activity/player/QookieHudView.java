@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
+import androidx.appcompat.widget.AppCompatImageButton;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 
@@ -729,7 +730,7 @@ public class QookieHudView extends FrameLayout implements ThemeManager.OnThemeCh
      * （player_play_bg shape 无 padding）时内容区与圆底不同心，图标看起来偏向左上角。
      * 背景仍由 View.draw 绘制，按压 scale 动画继续作用在整个按钮上。
      */
-    private static final class CenteredIconButton extends ImageButton {
+    private static final class CenteredIconButton extends AppCompatImageButton {
         private final android.graphics.Rect bounds = new android.graphics.Rect();
         CenteredIconButton(Context context) { super(context); }
 

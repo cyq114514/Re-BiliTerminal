@@ -8,7 +8,8 @@ import android.graphics.RectF;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
-import android.widget.ImageView;
+
+import androidx.appcompat.widget.AppCompatImageView;
 
 import com.RobinNotBad.BiliClient.R;
 import com.google.android.material.card.MaterialCardView;
@@ -19,7 +20,7 @@ import java.util.ArrayList;
  * 菜单和设置页的壁纸透镜。只在壁纸层重绘局部，复用 ImageView 的原图、适应模式和
  * 暗度，不截图、不复制位图，也不改动前景控件、触摸区域和无障碍节点。
  */
-public final class LensWallpaper extends ImageView implements ViewTreeObserver.OnPreDrawListener {
+public final class LensWallpaper extends AppCompatImageView implements ViewTreeObserver.OnPreDrawListener {
     private final ArrayList<Panel> panels = new ArrayList<>();
     private final Rect visible = new Rect();
     private final Path mask = new Path();

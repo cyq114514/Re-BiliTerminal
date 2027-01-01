@@ -13,12 +13,15 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import androidx.core.graphics.drawable.DrawableCompat;
+
 import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.search.SearchActivity;
 import com.RobinNotBad.BiliClient.thirdparty.mcu.quantize.QuantizerCelebi;
 import com.RobinNotBad.BiliClient.thirdparty.mcu.score.Score;
 import com.RobinNotBad.BiliClient.ui.theme.ImageSeeder;
 import com.RobinNotBad.BiliClient.ui.theme.TonalPalette;
+import com.RobinNotBad.BiliClient.ui.widget.CircleDrawable;
 import com.RobinNotBad.BiliClient.ui.widget.ColorPickerView;
 import com.RobinNotBad.BiliClient.util.GlobalUnreadBubble;
 
@@ -60,6 +63,7 @@ final class LegacyResourcesAcceptance {
         Throwable[] failure = new Throwable[1];
         runner.runOnMainSync(() -> {
             try {
+                checkCircleThumbTint();
                 checkIcon(activity.findViewById(R.id.sortButton), "search");
                 FrameLayout parent = new FrameLayout(activity);
                 checkIcon(activity.getLayoutInflater().inflate(R.layout.fragment_user_video, parent, false)
@@ -938,6 +942,25 @@ final class LegacyResourcesAcceptance {
         else if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) collectText(group.getChildAt(i), out);
+        }
+    }
+
+    // Exercise the public AndroidX wrapper on KitKat and platform tint on newer devices.
+    private static void checkCircleThumbTint() {
+        Drawable thumb = DrawableCompat.wrap(new CircleDrawable(16, Color.WHITE));
+        thumb.setBounds(0, 0, 32, 16);
+        Bitmap pixels = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888);
+        try {
+            Canvas canvas = new Canvas(pixels);
+            for (int color : new int[]{Color.RED, Color.BLUE}) {
+                DrawableCompat.setTint(thumb, color);
+                pixels.eraseColor(Color.TRANSPARENT);
+                thumb.draw(canvas);
+                require(pixels.getPixel(16, 8) == color, "circle thumb tint did not update");
+                require(pixels.getPixel(3, 8) == Color.TRANSPARENT, "circle thumb stretched");
+            }
+        } finally {
+            pixels.recycle();
         }
     }
 
