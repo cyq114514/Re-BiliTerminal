@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "cyq114514/Re-BiliTerminal"
-ORDINARY_JOBS = {"checks", "build", "unit-test", "ui-prepare", "ui-smoke", "cache-pilot"}
+ORDINARY_JOBS = {"checks", "build", "unit-test", "lint-report", "site-test", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
 PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
 SECRET_WORD_RE = re.compile(
@@ -368,9 +368,9 @@ def check_triggers(spec):
     pr = triggers.get("pull_request") if isinstance(triggers.get("pull_request"), dict) else {}
     if pr.get("branches") != ["main"]:
         problems.append("pull_request branches must be exactly main")
-    if pr.get("paths-ignore") != ["docs/**", "**.md", "site/**"]:
-        problems.append("pull_request paths-ignore changed")
-    if set(pr) != {"branches", "paths-ignore"}:
+    if "paths-ignore" in pr or "paths" in pr:
+        problems.append("PR paths must never suppress L1")
+    if set(pr) != {"branches"}:
         problems.append("unexpected pull_request trigger keys")
     dispatch = triggers.get("workflow_dispatch") if isinstance(triggers.get("workflow_dispatch"), dict) else {}
     inputs = dispatch.get("inputs") if isinstance(dispatch.get("inputs"), dict) else {}
@@ -758,6 +758,27 @@ class StopgapContractTests(unittest.TestCase):
         # independent real events and not a complete GitHub expression proof.
         self.assertEqual(2048, len(contexts))
 
+    def test_site_offline_only(self):
+        job = load()["jobs"]["site-test"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        self.assertEqual(["node --test scripts/test-site.mjs", "node scripts/test-console.mjs"],
+                         job["steps"][-1]["run"].splitlines())
+
+    def test_pr_lint_reports(self):
+        job = load()["jobs"]["lint-report"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        scan, summary, upload = job["steps"][-3:]
+        self.assertEqual("./gradlew :app:lintReportDebug --stacktrace", scan["run"])
+        self.assertNotIn("if", scan)
+        self.assertEqual("python3 scripts/ui/lint_report.py", summary["run"])
+        self.assertEqual("always()", summary["if"])
+        self.assertEqual("always()", upload["if"])
+        self.assertEqual("actions/upload-artifact", action_repo(upload["uses"]))
+        self.assertEqual("error", upload["with"]["if-no-files-found"])
+        for extension in ("xml", "html"):
+            self.assertIn("app/build/reports/lint-results-debug." + extension,
+                          upload["with"]["path"].splitlines())
+
     def test_precheck_requires_script_as_command(self):
         script = "./scripts/check-release.sh"
         for fake in ("printf '%s' " + script, "env echo " + script,
@@ -900,6 +921,14 @@ class StopgapContractTests(unittest.TestCase):
             spec["on"]["pull_request"]["branches"] = ["main", "dev"]
         mutations["extra PR targets"] = extra_pr_targets
 
+        def omit_document_pr(spec):
+            spec["on"]["pull_request"]["paths-ignore"] = ["docs/**", "**.md", "site/**"]
+        mutations["omit documentation PRs"] = omit_document_pr
+
+        def restrict_to_app_paths(spec):
+            spec["on"]["pull_request"]["paths"] = ["app/**"]
+        mutations["limit L1 to app"] = restrict_to_app_paths
+
         def extra_push_targets(spec):
             spec["on"]["push"]["branches"] = ["main", "release"]
         mutations["extra push targets"] = extra_push_targets
@@ -1037,7 +1066,7 @@ class StopgapContractTests(unittest.TestCase):
             step["run"] = str(step["run"]).replace(" update.json ", " ")
         mutations["omit update.json from cleanup"] = remove_update_json_cleanup
 
-        self.assertEqual(50, len(mutations))
+        self.assertEqual(52, len(mutations))
         for name, mutate in mutations.items():
             spec = load()
             mutate(spec)
