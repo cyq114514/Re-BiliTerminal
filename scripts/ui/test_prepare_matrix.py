@@ -205,6 +205,7 @@ class PrepareMatrixTest(unittest.TestCase):
             ("plain", []),
             ("plain-unicode", []),
             ("mixed", PR),
+            ("shared-resource", PR),
             ("governance", ALL),
             ("unknown-doc", ALL),
             ("unknown-leaf", ALL),
@@ -260,6 +261,8 @@ class PrepareMatrixTest(unittest.TestCase):
                 put("docs/audit/ci-2.1-baseline-20261231.md", "new report\n")
                 if kind == "mixed":
                     put("app/src/main/example.txt", "changed\n")
+                elif kind == "shared-resource":
+                    put("app/src/main/res/values/colors.xml", "<resources/>\n")
                 elif kind == "governance":
                     put("AGENTS.md", "review policy\n")
                 elif kind == "unknown-doc":
