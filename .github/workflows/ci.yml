@@ -243,6 +243,8 @@ jobs:
       has_ui: ${{ steps.matrix.outputs.has_ui }}
       ui_scope: ${{ steps.matrix.outputs.ui_scope }}
       cache_pilot: ${{ steps.cache-scope.outputs.decision }}
+      cache_pilot_actual_base: ${{ steps.cache-scope.outputs.actual_base }}
+      cache_pilot_identity: ${{ steps.cache-scope.outputs.identity }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -398,16 +400,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify selection before provisioning device
+        id: verify-selection
         env:
           DECISION: ${{ needs.ui-prepare.outputs.cache_pilot }}
+          PLANNED_ACTUAL_BASE_SHA: ${{ needs.ui-prepare.outputs.cache_pilot_actual_base }}
+          PLANNED_IDENTITY: ${{ needs.ui-prepare.outputs.cache_pilot_identity }}
         run: |
           echo "PILOT_VERDICT=$RUNNER_TEMP/cache-verdict.json" >> "$GITHUB_ENV"
           echo "PILOT_TRACE=$RUNNER_TEMP/cache-protocol.txt" >> "$GITHUB_ENV"
           echo "PILOT_PREFLIGHT_DIR=$RUNNER_TEMP/cache-pilot-preflight" >> "$GITHUB_ENV"
           echo "PILOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-          test "$DECISION" = SELECTED
-          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          python3 -B scripts/ui/cache_pilot.py verify-selection
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Re-BiliTerminal-debug
@@ -450,6 +455,9 @@ jobs:
         env:
           EMULATOR_OUTCOME: ${{ steps.emulator.outcome }}
           PROVENANCE_OUTCOME: ${{ steps.verify.outcome }}
+          SELECTION_OUTCOME: ${{ steps.verify-selection.outcome }}
+          SELECTION_ACTUAL_BASE_SHA: ${{ steps.verify-selection.outputs.actual_base }}
+          SELECTION_IDENTITY: ${{ steps.verify-selection.outputs.identity }}
           PILOT_APK_DIR: cache-apk
         run: |
           dir=$(mktemp -d "$RUNNER_TEMP/cache-pilot-report.XXXXXXXX")
