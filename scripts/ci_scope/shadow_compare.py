@@ -10,6 +10,7 @@ from risk import DEVICES, SPECIAL
 from candidate_audit import UI
 
 UI_STEP = "启动 AVD 并执行 UI 冒烟"
+NON_SPECIALIST = {"ci.yml", "ci-scope-advisory.yml", "watch-acceptance.yml"}
 SHA = re.compile(r"[0-9a-f]{40}")
 NAME = re.compile(r"[A-Za-z0-9_-]+\.ya?ml")
 TERMINAL = {"success", "failure", "cancelled", "skipped", "timed_out", "neutral",
@@ -83,24 +84,39 @@ def compare(frozen, census):
             by_name[w] = r
 
         observed = {}
+        specialist_cls = {}
+        specialist_not_run = []
+        specialist_skipped = []
+        specialist_candidate_bound = []
         for w in wanted:
             r = by_name.get(w)
             if not r:
                 observed[w] = {"state": "NOT_RUN"}
+                specialist_cls[w] = "NOT_RUN"
+                specialist_not_run.append(w)
             else:
                 # Job selection and conclusion only, never equate with suite PASS.
+                job_map = {j["name"]: j["conclusion"] for j in r["jobs"]}
+                if r["conclusion"] == "skipped" or all(c == "skipped" for c in job_map.values()):
+                    exec_cls = "SELECTED_BUT_SKIPPED"
+                    specialist_skipped.append(w)
+                else:
+                    exec_cls = "CANDIDATE_BOUND_METADATA_ONLY"
+                    specialist_candidate_bound.append(w)
+                specialist_cls[w] = exec_cls
                 observed[w] = {"state": "RUN_METADATA_ONLY", "run": r["id"],
-                               "conclusion": r["conclusion"],
-                               "jobs": {j["name"]: j["conclusion"] for j in r["jobs"]}}
+                               "conclusion": r["conclusion"], "jobs": job_map}
         standard = by_name.get("ci.yml")
         jobs = {j["name"]: j for j in standard["jobs"]} if standard else {}
         device = {}
+        standard_cls = {}
         known_ui = {"UI 冒烟（" + UI[p][0] + "）" for p in DEVICES}
         unknown_ui = sorted(n for n in jobs if n.startswith("UI 冒烟") and n not in known_ui)
         valid(not unknown_ui)
         for p in DEVICES:
             j = jobs.get("UI 冒烟（" + UI[p][0] + "）")
             state = "NOT_RUN"
+            exec_cls = "NOT_RUN"
             if j:
                 results = j["ui_step"]  # Exact-name matches from completed actual job steps.
                 valid(isinstance(results, list) and len(results) <= 1 and set(results) <= TERMINAL)
@@ -110,10 +126,56 @@ def compare(frozen, census):
                          "STEP_SKIPPED" if results[0] == "skipped" else
                          "STEP_SUCCESS_ONLY" if results == ["success"] and j["conclusion"] == "success"
                          else "STEP_AND_JOB_METADATA_ONLY")
+                if j["conclusion"] == "skipped" or state == "STEP_SKIPPED":
+                    exec_cls = "SELECTED_BUT_SKIPPED"
+                elif state == "JOB_WITHOUT_TEST_STEP":
+                    exec_cls = "JOB_STARTED_WITHOUT_UI_STEP"
+                else:
+                    exec_cls = "CANDIDATE_BOUND_METADATA_ONLY"
+            standard_cls[p] = exec_cls
             device[p] = {"suggested": p in profiles, "state": state}
             if j:
                 device[p].update(job=j["id"], conclusion=j["conclusion"], step=j["ui_step"])
+        # Strictly separate: NOT_RUN, SELECTED_BUT_SKIPPED, HEAD_ONLY_NOT_COVERAGE,
+        # and CANDIDATE_BOUND_METADATA_ONLY. Skipped jobs are never treated as
+        # actual executed under-selection, and HEAD_ONLY rows are never coverage.
+        under_standard = sorted(
+            p for p in DEVICES
+            if not device[p]["suggested"]
+            and standard_cls[p] in {"CANDIDATE_BOUND_METADATA_ONLY", "JOB_STARTED_WITHOUT_UI_STEP"}
+        )
+        skipped_standard = sorted(p for p in DEVICES if standard_cls[p] == "SELECTED_BUT_SKIPPED")
+        over_standard_not_run = sorted(
+            p for p in DEVICES if device[p]["suggested"] and standard_cls[p] == "NOT_RUN"
+        )
+        over_standard_skipped = sorted(
+            p for p in DEVICES if device[p]["suggested"] and standard_cls[p] == "SELECTED_BUT_SKIPPED"
+        )
+        unplanned_head_only_specialists = sorted({
+            e["workflow"] for e in extras
+            if e["workflow"] not in NON_SPECIALIST and e["conclusion"] != "skipped"
+        })
+        unplanned_head_only_skipped = sorted({
+            e["workflow"] for e in extras
+            if e["conclusion"] == "skipped"
+        })
+        coverage_audit = {
+            "candidate_coverage_attested": False,
+            "has_under_selection_signal": bool(under_standard or unplanned_head_only_specialists),
+            "standard_classification": standard_cls,
+            "specialist_classification": specialist_cls,
+            "under_selected_standard_candidate_bound": under_standard,
+            "skipped_standard": skipped_standard,
+            "over_selected_standard_not_run": over_standard_not_run,
+            "over_selected_standard_skipped": over_standard_skipped,
+            "planned_specialist_not_run": sorted(specialist_not_run),
+            "planned_specialist_selected_but_skipped": sorted(specialist_skipped),
+            "planned_specialist_candidate_bound_metadata": sorted(specialist_candidate_bound),
+            "unplanned_head_only_non_skipped_specialists": unplanned_head_only_specialists,
+            "unplanned_head_only_skipped_rows": unplanned_head_only_skipped,
+        }
         return dict(out, status="COMPARED_METADATA_ONLY", candidate=sub.copy(),
-                    specialist=observed, standard=device, other_workflow_rows=extras)
+                    specialist=observed, standard=device, other_workflow_rows=extras,
+                    coverage_audit=coverage_audit)
     except (KeyError, ValueError, TypeError, AttributeError):
         return out
