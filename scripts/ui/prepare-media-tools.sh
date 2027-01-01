@@ -151,8 +151,11 @@ apt_stage() {
     # The privileged timeout still reaches APT and its package-manager children.
     # Same configured distro repositories and default authenticated packages,
     # no added provider or missing/unauthenticated archive allowance.
+    # Keep the hosted runner's configured Acquire retries/transport timeouts:
+    # overriding them can delay its mirror failover (each retry uses the same URI).
+    # See actions/runner-images configure-apt.sh at ubuntu26/20261220.41.
+    # Our independent stage and total package deadlines still apply unchanged.
     sudo -n timeout -k 5 "$limit" env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get \
-        -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
         -o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false \
         -o APT::Get::AllowUnauthenticated=false "$@" > "$apt_log" 2>&1 || rc=$?
     hints=$(apt_hints 2>/dev/null) || hints=UNAVAILABLE
