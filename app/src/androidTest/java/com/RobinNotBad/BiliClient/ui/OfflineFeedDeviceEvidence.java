@@ -264,7 +264,10 @@ final class OfflineFeedDeviceEvidence {
         final android.app.UiAutomation ui;
         final android.accessibilityservice.AccessibilityServiceInfo info;
         final int priorFlags;
-        RoundEntryWindows(Instrumentation inst) {
+        final int dragNumber;
+        RoundEntryWindows(Instrumentation inst) { this(inst,0); }
+        RoundEntryWindows(Instrumentation inst,int dragNumber) {
+            this.dragNumber=dragNumber;
             ui=inst.getUiAutomation();info=ui.getServiceInfo();
             assertNotNull("actual accessibility window service unavailable",info);
             priorFlags=info.flags;
@@ -295,12 +298,12 @@ final class OfflineFeedDeviceEvidence {
         // API 30 cached AccessibilityWindowInfo fields only, on an ALREADY
         // rejected rectangle overlap. Never changes the decision or queries a
         // fresh root/window. The active registry ID is not the decor's ID.
-        private static String entryOverlapWithRegion(Rect path,Rect bounds,int layer,int ownerLayer,
+        private String entryOverlapWithRegion(Rect path,Rect bounds,int layer,int ownerLayer,
                 android.view.accessibility.AccessibilityWindowInfo owner,Rect ownerBounds,
                 android.view.accessibility.AccessibilityWindowInfo competitor,int from,int to) {
             String original=entryOverlapFailure(path,bounds,layer,ownerLayer);
             if(Build.VERSION.SDK_INT<30||original.equals(ENTRY_OVERLAP_ASSERTION))return original;
-            try{return original+EntryRegion30.describe(owner,ownerBounds,competitor,bounds,path,from,to);}
+            try{return original+EntryRegion30.describe(owner,ownerBounds,competitor,bounds,path,from,to,dragNumber);}
             catch(Throwable unavailable){return original+" [entry-region-v2 type=unknown display=unknown owner-path=unknown"
                     +" owner-decor=unknown path=unknown down=unknown moves=unknown]";}
         }
@@ -326,7 +329,7 @@ final class OfflineFeedDeviceEvidence {
             }
             static String describe(android.view.accessibility.AccessibilityWindowInfo owner,Rect ownerBounds,
                     android.view.accessibility.AccessibilityWindowInfo competitor,Rect competitorBounds,
-                    Rect path,int from,int to) {
+                    Rect path,int from,int to,int dragNumber) {
                 try {
                     if(owner==null||competitor==null||owner==competitor||ownerBounds==null||competitorBounds==null
                             ||path==null||((long)path.right-path.left)!=1||path.top!=Math.min(from,to)
@@ -350,13 +353,26 @@ final class OfflineFeedDeviceEvidence {
                     android.graphics.Region overlap=new android.graphics.Region(competitorRegion);
                     boolean hit=overlap.op(path,android.graphics.Region.Op.INTERSECT);
                     boolean down=competitorRegion.contains(path.left,from);
-                    int moves=0;
+                    int moves=0, bits=0;
                     // Same integer sample positions as reach(); still only a
                     // description of the planned gesture, not actual input.
-                    for(int n=1;n<=7;n++)if(competitorRegion.contains(path.left,from+(to-from)*n/7))moves++;
+                    for(int n=1;n<=7;n++)if(competitorRegion.contains(path.left,from+(to-from)*n/7)){
+                        moves++;
+                        bits|=1<<(n-1);
+                    }
                     if(!hit&&(down||moves>0))return unknown(kind,"same");
-                    return result(kind,"same",coverage,hit?"intersects":"disjoint",down?"hit":"miss",
+                    String region=result(kind,"same",coverage,hit?"intersects":"disjoint",down?"hit":"miss",
                             moves==7?"all":moves==0?"none":"some");
+                    // Already rejected. Count the cached Region on the one-pixel path,
+                    // not its bounding box. Bit zero is the first planned MOVE.
+                    if(dragNumber<1||dragNumber>9||from==to||Math.abs(to-from)>=4096)return region;
+                    try {
+                        int pixels=0;
+                        for(int y=path.top;y<path.bottom;y++)if(overlap.contains(path.left,y))pixels++;
+                        if(hit!=(pixels>0))return region;
+                        return region+" [entry-path-v3 drag="+dragNumber+" direction="+(from>to?"up":"down")
+                                +" pixels="+pixels+" moveBits="+bits+"]";
+                    }catch(Throwable unavailable){return region;}
                 }catch(Throwable unavailable){return unknown("unknown","unknown");}
             }
         }
@@ -795,7 +811,7 @@ final class OfflineFeedDeviceEvidence {
             AtomicReference<Rect> current=new AtomicReference<>();
             main(()->current.set(gestureArea(a,R.id.recyclerView)));
             assertEquals("actual app gesture region changed before injection",area,current.get());
-            try(RoundEntryWindows windows=guardedRound?new RoundEntryWindows(inst):null;
+            try(RoundEntryWindows windows=guardedRound?new RoundEntryWindows(inst,drag+1):null;
                 EntryScrollWitness scroll=guardedRound?new EntryScrollWitness(a):null) {
                 if(guardedRound) {
                     AtomicReference<Rect> nowSafe=new AtomicReference<>();

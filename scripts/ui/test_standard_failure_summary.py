@@ -367,6 +367,24 @@ class StandardFailureSummaryTest(unittest.TestCase):
             self.assertTrue(result.endswith(" offline-reach="+stage+region.replace(" [entry-region-v2 type=",
                 " region-type=").rstrip("]")), result)
             self.assertNotIn("overlap=1x", result)
+        # Same rectangle and v2 fields, different cached regions on the original drag.
+        rect = suffix.replace("1x3 path=1x4", "1x59 path=1x184")
+        base = overlap+rect+intersect
+        for detail in ("drag=1 direction=down pixels=2 moveBits=1", "drag=9 direction=up pixels=59 moveBits=3"):
+            msg = base+" [entry-path-v3 "+detail+"]"
+            for stack, stage in ((guard+first, "overlap-first"), (guard+second, "overlap-before-down")):
+                result, = s.failure_ids(suite([case(msg, stack)], failures=1), selected)
+                self.assertIn("kind=FAIL", result)
+                self.assertIn("offline-reach="+stage, result)
+                self.assertTrue(result.endswith(" "+detail), result)
+        for bad in ("0 down 2 1", "1 SECRET 2 1", "1 up 1 1", "1 up 60 3", "1 up 2 128",
+                    "1 up 2 0", "1 up 2 64", "1 up 2 127", "1 up 2 01", "1 up 2 1SECRET"):
+            drag, direction, pixels, bits = bad.split()
+            msg = base+f" [entry-path-v3 drag={drag} direction={direction} pixels={pixels} moveBits={bits}]"
+            result, = s.failure_ids(suite([case(msg, guard+first)], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("offline-reach", result)
+            self.assertNotIn("SECRET", result)
         for bad_region in (disjoint.replace("down=miss", "down=hit"), disjoint.replace("moves=none", "moves=some"),
                            intersect.replace("display=same", "display=different"), intersect.replace("owner-path=incomplete", "owner-path=unknown"),
                            intersect.replace("down=hit", "down=unknown"), unknown.replace("moves=unknown", "moves=all"),
