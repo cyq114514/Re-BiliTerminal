@@ -53,7 +53,10 @@ xt() {
 chain=REBILI_QA_OUT
 for family in iptables ip6tables; do
     # If the kernel has no IPv6 stack at all there is no IPv6 path to isolate.
-    if [ "$family" = ip6tables ] && [ ! -d /proc/sys/net/ipv6 ]; then continue; fi
+    if [ "$family" = ip6tables ] && [ ! -d /proc/sys/net/ipv6 ]; then
+        echo "REBILI_PHASE=ip6tables:absent"
+        continue
+    fi
     echo "REBILI_PHASE=${family}:create"
     xt "$family" -N "$chain"
     echo "REBILI_PHASE=${family}:rules"
@@ -99,8 +102,11 @@ done
 echo REBILI_OFFLINE_GUARD_OK
 exit 0
 GUEST
-if ! timeout 10 "${device[@]}" shell "umask 077; mkdir '$guest_dir' && echo REBILI_PRIVATE_DIR_OK" |
-        tr -d '\r' | grep -Fxq REBILI_PRIVATE_DIR_OK; then
+receipt="$(dirname "$0")/ci_emulator/fence_receipt.py"
+dir_rc=0
+timeout 10 "${device[@]}" shell "umask 077; mkdir '$guest_dir' && echo REBILI_PRIVATE_DIR_OK" \
+    >"$work/directory.out" 2>&1 || dir_rc=$?
+if ! python3 -B "$receipt" directory "$dir_rc" <"$work/directory.out"; then
     echo "::error::Could not create the private guard directory; refusing to install/launch" >&2; exit 1
 fi
 guest_ready=true
@@ -108,11 +114,7 @@ timeout 10 "${device[@]}" push "$work/fence.sh" "$guest_dir/fence.sh" >/dev/null
 adb_rc=0
 timeout 50 "${device[@]}" shell "/system/bin/sh '$guest_dir/fence.sh' $fixture_port; echo REBILI_GUEST_EXIT=\$?" \
     >"$work/guest.out" 2>&1 || adb_rc=$?
-tr -d '\r' <"$work/guest.out" >"$work/result"
-if [[ $adb_rc != 0 ]] || ! grep -Fxq REBILI_OFFLINE_GUARD_OK "$work/result" ||
-        ! grep -Fxq REBILI_GUEST_EXIT=0 "$work/result"; then
-    # Emit only fixed stage identifiers and numeric exit codes, never raw guest output.
-    grep -E '^REBILI_(PHASE=(ip6tables|iptables):(create|rules|verify)|(GUEST_EXIT|XT_RC)=[0-9]{1,3})$' "$work/result" >&2 || :
+if ! python3 -B "$receipt" guard "$adb_rc" <"$work/guest.out"; then
     echo "::error::AVD egress fence not verified (adb=$adb_rc); refusing to install/launch" >&2
     exit 1
 fi

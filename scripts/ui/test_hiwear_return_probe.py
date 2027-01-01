@@ -82,6 +82,7 @@ class Driver {
     static void run(String scenario,String expected){
         count=0;released=0;mode=scenario;sorting=false;roundHigh=false;
         String g="2:1:1:false:false:[0,0][384,384];1:1:0:true:true:[0,0][384,384];";
+        if(is("rectWatch")||is("wrongRect"))g=g.replace("384,384","412,502");
         String got=HiwearReturnProbe.read(new UiAutomation(),new HiwearAnnouncementActivity(),
                 decor,token,1,2,g,is("changedBefore")?"":g,new HiwearAccountActivity(),"square-100");
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0||is("extra")&&released!=3)
@@ -172,6 +173,8 @@ class Driver {
             contrast(s,"unknown");
         String overlap=" refreshed=false registryOverlap=true registryRemainder=";
         String retired=" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
+        run("rectWatch","local=true"+overlap+"false"+retired);
+        run("wrongRect","unknown");
         run("cross","local=true"+overlap+"false"+retired);
         roundHigh=true;mode="cross";count=0;
         String g="2:1:1:false:false:[0,0][320,320];1:1:0:true:true:[0,0][320,320];";
@@ -187,9 +190,9 @@ class Driver {
         run("unstableRetirement","unknown");
         sort("sortCross","local=true refreshed=false oldAbsent=true"+retired);
         sort("both","local=false refreshed=false oldAbsent=true"+retired);
-        for(String s:new String[]{"notWatch","scale100","notResumed","wrongApp","size"})sort(s,null);
+        for(String s:new String[]{"notWatch","scale100","notResumed","wrongApp","size","rectWatch"})sort(s,null);
         for(String s:new String[]{"oldPresent","visibleAgain","stale","wrongId","unstableLocal","unstableRetirement","token","deadline","exception"})sort(s,"unknown");
-        for(String s:new String[]{"changedBefore","wrongApp","size"})run(s,null);
+        for(String s:new String[]{"changedBefore","wrongApp","size","notWatch"})run(s,null);
         for(String s:new String[]{"token","decor","visibleAgain","stale","wrongPackage","wrongId","node",
                 "bounds","layer","missing","duplicate","unstableRegion","unstableLocal","deadline","exception",
                 "unfocused","differentDisplay","rectLimit","badRoot","replaced","extra"})run(s,"unknown");
@@ -205,7 +208,8 @@ class DisplayMetrics {int widthPixels=384,heightPixels=384;}
 class Activity extends Driver {
     String getPackageName(){return is("wrongApp")?"foreign":pkg;}
     Activity getWindowManager(){return this;} Activity getDefaultDisplay(){return this;}
-    void getRealMetrics(DisplayMetrics dm){if(is("size"))dm.heightPixels=320;if(roundHigh)dm.widthPixels=dm.heightPixels=320;}
+    void getRealMetrics(DisplayMetrics dm){if(is("size"))dm.heightPixels=320;if(roundHigh)dm.widthPixels=dm.heightPixels=320;
+        if(is("rectWatch")||is("wrongRect")){dm.widthPixels=412;dm.heightPixels=502;}}
     Activity getWindow(){return this;} View peekDecorView(){return is("decor")?new View():decor;}
     boolean hasWindowFocus(){return !is("unfocused");}boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
     Pref getSharedPreferences(String name,int mode){return new Pref();}
@@ -229,7 +233,7 @@ class MusicPlayerMoreSortActivity extends Activity implements LifecycleOwner {
     public Lifecycle getLifecycle(){return new Lifecycle();}
 }
 class AudioPlayerMoreSortActivity extends MusicPlayerMoreSortActivity {AudioPlayerMoreSortActivity(){super(false);}}
-class ScreenProfile {static class Profile{boolean deviceRound=!Driver.roundHigh,roundUi=Driver.roundHigh;}static Profile current(Activity a){return new Profile();}}
+class ScreenProfile {static class Profile{boolean deviceRound=!Driver.roundHigh&&!Driver.is("rectWatch")&&!Driver.is("wrongRect"),roundUi=Driver.roundHigh;}static Profile current(Activity a){return new Profile();}}
 class View extends Driver {
     static int VISIBLE=0; int getWindowVisibility(){return 0;}
     boolean isShown(){return true;} boolean isAttachedToWindow(){return true;}
@@ -284,13 +288,13 @@ class AccessibilityNodeInfo extends Driver {
     public boolean equals(Object o){return !is("node");}void recycle(){}
 }
 class Rect {
-    int bits;Rect(){}Rect(int a,int b,int c,int d){bits=15;}
+    int bits,w,h;Rect(){}Rect(int a,int b,int c,int d){bits=15;w=c;h=d;}
     boolean isEmpty(){return bits==0;}boolean contains(Rect r){return (bits&r.bits)==r.bits;}
-    public boolean equals(Object o){return ((Rect)o).bits==bits;}
+    public boolean equals(Object o){Rect r=(Rect)o;return r.bits==bits&&r.w==w&&r.h==h;}
 }
 class Region {
     int bits;Region(){}Region(Region r){bits=r.bits;}enum Op{INTERSECT,DIFFERENCE}
-    boolean isEmpty(){return bits==0;}Rect getBounds(){return new Rect(0,0,384,384);}
+    boolean isEmpty(){return bits==0;}Rect getBounds(){return Driver.is("rectWatch")?new Rect(0,0,412,502):Driver.roundHigh?new Rect(0,0,320,320):new Rect(0,0,384,384);}
     boolean op(Rect b,Op op){bits&=b.bits;return !isEmpty();}
     boolean op(Region r,Op op){bits&=op==Op.INTERSECT?r.bits:~r.bits;return !isEmpty();}
     public boolean equals(Object o){return bits==((Region)o).bits;}

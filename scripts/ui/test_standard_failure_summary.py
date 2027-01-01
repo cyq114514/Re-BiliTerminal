@@ -274,13 +274,15 @@ class StandardFailureSummaryTest(unittest.TestCase):
         source = (s.SOURCE/Path(*cls.split(".")).with_suffix(".java")).read_text().splitlines()
         sites = [n for n, line in enumerate(source, 1) if line.strip().startswith("runClannadCase(")]
         self.assertEqual(len(sites), 5)
-        failure, = [n for n, line in enumerate(source, 1) if 'fail("代号页退出后 8s' in line]
-        other, caller = [n for n, line in enumerate(source, 1) if line.strip()=="awaitClosed(page);"]
+        failure, = [n for n, line in enumerate(source, 1)
+                    if 'fail("代号页退出后 8s 内没有收尾：" + passivePending);' in line]
+        other, = [n for n, line in enumerate(source, 1) if line.strip()=="awaitClosed(page);"]
+        caller, = [n for n, line in enumerate(source, 1) if line.strip()=="awaitClannadClosed(observer);"]
         prefix = "代号页退出后 8s 内没有收尾："
         def xml(reason, site):
             message = prefix+reason
             trace = (f"java.lang.AssertionError: {message}\n\tat org.junit.Assert.fail(Assert.java:89)\n"
-                     f"\tat {cls}.awaitClosed(VersionCodenameDeviceTest.java:{failure})\n"
+                     f"\tat {cls}.awaitClannadClosed(VersionCodenameDeviceTest.java:{failure})\n"
                      f"\tat {cls}.runClannadCase(VersionCodenameDeviceTest.java:{caller})\n"
                      f"\tat {cls}.{method}(VersionCodenameDeviceTest.java:{site})\n"
                      "\tat java.lang.reflect.Method.invoke(Native Method)\n")
@@ -291,7 +293,13 @@ class StandardFailureSummaryTest(unittest.TestCase):
                             ("主线程检查已过期", "sample-expired"),
                             ("主线程未及时返回退出检查", "sample-timeout"),
                             ("退出检查结果已过期", "result-expired"),
-                            ("尚未检查", "not-sampled")):
+                            ("尚未检查", "not-sampled"),
+                            ("页面观察对象已变化", "owner"),
+                            ("关于页未保持 RESUMED", "about-not-resumed"),
+                            ("页面仍有动画运行中", "motion"),
+                            ("主线程无法提交退出检查", "post-rejected"),
+                            ("主线程退出检查异常", "sample-error"),
+                            ("退出观察已取消", "cancelled")):
             for site in sites:
                 result, = s.failure_ids(xml(reason, site), selected)
                 self.assertIn("kind=FAIL", result)
@@ -301,7 +309,8 @@ class StandardFailureSummaryTest(unittest.TestCase):
         for bad in (xml("SECRET", sites[-1]), xml("页面仍持有窗口焦点", 1),
                     good.replace(b"8s", b"9s", 1), good.replace(b"\n", b"&#10;", 1),
                     good.replace(b"org.junit.Assert", b"fake.junit.Assert"),
-                    good.replace(b".awaitClosed(", b".other("),
+                    good.replace(b".awaitClannadClosed(", b".other("),
+                    good.replace(b".awaitClannadClosed(", b".awaitClosed("),
                     good.replace(f"java:{caller})".encode(), f"java:{other})".encode()),
                     good.replace(b"\tat java.lang", b"Caused by: SECRET\n\tat java.lang"),
                     good.replace(b"\n</failure>", b"</failure>")):

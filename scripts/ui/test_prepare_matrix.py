@@ -45,8 +45,12 @@ class PrepareMatrixTest(unittest.TestCase):
                 env.update(BASE_SHA=scope[0], HEAD_SHA=scope[1])
             subprocess.run([sys.executable, str(SCRIPT), *args], check=True, env=env, cwd=cwd, capture_output=True, text=True)
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
-        devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
+        profiles = json.loads(output["matrix"])["include"]
+        devices = [item["id"] for item in profiles]
         self.assertEqual("true" if devices else "false", output["has_ui"])
+        if "standard-phone" in devices:
+            [standard] = [p for p in profiles if p["id"] == "standard-phone"]
+            self.assertEqual("29", standard["api"])
         return (devices, output["ui_scope"]) if return_scope else devices
 
     def test_device_gate_shares_logic_and_does_not_write_job_output(self):
@@ -175,6 +179,11 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/junit_evidence.py", False, "parser", ALL),
             ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),
             ("scripts/ui/contracts-lookalike.json", False, "unrelated", PR),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/VersionCodenameDeviceTest.java", False, "fixture", ALL),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/ClannadCloseGate.java", False, "gate", ALL),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/ClannadPassiveCloseObserver.java", False, "observer", ALL),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/ClannadCloseGateExtra.java", False, "lookalike", PR),
+            ("scripts/ui/test_clannad_close_deadline.py", False, "host only", PR),
         ]:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as repo:
                 root = Path(repo)
