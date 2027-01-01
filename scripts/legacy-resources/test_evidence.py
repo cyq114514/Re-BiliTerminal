@@ -2,6 +2,8 @@ import tempfile
 import re
 import unittest
 import json
+from unittest import mock
+import evidence
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
@@ -1335,6 +1337,51 @@ class LegacyEvidence(unittest.TestCase):
                    PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
         return env, event, raw, data
 
+    def test_stale_pair_lineage_must_be_reproved_and_not_relabelled(self):
+        import copy
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env, event, raw, exact = self.pair_fixture(folder)
+            self.assertNotIn("lineage", exact)
+            newer = "f" * 40
+            stale_raw = raw.replace("parent " + "c" * 40, "parent " + newer)
+            lineage = {"identity": "VERIFIED_STALE_BASE", "event_base": "c" * 40,
+                       "actual_base": newer, "event_head": "b" * 40,
+                       "tested_merge": "a" * 40, "merge_authorized": False}
+            with mock.patch.object(evidence, "verified_stale", return_value=lineage) as proof:
+                producer = subject(folder, env, event, "a" * 40, stale_raw)
+                record = canonical_subject(producer)
+                (folder/"subject.json").write_bytes(record)
+                env.update(PAIR_SUBJECT_SHA256=hashlib.sha256(record).hexdigest())
+                consumer, handoff = verify_pair(folder, env, event, "a" * 40, stale_raw)
+                self.assertEqual(producer, consumer)
+                self.assertEqual((producer["base"], producer["lineage"]), (newer, lineage))
+                self.assertEqual((handoff["base"], handoff["lineage"]), (newer, lineage))
+                self.assertEqual(proof.call_count, 2)
+            with mock.patch.object(evidence, "verified_stale", side_effect=ValueError("proof missing")):
+                with self.assertRaises(ValueError):
+                    verify_pair(folder, env, event, "a" * 40, stale_raw)
+            # A maliciously recomputed subject digest cannot relabel either
+            # base/head/merge or promote tested evidence to authorization.
+            bads = [exact]
+            for key, value in (("event_base", newer), ("actual_base", "c"*40),
+                               ("tested_merge", "b"*40), ("merge_authorized", True)):
+                bad = copy.deepcopy(producer)
+                bad["lineage"][key] = value
+                bads.append(bad)
+            missing = copy.deepcopy(producer)
+            del missing["lineage"]
+            bads.append(missing)
+            bads.append(dict(producer, base="c"*40))
+            with mock.patch.object(evidence, "verified_stale", return_value=lineage):
+                for bad in bads:
+                    record = canonical_subject(bad)
+                    (folder/"subject.json").write_bytes(record)
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        verify_pair(folder, dict(env, PAIR_SUBJECT_SHA256=hashlib.sha256(record).hexdigest()),
+                                    event, "a"*40, stale_raw)
+
     def test_legacy_pair_first_attempt_and_partial_retry_share_exact_successful_producer(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -1440,6 +1487,7 @@ class LegacyEvidence(unittest.TestCase):
                 run = subprocess.run([sys.executable, "-B", str(script), *args], cwd=root, env=current,
                                      capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode == 0, expect_success, run.stderr)
+            cli(["preflight"], env)
             cli(["build", "pair"], env)
             values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
             record = (pair/"subject.json").read_bytes()
