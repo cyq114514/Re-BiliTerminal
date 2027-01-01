@@ -121,8 +121,8 @@ These receipt observations are **limited, not a full attestation**:
 
 All reports deliberately return exit **2** and `merge_authorized: false`. Do not
 install as a green required check or enable production heavy-test suppression.
-Before any draft shortcut: real L1 on EVERY PR (today's paths-ignore can exclude
-whole Standard runs), actual ready-event heavy dispatch, all required specialist
+Before any draft shortcut: real L1 on EVERY PR (verify hosted all-path triggers and
+strict lintDebug separately from the PR-only lintReportDebug artifact), actual ready-event heavy dispatch, all required specialist
 and attempt attesters, full expected method inventories, installed-APK provenance,
 hosted acceptance of exact latest-base candidates, independent reviews, and
 separately approved enforcement (required exact-base check or serial merge queue).

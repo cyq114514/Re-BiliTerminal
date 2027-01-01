@@ -22,6 +22,7 @@ tag 推送时同一 workflow 再跑 `release`。它保证了「能编译、能�
 checks     规范与环境检查        只读脚本，不编译
 build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
+lint-report 仅 PR 的 Debug lint 报告（非严格检查）
 ui-prepare 生成 UI 设备矩阵        PR 按候选选择 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
 cache-pilot 部分 PR 的离线缓存试点
@@ -37,6 +38,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 | `checks` | 全部触发 | 15m | `check-env.sh`、`check-repo.sh`、`check-links.sh`、`validate-ci.sh`、`check-tests.sh` | 规范/链接/CI 配置/测试不变量被破坏 |
 | `build` | 全部触发 | 30m | `./gradlew :app:assembleDebug --stacktrace` | 编译失败（环境或代码） |
 | `unit-test` | 全部触发 | 25m | `./gradlew :app:testDebugUnitTest --stacktrace`；汇总 XML；上传报告 | 测试失败（真实代码缺陷或测试代码缺陷） |
+| `lint-report` | PR | 25m | `:app:lintReportDebug`、汇总、上传 XML 与 HTML | 扫描或报告处理失败。发现问题在 Summary 中单列 |
 | `ui-prepare` | 非 tag | 5m | 按事件生成 AVD 矩阵（PR 圆屏+小屏；main 标准+方屏；schedule/dispatch 全部） | 矩阵脚本/事件分支错误 |
 | `ui-smoke` | 矩阵非空 | 40m/设备 | 独占 runner+AVD；安装 build artifact；执行 `UiSmokeTest`；上传截图/Logcat/XML/HTML/差异 | UI 失败或模拟器基础设施失败（报告区分） |
 | `release` | 仅可信仓库 `v*` tag 的创建型 `push`（排除手动 tag dispatch/强制更新/删除） | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；任一日常 job 失败或 tag 条件不符会阻止发布；同 tag 已有 Release 直接失败 |
@@ -50,7 +52,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 - `push` → `main`：完整日常 CI。
 - `push` → tag `v*`：日常 CI + 既有发布链；只有可信仓库的创建型 tag push 能满足 `release`/部署 job 的源码级条件（这不是真实权限执法）。
-- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点功能仍需专项验证。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
+- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM 与 lint 报告。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点功能仍需专项验证。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
 - `check-tests.sh` 原主 CI 检查仍阻塞。新增的全工作流 YAML 检查默认告警，独立运行 `./scripts/check-tests.sh --strict-workflows` 将发现或无法验证的配置返回为失败。JVM 和设备测试中的 Ignore 文本命中均需人工复核。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动启动 `CI` 只做无凭据回归（`ui_devices` 筛 UI 设备），**不再包含签名测试包 `test-apk`**；tag dispatch 不进入 `release`。`deploy_netlify`/`deploy_pages` 仅允许可信 `main` 上的手动部署（保留紧急刷新文案能力）。
@@ -214,7 +216,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 ## 7. 当前局限
 
-- **不跑 lint**：仓库未配置 `lint {}`，AGP 默认 lint 对 minSdk 19 历史代码噪音大；未纳入门禁（评估记录见 `testing.md` §6）。
+- **PR lint 仅报告**。AGP 的 `:app:lintReportDebug` 执行 Debug 分析并生成报告。查看 Summary 和 `android-lint-debug`（14 天）。作业成功仅证明报告生成与汇总完成，不能证明严格 `:app:lintDebug` 通过。无新增 baseline，发布依赖不变。
 - **不跑 release 编译**（日常）：Release（R8 + `shrinkResources` + 签名）仍只在 tag 发布时验证，本地无法等价复现。
 - **UI 冒烟只跑 JVM/模拟器可覆盖的页面骨架**：IJKPlayer/Surface/Service/真实播放链路仍靠真机回归（见 §4 与 `ui-testing.md`）。
 - **Docker/自托管 runner**：未使用；全部 job 使用 GitHub 托管 `ubuntu-latest`，不要求用户电脑/手机在线。

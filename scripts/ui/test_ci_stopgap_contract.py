@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "cyq114514/Re-BiliTerminal"
-ORDINARY_JOBS = {"checks", "build", "unit-test", "ui-prepare", "ui-smoke", "cache-pilot"}
+ORDINARY_JOBS = {"checks", "build", "unit-test", "lint-report", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
 PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
 SECRET_WORD_RE = re.compile(
@@ -757,6 +757,21 @@ class StopgapContractTests(unittest.TestCase):
         # 8192 bit-vectors collapse into 2048 distinct context classes, not 8192
         # independent real events and not a complete GitHub expression proof.
         self.assertEqual(2048, len(contexts))
+
+    def test_pr_lint_reports(self):
+        job = load()["jobs"]["lint-report"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        scan, summary, upload = job["steps"][-3:]
+        self.assertEqual("./gradlew :app:lintReportDebug --stacktrace", scan["run"])
+        self.assertNotIn("if", scan)
+        self.assertEqual("python3 scripts/ui/lint_report.py", summary["run"])
+        self.assertEqual("always()", summary["if"])
+        self.assertEqual("always()", upload["if"])
+        self.assertEqual("actions/upload-artifact", action_repo(upload["uses"]))
+        self.assertEqual("error", upload["with"]["if-no-files-found"])
+        for extension in ("xml", "html"):
+            self.assertIn("app/build/reports/lint-results-debug." + extension,
+                          upload["with"]["path"].splitlines())
 
     def test_precheck_requires_script_as_command(self):
         script = "./scripts/check-release.sh"
