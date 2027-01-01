@@ -12,9 +12,19 @@ phase=BEFORE_APK
 if [[ "$mode" == provision ]]; then phase=BEFORE_AVD; fi
 # The receipt is independent of ui-report's strict pre-APK failure namespace.
 # Never use a checkout-controlled path or reuse a previous attempt's report.
+# Keep the original Standard caller separate. The diagnostic admission has
+# its own exact repository, event/PR, job, branch and device contract.
+standard_subject=false
+sort_subject=false
+if [[ "${GITHUB_JOB:-}" == ui-smoke && -n "${GITHUB_REPOSITORY:-}" &&
+      "${GITHUB_WORKFLOW_REF:-}" == "$GITHUB_REPOSITORY/.github/workflows/ci.yml@"?* ]]; then
+    standard_subject=true
+elif [[ "${GITHUB_JOB:-}" == sort-repro ]] &&
+     python3 -B "${BASH_SOURCE[0]%/*}/sort_repro_subject.py"; then
+    sort_subject=true
+fi
 if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ||
-      "${GITHUB_JOB:-}" != ui-smoke || -z "${GITHUB_REPOSITORY:-}" ||
-      "${GITHUB_WORKFLOW_REF:-}" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@"?* ||
+      ( "$standard_subject" != true && "$sort_subject" != true ) ||
       "${RUNNER_TEMP:-}" != /* ||
       ! -d "$RUNNER_TEMP" || ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ || ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
       ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,9}$ ]]; then
