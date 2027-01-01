@@ -131,7 +131,7 @@ app/build/reports/tests/testDebugUnitTest/index.html  # 人读报告
 
 - **不引入 Mockito**：现有可测逻辑大多是纯函数/状态机；Robolectric 已提供真实 SharedPreferences/SQLite，Mockito 只会增加依赖与「mock 行为」失真。
 - **不引入覆盖率门禁**：覆盖率数字容易驱动「为覆盖率写无价值测试」；本体系以「关键业务断言 + 失败可定位」为准。后续可加 `jacoco` 做趋势观察，但不作为门禁。
-- **不跑 `lint`**：仓库未配置 lint，minSdk 19 + 大量历史代码会产生海量噪音；先保证编译与核心逻辑测试稳定，再评估增量 lint。
+- **PR lint 观察期**。运行 `./gradlew :app:lintReportDebug --stacktrace` 和 `python3 scripts/ui/lint_report.py` 查看发现。另用 `./gradlew :app:lintDebug --stacktrace` 验证严格退出码。JVM API 守卫继续运行，不能代替 lint。
 - **不对每个 PR 运行全设备矩阵**：普通代码 PR 有圆屏/小屏 UI，另有按路径选择的专项。具体执行结果查该 run；工作流触发不等于服务器已经强制检查。
 
 ## 7. 后续建设建议（按优先级）

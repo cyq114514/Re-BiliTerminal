@@ -2,7 +2,7 @@ name: CI
 
 # 触发面：
 #   - push main：规范检查 + Debug 编译 + JVM 单元测试（不发版，也不更新官网）
-#   - pull_request → main：同上；纯文档变更跳过（paths-ignore）
+#   - pull_request → main：所有路径均运行基础检查，设备选择由 ui-prepare 验证
 #   - push tag v*：仅“创建型 push”可进入现有 release job（排除手动 tag dispatch/强制更新/删除）
 #   - schedule：每周完整 UI 矩阵（圆屏/方屏手表 + 小屏/标准手机）
 #   - workflow_dispatch：无凭据手动回归 CI（ui_devices）；官网手动部署输入仅允许可信 main
@@ -25,11 +25,6 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
-    # PR 只跳过纯文档变更；push/tag 不加 paths 过滤，避免影响发版判断
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'site/**'
   schedule:
     # 每周日 18:00 UTC（周一 02:00 Asia/Shanghai）跑完整 4 设备矩阵
     - cron: '0 18 * * 0'
@@ -182,6 +177,60 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # 独立观察 lint 全量报告。严格 lintDebug 仍有历史错误，不作为发布依赖。
+  lint-report:
+    name: Android lint（仅报告）
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 配置 JDK 17（含 Gradle 缓存）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: 准备 Android SDK（platform 33 / build-tools）
+        run: ./scripts/ci-prepare-sdk.sh
+
+      - name: 生成 Debug lint 报告
+        run: ./gradlew :app:lintReportDebug --stacktrace
+
+      - name: 统计 lint 发现
+        if: always()
+        run: python3 scripts/ui/lint_report.py
+
+      - name: 保存 lint 证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-debug
+          path: |
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: error
+          retention-days: 14
+
+  site-test:
+    name: 官网离线行为检查
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 下载页与崩溃控制台
+        run: |
+          node --test scripts/test-site.mjs
+          node scripts/test-console.mjs
+
   # Job D0：普通 PR 跑圆屏+小屏；UI 证据共用路径改动跑四档；main 默认跑标准手机+方屏。
   # schedule / workflow_dispatch 跑完整矩阵；tag 为空（发版链不跑 UI）。
   ui-prepare:
@@ -192,6 +241,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_ui: ${{ steps.matrix.outputs.has_ui }}
+      ui_scope: ${{ steps.matrix.outputs.ui_scope }}
       cache_pilot: ${{ steps.cache-scope.outputs.decision }}
     steps:
       - name: 检出代码

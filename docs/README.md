@@ -118,6 +118,7 @@
 | 位置 | 内容 |
 | --- | --- |
 | [audit/](audit/) | 21 份一次性审计：`ui-audit-20261105/`（12 份）、`ui-adaptation-audit-20261107/`（2 份）、番剧/第三方源/弹幕/收藏夹/主题等专项 |
+| [第二阶段 L1 与调度对照](audit/ci-l1-shadow-20270101.md) | 50 个历史 head、事件复测与尚缺的证据 |
 | [audit/ci-2.1-baseline-20261231.md](audit/ci-2.1-baseline-20261231.md) | CI 2.1：2026-12-31 固定基线、历史失败/耗时、兼容性与证据边界、分阶段治理和验收清单（执行前先核对最新 main） |
 | [audit/piliplus-home-recommendation-audit.md](audit/piliplus-home-recommendation-audit.md) | 首页推荐改造的 79KB 详细审计 |
 | [audit/UI卡死与ANR专项审计-20261220.md](audit/UI卡死与ANR专项审计-20261220.md) | 2026-12-20 UI 卡死/ANR 专项：真机崩溃日志、圆屏布局风暴、Qookie 每 tick 重排/热区、播放器线程累积（Draft PR #181） |
