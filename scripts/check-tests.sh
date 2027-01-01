@@ -25,8 +25,10 @@ no()   { printf '[WARN] %s\n' "$*"; warn=$((warn + 1)); }
 bad()  { printf '[FAIL] %s\n' "$*"; fail=$((fail + 1)); }
 
 TEST_DIR=app/src/test/java
+ANDROID_TEST_DIR=app/src/androidTest/java
 AUDIO_SERVICE=app/src/main/java/com/RobinNotBad/BiliClient/service/AudioPlayerService.java
 WF=.github/workflows/ci.yml
+WF_DIR=.github/workflows
 
 echo "== 测试体系不变量检查 =="
 
@@ -87,12 +89,28 @@ else
     ok "测试源码未包含真实凭据"
 fi
 
-ignored=$(grep -rnE '@Ignore([^A-Za-z]|$)' "$TEST_DIR" 2>/dev/null || true)
+# 仅是文本提示（保留 WARN）：直接/全限定 @Ignore 和常见 Kotlin Ignore 别名导入。
+# 不解析 Java/Kotlin 符号、注释或字符串；其他间接/别名声明仍需代码审核。
+ignored=""
+ignore_scan_failed=0
+for dir in "$TEST_DIR" app/src/test/kotlin "$ANDROID_TEST_DIR" app/src/androidTest/kotlin; do
+    [ -d "$dir" ] || continue
+    hits=$(grep -rnE --include='*.java' --include='*.kt' \
+        '@([A-Za-z_$][A-Za-z0-9_$]*\.)*Ignore([^[:alnum:]_$]|$)|^[[:space:]]*import[[:space:]]+(org\.junit|kotlin\.test)\.Ignore[[:space:]]+as[[:space:]]+' \
+        "$dir" 2>/dev/null)
+    scan_rc=$?
+    if [ "$scan_rc" -gt 1 ]; then
+        no "无法完整扫描 $dir 中的 Ignore 文本"
+        ignore_scan_failed=1
+    fi
+    [ -z "$hits" ] || ignored="${ignored}${ignored:+
+}${hits}"
+done
 if [ -n "$ignored" ]; then
-    no "存在 @Ignore 跳过的用例：必须说明原因，不能用来让门禁变绿"
-    printf '%s\n' "$ignored" | head -5 | sed 's/^/       /'
-else
-    ok "没有 @Ignore 跳过用例"
+    no "存在 @Ignore 跳过用例或别名导入的文本线索（JVM 与 androidTest 均检查）：必须说明原因，不能用来让门禁变绿"
+    printf '%s\n' "$ignored" | head -8 | sed 's/^/       /'
+elif [ "$ignore_scan_failed" -eq 0 ]; then
+    ok "JVM 与 androidTest 均没有 @Ignore 跳过用例的文本命中（Java/Kotlin；非语义证明）"
 fi
 
 # 4. 播放页「底部文字贴底」不得绕开 PlayerBottomTextPolicy
@@ -139,6 +157,124 @@ if [ -f "$WF" ]; then
     fi
 else
     bad "缺少 $WF"
+fi
+# GitHub Actions 的 job/step continue-on-error 可掩盖失败；本仓库只允许显式 false。
+# 官方语法：https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+# 使用现有 CI Scope Planner 同款 PyYAML 依赖；无法读取/解析绝不视为通过。
+if hidden=$(python3 -B - "$WF_DIR" 2>&1 <<'PY'
+from pathlib import Path
+import sys
+
+try:
+    import yaml
+except ImportError:
+    print("检查 workflow 需要 Python 3 和 PyYAML（CI Scope Planner 已使用）")
+    sys.exit(1)
+
+MAP, SEQ, BOOL = ("tag:yaml.org,2002:" + t for t in ("map", "seq", "bool"))
+
+
+class Unverified(ValueError):
+    def __init__(self, node, reason):
+        self.line = getattr(getattr(node, "start_mark", None), "line", 0) + 1
+        super().__init__(reason)
+
+
+def mapping(node, where):
+    if not isinstance(node, yaml.MappingNode) or node.tag != MAP:
+        raise Unverified(node, where + " 必须是 mapping")
+    fields = {}
+    for key, value in node.value:
+        if not isinstance(key, yaml.ScalarNode) or key.value == "<<":
+            raise Unverified(key, where + " 含未知/合并键")
+        # 不依赖 YAML 1.1 对 on/off 等普通键的隐式类型；歧义/重复配置不能放行。
+        name = key.value.casefold()
+        if name in fields:
+            raise Unverified(key, where + " 含重复键")
+        fields[name] = value
+    return fields
+
+
+def check_policy(fields, where):
+    if "continue-on-error" not in fields:
+        return
+    node = fields["continue-on-error"]
+    # 只接受 YAML 的布尔 false，不接受字符串、表达式或 YAML 1.1 的 no/off。
+    if not (isinstance(node, yaml.ScalarNode) and node.tag == BOOL
+            and node.style is None and node.value.lower() == "false"):
+        raise Unverified(node, "存在 workflow 使用 continue-on-error: true 或其他非字面量 false（" + where + "）")
+
+
+def check_steps(node, depth=0, active=None, checked=None):
+    if not isinstance(node, yaml.SequenceNode) or node.tag != SEQ or depth > 16:
+        raise Unverified(node, "steps/parallel 必须是明确的有限列表")
+    # alias 可共享节点；拒绝循环，且不反复展开已检查的子列表。
+    active = set() if active is None else active
+    checked = set() if checked is None else checked
+    if id(node) in active:
+        raise Unverified(node, "steps/parallel 存在循环 alias")
+    if id(node) in checked:
+        return
+    active.add(id(node))
+    for item in node.value:
+        fields = mapping(item, "step")
+        check_policy(fields, "step")
+        # 官方 parallel 语法在一个 step 下包含实际子 steps，不能漏扫。
+        if "parallel" in fields:
+            check_steps(fields["parallel"], depth + 1, active, checked)
+    active.remove(id(node))
+    checked.add(id(node))
+
+
+def check_workflow(path):
+    # compose + SafeLoader 保留标量原始类型/拼写、行号、重复键，不执行构造器。
+    root = yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+    fields = mapping(root, "workflow")
+    jobs = mapping(fields.get("jobs"), "jobs")
+    if not jobs:
+        raise Unverified(fields.get("jobs"), "jobs 不能为空")
+    for node in jobs.values():
+        job = mapping(node, "job")
+        check_policy(job, "job")
+        if "steps" in job:
+            check_steps(job["steps"])
+        elif "uses" not in job:
+            raise Unverified(node, "job 没有 steps 或 reusable workflow uses")
+
+
+try:
+    # GitHub workflow 文件位于 .github/workflows 根目录；只处理实际 YAML 文件名。
+    paths = sorted(p for p in Path(sys.argv[1]).iterdir() if p.suffix in (".yml", ".yaml"))
+except OSError:
+    print("无法读取 workflow 目录")
+    sys.exit(1)
+if not paths:
+    print("没有可检查的 workflow")
+    sys.exit(1)
+
+failed = False
+for path in paths:
+    try:
+        check_workflow(path)
+    except Unverified as exc:
+        print(f"{path}:{exc.line}: {exc}")
+        failed = True
+    except (OSError, UnicodeError, yaml.YAMLError, RecursionError):
+        # 不回显 YAML 内容（可能含凭据/表达式），只报告文件无法验证。
+        print(f"{path}: 无法读取或解析 workflow YAML")
+        failed = True
+sys.exit(1 if failed else 0)
+PY
+); then
+    ok "全部 workflow 未使用 continue-on-error 隐藏失败"
+else
+    # 现有主 CI 检查保持阻塞。新增的跨工作流规则先报告，独立复核可显式严格执行。
+    if [ "${1:-}" = "--strict-workflows" ]; then
+        bad "workflow 失败门禁配置不合规或无法验证"
+    else
+        no "workflow 失败门禁配置不合规或无法验证（影子检查）"
+    fi
+    printf '%s\n' "$hidden" | head -10 | sed 's/^/       /'
 fi
 
 # 6. 旧版 Android（minSdk 19）兼容性守卫
