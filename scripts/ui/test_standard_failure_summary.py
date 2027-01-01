@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.sax.saxutils import escape, quoteattr
 
 import standard_failure_summary as s
@@ -318,9 +319,10 @@ class StandardFailureSummaryTest(unittest.TestCase):
             src = (s.SOURCE/Path(*outer.split(".")).with_suffix(".java")).read_text().splitlines()
             at, = [n for n, line in enumerate(src, 1) if marker in line]
             return f"\tat {owner}.{name}({outer.split('.')[-1]}.java:{at})\n"
-        end = (frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
-               +frame(cls, method, "run(inst, ScreenProfile.isRoundUi(")
-               +"\tat java.lang.reflect.Method.invoke(Native Method)\n")
+        standard_call="run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false, false);"
+        standard_frame=frame(cls, method, standard_call)
+        first_entry=frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
+        end = (first_entry+standard_frame+"\tat java.lang.reflect.Method.invoke(Native Method)\n")
         assertion = ("\tat org.junit.Assert.fail(Assert.java:89)\n"
                      "\tat org.junit.Assert.assertTrue(Assert.java:42)\n")
         overlap = "actual round entry path overlaps a higher/ambiguous window"
@@ -386,6 +388,8 @@ class StandardFailureSummaryTest(unittest.TestCase):
                     good.replace("RoundEntryWindows", "Other"),
                     good.replace(guard, guard+guard), good.replace(first, first+second),
                     good.replace(original, other), good.replace(first, ""),
+                    good.replace(original, original.replace(":173)", ":170)")),
+                    good.replace(standard_frame, frame(cls, method, "run(inst, round, true, allowKnownAcore);")),
                     good.replace("java.lang.reflect.Method.invoke", "fake.Method.invoke"),
                     good.replace("Native Method)\n", "Native Method)\n"+original),
                     good.replace("OfflineFeedDeviceEvidence.java:", "OfflineFeedDeviceEvidence.java:99999"),
@@ -404,3 +408,26 @@ class StandardFailureSummaryTest(unittest.TestCase):
             self.assertNotIn("offline-reach", result)
             self.assertNotIn("SECRET", result)
         self.assertEqual([], s.failure_ids(suite([good, good], failures=2), selected))
+        # A stack with unchanged numerical line numbers is still not the
+        # current Standard entry if the checked-out signature has drifted
+        # to the old overload or the special KitKat route.
+        with tempfile.TemporaryDirectory() as directory:
+            sources={}
+            for owner in (cls,helper):
+                relative=Path(*owner.split(".")).with_suffix(".java")
+                target=Path(directory)/relative
+                target.parent.mkdir(parents=True,exist_ok=True)
+                raw=(s.SOURCE/relative).read_text()
+                target.write_text(raw)
+                sources[owner]=(target,raw)
+            target,raw=sources[cls]
+            with patch.object(s,"SOURCE",Path(directory)):
+                for wrong in (standard_call.replace("false, false", "false"),
+                              standard_call.replace("false, false", "true, false"),
+                              standard_call.replace("false, false", "false, true"),
+                              standard_call):
+                    changed=raw+"\n"+standard_call+"\n" if wrong==standard_call else raw.replace(standard_call,wrong)
+                    target.write_text(changed)
+                    result,=s.failure_ids(suite([good],failures=1),selected)
+                    self.assertIn("kind=FAIL",result)
+                    self.assertNotIn("offline-reach",result)

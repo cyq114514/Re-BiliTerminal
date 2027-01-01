@@ -14,7 +14,7 @@ class LegacyEvidence(unittest.TestCase):
         suite = "watch-later-options-round"
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
         frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
-        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:144)"
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:148)"
         chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
         terminal = "INSTRUMENTATION_CODE: 0"
         prefix = self.watch_transcript(shape="round").splitlines()[:6]
@@ -29,8 +29,11 @@ class LegacyEvidence(unittest.TestCase):
                     [fail, frame.replace(":381", ":100000")] + lines[-3:],
                     [fail, frame + " SECRET"] + lines[-3:],
                     [fail, frame.replace("options", "unknown")] + lines[-3:],
-                    lines[:-2] + [runner.replace(":144", ":138"), terminal],
-                    lines[:-2] + [runner.replace(":144", ":140"), terminal]):
+                    lines[:-2] + [runner.replace(":148", ":138"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":140"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":144"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":147"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":222"), terminal]):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
@@ -77,7 +80,13 @@ class LegacyEvidence(unittest.TestCase):
         self.assertIn("known status snackbar covers list scroll", "\n".join(
             source[numbers["scroll_snackbar_wait"]-1:numbers["scroll_snackbar_wait"]+4]))
         self.assertEqual("}", source[numbers["options_end"] - 2].strip())
-        self.assertIn('watchLaterSuite.contains("-removal-")).run();', runner[numbers["runner_options"] - 1])
+        expected='Integer.parseInt(watchLaterScale), watchLaterSuite.contains("-removal-")).run();'
+        self.assertEqual([n for n,line in enumerate(runner,1) if line.strip()==expected],
+                         [numbers["runner_options"]])
+        self.assertEqual('new WatchLaterMenuContract(this, watchLaterSuite.endsWith("-round"),',
+                         runner[numbers["runner_options"] - 2].strip())
+        expected_result="""result.putString("stream", "PASS " + watchLaterSuite.replace('-', ' ') + " SDK " + Build.VERSION.SDK_INT);"""
+        self.assertEqual(expected_result, runner[numbers["runner_options"]].strip())
 
     def test_watch_later_current_pre_and_post_up_timeout_call_sites(self):
         suite = "watch-later-options-round"
@@ -87,7 +96,7 @@ class LegacyEvidence(unittest.TestCase):
         def frame(method, line, owner="WatchLaterMenuContract"):
             return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
         final = [frame("options", 386), frame("run", 182),
-                 frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
+                 frame("onStart", 148, "KitkatWatchUiDeviceTest"), end]
         before = progress + [failure, frame("await", 1792), frame("physicalLongPress", 750),
                              frame("openRow", 618)] + final
         after = progress + [failure, frame("await", 1792), frame("awaitDialog", 796),
@@ -102,8 +111,11 @@ class LegacyEvidence(unittest.TestCase):
             for invalid in (raw.replace(":1792)", ":1729)"), raw.replace(":1792)", ":1770)"),
                             raw.replace(":1792)", ":1780)"),
                             raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
-                            raw.replace(":144)", ":138)"),
-                            raw.replace(":144)", ":140)"),
+                            raw.replace(":148)", ":138)"),
+                            raw.replace(":148)", ":140)"),
+                            raw.replace(":148)", ":144)"),
+                            raw.replace(":148)", ":147)"),
+                            raw.replace(":148)", ":222)"),
                             raw.replace(":750)", ":740)").replace(":796)", ":733)"),
                             raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
                             "\n".join(lines[:9] + lines[12:])):
@@ -122,7 +134,7 @@ class LegacyEvidence(unittest.TestCase):
         cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
         ordinary = ordinary[:cut] + [failure, frame("await", 1792), frame("awaitDialog", 796),
                     frame("options", 409), frame("run", 182),
-                    frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
+                    frame("onStart", 148, "KitkatWatchUiDeviceTest"), end]
         self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
 
     def test_watch_later_opening_timeout_requires_actual_frames_and_preceding_receipt(self):
@@ -134,7 +146,7 @@ class LegacyEvidence(unittest.TestCase):
         def check_timeout(progress, calls, scale, accepted):
             lines = progress + [failure, frame("await",1792)] + [
                 frame(method,line) for method,line in calls] + [
-                frame("run",182), frame("onStart",144,"KitkatWatchUiDeviceTest"), end]
+                frame("run",182), frame("onStart",148,"KitkatWatchUiDeviceTest"), end]
             actual = terminal_diagnostic(lines, suite, scale)
             if accepted:
                 self.assertTrue(actual.startswith("runner-fail frames=await:1792,"), actual)
