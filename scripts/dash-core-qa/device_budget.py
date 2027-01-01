@@ -69,12 +69,53 @@ def bounded(command, deadline, *, env=None, stdout=None, diagnostic=False):
         child.wait(timeout=2)
 
 
+# Recovery can itself change animation behaviour. Bracket the existing write
+# on the guest's boot clock, in the same shell. /proc/uptime truncates to
+# centiseconds. An overlapping bucket cannot establish ordering or causation.
+RESTORE_CLOCK = (
+    'before=; after=; read -r before rest </proc/uptime || before=; '
+    'settings put global animator_duration_scale 0.0; rc=$?; '
+    'read -r after rest </proc/uptime || after=; '
+    'printf "%s %s\n" "$before" "$after"; exit "$rc"'
+)
+
+
+def restore_clock(raw, rc):
+    match = re.fullmatch(rb"([0-9]{1,10})\.([0-9]{2}) ([0-9]{1,10})\.([0-9]{2})\r?\n", raw)
+    if not rc and match:
+        before = int(match[1] + match[2])
+        after = int(match[3] + match[4])
+        if 0 < before <= after:
+            return f"guest_before_cs={before} guest_after_cs={after}"
+    return "guest_clock=UNKNOWN"
+
+
 def recover(state, api, out):
     adb = ["adb", "-s", "emulator-5554"]
     if (state / "restore").exists():
-        rc = bounded(adb + ["shell", "settings", "put", "global", "animator_duration_scale", "0.0"],
-                     time.monotonic() + 10, stdout=subprocess.DEVNULL, diagnostic=True)
-        print(f"AU_HOST restore rc={rc}", flush=True)
+        raw = None
+        if api == "28" and (state / "animation").exists():
+            try:
+                raw = tempfile.TemporaryFile(dir=state)
+            except OSError:
+                pass  # Still restore, without the clock.
+        args = [RESTORE_CLOCK] if raw else ["settings", "put", "global", "animator_duration_scale", "0.0"]
+        start = time.monotonic_ns()
+        try:
+            rc = bounded(adb + ["shell", *args], time.monotonic() + 10,
+                         stdout=raw or subprocess.DEVNULL, diagnostic=True)
+            end = time.monotonic_ns()
+            print(f"AU_HOST restore rc={rc}", flush=True)
+            if raw:
+                try:
+                    raw.seek(0)
+                    hint = restore_clock(raw.read(64), rc)
+                except OSError:
+                    hint = "guest_clock=UNKNOWN"
+                print(f"AU_HOST restore_window start_ns={start} end_ns={end} {hint}", flush=True)
+        finally:
+            if raw:
+                raw.close()
     if api == "28" and (state / "animation").exists():
         # No unfiltered logcat in the artifact or console, even on partial read.
         with tempfile.TemporaryFile(dir=state) as raw:
