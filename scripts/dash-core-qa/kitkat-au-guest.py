@@ -70,6 +70,37 @@ def os_evidence(window, logs):
                 stack.append(item[1])
     return {"os_dialog":crash, "acore_crash":found, "acore_frames":stack}
 
+def email_failure_evidence(window, logs):
+    # Collection happens after the failed instrumentation may have finished.
+    # Never authorize an acknowledgement/retry or classify a product failure
+    # from this historical witness. Do not publish raw WM/logcat/UI data.
+    focus=[line for line in window.splitlines() if line.lstrip().startswith("mCurrentFocus=")]
+    email_focus=(len(focus)==1 and re.fullmatch(
+        r"\s*mCurrentFocus=Window\{[0-9a-fA-F]+ (?:u\d+ )?Application Error: com\.android\.email\}\s*",focus[0]) is not None)
+    fatal=set()
+    email=set()
+    # A process assertion without a preceding same-PID FATAL line is unknown.
+    # Numeric values are used for correlation only, not persisted.
+    lines=logs.splitlines()
+    complete=len(lines)<=16384
+    for line in lines[-16384:]:
+        if not complete: break
+        m=LOG.fullmatch(line)
+        if not m: continue
+        pid,body=m.groups()
+        if body.startswith("FATAL EXCEPTION:"):
+            fatal.add(pid)
+        elif body.startswith("Process: "):
+            p=re.fullmatch(r"Process: com\.android\.email, PID: (\d+)",body)
+            if p and p[1]==pid and pid in fatal: email.add(pid)
+            fatal.discard(pid)
+        if len(fatal)>256 or len(email)>256: complete=False
+    return {"schema":1,"scope":"post-failure-only","focus_unique":len(focus)==1,
+            "email_focus":email_focus,"log_scan_complete":complete,
+            "email_fatal_seen":complete and bool(email),"multiple_fatal_pids":complete and len(email)>1,
+            "retry_authorized":False}
+
+
 def collect(run, command, source):
     # KitKat shell-v1 can report host success even if the guest command failed.
     raw = run("shell", command + "; echo REBILI_EXIT=$?")
@@ -88,6 +119,9 @@ def observe(label, out, run):
     logs = collect(run, "logcat -d -v brief -s AndroidRuntime:E '*:S'", "logcat")
     result = os_evidence(window, logs)
     (out / ("kitkat-os-" + label + ".json")).write_text(json.dumps(result, sort_keys=True) + "\n")
+    if label=="core-failure":
+        (out / "kitkat-email-core-failure.json").write_text(
+            json.dumps(email_failure_evidence(window,logs),sort_keys=True)+"\n")
     if result["os_dialog"] or result["acore_crash"]:
         print("OS_INFRA_FAILURE: android.process.acore stage=" + label, file=sys.stderr)
         # Retain original AU failure screenshot/logs before failing the runner.

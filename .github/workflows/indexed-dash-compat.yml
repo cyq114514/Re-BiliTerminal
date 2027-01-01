@@ -11,6 +11,8 @@ on:
       - 'scripts/ci_emulator/**'
       - '.github/workflows/indexed-dash-compat.yml'
       - 'scripts/dash-core-qa/**'
+      - 'scripts/ijk-api19/**'
+      - 'app/libs/**/libijk*.so'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/service/**'
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/activity/music/**'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/music/MusicPlayerActivity.java'

@@ -13,7 +13,7 @@ class ReturnProbeTest(unittest.TestCase):
         self.assertEqual(s.count("visual.returnFailure("), 1)
         hook = s.split("waitFor(()->announcement.hasWindowFocus());\n                try{openAccount();}")[1]
         self.assertTrue(hook.strip().startswith("catch(AssertionError original){"))
-        self.assertIn('if(fixtureIme!=null&&scale==1f&&"square".equals(shape))', hook)
+        self.assertIn('if(fixtureIme!=null&&((scale==1f&&"square".equals(shape))||(scale==1.8f&&"round".equals(shape))))', hook)
         self.assertIn("}catch(Throwable ignored){}\n                    throw original;", hook)
         self.assertIn('require(BuildConfig.DEBUG && PKG.equals(context.getPackageName())', s)
         v = (SRC / "ui/HiwearAccountVisualEvidence.java").read_text()
@@ -31,16 +31,19 @@ class Driver {
     static float scale=1f;static String shape="square";static Driver visual=new Driver();
     static AssertionError failure=new AssertionError();static boolean fail=false;static int calls;
     static void openAccount(){if(fail)throw failure;}
-    void returnFailure(Object u,Object a,Object retired,AssertionError x){calls++;throw new Error();}
+    void returnFailure(Object u,Object a,Object retired,AssertionError x,String tag){calls++;if(!tag.equals(scale==1f?"square-100":"round-180"))throw new AssertionError("tag");throw new Error();}
     static void act(){HOOK}
     public static void main(String[] args){
         act();if(calls!=0)throw new Error();
         fail=true;
-        for(String s:new String[]{"round","square"}){
-            shape=s;
+        for(String s:new String[]{"round","square"})for(float f:new float[]{1f,1.5f,1.8f}){
+            shape=s;scale=f;calls=0;
             try{act();throw new Error();}catch(AssertionError x){if(x!=failure)throw new Error();}
-            if(calls!=("square".equals(shape)?1:0))throw new Error();
+            if(calls!=(("square".equals(shape)&&scale==1f||"round".equals(shape)&&scale==1.8f)?1:0))throw new Error();
         }
+        fixtureIme=null;calls=0;shape="square";scale=1f;
+        try{act();throw new Error();}catch(AssertionError x){if(x!=failure)throw new Error();}
+        if(calls!=0)throw new Error();
     }
 }"""
         with tempfile.TemporaryDirectory() as d:
@@ -55,17 +58,20 @@ class Driver {
         code = code.replace("android.util.DisplayMetrics", "DisplayMetrics").replace("android.graphics.RegionIterator", "RegionIterator")
         self.assertNotIn("setServiceInfo", code)
         self.assertNotIn("takeScreenshot", code)
+        parser = (SRC / "ui/HiwearServerWindowEvidence.java").read_text()
+        parser = parser[parser.index("final class HiwearServerWindowEvidence"):]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "Driver.java"
-            path.write_text("import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;\n"+HARNESS+
-                            "class HiwearAccountVisualEvidence {"+identity+"}\n"+code)
+            path.write_text("import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;"
+                            "import java.io.*;import java.nio.*;import java.nio.charset.*;import java.util.regex.*;\n"+HARNESS+
+                            "class HiwearAccountVisualEvidence {"+identity+"}\n"+code+"\n"+parser)
             subprocess.run(["java", str(path)], check=True, timeout=25)
 
 
 HARNESS = r"""
 class Driver {
     static String mode, pkg="com.RobinNotBad.BiliClient.re.test";
-    static int count,released;static boolean sorting;
+    static int count,released,shells,refreshes;static boolean sorting,roundHigh;
     static View decor=new View();
     static IBinder token=new IBinder();
     static View retiredView=new View(){
@@ -74,15 +80,15 @@ class Driver {
     };
     static boolean is(String scenario){return mode.equals(scenario);}
     static void run(String scenario,String expected){
-        count=0;released=0;mode=scenario;sorting=false;
+        count=0;released=0;mode=scenario;sorting=false;roundHigh=false;
         String g="2:1:1:false:false:[0,0][384,384];1:1:0:true:true:[0,0][384,384];";
         String got=HiwearReturnProbe.read(new UiAutomation(),new HiwearAnnouncementActivity(),
-                decor,token,1,2,g,is("changedBefore")?"":g,new HiwearAccountActivity());
+                decor,token,1,2,g,is("changedBefore")?"":g,new HiwearAccountActivity(),"square-100");
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0||is("extra")&&released!=3)
             throw new AssertionError(scenario+" "+got);
     }
     static void sort(String scenario,String expected){
-        count=0;released=0;mode=scenario;sorting=true;
+        count=0;released=0;mode=scenario;sorting=true;roundHigh=false;
         Activity a=new MusicPlayerMoreSortActivity(false),old=new MusicPlayerMoreSortActivity(true);
         AtomicReference<Activity> resumed=new AtomicReference<>(a);
         if(is("notResumed"))resumed.set(old);
@@ -90,10 +96,88 @@ class Driver {
         if(!Objects.equals(expected,got)||count>2||expected==null&&count!=0)
             throw new AssertionError("sort "+scenario+" "+got);
     }
+    static final String AMS="ACCESSIBILITY MANAGER (dumpsys accessibility)\n\ncurrentUserId=0\nDisplay[0] : \n";
+    static final String WMS="WINDOW MANAGER WINDOWS (dumpsys window windows)\n";
+    static final String NOTICE=pkg+"/com.RobinNotBad.BiliClient.activity.announcement.HiwearAnnouncementActivity";
+    static final String ACCOUNT=pkg+"/com.RobinNotBad.BiliClient.hiwear.HiwearAccountActivity";
+    static final String FOOTER="\n  mGlobalConfiguration={fixture}\n  mHasPermanentDpad=false\n  mSystemBooted=true mDisplayEnabled=true\n  Animation settings: disabled=false window=1.0 transition=1.0 animator=1.0\n";
+    static String row(int id,boolean lower){
+        return "Window[AccessibilityWindowInfo[title=SECRET, displayId=0, id="+id+", type=TYPE_APPLICATION, layer="+(lower?0:1)+
+                ", region=SkRegion((0,0,384,384)), bounds=Rect(0, 0 - 384, 384), focused="+lower+
+                ", active="+lower+", pictureInPicture=false, hasParent=false, isAnchored=false, hasChildren=false]]";
+    }
+    static String window(int index,String component,boolean show){
+        return "  Window #"+index+" Window{abc"+index+" u0 "+component+"}:\n"+
+                "    mDisplayId=0 rootTaskId=1 mSession=fixture mClient=fixture\n"+
+                "    mOwnerUid=10000 showForAllUsers=false package="+pkg+" appop=NONE\n"+
+                "    mActivityRecord=ActivityRecord{abcd u0 "+component+" t1}\n"+
+                "    mHasSurface="+show+" isReadyForDisplay()="+show+" mWindowRemovalAllowed=false\n"+
+                "    isOnScreen="+show+"\n    isVisible="+show+"\n";
+    }
+    static void eq(String expected,String observed){if(!expected.equals(observed))throw new AssertionError(expected+" != "+observed);}
+    static void parsers(){
+        String one=AMS+row(1,true)+"\n",two=AMS+row(2,false)+",\n"+row(1,true)+"\n";
+        eq("old-not-listed",HiwearServerWindowEvidence.accessibility(one,1,2,384,384));
+        eq("old-listed",HiwearServerWindowEvidence.accessibility(two,1,2,384,384));
+        String unknown="unknown";
+        for(String bad:new String[]{null,one.trim(),one.replace("id=1","id=7"),one.replace("Display[0]","Display[1]"),
+                one.replace("currentUserId=0","currentUserId=10"),one.replace("title=SECRET","title=SECRET, displayId=0"),
+                one.replace("layer=0","layer=1"),one.replace("focused=true","focused=false"),
+                one.replace("SkRegion((0,0,384,384))","SECRET"),one.replace("SkRegion((0,0,384,384))","SkRegion((0,0,320,320))"),
+                one.replace("SkRegion((0,0,384,384))","SkRegion((0,0,384,384)(0,0,384,384))"),
+                two.replace("id=2","id=1"),two.replace(",\nWindow","\nWindow"),two+row(2,false)+"\n",
+                two+"Display[1] : \n"+row(2,false)+"\n",two+"*** SERVICE DUMP TIMEOUT\n",
+                "X".repeat(HiwearServerWindowEvidence.MAX_BYTES+1),one.replace("384, 384","320, 320")})
+            eq(unknown,HiwearServerWindowEvidence.accessibility(bad,1,2,384,384));
+        String wmOne=WMS+window(0,NOTICE,true)+FOOTER,wmTwo=WMS+window(0,ACCOUNT,true)+window(1,NOTICE,true)+FOOTER;
+        eq("primary-old-not-listed",HiwearServerWindowEvidence.windows(wmOne));
+        eq("primary-old-visible",HiwearServerWindowEvidence.windows(wmTwo));
+        eq("primary-old-nonvisible",HiwearServerWindowEvidence.windows(WMS+window(0,ACCOUNT,false)+window(1,NOTICE,true)+FOOTER));
+        eq("primary-old-mixed",HiwearServerWindowEvidence.windows(WMS+window(0,ACCOUNT,false).replace("isOnScreen=false","isOnScreen=true")+window(1,NOTICE,true)+FOOTER));
+        // Reproduce the R1 false absence: a complete account row after
+        // the required global footer must invalidate the whole observation.
+        eq(unknown,HiwearServerWindowEvidence.windows(wmOne+window(1,ACCOUNT,true)));
+        for(String bad:new String[]{null,wmOne.trim(),wmOne.replace("mDisplayId=0","mDisplayId=1"),
+                wmOne+window(1,NOTICE,true),wmOne+"  Window #malformed\n",
+                wmOne.replace("  mSystemBooted=",window(1,ACCOUNT,true)+"  mSystemBooted="),
+                wmOne+window(1,ACCOUNT,true).replace("  Window #","    Window #"),
+                wmOne.replace("package="+pkg,"package=foreign"),wmOne.replace("mActivityRecord=","missing="),
+                wmOne.replace("mSystemBooted=true","mSystemBooted=false"),wmOne.replace("isOnScreen=true","isOnScreen=false"),
+                wmTwo.replace("Window #1","Window #0"),wmTwo.replace("abc1","abc0"),
+                WMS+window(0,NOTICE,true)+window(1,NOTICE,true)+FOOTER,
+                wmOne.replace("  mGlobalConfiguration=","  Remove pending for:\n  Remove #0 Window{abe u0 "+ACCOUNT+"}:\n  mGlobalConfiguration="),
+                wmOne.replace("    isVisible=true","    isVisible=true\n    isVisible=false"),
+                wmOne.replace("  Animation settings:","  unknown:"),
+                wmOne.replace("  mHasPermanentDpad=false\n",""),
+                wmOne.replace("  mGlobalConfiguration=","  unrecognized auxiliary section\n  mGlobalConfiguration="),
+                WMS+window(0,NOTICE,true)+window(1,ACCOUNT,true).replace(ACCOUNT,"other-title")+FOOTER,
+                wmOne+"*** SERVICE DUMP TIMEOUT\n","X".repeat(HiwearServerWindowEvidence.MAX_BYTES+1)})
+            eq(unknown,HiwearServerWindowEvidence.windows(bad));
+    }
+    static void contrast(String scenario,String expected){
+        mode=scenario;sorting=false;roundHigh=false;count=0;released=0;shells=0;refreshes=0;
+        String g="2:1:1:false:false:[0,0][384,384];1:1:0:true:true:[0,0][384,384];";
+        String observed=HiwearReturnProbe.contrast(new UiAutomation(),new HiwearAnnouncementActivity(),
+                decor,token,1,2,g,g,new HiwearAccountActivity(),"square-100");
+        eq(expected,observed);
+        if(refreshes!=0||shells>2)throw new Error("contrast changed registry");
+    }
     public static void main(String[] args){
+        parsers();
+        contrast("cross","server=old-not-listed wms=primary-old-not-listed");
+        contrast("serverListed","server=old-listed wms=primary-old-visible");
+        contrast("oversized","server=unknown wms=primary-old-not-listed");
+        contrast("invalidUtf8","server=unknown wms=primary-old-not-listed");
+        for(String s:new String[]{"unstableRegion","unstableRetirement","token","deadline","exception","extra"})
+            contrast(s,"unknown");
         String overlap=" refreshed=false registryOverlap=true registryRemainder=";
         String retired=" retiredLifecycle=true retiredDetached=true retiredTokenNull=true";
         run("cross","local=true"+overlap+"false"+retired);
+        roundHigh=true;mode="cross";count=0;
+        String g="2:1:1:false:false:[0,0][320,320];1:1:0:true:true:[0,0][320,320];";
+        eq("local=true"+overlap+"false"+retired,
+                HiwearReturnProbe.read(new UiAutomation(),new HiwearAnnouncementActivity(),decor,token,1,2,g,g,new HiwearAccountActivity(),"round-180"));
+        roundHigh=false;
         run("both","local=false"+overlap+"false"+retired);
         run("partial","local=true"+overlap+"true"+retired);
         run("outside","local=true refreshed=false registryOverlap=false registryRemainder=true"+retired);
@@ -113,7 +197,7 @@ class Driver {
 }
 class BuildConfig {static boolean DEBUG=true;}
 class Build {static class VERSION {static int SDK_INT=30;} static String HARDWARE="ranchu";}
-class SystemClock extends Driver {static long uptimeMillis(){return is("deadline")&&count==2?500:0;}}
+class SystemClock extends Driver {static long uptimeMillis(){return is("deadline")&&count==2?2400:0;}}
 class Looper {static Looper getMainLooper(){return new Looper();}}
 class Handler {Handler(Looper l){} boolean post(Runnable r){r.run();return true;}void removeCallbacks(Runnable r){}}
 class IBinder {}
@@ -121,13 +205,13 @@ class DisplayMetrics {int widthPixels=384,heightPixels=384;}
 class Activity extends Driver {
     String getPackageName(){return is("wrongApp")?"foreign":pkg;}
     Activity getWindowManager(){return this;} Activity getDefaultDisplay(){return this;}
-    void getRealMetrics(DisplayMetrics dm){if(is("size"))dm.heightPixels=320;}
+    void getRealMetrics(DisplayMetrics dm){if(is("size"))dm.heightPixels=320;if(roundHigh)dm.widthPixels=dm.heightPixels=320;}
     Activity getWindow(){return this;} View peekDecorView(){return is("decor")?new View():decor;}
     boolean hasWindowFocus(){return !is("unfocused");}boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
     Pref getSharedPreferences(String name,int mode){return new Pref();}
     Manager getPackageManager(){return new Manager();}
 }
-class Pref {float getFloat(String key,float fallback){return Driver.is("scale100")?1:1.8f;}}
+class Pref {float getFloat(String key,float fallback){return Driver.roundHigh||Driver.sorting&&!Driver.is("scale100")?1.8f:1f;}}
 class Manager {boolean hasSystemFeature(String name){return !Driver.is("notWatch");}}
 interface LifecycleOwner {Lifecycle getLifecycle();}
 class Lifecycle extends Driver {
@@ -145,7 +229,7 @@ class MusicPlayerMoreSortActivity extends Activity implements LifecycleOwner {
     public Lifecycle getLifecycle(){return new Lifecycle();}
 }
 class AudioPlayerMoreSortActivity extends MusicPlayerMoreSortActivity {AudioPlayerMoreSortActivity(){super(false);}}
-class ScreenProfile {static class Profile{boolean deviceRound=true,roundUi=false;}static Profile current(Activity a){return new Profile();}}
+class ScreenProfile {static class Profile{boolean deviceRound=!Driver.roundHigh,roundUi=Driver.roundHigh;}static Profile current(Activity a){return new Profile();}}
 class View extends Driver {
     static int VISIBLE=0; int getWindowVisibility(){return 0;}
     boolean isShown(){return true;} boolean isAttachedToWindow(){return true;}
@@ -153,7 +237,27 @@ class View extends Driver {
     View getDisplay(){return this;} int getDisplayId(){return 0;}
     AccessibilityNodeInfo createAccessibilityNodeInfo(){return new AccessibilityNodeInfo(true);}
 }
+class ParcelFileDescriptor {
+    final byte[] data;
+    ParcelFileDescriptor(byte[] d){data=d;}
+    void close(){}
+    static class AutoCloseInputStream extends ByteArrayInputStream {
+        AutoCloseInputStream(ParcelFileDescriptor fd){super(fd.data);}
+    }
+}
 class UiAutomation extends Driver {
+    ParcelFileDescriptor executeShellCommand(String command){
+        shells++;
+        byte[] bytes;
+        if(command.equals("dumpsys -t 1 accessibility")){
+            if(is("oversized"))bytes=new byte[HiwearServerWindowEvidence.MAX_BYTES+1];
+            else if(is("invalidUtf8"))bytes=new byte[]{(byte)0xc0,(byte)0xaf};
+            else bytes=(AMS+(is("serverListed")?row(2,false)+",\n":"")+row(1,true)+"\n").getBytes(StandardCharsets.UTF_8);
+        }else if(command.equals("dumpsys -t 1 window windows")){
+            bytes=(WMS+(is("serverListed")?window(0,ACCOUNT,true)+window(1,NOTICE,true):window(0,NOTICE,true))+FOOTER).getBytes(StandardCharsets.UTF_8);
+        }else throw new Error("unapproved command");
+        return new ParcelFileDescriptor(bytes);
+    }
     List<AccessibilityWindowInfo> getWindows(){
         count++;
         if(is("exception"))throw new SecurityException();
@@ -173,7 +277,7 @@ class AccessibilityWindowInfo extends Driver {
 }
 class AccessibilityNodeInfo extends Driver {
     boolean local;AccessibilityNodeInfo(boolean l){local=l;}
-    boolean refresh(){return !is("stale");}
+    boolean refresh(){refreshes++;return !is("stale");}
     boolean isVisibleToUser(){return local?!is("both")&&(!is("unstableLocal")||count==1):is("visibleAgain");}
     int getWindowId(){return is("wrongId")?2:1;}String getPackageName(){return is("wrongPackage")?"foreign":pkg;}
     void getBoundsInScreen(Rect r){r.bits=is("badRoot")?0:is("bounds")&&local?2:6;}
