@@ -31,15 +31,48 @@ printf '%s version synthetic\n' "$tool"
 SUDO = r'''#!/bin/bash
 set -eu
 printf '%s\n' "$*" >> "$EVENTS"
-[[ "$1" == -n && "$2" == timeout && "$3" == -k && "$4" == 5 && "$5" == 180 &&
-   "$6" == apt-get && "$7" == -o && "$8" == Acquire::Retries=3 ]]
-if [[ "$9" == update ]]; then
-    [[ "$#" == 10 && "${10}" == -qq ]]
+[[ "$1" == -n && "$2" == timeout && "$3" == -k && "$4" == 5 && "$5" =~ ^[0-9]+$ && "$5" -gt 0 && "$5" -le 180 ]]
+limit=$5
+shift 5
+for arg in env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get \
+    -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+    -o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false \
+    -o APT::Get::AllowUnauthenticated=false; do
+    [[ "$1" == "$arg" ]]
+    shift
+done
+if [[ "$*" == 'update -q' ]]; then
+    [[ "$limit" == 180 ]]
     [[ "$MODE" != update_timeout ]] || exit 124
-    [[ "$MODE" != update_failed ]] || exit 100
-elif [[ "$9" == install ]]; then
-    [[ "$#" == 12 && "${10}" == -y && "${11}" == -qq && "${12}" == ffmpeg ]]
-    [[ "$MODE" != install_failed ]] || exit 100
+    if [[ "$MODE" == update_failed ]]; then
+        printf '%s\n' 'E: Could not get lock /SECRET_PRIVATE_PATH' >&2; exit 100
+    fi
+elif [[ "$*" == '-q -y --no-install-recommends --no-remove --download-only install ffmpeg' ]]; then
+    [[ "$limit" == 150 ]]
+    if [[ "$MODE" == download_timeout ]]; then
+        printf '%s\n' 'Get:1 https://account:SECRET_TOKEN@example.invalid/video' >&2
+        printf '%s\n' 'Err:1 Temporary failure resolving SECRET_DOMAIN' >&2
+        printf '%s\n' 'CI_MEDIA_TOOLS outcome=READY_FOR_NEXT_STAGE SECRET_INJECTED' >&2
+        printf '%0140000d\n' 0 >&2
+        exit 124
+    fi
+    [[ "$MODE" != download_failed ]] || exit 100
+    read -r tick < "$CLOCK_FILE"
+    advance=12
+    case "$MODE" in
+        near_budget) advance=150 ;;
+        download_expired) advance=180 ;;
+    esac
+    printf '%s\n' "$((tick+advance))" > "$CLOCK_FILE"
+elif [[ "$*" == '-q -y --no-install-recommends --no-remove --no-download install ffmpeg' ]]; then
+    if [[ "$MODE" == near_budget ]]; then [[ "$limit" == 29 ]]
+    else [[ "$limit" == 167 ]]; fi
+    if [[ "$MODE" == install_timeout ]]; then
+        printf '%s\n' 'Setting up SECRET_PACKAGE' >&2; exit 124
+    fi
+    if [[ "$MODE" == install_failed ]]; then
+        printf '%s\n' 'dpkg: error processing SECRET_PACKAGE' >&2; exit 100
+    fi
     for tool in ffmpeg ffprobe; do
         [[ "$MODE" != missing_after_install || "$tool" != ffprobe ]] || continue
         printf '%s' "$TOOL_SOURCE" > "$BIN/$tool"
@@ -49,6 +82,19 @@ else
     exit 99
 fi
 '''
+PYTHON = r'''#!/bin/bash
+set -eu
+if [[ "$*" == '-B -c import time; print(time.monotonic_ns() // 1_000_000_000)' ]]; then
+    read -r tick < "$CLOCK_FILE"
+    printf '%s\n' "$tick"
+else
+    exec "$REAL_PYTHON" "$@"
+fi
+'''
+APT_PREFIX = (" env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get "
+              "-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 "
+              "-o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false "
+              "-o APT::Get::AllowUnauthenticated=false ")
 TIMEOUT = r'''#!/bin/bash
 set -eu
 [[ "$1" == -k && "$2" == 2 && "$3" == 10 && "$5" == -version && "$#" == 5 ]]
@@ -62,9 +108,9 @@ class HostMediaTools(unittest.TestCase):
     def environment(self, root, mode, present):
         bin_path = root / "bin"
         bin_path.mkdir()
-        for name in ("mkdir", "tee", "chmod", "cmp", "wc", "python3"):
+        for name in ("mkdir", "tee", "chmod", "cmp", "wc", "rm"):
             (bin_path / name).symlink_to(shutil.which(name))
-        for name, source in (("sudo", SUDO), ("timeout", TIMEOUT),
+        for name, source in (("sudo", SUDO), ("timeout", TIMEOUT), ("python3", PYTHON),
                              *((x, TOOL) for x in present)):
             path = bin_path / name
             path.write_text(source, encoding="utf-8")
@@ -73,7 +119,10 @@ class HostMediaTools(unittest.TestCase):
         events.touch()
         runner_temp = root / "runner-temp"
         runner_temp.mkdir()
+        clock_file = root / "clock"
+        clock_file.write_text("1000\n")
         return dict(os.environ, PATH=str(bin_path), BIN=str(bin_path), EVENTS=str(events),
+                    CLOCK_FILE=str(clock_file), REAL_PYTHON=sys.executable,
                     MODE=mode, TOOL_SOURCE=TOOL, GITHUB_ACTIONS="true",
                     RUNNER_ENVIRONMENT="github-hosted", GITHUB_JOB="ui-smoke",
                     GITHUB_REPOSITORY="owner/repo",
@@ -108,8 +157,9 @@ printf '%s\n' next-stage >> "$EVENTS"
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = (root / "events").read_text().splitlines()
                 expected = [
-                    "-n timeout -k 5 180 apt-get -o Acquire::Retries=3 update -qq",
-                    "-n timeout -k 5 180 apt-get -o Acquire::Retries=3 install -y -qq ffmpeg"
+                    "-n timeout -k 5 180" + APT_PREFIX + "update -q",
+                    "-n timeout -k 5 150" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --download-only install ffmpeg",
+                    "-n timeout -k 5 167" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --no-download install ffmpeg"
                 ] if len(present) != 2 else []
                 self.assertEqual(lines, expected + ["ffmpeg version", "ffprobe version", "next-stage"])
                 result = self.call(root, env, "verify")
@@ -128,15 +178,20 @@ printf '%s\n' next-stage >> "$EVENTS"
         cases = (
             ("update_timeout", (), "APT_UPDATE", 124, 1),
             ("update_failed", (), "APT_UPDATE", 100, 1),
-            ("install_failed", (), "APT_INSTALL", 100, 2),
-            ("missing_after_install", (), "VERIFY_FFPROBE", 127, 2),
+            ("download_failed", (), "APT_DOWNLOAD", 100, 2),
+            ("download_timeout", (), "APT_DOWNLOAD", 124, 2),
+            ("download_expired", (), "APT_BUDGET", 124, 2),
+            ("install_failed", (), "APT_INSTALL", 100, 3),
+            ("install_timeout", (), "APT_INSTALL", 124, 3),
+            ("missing_after_install", (), "VERIFY_FFPROBE", 127, 3),
             ("bad_version", ("ffmpeg","ffprobe"), "VERIFY_FFPROBE", 2, 0),
             ("version_timeout", ("ffmpeg","ffprobe"), "VERIFY_FFPROBE", 124, 0),
         )
         for mode,present,stage,rc,package_calls in cases:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                result = self.call(root, self.environment(root, mode, present), "provision")
+                env = self.environment(root, mode, present)
+                result = self.call(root, env, "provision")
                 self.assertEqual(result.returncode, 2, result.stderr)
                 lines = (root / "events").read_text().splitlines()
                 self.assertEqual(sum("apt-get" in x for x in lines), package_calls)
@@ -144,6 +199,37 @@ printf '%s\n' next-stage >> "$EVENTS"
                 self.assertIn(f"phase=BEFORE_AVD stage={stage} outcome=FIXTURE_FAIL rc={rc} instrumentation=NOT_RUN", result.stdout)
                 self.assertNotIn("READY_FOR_NEXT_STAGE", result.stdout)
                 self.assertNotIn("synthetic-private-path", result.stdout + result.stderr)
+                report = self.receipt_dir(env)
+                raw = (report / "before-avd.txt").read_text()
+                self.assertNotIn("SECRET", result.stdout + result.stderr + raw)
+                self.assertNotIn("READY_FOR_NEXT_STAGE", raw)
+                self.assertFalse((report / ".apt-output").exists())
+                if mode == "download_timeout":
+                    self.assertIn("stage=APT_DOWNLOAD hints=FETCH,TRANSPORT_HINT,PARTIAL_LOG cause=UNVERIFIED", raw)
+                    self.assertFalse(any("--no-download" in line for line in lines))
+                if mode == "install_failed":
+                    self.assertIn("stage=APT_INSTALL hints=DPKG_HINT cause=UNVERIFIED", raw)
+                if mode == "install_timeout":
+                    self.assertIn("stage=APT_INSTALL hints=CONFIGURE cause=UNVERIFIED", raw)
+                if mode == "update_failed":
+                    self.assertIn("stage=APT_UPDATE hints=LOCK_HINT cause=UNVERIFIED", raw)
+
+    def test_shared_budget_and_no_pre_download_receipt_can_borrow_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = self.environment(root, "near_budget", ())
+            self.assertEqual(self.call(root, env, "provision").returncode, 0)
+            events = (root / "events").read_text()
+            self.assertIn("-n timeout -k 5 150" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --download-only install ffmpeg", events)
+            self.assertIn("-n timeout -k 5 29" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --no-download install ffmpeg", events)
+            report = self.receipt_dir(env)
+            pre = report / "before-avd.txt"
+            lines = pre.read_text().splitlines(keepends=True)
+            pre.write_text("".join(line for line in lines if "stage=APT_DOWNLOAD" not in line))
+            result = self.call(root, env, "verify")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("stage=HOST_RECEIPT outcome=FIXTURE_FAIL", result.stderr)
+            self.assertFalse((report / "before-apk.txt").exists())
 
     def test_recheck_never_installs_and_nonstandard_provision_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,7 +272,7 @@ printf '%s\n' next-stage >> "$EVENTS"
                 result=self.call(root,env,"provision")
                 self.assertEqual(result.returncode,0,result.stderr)
                 events=(root/"events").read_text().splitlines()
-                self.assertEqual(sum("apt-get" in x for x in events), 2 if visual else 0)
+                self.assertEqual(sum("apt-get" in x for x in events), 3 if visual else 0)
                 expected=["ffmpeg version"] if profile=="small-phone" else (
                     ["ffprobe version"] if profile=="square-watch" and not visual else ["ffmpeg version","ffprobe version"])
                 self.assertEqual(events[-len(expected)-1:],expected+["next-stage"])

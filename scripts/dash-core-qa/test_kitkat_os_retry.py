@@ -4,6 +4,7 @@ import io
 import stat
 import json
 import subprocess
+import sys
 import socket
 import tempfile
 import time
@@ -679,6 +680,53 @@ class ShutdownObservationTest(unittest.TestCase):
                     scan.assert_called_once_with(Path("/synthetic"))
                     self.assertIsNone(next(start_iter,None))
 
+    def test_inaccessible_proc_entry_cannot_hide_a_later_match_or_prove_absence(self):
+        exe = "/sdk/emulator/qemu/linux-x86_64/qemu-system-i386-headless"
+        args = b"qemu\0-port\x005554\0-avd\0dash_au19\0"
+        for visible, expected in ((False, ("partial-scan", None)),
+                                  (True, ("matched-partial", (3900, 123)))):
+            entries = [self._entry("3899")] + ([self._entry("3900")] if visible else [])
+            links = [PermissionError()] + ([exe, exe] if visible else [])
+            with self.subTest(visible=visible), \
+                    mock.patch.object(retry, "_known_emulator_executables", return_value={exe}), \
+                    mock.patch.object(retry.os, "getuid", return_value=1234), \
+                    mock.patch.object(retry.os, "scandir") as scan, \
+                    mock.patch.object(retry.os, "readlink", side_effect=links), \
+                    mock.patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=1234)), \
+                    mock.patch.object(retry, "_bounded_read", return_value=args), \
+                    mock.patch.object(retry, "_process_stat", return_value=(123,b"S")), \
+                    mock.patch.object(retry.time, "monotonic", return_value=0):
+                scan.return_value.__enter__.return_value = iter(entries)
+                self.assertEqual(retry._find_emulator(Path(exe), "5554", "dash_au19", Path("/synthetic")), expected)
+
+    @unittest.skipUnless(hasattr(retry.os, "pidfd_open"), "pidfd_open unavailable")
+    def test_pidfd_is_released_on_reuse_or_other_body_error(self):
+        for final_state, expected in (("pid-reused", None), ("same-pid-live", 11)):
+            with self.subTest(final_state=final_state), \
+                    mock.patch.object(retry, "_emulator_state", side_effect=["same-pid-live", final_state]), \
+                    mock.patch.object(retry.os, "pidfd_open", return_value=11) as open_fd, \
+                    mock.patch.object(retry.os, "close") as close_fd:
+                with self.assertRaisesRegex(RuntimeError, "simulate"):
+                    with retry._hold_pidfd((3899, 123)) as fd:
+                        self.assertEqual(fd, expected)
+                        raise RuntimeError("simulate")
+                open_fd.assert_called_once_with(3899, 0)
+                close_fd.assert_called_once_with(11)
+
+    @unittest.skipUnless(hasattr(retry.os, "pidfd_open"), "pidfd_open unavailable")
+    def test_real_pidfd_signals_owned_child_exit_but_never_admission(self):
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE) as child:
+            start, _ = retry._process_stat(Path("/proc") / str(child.pid), child.pid)
+            with retry._hold_pidfd((child.pid, start)) as fd:
+                if fd is None:
+                    child.stdin.close()
+                    self.skipTest("kernel does not permit pidfd_open")
+                self.assertEqual(retry._pidfd_observation(fd), "not-signaled")
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=5), 0)
+                self.assertEqual(retry._pidfd_observation(fd), "exit-signaled")
+
     def test_matched_pid_state_is_not_ownership_or_unobserved_absence(self):
         identity = (3899,123)
         for observed, expected in (((123,b"S"),"same-pid-live"), ((123,b"Z"),"same-pid-zombie"),
@@ -749,7 +797,7 @@ class ShutdownObservationTest(unittest.TestCase):
             mock.call("au-shutdown-v1.json",retry.os.O_WRONLY|retry.os.O_CREAT|retry.os.O_EXCL|retry.os.O_NOFOLLOW,0o600,dir_fd=11)])
         self.assertEqual(closes.call_args_list,[mock.call(11),mock.call(10)])
         self.assertEqual(json.loads(dest.getvalue()),{"schema":1,"observation_only":True,
-            "process":{"match":"matched","final":"pid-not-found","pid":3899,"start_ticks":123},
+            "process":{"match":"matched","final":"pid-not-found","pid":3899,"start_ticks":123,"pidfd":"unavailable"},
             "locks_before":snapshot,"locks_after":snapshot,"emu_kill":0,
             "previous_poll":None,"final_poll":final})
         self.assertNotIn("/synthetic",dest.getvalue())
@@ -803,7 +851,9 @@ class ShutdownObservationTest(unittest.TestCase):
                     with mock.patch.object(Path,"is_file",return_value=True), \
                             mock.patch.object(retry,"_avd_lock_count",return_value=locks) as lock_probe, \
                             mock.patch.object(retry,"_observe_shutdown_start") as observe, \
-                            mock.patch.object(retry,"_write_shutdown_observation") as write:
+                            mock.patch.object(retry,"_write_shutdown_observation") as write, \
+                            mock.patch.object(retry,"_hold_pidfd") as held:
+                        held.return_value.__enter__.return_value=11
                         snapshot=("matched",(3899,123),{"status":"complete","types":{}})
                         observe.return_value=snapshot
                         if mode=="diagnostic-error":
@@ -828,6 +878,7 @@ class ShutdownObservationTest(unittest.TestCase):
                             args=write.call_args.args
                             self.assertEqual(args[6],retry._shutdown_poll(state,locks,console,data) if polls>1 else None)
                             self.assertEqual(args[7],retry._shutdown_poll(state,locks,console,data))
+                            self.assertEqual(write.call_args.kwargs, {"pidfd":11})
             self.assertEqual(traces[0],traces[1])
             self.assertEqual(traces[0],traces[2])
 

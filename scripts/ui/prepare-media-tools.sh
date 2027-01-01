@@ -51,6 +51,8 @@ expected() {
     if [[ "$1" == installed ]]; then
         line BEFORE_AVD APT_UPDATE START 0
         line BEFORE_AVD APT_UPDATE COMPLETE 0
+        line BEFORE_AVD APT_DOWNLOAD START 0
+        line BEFORE_AVD APT_DOWNLOAD COMPLETE 0
         line BEFORE_AVD APT_INSTALL START 0
         line BEFORE_AVD APT_INSTALL COMPLETE 0
     fi
@@ -98,25 +100,102 @@ check_tool() {
     emit "$stage" VERIFIED_BINARY 0
 }
 
+# Do not echo raw APT text (mirror URLs may contain credentials). Capture at
+# most the first/last 64 KiB in the classifier, and keep only fixed hints.
+# A hint is not a root-cause classification or permission to retry a test.
+apt_log=
+cleanup_apt_log() { [[ -z "$apt_log" ]] || rm -f -- "$apt_log"; }
+trap cleanup_apt_log EXIT
+apt_hints() {
+    python3 -B - "$apt_log" <<'PY'
+import os
+import re
+import sys
+with open(sys.argv[1], "rb") as fp:
+    size = os.fstat(fp.fileno()).st_size
+    raw = fp.read(65536)
+    if size > 65536:
+        fp.seek(max(65536, size - 65536))
+        raw += b"\n" + fp.read(65536)
+text = raw.decode("utf-8", "replace")
+patterns = (
+    ("FETCH", r"(?m)^(?:Get:|Fetched )"),
+    ("UNPACK", r"(?m)^Unpacking "),
+    ("CONFIGURE", r"(?m)^Setting up "),
+    ("LOCK_HINT", r"(?im)^(?:E:.*(?:could not get lock|unable to acquire.*lock)|.*is held by process )"),
+    ("TRANSPORT_HINT", r"(?im)^(?:Err:|E: Failed to fetch|.*Temporary failure resolving|.*Connection timed out)"),
+    ("SIGNATURE_HINT", r"(?im)^(?:.*NO_PUBKEY|E:.*(?:not signed|unauthenticated)|.*Hash Sum mismatch)"),
+    ("RESOLUTION_HINT", r"(?im)^E:.*(?:Unable to locate package|unmet dependencies|held broken packages)"),
+    ("ARCHIVE_HINT", r"(?im)^E:.*(?:missing|Unable to fetch some archives)"),
+    ("DPKG_HINT", r"(?im)^(?:dpkg: error|E: Sub-process /usr/bin/dpkg)"),
+    ("DISK_HINT", r"(?im)^.*(?:No space left on device|not enough free space)"),
+)
+flags = [name for name, pattern in patterns if re.search(pattern, text)]
+if not flags:
+    flags = ["NO_OUTPUT"] if not text.strip() else ["OTHER_OUTPUT"]
+if size > 131072:
+    flags.append("PARTIAL_LOG")
+print(",".join(flags))
+PY
+}
+clock_seconds() {
+    python3 -B -c 'import time; print(time.monotonic_ns() // 1_000_000_000)'
+}
+apt_stage() {
+    local stage=$1 limit=$2 rc=0 hints
+    shift 2
+    emit "$stage" START 0
+    local logfile="$report/.apt-output"
+    ( set -o noclobber; : > "$logfile" ) 2>/dev/null || fail "$stage" 2
+    apt_log="$logfile"
+    # The privileged timeout still reaches APT and its package-manager children.
+    # Same configured distro repositories and default authenticated packages,
+    # no added provider or missing/unauthenticated archive allowance.
+    sudo -n timeout -k 5 "$limit" env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get \
+        -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+        -o DPkg::Lock::Timeout=20 -o Acquire::AllowInsecureRepositories=false \
+        -o APT::Get::AllowUnauthenticated=false "$@" > "$apt_log" 2>&1 || rc=$?
+    hints=$(apt_hints 2>/dev/null) || hints=UNAVAILABLE
+    # Never print unrecognized or arbitrary diagnostic output.
+    local flag="FETCH|UNPACK|CONFIGURE|LOCK_HINT|TRANSPORT_HINT|SIGNATURE_HINT|RESOLUTION_HINT|ARCHIVE_HINT|DPKG_HINT|DISK_HINT|NO_OUTPUT|OTHER_OUTPUT|PARTIAL_LOG|UNAVAILABLE"
+    if [[ ! "$hints" =~ ^($flag)(,($flag))*$ ]]; then hints=UNAVAILABLE; fi
+    if ! cleanup_apt_log; then fail APT_LOG_CLEANUP 2; fi
+    apt_log=
+    printf 'CI_MEDIA_APT_HINT phase=BEFORE_AVD stage=%s hints=%s cause=UNVERIFIED\n' "$stage" "$hints"
+    if (( rc != 0 )); then
+        # Persist only public fixed hints on red; successful readiness receipts
+        # remain deterministic and the pre-APK verifier never accepts a red.
+        printf 'CI_MEDIA_APT_HINT phase=BEFORE_AVD stage=%s hints=%s cause=UNVERIFIED\n' "$stage" "$hints" >> "$receipt"
+        fail "$stage" "$rc"
+    fi
+    emit "$stage" COMPLETE 0
+}
+remaining_package_seconds() {
+    local now
+    now=$(clock_seconds) || return 2
+    [[ "$now" =~ ^[0-9]{1,12}$ ]] || return 2
+    # Floor the monotonic clock and leave one second for rounding.
+    if (( now < package_start || now >= package_deadline - 1 )); then return 124; fi
+    printf '%s\n' "$((package_deadline - now - 1))"
+}
+
 emit START REQUIRED 0
 missing=false
 for tool in "${required[@]}"; do present "$tool" || missing=true; done
 if [[ "$mode" == provision && "$missing" == true ]]; then
-    # Same distro package as Indexed DASH/Watch. One bounded update and install;
-    # the existing APT transport retry option is not a device/test retry.
-    # Run timeout under sudo so termination reaches the privileged package job.
-    emit APT_UPDATE START 0
-    if sudo -n timeout -k 5 180 apt-get -o Acquire::Retries=3 update -qq; then
-        emit APT_UPDATE COMPLETE 0
-    else
-        fail APT_UPDATE "$?"
-    fi
-    emit APT_INSTALL START 0
-    if sudo -n timeout -k 5 180 apt-get -o Acquire::Retries=3 install -y -qq ffmpeg; then
-        emit APT_INSTALL COMPLETE 0
-    else
-        fail APT_INSTALL "$?"
-    fi
+    apt_stage APT_UPDATE 180 update -q
+    # Preserve the original 180s total package-operation budget. Allow at
+    # most 150s for downloading, reserving roughly 30s for local unpack/configure;
+    # a fast transfer leaves the remaining budget available to installation.
+    # No repeat of update/download/install or extra wall-clock allowance.
+    package_start=$(clock_seconds) || fail APT_BUDGET 2
+    [[ "$package_start" =~ ^[0-9]{1,12}$ ]] || fail APT_BUDGET 2
+    package_deadline=$((package_start + 180))
+    download_limit=$(remaining_package_seconds) || fail APT_BUDGET "$?"
+    if (( download_limit > 150 )); then download_limit=150; fi
+    apt_stage APT_DOWNLOAD "$download_limit" -q -y --no-install-recommends --no-remove --download-only install ffmpeg
+    install_limit=$(remaining_package_seconds) || fail APT_BUDGET "$?"
+    apt_stage APT_INSTALL "$install_limit" -q -y --no-install-recommends --no-remove --no-download install ffmpeg
 fi
 for tool in "${required[@]}"; do check_tool "$tool"; done
 # Binary readiness is not playback, fixture content, or a device verdict.
