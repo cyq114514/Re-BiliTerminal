@@ -22,7 +22,7 @@ tag 推送时同一 workflow 再跑 `release`。它保证了「能编译、能�
 checks     规范与环境检查        只读脚本，不编译
 build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
-ui-prepare 生成 UI 设备矩阵        PR 2 台 / main 2 台 / 定时或手动 4 台
+ui-prepare 生成 UI 设备矩阵        PR 按候选选择 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
 cache-pilot 部分 PR 的离线缓存试点
 release    仅可信仓库 v* tag 创建型 push   既有发布链（未迁入独立签名控制器）
@@ -50,7 +50,8 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 - `push` → `main`：完整日常 CI。
 - `push` → tag `v*`：日常 CI + 既有发布链；只有可信仓库的创建型 tag push 能满足 `release`/部署 job 的源码级条件（这不是真实权限执法）。
-- `pull_request` → `main`：当变更全部匹配 `docs/**`、`**.md` 或 `site/**` 时，当前 `ci.yml` 不启动。这是路径过滤，不是风险判定：`site/**` 包含可执行的官网 JavaScript、CSS 和页面，需要针对变更另验站点行为；主 CI 未跑不等于官网通过。
+- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点功能仍需专项验证。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
+- `check-tests.sh` 原主 CI 检查仍阻塞。新增的全工作流 YAML 检查默认告警，独立运行 `./scripts/check-tests.sh --strict-workflows` 将发现或无法验证的配置返回为失败。JVM 和设备测试中的 Ignore 文本命中均需人工复核。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动启动 `CI` 只做无凭据回归（`ui_devices` 筛 UI 设备），**不再包含签名测试包 `test-apk`**；tag dispatch 不进入 `release`。`deploy_netlify`/`deploy_pages` 仅允许可信 `main` 上的手动部署（保留紧急刷新文案能力）。
 - 同 tag 补发/回滚：旧 `workflow_dispatch` tag 重发路径已排除；同 tag 已有 Release 时 `release` 直接失败；**暂无受支持的补发/回滚入口**，待独立授权控制器与受保护 Environment 迁移后再启用。

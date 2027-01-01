@@ -2,7 +2,7 @@ name: CI
 
 # 触发面：
 #   - push main：规范检查 + Debug 编译 + JVM 单元测试（不发版，也不更新官网）
-#   - pull_request → main：同上；纯文档变更跳过（paths-ignore）
+#   - pull_request → main：所有路径均运行基础检查，设备选择由 ui-prepare 验证
 #   - push tag v*：仅“创建型 push”可进入现有 release job（排除手动 tag dispatch/强制更新/删除）
 #   - schedule：每周完整 UI 矩阵（圆屏/方屏手表 + 小屏/标准手机）
 #   - workflow_dispatch：无凭据手动回归 CI（ui_devices）；官网手动部署输入仅允许可信 main
@@ -25,11 +25,6 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
-    # PR 只跳过纯文档变更；push/tag 不加 paths 过滤，避免影响发版判断
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'site/**'
   schedule:
     # 每周日 18:00 UTC（周一 02:00 Asia/Shanghai）跑完整 4 设备矩阵
     - cron: '0 18 * * 0'
@@ -192,6 +187,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has_ui: ${{ steps.matrix.outputs.has_ui }}
+      ui_scope: ${{ steps.matrix.outputs.ui_scope }}
       cache_pilot: ${{ steps.cache-scope.outputs.decision }}
     steps:
       - name: 检出代码

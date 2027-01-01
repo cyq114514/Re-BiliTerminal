@@ -368,9 +368,9 @@ def check_triggers(spec):
     pr = triggers.get("pull_request") if isinstance(triggers.get("pull_request"), dict) else {}
     if pr.get("branches") != ["main"]:
         problems.append("pull_request branches must be exactly main")
-    if pr.get("paths-ignore") != ["docs/**", "**.md", "site/**"]:
-        problems.append("pull_request paths-ignore changed")
-    if set(pr) != {"branches", "paths-ignore"}:
+    if "paths-ignore" in pr or "paths" in pr:
+        problems.append("PR paths must never suppress L1")
+    if set(pr) != {"branches"}:
         problems.append("unexpected pull_request trigger keys")
     dispatch = triggers.get("workflow_dispatch") if isinstance(triggers.get("workflow_dispatch"), dict) else {}
     inputs = dispatch.get("inputs") if isinstance(dispatch.get("inputs"), dict) else {}
@@ -900,6 +900,14 @@ class StopgapContractTests(unittest.TestCase):
             spec["on"]["pull_request"]["branches"] = ["main", "dev"]
         mutations["extra PR targets"] = extra_pr_targets
 
+        def omit_document_pr(spec):
+            spec["on"]["pull_request"]["paths-ignore"] = ["docs/**", "**.md", "site/**"]
+        mutations["omit documentation PRs"] = omit_document_pr
+
+        def restrict_to_app_paths(spec):
+            spec["on"]["pull_request"]["paths"] = ["app/**"]
+        mutations["limit L1 to app"] = restrict_to_app_paths
+
         def extra_push_targets(spec):
             spec["on"]["push"]["branches"] = ["main", "release"]
         mutations["extra push targets"] = extra_push_targets
@@ -1037,7 +1045,7 @@ class StopgapContractTests(unittest.TestCase):
             step["run"] = str(step["run"]).replace(" update.json ", " ")
         mutations["omit update.json from cleanup"] = remove_update_json_cleanup
 
-        self.assertEqual(50, len(mutations))
+        self.assertEqual(52, len(mutations))
         for name, mutate in mutations.items():
             spec = load()
             mutate(spec)

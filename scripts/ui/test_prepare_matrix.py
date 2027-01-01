@@ -2,10 +2,12 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("prepare-matrix.py")
 COMMIT = "1" * 40
@@ -28,7 +30,7 @@ def push_payload(message="test: exercise both watches\n\n[watch-regression]", **
 
 
 class PrepareMatrixTest(unittest.TestCase):
-    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None, scope=None):
+    def run_matrix(self, event="push", ref="main", payload=None, inputs="", sha=COMMIT, cwd=None, scope=None, return_scope=False):
         with tempfile.TemporaryDirectory() as temporary:
             event_file = Path(temporary) / "event.json"
             output_file = Path(temporary) / "output"
@@ -45,7 +47,7 @@ class PrepareMatrixTest(unittest.TestCase):
             output = dict(line.split("=", 1) for line in output_file.read_text(encoding="utf-8").splitlines())
         devices = [item["id"] for item in json.loads(output["matrix"])["include"]]
         self.assertEqual("true" if devices else "false", output["has_ui"])
-        return devices
+        return (devices, output["ui_scope"]) if return_scope else devices
 
     def test_device_gate_shares_logic_and_does_not_write_job_output(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -184,6 +186,198 @@ class PrepareMatrixTest(unittest.TestCase):
                     self.assertEqual(ALL, matrix(m=COMMIT))  # wrong checkout
                 self.assertEqual(NORMAL, self.run_matrix(payload=push_payload("ordinary"),
                                                          cwd=root, scope=(base, head)))
+
+
+    def test_l1_trigger_never_filters_pr_paths(self):
+        import yaml
+        document = SCRIPT.parents[2] / ".github/workflows/ci.yml"
+        spec = yaml.load(document.read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual({"branches": ["main"]}, spec["on"]["pull_request"])
+        for job in ("checks", "build", "unit-test"):
+            self.assertNotIn("if", spec["jobs"][job])
+        self.assertEqual("[build, ui-prepare]".strip("[]").split(", "),
+                         spec["jobs"]["ui-smoke"]["needs"])
+
+    def test_previously_excluded_plain_doc_must_have_exact_frozen_proof(self):
+        # Tests operate on actual git objects and a depth-2 checkout, not a
+        # mocked changed-files list, including old filter's 300 path boundary.
+        for kind, expected in (
+            ("plain", []),
+            ("plain-unicode", []),
+            ("mixed", PR),
+            ("governance", ALL),
+            ("unknown-doc", ALL),
+            ("unknown-leaf", ALL),
+            ("site", ALL),
+            ("rename", ALL),
+            ("delete", ALL),
+            ("symlink", ALL),
+            ("executable", ALL),
+            ("many", ALL),
+            ("fork", ALL),
+            ("event-missing", ALL),
+            ("event-wrong-count", ALL),
+            ("event-stale-head", ALL),
+            ("multicommit", ALL),
+            ("merge-tree-changed", ALL),
+            ("watch-token", PR + ["square-watch"]),
+            ("watch-token-show-failed", ALL),
+            ("watch-token-show-empty", ALL),
+            ("watch-token-show-wrong", ALL),
+            ("plain-show-failed", ALL),
+            ("plain-show-parents-failed", ALL),
+            ("raw-truncated", ALL),
+            ("raw-invalid-utf8", ALL),
+            ("raw-invalid-utf8-show-wrong", ALL),
+            ("raw-no-trailing-newline", []),
+            ("raw-marker-no-trailing-newline", PR + ["square-watch"]),
+            ("raw-marker-no-trailing-newline-show-failed", ALL),
+            ("raw-marker-no-trailing-newline-show-wrong", ALL),
+            ("raw-control-byte", ALL),
+            ("raw-unknown-encoding", ALL),
+            ("config", ALL),
+        ):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as shallow:
+                root = Path(repo)
+                def git(*args, directory=root):
+                    return subprocess.check_output(["git", *args], cwd=directory, text=True,
+                                                   stderr=subprocess.DEVNULL).strip()
+                def put(path, contents):
+                    file = root / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(contents, encoding="utf-8")
+                git("init", "-q", "-b", "main")
+                git("config", "user.email", "test@example.invalid")
+                git("config", "user.name", "Test")
+                put("docs/README.md", "before\n")
+                put("docs/modules/player.md", "before\n")
+                put("app/src/main/example.txt", "before\n")
+                git("add", ".")
+                git("commit", "-qm", "base")
+                base = git("rev-parse", "HEAD")
+                git("checkout", "-qb", "topic")
+                put("docs/README.md", "after\n")
+                put("docs/audit/ci-2.1-baseline-20261231.md", "new report\n")
+                if kind == "mixed":
+                    put("app/src/main/example.txt", "changed\n")
+                elif kind == "governance":
+                    put("AGENTS.md", "review policy\n")
+                elif kind == "unknown-doc":
+                    put("docs/development/ci.md", "policy\n")
+                elif kind == "unknown-leaf":
+                    put("docs/modules/agent-policy.md", "unknown leaf\n")
+                elif kind == "site":
+                    put("site/main.js", "change\n")
+                elif kind == "rename":
+                    (root/"docs/modules/player.md").rename(root/"docs/modules/settings.md")
+                elif kind == "delete":
+                    (root/"docs/modules/player.md").unlink()
+                elif kind == "symlink":
+                    (root/"docs/modules/network.md").symlink_to("../../app/src/main/example.txt")
+                elif kind == "executable":
+                    (root/"docs/README.md").chmod(0o755)
+                elif kind == "many":
+                    for i in range(300):
+                        put(f"docs/audit/ci-2.1-baseline-{20260101+i}.md", "report\n")
+                elif kind == "config":
+                    put(".github/workflows/ci.yml", "change\n")
+                git("add", "-A")
+                if kind.startswith("watch-token"):
+                    git("commit", "-qm", "docs", "-m", "[watch-regression]")
+                else:
+                    git("commit", "-qm", "文档更新" if kind == "plain-unicode" else "docs")
+                if kind.startswith("raw-") and kind != "raw-truncated":
+                    # A real commit object with a valid hash but a malformed or
+                    # non-standard message. Keep its direct parent and tree.
+                    raw_commit = subprocess.check_output(["git", "cat-file", "commit", "HEAD"], cwd=root)
+                    header, _, body = raw_commit.partition(b"\n\n")
+                    if kind.startswith("raw-invalid-utf8"):
+                        body = b"docs \xff\n"
+                    elif kind == "raw-no-trailing-newline":
+                        body = b"docs"
+                    elif kind.startswith("raw-marker-no-trailing-newline"):
+                        body = b"docs\n\n[watch-regression]"
+                    elif kind == "raw-control-byte":
+                        body = b"docs \x1b\n"
+                    else:
+                        header += b"\nencoding ISO-8859-1"
+                    malformed = header + b"\n\n" + body
+                    oid = subprocess.check_output(["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+                                                  cwd=root, input=malformed).decode("ascii").strip()
+                    git("reset", "-q", "--hard", oid)
+                if kind == "multicommit":
+                    put("docs/modules/player.md", "second commit\n")
+                    git("add", "-A")
+                    git("commit", "-qm", "another")
+                head = git("rev-parse", "HEAD")
+                git("checkout", "-q", "main")
+                git("merge", "-q", "--no-ff", "-m", "merge", "topic")
+                if kind == "merge-tree-changed":
+                    put("docs/modules/player.md", "merge-only change\n")
+                    git("add", "-A")
+                    git("commit", "--amend", "--no-edit", "-q")
+                merge = git("rev-parse", "HEAD")
+                count = len(git("diff", "--no-renames", "--name-only", base, merge).splitlines())
+                identity = {"full_name": "owner/repo", "id": 42}
+                payload = {
+                    "action": "synchronize", "number": 42, "repository": identity,
+                    "pull_request": {
+                        "number": 42, "state": "open", "changed_files": count,
+                        "base": {"ref": "main", "sha": base, "repo": identity},
+                        "head": {"ref": "topic", "sha": head,
+                                 "repo": {"full_name": "other/repo", "id": 43} if kind == "fork" else identity},
+                    },
+                }
+                if kind == "event-missing":
+                    payload = None
+                elif kind == "event-wrong-count":
+                    payload["pull_request"]["changed_files"] = count + 1
+                elif kind == "event-stale-head":
+                    payload["pull_request"]["head"]["sha"] = base
+                shallow_root = Path(shallow) / "checkout"
+                # file:// explicitly asks Git to respect the shallow boundary,
+                # rather than treating this as a local full clone.
+                subprocess.run(["git", "clone", "-q", "--depth=2", "--no-tags",
+                                root.as_uri(), str(shallow_root)], check=True)
+                self.assertEqual(merge, git("rev-parse", "HEAD", directory=shallow_root))
+                # Use real git for every operation except the deliberately
+                # injected read failure/incorrect output. In particular, the
+                # raw marker tests use the authentic, unchanged commit object.
+                test_path = os.environ["PATH"]
+                if "-show-" in kind or kind == "raw-truncated":
+                    real_git = shutil.which("git")
+                    self.assertIsNotNone(real_git)
+                    shim_dir = Path(shallow) / "git-shim"
+                    shim_dir.mkdir()
+                    shim = shim_dir / "git"
+                    shim.write_text(f"""#!{sys.executable}
+import os, subprocess, sys
+mode = {kind!r}
+real = {real_git!r}
+args = sys.argv[1:]
+if args[:3] == ["show", "-s", "--format=%B"]:
+    if mode.endswith("show-failed"):
+        sys.exit(73)
+    if mode.endswith("show-empty"):
+        sys.exit(0)
+    if mode.endswith("show-wrong"):
+        print("docs")
+        sys.exit(0)
+if args[:3] == ["show", "-s", "--format=%H %P"] and mode.endswith("show-parents-failed"):
+    sys.exit(73)
+if args[:2] == ["cat-file", "commit"] and mode == "raw-truncated":
+    raw = subprocess.check_output([real, *args])
+    sys.stdout.buffer.write(raw.split(b"\\n\\n", 1)[0])
+    sys.exit(0)
+os.execv(real, [real, *args])
+""", encoding="utf-8")
+                    shim.chmod(0o755)
+                    test_path = str(shim_dir) + os.pathsep + os.environ["PATH"]
+                with patch.dict(os.environ, {"PATH": test_path}):
+                    actual, scope = self.run_matrix(event="pull_request", ref="42/merge",
+                        payload=payload, sha=merge, cwd=shallow_root, scope=(base, head), return_scope=True)
+                self.assertEqual(expected, actual)
+                self.assertEqual("NOT_REQUIRED" if not expected else "SELECTED", scope)
 
     def test_pr_tag_schedule_and_dispatch_are_unchanged(self):
         event_data = push_payload()
