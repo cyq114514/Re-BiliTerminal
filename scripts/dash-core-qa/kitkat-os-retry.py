@@ -28,9 +28,10 @@ import sys
 import time
 from pathlib import Path
 
+import device_budget
+
 
 MARKER = b"OS_INFRA_FAILURE: android.process.acore\n"
-BOOT_TIMEOUT = 900
 SERIAL = re.compile(r"emulator-(\d+)")
 
 
@@ -429,7 +430,7 @@ def restart_emulator(
             observation = _observe_shutdown_start(env, emulator, port, avd)
         except Exception:
             pass
-    deadline = monotonic() + 120
+    deadline = monotonic() + device_budget.SHUTDOWN_SECONDS
     try:
         kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=20).returncode
@@ -467,6 +468,11 @@ def restart_emulator(
     log_path = root / "kitkat-os-retry" / (shard + "-attempt2-emulator.log")
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "wb") as log:
+        # The actual shutdown may have spent a different amount than its cap.
+        # Recompute now, after old guest closure; spawning cannot reset the
+        # computed deadline. Limit each probe to the *remaining* boot window.
+        stamp = monotonic()
+        deadline = stamp + device_budget.authorize(env, "19", shard, "respawn")
         process = popen(
             [
                 str(emulator),
@@ -483,8 +489,7 @@ def restart_emulator(
             env=env,
             start_new_session=True,
         )
-        deadline = monotonic() + BOOT_TIMEOUT
-        while monotonic() < deadline:
+        while (remaining := deadline - monotonic()) > 0:
             if process.poll() is not None:
                 tail = log_path.read_text(errors="replace").splitlines()[-20:]
                 raise RuntimeError(
@@ -496,19 +501,21 @@ def restart_emulator(
                     env=env,
                     capture_output=True,
                     text=True,
-                    timeout=20,
+                    timeout=min(20, remaining),
                 )
             except subprocess.TimeoutExpired:
                 state = None
+            if monotonic() >= deadline:
+                raise RuntimeError("KitKat retry emulator boot timed out")
             if state is not None and state.returncode == 0 and state.stdout.strip() == "1":
                 break
-            sleep(2)
+            sleep(min(2, max(0, deadline - monotonic())))
         else:
             raise RuntimeError("KitKat retry emulator boot timed out")
 
         # Match the android-emulator-runner defaults that the fresh guest lost.
         run(
-            _adb(serial, "shell", "input", "keyevent", "82"),
+            _adb(serial, "shell", "input", "keyevent", "82"), timeout=10,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -519,7 +526,7 @@ def restart_emulator(
             "animator_duration_scale",
         ):
             run(
-                _adb(serial, "shell", "settings", "put", "global", setting, "0.0"),
+                _adb(serial, "shell", "settings", "put", "global", setting, "0.0"), timeout=10,
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -561,11 +568,13 @@ def retry_once(
     move(str(attempt), str(archive))
     print(
         "[kitkat-os-retry] %s: OS_INFRA_FAILURE archived at %s; "
-        "starting one fresh guest for the single retry" % (shard, archive),
+        "checking fresh guest admission for the single retry" % (shard, archive),
         flush=True,
     )
     try:
+        device_budget.authorize(env, "19", shard, "restart")
         restart_fn(env, shard, base)
+        device_budget.authorize(env, "19", shard, "fence")
     except Exception as error:  # Keep the failed run, but never mask the reason.
         print("[kitkat-os-retry] %s: fresh guest unavailable: %s" % (shard, error), flush=True)
         return 1

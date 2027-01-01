@@ -181,7 +181,7 @@ class CoverFixtureTest(unittest.TestCase):
         self.assertRegex(workflow,r"(?ms)^  device:\n(?:(?!^  \w).)*?timeout-minutes:\s*38")
         runner=(HERE/"run-device.sh").read_text()
         self.assertIn('python3 -B "$script/cover_fixture.py" create "$priv/au.m4a" "$priv/au-cover-motion.m4a"',runner)
-        self.assertIn('timeout -k 5s "${cover_timeout}s" adb shell am instrument',runner)
+        self.assertIn('timeout --foreground -k 5s "${cover_timeout}s" adb shell am instrument',runner)
         self.assertIn('python3 -B "$script/cover_fixture.py" lifecycle "$out/au-round-animation-logcat.txt"',runner)
         self.assertEqual(runner.count("cover_fixture.py\" create"),1)
         self.assertIn('-c copy -movflags +faststart "$priv/au.m4a"',runner)
