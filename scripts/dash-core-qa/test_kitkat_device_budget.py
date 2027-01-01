@@ -34,7 +34,11 @@ case "$*" in
   "-s emulator-5554 logcat "*)
     echo 'phase=COVER_START_ACTIVITY_ENTER mono=987'
     echo 'phase=COVER_PRIVATE mono=987'
-    echo 'unexpected title' ;;
+    echo 'launch=CALL mono=1234 pid=42 intent=12 native=34 queue=56 generation=78 runner=ACTIVITY_WAIT main=IJK'
+    echo 'launch=CALL mono=1234 pid=42 intent=12 native=34 queue=56 generation=78 runner=ACTIVITY_WAIT main=IJK private'
+    echo 'launch=CALL mono=1234 pid=42 intent=12 native=34 queue=56 generation=78 runner=ACTIVITY_WAIT main=SECRET'
+    echo 'unexpected title'
+    printf '%s' 'launch=CALL mono=1234 pid=42 intent=12 native=34 queue=56 generation=78 runner=ACTIVITY_WAIT main=IJK' ;;
   *"musicAnimations 1"*)
     echo 'PASS AU-ANIMATION api=28 shape=round'
     echo 'INSTRUMENTATION_CODE: -1'
@@ -173,7 +177,8 @@ echo "package: name='$p'"
             self.assertEqual((self.root / "calls").read_text(), "restore\n")
             self.assertEqual((self.root / "env").read_text(), "" if interrupt else "DASH_AU_EXHAUSTED=true\n")
             self.assertEqual((self.out / "animation-phases.txt").read_text(),
-                             "phase=COVER_START_ACTIVITY_ENTER mono=987\n")
+                             "phase=COVER_START_ACTIVITY_ENTER mono=987\n"
+                             "launch=CALL mono=1234 pid=42 intent=12 native=34 queue=56 generation=78 runner=ACTIVITY_WAIT main=IJK\n")
             anim = (self.out / "au-round-animation.txt").read_text()
             self.assertIn("INSTRUMENTATION_CODE: -1", anim)
             self.assertEqual(anim.count("PASS AU-ANIMATION"), 1)

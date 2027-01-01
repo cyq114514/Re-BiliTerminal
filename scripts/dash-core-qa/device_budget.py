@@ -28,6 +28,13 @@ COVER_CLEANUP_RETURNED COVER_AFTER WRAPPED_BEFORE WRAPPED_NATIVE_READY WRAPPED_P
 """.split())
 
 
+STACK = rb"(?:NA|BINDER|ACTIVITY_WAIT|START|STATUS|POLL|IJK|PLAYER|LAUNCH|UNKNOWN)"
+LAUNCH = re.compile(
+    rb"launch=(?:BOUND|ENTER_SEND|ENTER_SENT|CALL|RETURN|EXIT_SEND|EXIT_SENT|STATUS_ERROR)"
+    rb" mono=[0-9]{1,19} pid=[1-9][0-9]{0,9} intent=-?[0-9]{1,10} native=-?[0-9]{1,10}"
+    rb" queue=[0-9]{1,19} generation=[0-9]{1,10} runner=" + STACK + rb" main=" + STACK)
+
+
 def cancel(signum, _frame):
     global cancelled
     cancelled = signum
@@ -76,9 +83,9 @@ def recover(state, api, out):
             print(f"AU_HOST phases rc={rc}", flush=True)
             raw.seek(0)
             with (out / "animation-phases.txt").open("xb") as dest:
-                for line in raw.read(65536).splitlines():
+                for line in raw.read(65536).split(b"\n")[:-1]:
                     match = re.fullmatch(rb"phase=([A-Z_]+) mono=[0-9]{1,19}", line)
-                    if match and match[1] in PHASES:
+                    if (match and match[1] in PHASES) or LAUNCH.fullmatch(line):
                         dest.write(line + b"\n")
 
 

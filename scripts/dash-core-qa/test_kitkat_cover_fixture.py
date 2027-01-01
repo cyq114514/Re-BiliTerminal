@@ -190,7 +190,10 @@ class CoverFixtureTest(unittest.TestCase):
                            ("MIN_REMAINING",cover.INITIAL_REMAINING_MS)):
             self.assertIn(f"COVER_{name}_MS={value}L",java)
         scope=java.split("private static void runCoverFixture(",1)[1].split("private static String selectedLyricText",1)[0]
-        order=["IjkMediaPlayer expected=pinCoverFixture(inst,item)","inst.startActivitySync",
+        order=["CoverOwnerState lease=pinCoverFixture(inst,item)","IjkMediaPlayer expected=lease.current",
+               "Intent launch=new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)",
+               "CoverTrace.begin(launch,lease)",'CoverTrace.mark(trace,"CALL")',"inst.startActivitySync(launch)",
+               'CoverTrace.mark(trace,"RETURN")',"requireWatchViewport(player)",
                "verifyRoundCoverMotion(inst,player,prefs,ctx,expected)",
                'coverNativeClock(inst,expected,true,"round page closed")',
                "verifySquareCoverMotion(inst,prefs,ctx,expected)"]
