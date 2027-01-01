@@ -20,6 +20,71 @@ LIBS = {"libc", "libart", "libhwui", "libandroid_runtime", "libskia", "libbinder
 PID = r"([1-9][0-9]{0,6})"
 
 
+
+def round_gc_relpcs(raw, pid, logger, header, signal_line):
+    """Red-only hint: four module-relative PCs, never an ELF match or a test receipt."""
+    unknown = "UNKNOWN"
+    if not re.fullmatch(r"signal 11 \(SIGSEGV\), code -?[0-9]{1,3} \([A-Z][A-Z0-9_]{0,31}\), "
+                        r"fault addr (?:0x[0-9a-f]{1,8}|[0-9a-f]{8}|--------|\(nil\))", signal_line):
+        return unknown
+    rows = raw.replace("\r\n", "\n").split("\n")
+    checkpoint = re.compile(r"I/HiwearAutoStep *\( *"+re.escape(pid)+r"\): round disabled-badge")
+    positions = [i for i, line in enumerate(rows) if checkpoint.fullmatch(line)]
+    if len(positions) != 1 or rows[-1] != "":
+        return unknown
+    # Unlike the old coarse classification, keep physical log record boundaries:
+    # never join frames across a malformed/foreign line that a filter ignored.
+    record = re.compile(r"[IF]/DEBUG *\( *"+re.escape(logger)+r"\): ([ -~]{0,1024})")
+    messages = []
+    for line in rows[positions[0]+1:-1]:
+        if line in ("--------- beginning of main", "--------- beginning of system",
+                    "--------- beginning of crash") and not messages:
+            continue
+        item = record.fullmatch(line)
+        if not item:
+            return unknown
+        messages.append(item[1])
+    heads = [i for i, msg in enumerate(messages) if msg.lstrip().startswith("pid:")]
+    if len(heads) != 1 or messages[heads[0]] != header:
+        return unknown
+    # Frames have debuggerd's logger PID, not a second target TID. Use only the
+    # initial crashing-thread header and refuse inserted/repeated thread markers.
+    if any(re.match(r"\s*(?:pid|tid|thread)\b", msg, re.I) for i,msg in enumerate(messages)
+           if i != heads[0]):
+        return unknown
+    if messages[heads[0]+1:heads[0]+2] != [signal_line]:
+        return unknown
+    if [msg for msg in messages if msg.lstrip().startswith("signal ")] != [signal_line]:
+        return unknown
+    blocks = [i for i,msg in enumerate(messages) if msg.strip() == "backtrace:"]
+    if len(blocks) != 1 or blocks[0] <= heads[0]+1 or messages[blocks[0]] != "backtrace:":
+        return unknown
+    # Between the primary signal and its backtrace the Android 5 x86 formatter
+    # may emit blank rows and register rows. Do not cross a secondary thread,
+    # free text, or another debuggerd section. Nothing here is ever exported.
+    reg = r"(?:eax|ebx|ecx|edx|esi|edi|ebp|esp|eip|eflags|flags|efl|e?cs|e?ds|e?es|e?fs|e?gs|e?ss|xcs|xds|xes|xfs|xgs|xss|orig_eax)"
+    regs = re.compile(r"\s*"+reg+r" +[0-9a-f]{4,8}(?: +"+reg+r" +[0-9a-f]{4,8}){0,7} *")
+    if any(msg.strip() and not regs.fullmatch(msg) for msg in messages[heads[0]+2:blocks[0]]):
+        return unknown
+    stack = messages[blocks[0]+1:]
+    low = [m[1] for msg in messages if (m := re.match(r" *#0([0-3]) +pc\b", msg))]
+    if len(stack) < 5 or low != list("0123"):
+        return unknown
+    # Require a completed first four-frame block; never allow a truncated fourth frame.
+    if not (re.match(r" +#04 +pc +[0-9a-f]{8} +/", stack[4]) or
+            stack[4] in ("", "stack:")):
+        return unknown
+    pcs = []
+    for i, msg in enumerate(stack[:4]):
+        m = re.fullmatch(r" +#0"+str(i)+r" +pc +([0-9a-f]{8}) +/system/lib/libart\.so"
+                         r"(?: +\(art::[A-Za-z_~][A-Za-z0-9_:<>, *&().+~\[\]-]{0,384}\))?", msg)
+        # Reject null/large values even in syntactically valid rows; this ceiling
+        # is a conservative disclosure limit, not evidence of any ELF's extent.
+        if not m or not 0 < int(m[1], 16) < 0x01000000:
+            return unknown
+        pcs.append(m[1])
+    return ",".join(pcs)
+
 def classify(result, suite, raw):
     if suite not in ("hiwear-auto-square", "hiwear-auto-round") or len(raw) > 1048576 or not raw.endswith("\n"):
         return
@@ -90,9 +155,18 @@ def classify(result, suite, raw):
                         if scope:
                             gc_scopes.append(str(i)+"-"+scope[1].lower())
                     break
+    identity = ""
+    if (suite == "hiwear-auto-round" and phase == "disabled-badge" and thread == "gc"
+            and signals[0].startswith("signal 11 (SIGSEGV),")):
+        envelope = (b"INSTRUMENTATION_RESULT: shortMsg=Native crash\n"
+                    b"INSTRUMENTATION_RESULT: longMsg=Native crash: Segmentation fault\n"
+                    b"INSTRUMENTATION_CODE: 0\n")
+        paired = isinstance(result, bytes) and result.endswith((envelope, envelope.replace(b"\n", b"\r\n")))
+        value = round_gc_relpcs(raw, pid, logger, header, signals[0]) if paired else "UNKNOWN"
+        identity = " relpc4="+value+" exactElf=UNKNOWN"
     return (summary + (" libs="+",".join(frames) if frames else "")
             + (" art="+",".join(categories) if categories else "")
-            + (" gcScope="+",".join(gc_scopes) if gc_scopes else ""))
+            + (" gcScope="+",".join(gc_scopes) if gc_scopes else "") + identity)
 
 
 def collect(result, suite):
