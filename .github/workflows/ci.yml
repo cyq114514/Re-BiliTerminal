@@ -217,6 +217,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  site-test:
+    name: 官网离线行为检查
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 下载页与崩溃控制台
+        run: |
+          node --test scripts/test-site.mjs
+          node scripts/test-console.mjs
+
   # Job D0：普通 PR 跑圆屏+小屏；UI 证据共用路径改动跑四档；main 默认跑标准手机+方屏。
   # schedule / workflow_dispatch 跑完整矩阵；tag 为空（发版链不跑 UI）。
   ui-prepare:

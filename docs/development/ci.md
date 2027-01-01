@@ -23,6 +23,7 @@ checks     规范与环境检查        只读脚本，不编译
 build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
 lint-report 仅 PR 的 Debug lint 报告（非严格检查）
+site-test  仅 PR 的下载页与控制台离线检查
 ui-prepare 生成 UI 设备矩阵        PR 按候选选择 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
 cache-pilot 部分 PR 的离线缓存试点
@@ -39,6 +40,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 | `build` | 全部触发 | 30m | `./gradlew :app:assembleDebug --stacktrace` | 编译失败（环境或代码） |
 | `unit-test` | 全部触发 | 25m | `./gradlew :app:testDebugUnitTest --stacktrace`；汇总 XML；上传报告 | 测试失败（真实代码缺陷或测试代码缺陷） |
 | `lint-report` | PR | 25m | `:app:lintReportDebug`、汇总、上传 XML 与 HTML | 扫描或报告处理失败。发现问题在 Summary 中单列 |
+| `site-test` | PR | 5m | `node --test scripts/test-site.mjs`、`node scripts/test-console.mjs` | 下载链接、快照提示或控制台离线断言失败 |
 | `ui-prepare` | 非 tag | 5m | 按事件生成 AVD 矩阵（PR 圆屏+小屏；main 标准+方屏；schedule/dispatch 全部） | 矩阵脚本/事件分支错误 |
 | `ui-smoke` | 矩阵非空 | 40m/设备 | 独占 runner+AVD；安装 build artifact；执行 `UiSmokeTest`；上传截图/Logcat/XML/HTML/差异 | UI 失败或模拟器基础设施失败（报告区分） |
 | `release` | 仅可信仓库 `v*` tag 的创建型 `push`（排除手动 tag dispatch/强制更新/删除） | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；任一日常 job 失败或 tag 条件不符会阻止发布；同 tag 已有 Release 直接失败 |
@@ -52,7 +54,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 - `push` → `main`：完整日常 CI。
 - `push` → tag `v*`：日常 CI + 既有发布链；只有可信仓库的创建型 tag push 能满足 `release`/部署 job 的源码级条件（这不是真实权限执法）。
-- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM 与 lint 报告。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点功能仍需专项验证。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
+- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM 与 lint 报告。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点离线检查对所有 PR 运行，不覆盖真实浏览器、代理及部署。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
 - `check-tests.sh` 原主 CI 检查仍阻塞。新增的全工作流 YAML 检查默认告警，独立运行 `./scripts/check-tests.sh --strict-workflows` 将发现或无法验证的配置返回为失败。JVM 和设备测试中的 Ignore 文本命中均需人工复核。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动启动 `CI` 只做无凭据回归（`ui_devices` 筛 UI 设备），**不再包含签名测试包 `test-apk`**；tag dispatch 不进入 `release`。`deploy_netlify`/`deploy_pages` 仅允许可信 `main` 上的手动部署（保留紧急刷新文案能力）。

@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "cyq114514/Re-BiliTerminal"
-ORDINARY_JOBS = {"checks", "build", "unit-test", "lint-report", "ui-prepare", "ui-smoke", "cache-pilot"}
+ORDINARY_JOBS = {"checks", "build", "unit-test", "lint-report", "site-test", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
 PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
 SECRET_WORD_RE = re.compile(
@@ -757,6 +757,12 @@ class StopgapContractTests(unittest.TestCase):
         # 8192 bit-vectors collapse into 2048 distinct context classes, not 8192
         # independent real events and not a complete GitHub expression proof.
         self.assertEqual(2048, len(contexts))
+
+    def test_site_offline_only(self):
+        job = load()["jobs"]["site-test"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        self.assertEqual(["node --test scripts/test-site.mjs", "node scripts/test-console.mjs"],
+                         job["steps"][-1]["run"].splitlines())
 
     def test_pr_lint_reports(self):
         job = load()["jobs"]["lint-report"]
