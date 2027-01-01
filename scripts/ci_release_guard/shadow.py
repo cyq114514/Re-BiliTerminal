@@ -5,10 +5,23 @@ from dataclasses import dataclass
 REPO = "cyq114514/Re-BiliTerminal"
 MAIN = "refs/heads/main"
 PACKAGE = "com.RobinNotBad.BiliClient.re"
+OFFICIAL_SIGNER_SHA256 = "8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75"
 ENV = {"qa": "private-signed-qa", "new": "production-release",
        "repair": "production-release", "pages": "github-pages", "netlify": "netlify-production"}
 SITE = {"pages": "https://cyq114514.github.io/Re-BiliTerminal/",
         "netlify": "https://re-biliterminal.netlify.app"}
+# Aligned with #355/#363 least-privilege token scopes per purpose.
+PERMISSIONS = {
+    "qa": {"contents": "read"},
+    "new": {"contents": "write"},
+    "repair": {"contents": "write"},
+    "netlify": {"contents": "read"},
+    "pages": {"contents": "read", "pages": "write", "id-token": "write"},
+}
+REQUIRED_RC_GATES = frozenset((
+    "checks", "build", "unit-test", "ui-smoke",
+    "dash-compat", "legacy-compat", "release-resource-smoke",
+))
 
 
 @dataclass(frozen=True)
@@ -18,6 +31,10 @@ class Result:
     @property
     def authorizes_any_action(self):
         return False
+
+    @property
+    def shadow_only(self):
+        return True
 
 
 # Proposed paths only: none is a live workflow in this change.
@@ -29,35 +46,41 @@ WORKFLOW = {mode: ".github/workflows/ci21-" + name + ".yml" for mode, name in {
 FLAGS = frozenset(("raw_uploaded", "signing_credentials_used", "site_credentials_used",
                    "release_write_granted"))
 AUTH_COMMON = frozenset(("canonical_repo", "target", "tree", "current_main", "current_main_tree",
-                         "workflow_path", "workflow_sha", "protected_source", "target_in_main",
+                         "workflow_id", "workflow_path", "workflow_sha", "run_id", "attempt",
+                         "permissions", "protected_source", "target_in_main",
                          "collected_at", "max_age_seconds", "rc", "tag", "version_name", "version_code",
                          "signer", "protected_environment", "reviewed", "grant", "grant_unused",
                          "grant_issued_at", "grant_expires_at")) | FLAGS
 OBS_COMMON = frozenset(("mode", "repository", "event", "ref", "tag_transition", "event_sha",
-                        "workflow_path", "workflow_sha", "checkout_sha", "checkout_tree",
-                        "run_id", "attempt", "rc", "package", "signer", "version_name",
+                        "workflow_id", "workflow_path", "workflow_sha", "checkout_sha", "checkout_tree",
+                        "run_id", "attempt", "permissions", "rc", "package", "signer", "version_name",
                         "version_code", "environment", "delivery")) | FLAGS
 PUBLISHED_AUTH = frozenset(("release_lookup", "peeled_tag_sha", "published", "approved_historical_tag"))
 SITE_AUTH = PUBLISHED_AUTH | frozenset(("site_source", "site_identifier", "provider_site_digest",
-                                      "latest_release_id"))
-SITE_OBS = frozenset(("published", "site_sha", "site_identifier", "provider_site_digest"))
+                                      "latest_release_id", "upstream_release_run"))
+SITE_OBS = frozenset(("published", "site_sha", "site_identifier", "provider_site_digest",
+                      "upstream_release_run"))
 MODE_AUTH = {
     "qa": frozenset(("installed", "qa_artifact", "private_delivery")),
-    "new": frozenset(("release_lookup", "peeled_tag_sha", "previous", "new_assets")),
+    "new": frozenset(("release_lookup", "peeled_tag_sha", "previous", "new_assets", "publish_mode")),
     "repair": PUBLISHED_AUTH | frozenset(("repair_artifact",)),
     "pages": SITE_AUTH,
     "netlify": SITE_AUTH | frozenset(("recorder_status", "pending_since_recorder")),
 }
 MODE_OBS = {
     "qa": frozenset(("install_over_with_data", "signed_digest", "ciphertext_digest", "private_delivery")),
-    "new": frozenset(("signed_digest", "update_digest")),
+    "new": frozenset(("signed_digest", "update_digest", "publish_mode")),
     "repair": frozenset(("published", "signed_digest", "update_digest")),
     "pages": SITE_OBS,
     "netlify": SITE_OBS,
 }
-RC_FIELDS = frozenset(("state", "sha", "tree", "run_id", "attempt", "completed_at",
-                       "gate_digest", "build_config", "build_manifest", "unsigned_apk"))
-PUBLISHED_FIELDS = frozenset(("tag", "sha", "code", "id", "apk", "update_json", "rc_digest"))
+RC_FIELDS = frozenset(("state", "sha", "tree", "workflow_id", "run_id", "attempt", "completed_at",
+                       "gate_digest", "build_config", "build_manifest", "artifact_digest",
+                       "unsigned_apk", "gates", "latest_for_candidate"))
+PUBLISHED_FIELDS = frozenset(("tag", "sha", "code", "id", "release_workflow_id",
+                              "release_run_id", "release_attempt", "apk", "update_json", "rc_digest"))
+UPSTREAM_RELEASE_FIELDS = frozenset(("workflow_id", "workflow_path", "run_id", "attempt",
+                                     "conclusion", "target_sha", "target_tree", "tag"))
 
 
 def _hex(value, size):
@@ -120,8 +143,9 @@ def approval_binding(authority, observation):
     fields = (
         mode, REPO, a["target"], a["tree"], a["current_main"], a["current_main_tree"],
         a["tag"], PACKAGE, a["version_name"], a["version_code"], a["signer"],
-        a["protected_environment"], a["workflow_path"], a["workflow_sha"],
-        o["event"], o["ref"], o["event_sha"], o["tag_transition"], o["run_id"], o["attempt"],
+        a["protected_environment"], a["workflow_id"], a["workflow_path"], a["workflow_sha"],
+        a["run_id"], a["attempt"], a["permissions"],
+        o["event"], o["ref"], o["event_sha"], o["tag_transition"], o["workflow_id"], o["run_id"], o["attempt"],
         a["grant_issued_at"], a["grant_expires_at"], a["max_age_seconds"], a["rc"],
         # Mode-specific intent covers old and new release IDs/digests, package and recipient
         # receipt, immutable device/build receipts, and the exact site/source if applicable.
@@ -149,33 +173,45 @@ def _evaluate(a, o, now):
     if not _time_ok(a["collected_at"], now, a["max_age_seconds"]):
         return "HOLD_STALE_SNAPSHOT"
     profile = _credential_profile(mode)
-    if any(not _exact(a[k], v) or not _exact(o[k], v) for k, v in profile.items()):
+    if (any(not _exact(a[k], v) or not _exact(o[k], v) for k, v in profile.items()) or
+            not _exact(a["permissions"], PERMISSIONS[mode]) or
+            not _exact(o["permissions"], PERMISSIONS[mode])):
         return "HOLD_CREDENTIAL_BOUNDARY"
 
     sha, main, tree = a["target"], a["current_main"], a["tree"]
     main_tree = a["current_main_tree"]
     site_mode = mode in SITE
-    if site_mode and type(a["site_source"]) is not tuple:
+    if site_mode and (type(a["site_source"]) is not tuple or len(a["site_source"]) != 2):
         return "HOLD_GIT_IDENTITY"
-    src, src_tree = a["site_source"] if site_mode else (sha, tree)
+    src, src_tree = a["site_source"] if site_mode else (main, main_tree)
     if (not all(_hex(v, 40) for v in (sha, main, tree, main_tree, src, src_tree, a["workflow_sha"])) or
             (sha == main and tree != main_tree)):
         return "HOLD_GIT_IDENTITY"
+    # Trusted controllers must always execute pinned trusted main scripts/checkouts,
+    # never a mutable tag or historical release checkout; release target/tag/artifacts stay bound to (sha, tree).
     if (a["canonical_repo"] != REPO or o["repository"] != REPO or
             a["protected_source"] is not True or a["target_in_main"] is not True or
+            not _pos(a["workflow_id"]) or not _pos(o["workflow_id"]) or o["workflow_id"] != a["workflow_id"] or
+            not _pos(a["run_id"]) or not _pos(a["attempt"]) or
+            not _pos(o["run_id"]) or not _pos(o["attempt"]) or
+            o["run_id"] != a["run_id"] or o["attempt"] != a["attempt"] or
             a["workflow_path"] != WORKFLOW[mode] or o["workflow_path"] != WORKFLOW[mode] or
-            o["workflow_sha"] != a["workflow_sha"] or o["checkout_sha"] != src or
-            o["checkout_tree"] != src_tree):
+            a["workflow_sha"] != main or o["workflow_sha"] != main or
+            o["checkout_sha"] != main or o["checkout_tree"] != main_tree):
         return "HOLD_PROVENANCE"
 
     # The independent collector must verify all lanes before issuing the RC receipt.
     # Neither a literal FULL_RC_PASS nor hashes are independent proof by themselves.
     r = a["rc"]
     if (not _schema(r, RC_FIELDS) or r["state"] != "FULL_RC_PASS" or (r["sha"], r["tree"]) != (sha, tree) or
+            not _pos(r["workflow_id"]) or not _pos(r["run_id"]) or not _pos(r["attempt"]) or
+            r["run_id"] == o["run_id"] or r["latest_for_candidate"] is not True or
+            not _schema(r["gates"], REQUIRED_RC_GATES) or
+            any(not _exact(v, "PASS") for v in r["gates"].values()) or
             not _pos(r["completed_at"]) or r["completed_at"] > a["collected_at"] or
             (not site_mode and not _time_ok(r["completed_at"], now, a["max_age_seconds"])) or
-            not _pos(r["run_id"]) or not _pos(r["attempt"]) or
-            not all(_hex(r[k], 64) for k in ("gate_digest", "build_config", "build_manifest", "unsigned_apk")) or
+            not all(_hex(r[k], 64) for k in ("gate_digest", "build_config", "build_manifest",
+                                             "artifact_digest", "unsigned_apk")) or
             not _exact(o["rc"], r)):
         return "HOLD_RC"
     if mode in ("new", "qa") and sha != main:
@@ -183,7 +219,7 @@ def _evaluate(a, o, now):
 
     tag, version, code, signer = a["tag"], a["version_name"], a["version_code"], a["signer"]
     if (type(version) is not str or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
-            or not _pos(code) or not _hex(signer, 64)):
+            or not _pos(code) or not _hex(signer, 64) or signer != OFFICIAL_SIGNER_SHA256):
         return "HOLD_PACKAGE_POLICY"
     normal_tag = "v" + version
     legacy = (mode in ("repair", "pages", "netlify") and type(tag) is str and
@@ -200,7 +236,7 @@ def _evaluate(a, o, now):
     # A real issuer must bind this exact immutable intent record, rather than copy new observations.
     env = ENV[mode]
     issued, expires = a["grant_issued_at"], a["grant_expires_at"]
-    if (not _pos(o["run_id"]) or not _pos(o["attempt"]) or o["environment"] != env or
+    if (o["environment"] != env or
             a["protected_environment"] != env or a["reviewed"] is not True or a["grant_unused"] is not True or
             not _time_ok(issued, now, a["max_age_seconds"]) or not _pos(expires) or
             not r["completed_at"] <= issued <= a["collected_at"] <= now < expires or
@@ -210,9 +246,11 @@ def _evaluate(a, o, now):
 
     event, ref, evsha = o["event"], o["ref"], o["event_sha"]
     manual = (event == "workflow_dispatch" and ref == MAIN and evsha == main and
-              a["workflow_sha"] == main and o["tag_transition"] == "none")
-    tag_push = (event == "push" and ref == "refs/tags/" + tag and evsha == sha and
-                o["tag_transition"] == "created" and a.get("peeled_tag_sha") == sha and a["workflow_sha"] == sha)
+              o["tag_transition"] == "none")
+    release_controller = (event == "workflow_dispatch" and ref == MAIN and evsha == main and
+                          o["tag_transition"] == "created" and a.get("peeled_tag_sha") == sha)
+    auto_deploy = (event == "workflow_run" and ref == MAIN and evsha == main and
+                   o["tag_transition"] == "created" and a.get("peeled_tag_sha") == sha)
     if mode == "qa":
         if not manual or o["delivery"] != "encrypted-recipient-only":
             return "HOLD_QA_BOUNDARY"
@@ -232,13 +270,15 @@ def _evaluate(a, o, now):
                                          receipt_digest=receipt["receipt_digest"])) or
                 not _hex(receipt["receipt_digest"], 64) or not _exact(o["private_delivery"], receipt)):
             return "HOLD_QA_DELIVERY"
-        if not _distinct_artifact_roles((r["unsigned_apk"],), (o["signed_digest"],),
-                                        (o["ciphertext_digest"],)):
+        if not _distinct_artifact_roles((r["gate_digest"],), (r["artifact_digest"],), (r["unsigned_apk"],),
+                                        (o["signed_digest"],), (o["ciphertext_digest"],)):
             return "HOLD_ARTIFACT_ROLES"
         return "MATCH_QA"
 
     if mode == "new":
-        if not tag_push or a["release_lookup"] != "verified_absent" or o["delivery"] != "official-release":
+        if (not release_controller or a["release_lookup"] != "verified_absent" or
+                a["publish_mode"] != "atomic_draft" or o["publish_mode"] != "atomic_draft" or
+                o["delivery"] != "official-release"):
             return "HOLD_NEW_RELEASE"
         # This repository has published versions; lack of a previous release isn't evidence of genesis.
         previous = a["previous"]
@@ -247,20 +287,24 @@ def _evaluate(a, o, now):
         if (not _hex(o["signed_digest"], 64) or not _hex(o["update_digest"], 64) or
                 not _exact(a["new_assets"], (sha, r["unsigned_apk"], o["signed_digest"], o["update_digest"]))):
             return "HOLD_NEW_ASSETS"
-        if not _distinct_artifact_roles((r["unsigned_apk"],), (o["signed_digest"],),
-                                        (o["update_digest"],)):
+        if not _distinct_artifact_roles((r["gate_digest"],), (r["artifact_digest"],), (r["unsigned_apk"],),
+                                        (o["signed_digest"],), (o["update_digest"],)):
             return "HOLD_ARTIFACT_ROLES"
         return "MATCH_NEW"
     if mode == "repair":
         if not manual or o["delivery"] != "official-release":
             return "HOLD_REPAIR"
-    elif not (manual or tag_push):
+    elif not (manual or auto_deploy):
         return "HOLD_DEPLOY_EVENT"
     # Compare independently fetched published release identity and its assets.
     old = a["published"]
     if (a["release_lookup"] != "verified_present" or a["peeled_tag_sha"] != sha or
             not _schema(old, PUBLISHED_FIELDS) or old["tag"] != tag or old["sha"] != sha or
             not _pos(old["code"]) or old["code"] != code or not _pos(old["id"]) or
+            not _pos(old["release_workflow_id"]) or not _pos(old["release_run_id"]) or
+            not _pos(old["release_attempt"]) or
+            old["release_workflow_id"] == r["workflow_id"] or
+            old["release_run_id"] == r["run_id"] or old["release_run_id"] == o["run_id"] or
             not all(_hex(old[k], 64) for k in ("apk", "update_json")) or
             old["rc_digest"] != r["gate_digest"] or not _exact(o["published"], old)):
         return "HOLD_PUBLISHED_IDENTITY"
@@ -269,17 +313,36 @@ def _evaluate(a, o, now):
                 not _exact(a["repair_artifact"], (old["id"], old["apk"], old["update_json"], r["unsigned_apk"],
                                                    o["signed_digest"], o["update_digest"]))):
             return "HOLD_REPAIR_ARTIFACT"
-        if not _distinct_artifact_roles((r["unsigned_apk"],), (old["apk"], o["signed_digest"]),
+        if not _distinct_artifact_roles((r["gate_digest"],), (r["artifact_digest"],), (r["unsigned_apk"],),
+                                        (old["apk"], o["signed_digest"]),
                                         (old["update_json"], o["update_digest"])):
             return "HOLD_ARTIFACT_ROLES"
         return "MATCH_REPAIR"
 
-    if not _distinct_artifact_roles((r["unsigned_apk"],), (old["apk"],), (old["update_json"],)):
+    if not _distinct_artifact_roles((r["gate_digest"],), (r["artifact_digest"],), (r["unsigned_apk"],),
+                                    (old["apk"],), (old["update_json"],)):
         return "HOLD_ARTIFACT_ROLES"
+    upstream = a["upstream_release_run"]
+    if auto_deploy:
+        if (not _schema(upstream, UPSTREAM_RELEASE_FIELDS) or
+                not _pos(upstream["workflow_id"]) or not _pos(upstream["run_id"]) or
+                not _pos(upstream["attempt"]) or
+                upstream["workflow_path"] != WORKFLOW["new"] or
+                upstream["workflow_id"] != old["release_workflow_id"] or
+                upstream["workflow_id"] in (o["workflow_id"], r["workflow_id"]) or
+                upstream["run_id"] != old["release_run_id"] or
+                upstream["run_id"] in (o["run_id"], r["run_id"]) or
+                upstream["attempt"] != old["release_attempt"] or
+                not _exact(upstream["conclusion"], "success") or
+                upstream["target_sha"] != sha or upstream["target_tree"] != tree or
+                upstream["tag"] != tag or
+                not _exact(o["upstream_release_run"], upstream)):
+            return "HOLD_UPSTREAM_RELEASE"
+    elif upstream is not None or o["upstream_release_run"] is not None:
+        return "HOLD_UPSTREAM_RELEASE"
     if (a["latest_release_id"] != old["id"] or not _pos(a["latest_release_id"]) or
-            o["site_sha"] != src or o["delivery"] != "website-only" or
-            (tag_push and (src, src_tree) != (sha, tree)) or
-            (manual and (src, src_tree) not in ((sha, tree), (main, main_tree))) or
+            (src, src_tree) != (main, main_tree) or o["site_sha"] != main or
+            o["delivery"] != "website-only" or
             a["site_identifier"] != SITE[mode] or o["site_identifier"] != a["site_identifier"] or
             not _hex(a["provider_site_digest"], 64) or o["provider_site_digest"] != a["provider_site_digest"]):
         return "HOLD_SITE_IDENTITY"

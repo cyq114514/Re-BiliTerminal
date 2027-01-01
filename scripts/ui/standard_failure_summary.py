@@ -335,14 +335,28 @@ def offline_reach_primary(key, node, trace):
     overlap = "actual round entry path overlaps a higher/ambiguous window"
     match = re.fullmatch(re.escape(overlap)+r" \[entry-overlap-v1 competitor=non-owner "
                          r"type=unobserved layer=(?:above|equal) overlap=1x([1-9][0-9]{0,9}) "
-                         r"path=1x([1-9][0-9]{0,9})\]", msg)
+                         r"path=1x([1-9][0-9]{0,9})\](?: \[entry-region-v2 "
+                         r"type=(application|input-method|system|accessibility-overlay|split-screen-divider|unknown) "
+                         r"display=(same|different|unknown) owner-path=(covered|incomplete|unknown) "
+                         r"owner-decor=unknown path=(intersects|disjoint|unknown) down=(hit|miss|unknown) "
+                         r"moves=(all|some|none|unknown)\])?", msg)
     if msg == overlap or (match and int(match[1]) <= int(match[2]) <= 2147483647):
+        region = ""
+        if match and match[3]:
+            kind, display, owner, path, down, moves = match.groups()[2:]
+            if ((path == "unknown" and (owner, down, moves) != ("unknown",)*3)
+                    or (path != "unknown" and (display != "same" or "unknown" in (owner, down, moves)))
+                    or (path == "disjoint" and (down, moves) != ("miss", "none"))):
+                return ""
+            region = (f" region-type={kind} display={display} owner-path={owner} owner-decor=unknown"
+                      f" path={path} down={down} moves={moves}")
         guard = assertion+["at org.junit.Assert.assertFalse(Assert.java:65)",
                            frame(helper+"$RoundEntryWindows", "requirePath",
-                                 "assertFalse(overlap?entryOverlapFailure(path,bounds,layer,ownerLayer)"
-                                 ":ENTRY_OVERLAP_ASSERTION,overlap);")]
-        return (stage("overlap-first", guard, "windows.requirePath(a,x,from,to);")
-                or stage("overlap-before-down", guard, "if(guardedRound)windows.requirePath(a,x,from,to);"))
+                                 "assertFalse(overlap?entryOverlapWithRegion(path,bounds,layer,ownerLayer,"
+                                 "owner,ownerBounds,w,from,to):ENTRY_OVERLAP_ASSERTION,overlap);")]
+        classified = (stage("overlap-first", guard, "windows.requirePath(a,x,from,to);")
+                      or stage("overlap-before-down", guard, "if(guardedRound)windows.requirePath(a,x,from,to);"))
+        return classified+region if classified else ""
     if msg == "cache RecyclerView did not settle after real drag":
         return stage("drag-unsettled", assertion, 'assertTrue("'+msg+'",await(4000,()->a.hasWindowFocus()'
                      '&&a.<RecyclerView>findViewById(R.id.recyclerView).getScrollState()==RecyclerView.SCROLL_STATE_IDLE));')

@@ -1,0 +1,91 @@
+// Observe the actual Gradle/AGP configuration for one CI APK-set role, without
+// adding or changing build tasks. Mirrors scripts/short-video-ci/record-toolchain.gradle;
+// the role decides the exact Debug recipe and whether the disposable debug key
+// is expected to be created by this build or to be the one the previous role used.
+import groovy.json.JsonOutput
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+
+gradle.projectsEvaluated {
+    def role = System.getenv('CI_PAIR_ROLE')
+    def expectedProperties = [baseline: [], candidate: ['kitkatWatchUiTest']]
+    if (!expectedProperties.containsKey(role)) {
+        throw new GradleException('Unknown CI APK-set role')
+    }
+    def app = gradle.rootProject.project(':app')
+    def android = app.extensions.getByName('android')
+    def agp = app.extensions.getByName('androidComponents').pluginVersion.version
+    def present = ['kitkatWatchUiTest', 'kitkatIjkTest', 'watchVideoPickerTest', 'mySpaceGridTest', 'emuArm64']
+            .findAll { app.hasProperty(it) }
+    if (present != expectedProperties[role]) {
+        throw new GradleException('Not the exact Debug recipe for this role')
+    }
+    def directory = new File(System.getenv('CI_PAIR_TOOLCHAIN_DIR'))
+    def destination = new File(directory, role + '.json')
+    if (!directory.isDirectory() || directory.canonicalFile != directory.absoluteFile ||
+            destination.exists()) {
+        throw new GradleException('Missing CI APK-set toolchain directory or existing receipt')
+    }
+    def receipt = [
+        agp: agp,
+        gradle: gradle.gradleVersion,
+        java_vendor: System.getProperty('java.vendor'),
+        java_version: System.getProperty('java.version'),
+        java_runtime: System.getProperty('java.runtime.version'),
+        compile_sdk: android.compileSdk,
+        build_tools: android.buildToolsVersion
+    ]
+    destination.setText(JsonOutput.toJson(receipt), 'UTF-8')
+
+    // The producer created an empty private Android preferences directory before
+    // the first role. Record the actual selected debug config before
+    // ValidateSigningDebug can create the key. Never read the passwords or pass
+    // key material to CI; an existing key is only measured, not opened.
+    def signerStage = 'home'
+    try {
+        def home = new File(System.getenv('ANDROID_USER_HOME'))
+        def expected = new File(home, 'debug.keystore')
+        if (!home.isDirectory() || home.absoluteFile != home.canonicalFile) {
+            throw new GradleException('Unexpected disposable debug home')
+        }
+        signerStage = 'debug-config'
+        def selected = android.buildTypes.getByName('debug').signingConfig
+        def declared = android.signingConfigs.getByName('debug')
+        def alias = selected?.keyAlias
+        if (selected?.name != 'debug' || declared?.name != 'debug' ||
+                !(alias ==~ /[A-Za-z]+/) || !alias.equalsIgnoreCase('AndroidDebugKey') ||
+                declared.keyAlias != alias) {
+            throw new GradleException('Unexpected disposable debug signing config')
+        }
+        signerStage = 'debug-path'
+        if (selected.storeFile?.absoluteFile != expected.absoluteFile ||
+                declared.storeFile?.absoluteFile != expected.absoluteFile ||
+                selected.storeFile.canonicalFile != expected.canonicalFile) {
+            throw new GradleException('Unexpected disposable debug signer path')
+        }
+        signerStage = 'receipt'
+        def key = expected.toPath()
+        def presentBefore = Files.exists(key, LinkOption.NOFOLLOW_LINKS)
+        def signerReceipt = new File(home, role + '-debug-signer.json').toPath()
+        Files.createFile(signerReceipt, PosixFilePermissions.asFileAttribute(
+                PosixFilePermissions.fromString('rw-------')))
+        Files.writeString(signerReceipt, JsonOutput.toJson([
+                schema: 1,
+                role: role,
+                build_type: 'debug',
+                config: selected.name,
+                alias: alias,
+                store_file: selected.storeFile.absolutePath,
+                key_absent_before_build: !presentBefore,
+                key_size: presentBefore ? Files.size(key) : null,
+                key_mtime_ms: presentBefore ? Files.getLastModifiedTime(key).toMillis() : null
+        ]), StandardCharsets.UTF_8, StandardOpenOption.WRITE)
+    } catch (Exception ignored) {
+        // Do not expose a selected path/alias or exception with private details.
+        throw new GradleException('Unable to verify the disposable debug signing selection: ' + signerStage)
+    }
+
+}

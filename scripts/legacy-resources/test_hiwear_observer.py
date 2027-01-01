@@ -60,6 +60,16 @@ class ObserverTest(unittest.TestCase):
                             }
                             check(ui.flags==1&&ui.writes==2);
                         }
+                        // refresh() toggles WINDOWS off then on only when active, preserving other flags.
+                        check(!HiwearWindowObserver.refresh(null));
+                        UiAutomation inactive=new UiAutomation();inactive.flags=9;
+                        check(!HiwearWindowObserver.refresh(inactive)&&inactive.flags==9&&inactive.writes==0);
+                        UiAutomation active=new UiAutomation();active.flags=65|8;
+                        check(HiwearWindowObserver.refresh(active)&&active.flags==(65|8)&&active.writes==2);
+                        UiAutomation failing=new UiAutomation();failing.flags=65|8;failing.failMask=1;
+                        try{HiwearWindowObserver.refresh(failing);throw new AssertionError("expected write1");}
+                        catch(IllegalStateException e){check("write1".equals(e.getMessage()));}
+                        check(failing.flags==(65|8)&&failing.writes==2);
                     }
                 }
             """)

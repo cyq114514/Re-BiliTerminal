@@ -347,6 +347,37 @@ class StandardFailureSummaryTest(unittest.TestCase):
             result, = s.failure_ids(suite([case(msg, stack)], failures=1), selected)
             self.assertTrue(result.endswith(" offline-reach="+stage), result)
             self.assertNotIn(msg, result)
+        # The new diagnostics are classification only; even disjoint actual
+        # Regions retain the original kind=FAIL and first/before-DOWN guard.
+        disjoint = (" [entry-region-v2 type=system display=same owner-path=covered owner-decor=unknown"
+                    " path=disjoint down=miss moves=none]")
+        intersect = disjoint.replace("system", "input-method").replace("covered", "incomplete").replace(
+            "disjoint down=miss moves=none", "intersects down=hit moves=some")
+        unknown = (" [entry-region-v2 type=unknown display=unknown owner-path=unknown owner-decor=unknown"
+                   " path=unknown down=unknown moves=unknown]")
+        mismatch = unknown.replace("type=unknown display=unknown", "type=application display=different")
+        for region, stage, stack in ((disjoint, "overlap-first", guard+first),
+                                     (intersect, "overlap-before-down", guard+second),
+                                     (unknown, "overlap-first", guard+first),
+                                     (mismatch, "overlap-first", guard+first)):
+            result, = s.failure_ids(suite([case(overlap+suffix+region, stack)], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertTrue(result.endswith(" offline-reach="+stage+region.replace(" [entry-region-v2 type=",
+                " region-type=").rstrip("]")), result)
+            self.assertNotIn("overlap=1x", result)
+        for bad_region in (disjoint.replace("down=miss", "down=hit"), disjoint.replace("moves=none", "moves=some"),
+                           intersect.replace("display=same", "display=different"), intersect.replace("owner-path=incomplete", "owner-path=unknown"),
+                           intersect.replace("down=hit", "down=unknown"), unknown.replace("moves=unknown", "moves=all"),
+                           unknown.replace("owner-decor=unknown", "owner-decor=SECRET"),
+                           disjoint.replace("type=system", "type=123"), disjoint.replace("display=same", "display=0"),
+                           disjoint.replace("moves=none", "moves=none id=SECRET"), disjoint.replace("path=disjoint", "path=SECRET")):
+            result, = s.failure_ids(suite([case(overlap+suffix+bad_region, guard+first)], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("offline-reach", result)
+            self.assertNotIn("SECRET", result)
+        result, = s.failure_ids(suite([case(overlap+disjoint, guard+first)], failures=1), selected)
+        self.assertIn("kind=FAIL", result)
+        self.assertNotIn("offline-reach", result)
         good = case(overlap+suffix, guard+first)
         original = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
         other = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,list,")

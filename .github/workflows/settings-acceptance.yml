@@ -15,18 +15,14 @@ concurrency:
   group: settings-acceptance-v2-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  settings:
+  pair:
     runs-on: ubuntu-latest
-    name: Settings API ${{ matrix.api }} ${{ matrix.shape }}
-    timeout-minutes: 48
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {api: 19, target: default, profile: 'Nexus One', shape: legacy-square, ram: 512M}
-          - {api: 21, target: default, profile: 'Nexus One', shape: phone, ram: 768M}
-          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, ram: 1536M}
-          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}
+    timeout-minutes: 30
+    outputs:
+      producer_attempt: ${{ steps.build_pair.outputs.producer_attempt }}
+      subject_sha256: ${{ steps.build_pair.outputs.subject_sha256 }}
+      artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,14 +37,81 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Build both Debug versions on the same disposable runner
+      - name: Test and build one settings baseline/candidate Debug APK set
+        id: build_pair
         run: |
           set -euo pipefail
-          test ! -e local.properties
-          test ! -e settings-baseline/local.properties
+          python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py'
+          python3 -B scripts/ci_pair/apk_pair.py preflight
           bash scripts/ci-prepare-sdk.sh
-          (cd settings-baseline && ./gradlew :app:assembleDebug)
-          ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          mkdir "$RUNNER_TEMP/ci-pair-toolchain"
+          export CI_PAIR_TOOLCHAIN_DIR="$RUNNER_TEMP/ci-pair-toolchain"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/ci-pair-debug-home"
+          python3 -B scripts/ci_pair/apk_pair.py prepare-debug-home
+          observer="$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle"
+          (cd settings-baseline && CI_PAIR_ROLE=baseline ./gradlew -I "$observer" :app:assembleDebug)
+          python3 -B scripts/ci_pair/apk_pair.py signer baseline
+          CI_PAIR_ROLE=candidate ./gradlew -I "$observer" -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 -B scripts/ci_pair/apk_pair.py signer candidate
+          python3 -B scripts/ci_pair/apk_pair.py build
+      - name: Upload immutable settings Debug APK set
+        id: upload_pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: settings-debug-apks-${{ steps.build_pair.outputs.producer_attempt }}
+          path: ${{ runner.temp }}/ci-pair/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 3
+  settings:
+    needs: pair
+    # A failed/skipped producer must not turn the four device contexts green.
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    name: Settings API ${{ matrix.api }} ${{ matrix.shape }}
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {api: 19, target: default, profile: 'Nexus One', shape: legacy-square, ram: 512M}
+          - {api: 21, target: default, profile: 'Nexus One', shape: phone, ram: 768M}
+          - {api: 28, target: android-wear, profile: wearos_small_round, shape: round, ram: 1536M}
+          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}
+    env:
+      PAIR_RESULT: ${{ needs.pair.result }}
+      PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}
+      PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}
+      PAIR_ARTIFACT_ID: ${{ needs.pair.outputs.artifact_id }}
+      PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}
+      PAIR_API: ${{ matrix.api }}
+      PAIR_SHAPE: ${{ matrix.shape }}
+    steps:
+      - name: Require successful pair producer
+        run: test "$PAIR_RESULT" = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 96639cf3d23511f7e0d00e52bd915c3e72e4b0ad
+          path: settings-baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate successful same-run artifact binding
+        run: python3 -B scripts/ci_pair/apk_pair.py preflight-consumer
+      - name: Download and hash exact immutable archive before extraction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/ci_pair/apk_pair.py download
+      - name: Validate every APK, its role and signer, and stage original install paths
+        run: python3 -B scripts/ci_pair/apk_pair.py stage
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -140,5 +203,7 @@ jobs:
             settings-evidence/results.txt
             settings-evidence/emulator-preflight-*.json
             settings-evidence/diff/
+            ${{ runner.temp }}/settings-pair-binding.json
+            ${{ runner.temp }}/settings-pair-apk-sha256.txt
           if-no-files-found: warn
           retention-days: 7
