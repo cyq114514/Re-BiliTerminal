@@ -9,6 +9,8 @@ on:
       - '.github/workflows/settings-acceptance.yml'
       - 'scripts/ui/settings-acceptance.sh'
       - 'scripts/ui/test_settings_native_square.py'
+      - 'scripts/ci_pair/**'
+      - 'scripts/short-video-ci/pair.py'
 permissions:
   contents: read
 concurrency:
