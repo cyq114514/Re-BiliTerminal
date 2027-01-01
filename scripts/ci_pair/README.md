@@ -50,7 +50,14 @@ failed closed with "missing or ambiguous producer job".
 
 - the candidate checkout: event, repository, run, ref, commit, tree and ordered
   parents (an exact ordered PR merge for `pull_request`; the triggered ref tip
-  for `push` and `workflow_dispatch`);
+  for `push` and `workflow_dispatch`). An event base that has fallen behind the
+  actual first parent is accepted for **device evidence only** when both bases
+  are independently proved in order in the bounded trusted main first-parent
+  history. The stale-only `lineage` record distinctly binds the event base,
+  actual tested base, head and tested merge and explicitly denies merge
+  authorization. Unknown, reversed or unavailable lineage remains red. Exact
+  event receipts retain the original schema (the recipe now also hashes the
+  new verifier and its host tests);
 - the baseline checkout: the pinned commit, its tree and the directory name;
 - one recipe per role: variant, tasks, Gradle properties, observer, package,
   runner, ABIs and the SHA-256 of every Gradle/build/verification input of that
