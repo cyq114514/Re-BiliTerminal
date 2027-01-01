@@ -385,37 +385,36 @@ HIWEAR_IME_HOST_EXIT=0
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
 fi
+# Bind the existing private log to its pre-instrumentation boundary. No new adb client.
+API26_OBSERVE=false
+API26_BOUNDARY=
+if [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 && "$OFFLINE_CAPTURE_ENABLED" == true &&
+      "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    API26_OBSERVE=true
+    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok && "${CI_EXPECTED_API:-}" == 26 &&
+          "${ANDROID_SERIAL:-}" == emulator-5554 && "${CI_EXPECTED_SERIAL:-}" == emulator-5554 ]]; then
+        API26_BOUNDARY=$(timeout -k 1 2 stat -c '%d:%i:%s' -- "${OFFLINE_LOG_RAW:-}" 2>/dev/null) || API26_BOUNDARY=
+    fi
+fi
 INSTRUMENT_EXIT=0
 # Explicitly capture expected command failures. set +e alone does not disable
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
-# ADB can reconnect to a booting guest before we collect the crash buffer.
-# Keep identifiers in memory only. A changed boot is an observation, never
-# a cause, a successful test, or permission to replay the suite.
-small_phone_boot_sample() {
-    local sample
-    if sample=$(timeout -k 1 3 adb shell cat /proc/sys/kernel/random/boot_id 2>&1 | head -c 128); then
-        sample=${sample%$'\r'}
-        if [[ "$sample" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]; then
-            printf '%s' "$sample"
-            return
-        fi
-    elif [[ "$sample" == 'adb: error: device offline' || "$sample" == 'error: device offline' ]]; then
-        printf 'OFFLINE'
-        return
-    fi
-    printf 'UNKNOWN'
-}
-if [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 ]]; then
-    boot_before=$(small_phone_boot_sample) || boot_before=UNKNOWN
-fi
 INSTRUMENT_START=$SECONDS
 timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
 INSTRUMENT_ELAPSED=$((SECONDS - INSTRUMENT_START))
+if (( INSTRUMENT_EXIT != 0 )) && [[ "$API26_OBSERVE" == true ]]; then
+    hints=UNKNOWN
+    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok && -n "$API26_BOUNDARY" ]]; then
+        hints=$(timeout -k 1 2 python3 -B scripts/ui/api26_guest.py "${OFFLINE_LOG_RAW:-}" \
+            "${OFFLINE_CAPTURE_ID:-}" "$API26_BOUNDARY" 2>/dev/null) || hints=UNKNOWN
+    fi
+    stage "API26 rc=$INSTRUMENT_EXIT elapsed_s=$INSTRUMENT_ELAPSED untimed_log_hints=${hints:-UNKNOWN} same_guest=UNKNOWN cause=UNKNOWN" || :
+fi
 # The cold-start snapshot predates instrumentation. Sample the current guest
 # before IME cleanup can change focus. Diagnostic failure must not replace rc.
 if (( INSTRUMENT_EXIT != 0 )) && [[ "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 ]]; then
@@ -446,15 +445,6 @@ fi
 # still verifies every original mandatory receipt.
 if (( ORIGINAL_FAILURE != 0 )); then
     stage "collect interrupted instrumentation evidence (no replay)" || :
-    if (( INSTRUMENT_EXIT != 0 )) && [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 ]]; then
-        boot_after=$(small_phone_boot_sample) || boot_after=UNKNOWN
-        case "$boot_before:$boot_after" in
-            *:OFFLINE) boot_identity=OFFLINE ;;
-            UNKNOWN:*|OFFLINE:*|*:UNKNOWN) boot_identity=UNKNOWN ;;
-            *) if [[ "$boot_before" == "$boot_after" ]]; then boot_identity=SAME; else boot_identity=CHANGED; fi ;;
-        esac
-        stage "small-phone interruption elapsed_s=$INSTRUMENT_ELAPSED boot_identity=$boot_identity cause=UNKNOWN" || :
-    fi
     if mkdir -p "$REPORT/ui-report"; then
         if timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
             > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \
