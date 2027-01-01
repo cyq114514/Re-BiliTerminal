@@ -390,6 +390,26 @@ INSTRUMENT_EXIT=0
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
+# ADB can reconnect to a booting guest before we collect the crash buffer.
+# Keep identifiers in memory only. A changed boot is an observation, never
+# a cause, a successful test, or permission to replay the suite.
+small_phone_boot_sample() {
+    local sample
+    if sample=$(timeout -k 1 3 adb shell cat /proc/sys/kernel/random/boot_id 2>&1 | head -c 128); then
+        sample=${sample%$'\r'}
+        if [[ "$sample" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]; then
+            printf '%s' "$sample"
+            return
+        fi
+    elif [[ "$sample" == 'adb: error: device offline' || "$sample" == 'error: device offline' ]]; then
+        printf 'OFFLINE'
+        return
+    fi
+    printf 'UNKNOWN'
+}
+if [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 ]]; then
+    boot_before=$(small_phone_boot_sample) || boot_before=UNKNOWN
+fi
 INSTRUMENT_START=$SECONDS
 timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
@@ -426,6 +446,15 @@ fi
 # still verifies every original mandatory receipt.
 if (( ORIGINAL_FAILURE != 0 )); then
     stage "collect interrupted instrumentation evidence (no replay)" || :
+    if (( INSTRUMENT_EXIT != 0 )) && [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 ]]; then
+        boot_after=$(small_phone_boot_sample) || boot_after=UNKNOWN
+        case "$boot_before:$boot_after" in
+            *:OFFLINE) boot_identity=OFFLINE ;;
+            UNKNOWN:*|OFFLINE:*|*:UNKNOWN) boot_identity=UNKNOWN ;;
+            *) if [[ "$boot_before" == "$boot_after" ]]; then boot_identity=SAME; else boot_identity=CHANGED; fi ;;
+        esac
+        stage "small-phone interruption elapsed_s=$INSTRUMENT_ELAPSED boot_identity=$boot_identity cause=UNKNOWN" || :
+    fi
     if mkdir -p "$REPORT/ui-report"; then
         if timeout -k 2 8 adb exec-out run-as "$PKG" cat files/ui-report/TEST-ui-smoke.xml \
             > "$REPORT/ui-report/TEST-ui-smoke.xml" 2> "$REPORT/ui-report-pull-error.txt" \

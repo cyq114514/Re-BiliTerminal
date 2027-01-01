@@ -14,6 +14,17 @@ XML = '<testsuite tests="1"><testcase classname="Smoke" name="launch"/></testsui
 FAKE_ADB = r'''#!/bin/bash
 set -euo pipefail
 case "$1:${2:-}:${3:-}" in
+  shell:cat:/proc/sys/kernel/random/boot_id)
+    echo "boot sample" >> "$EVENTS"
+    if grep -q "one instrumentation" "$EVENTS"; then
+      case "$BOOT_CASE" in
+        changed) echo 22222222-1111-4111-8111-111111111111; exit 0 ;;
+        offline) echo 'adb: error: device offline' >&2; exit 1 ;;
+        invalid) echo 'private-malformed-output'; exit 0 ;;
+      esac
+    fi
+    echo 11111111-1111-4111-8111-111111111111
+    ;;
   shell:am:instrument)
     echo "one instrumentation" >> "$EVENTS"
     if [[ -n "${SYNTHETIC_TRANSCRIPT:-}" ]]; then printf '%s' "$SYNTHETIC_TRANSCRIPT"
@@ -66,8 +77,14 @@ COLD_START_ARGS=()
 TEST_PKG=fixture
 PKG=fixture
 UI_DEVICE_ID=round-watch
+if [[ -n "${BOOT_CASE:-}" ]]; then
+    UI_DEVICE_ID=small-phone
+    HIWEAR_WEAR_IME=none
+    TEST_ARGS=(-e shape phone-small)
+fi
 UI_LABEL=sample
 UI_API=30
+if [[ -n "${BOOT_CASE:-}" ]]; then UI_API=26; fi
 OFFLINE_CAPTURE_ENABLED=true
 OFFLINE_PATH_EXIT=0
 offline_log_finish() {
@@ -78,7 +95,7 @@ offline_log_finish() {
 '''
 
 class InterruptedStandardRunnerTest(unittest.TestCase):
-    def run_block(self, mode, finish=0, prepare=0, missing=False, stage_fail=False, *, transcript="", selected="", contract=None, runner_text=None, fail_diag=False):
+    def run_block(self, mode, finish=0, prepare=0, missing=False, stage_fail=False, *, transcript="", selected="", contract=None, runner_text=None, fail_diag=False, boot_case=""):
         # Use exactly the live script block, including its original ERR trap
         # semantics and actual reporter. No Android call escapes our fake adb.
         text = RUNNER.read_text() if runner_text is None else runner_text
@@ -120,7 +137,7 @@ exec "$REAL_TIMEOUT" "$@"
             proc = subprocess.run(["bash","-c",block],cwd=ROOT,
                 env=dict(os.environ,PATH=str(tmp)+os.pathsep+os.environ["PATH"],
                     REAL_PYTHON=shutil.which("python3"), REAL_TIMEOUT=shutil.which("timeout"), REPORT=str(report), EVENTS=str(events),MODE=str(mode),
-                    PREPARE=str(prepare), FINISH=str(finish),
+                    PREPARE=str(prepare), FINISH=str(finish), BOOT_CASE=boot_case,
                     MISSING_XML=str(missing).lower(),STAGE_FAIL=str(stage_fail).lower(),TEST_XML=XML,
                     SYNTHETIC_TRANSCRIPT=transcript, SELECTED_CSV=selected,
                     METHOD_CONTRACT=str(policy) if contract is not None else "", FAIL_DIAG=str(fail_diag).lower()),
@@ -152,6 +169,25 @@ exec "$REAL_TIMEOUT" "$@"
                 self.assertEqual(status["result"],"INFRA_FAILED")
                 self.assertFalse(status["evidence_valid"])
                 self.assertIn("acceptance UNVERIFIED; no replay",data["job-summary.md"])
+
+    def test_small_phone_interruption_observes_boot_without_replaying_or_exporting_ids(self):
+        for case, expected in (("same", "SAME"), ("changed", "CHANGED"),
+                               ("offline", "OFFLINE"), ("invalid", "UNKNOWN")):
+            with self.subTest(case=case):
+                proc, events, data = self.run_block("255", missing=True, boot_case=case)
+                self.assertEqual(proc.returncode, 255)
+                self.assertEqual(events.count("one instrumentation"), 1)
+                self.assertEqual(events.count("boot sample"), 2)
+                self.assertLess(events.index("boot sample"), events.index("one instrumentation"))
+                self.assertNotIn("read foreground", events)
+                self.assertIn("boot_identity=" + expected + " cause=UNKNOWN", proc.stdout)
+                self.assertEqual(json.loads(data["status.json"])["instrumentation_exit"], 255)
+                for private in ("1111-4111", "private-malformed-output"):
+                    self.assertNotIn(private, proc.stdout + proc.stderr + "".join(data.values()))
+        proc, events, _ = self.run_block("0", boot_case="same")
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(events.count("boot sample"), 1)
+        self.assertNotIn("boot_identity=", proc.stdout)
 
     def test_partial_xml_is_not_promoted_by_failed_read_or_fallback(self):
         proc,events,data=self.run_block("255",missing=True)
