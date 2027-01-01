@@ -7,6 +7,8 @@ on:
       - 'scripts/ci-isolate-emulator.sh'
       - 'scripts/ci_emulator/**'
       - '.github/workflows/recommend-card-layout.yml'
+      - 'scripts/ci_pair/**'
+      - 'scripts/short-video-ci/pair.py'
       - 'scripts/ui/recommend-cards.sh'
       - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/video/RecommendActivity.java'
       - 'app/src/main/res/layout/cell_recommend_grid.xml'

@@ -364,16 +364,21 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(b["artifact_id"], "2001")
 
     def test_producer_failure_wrong_lane_and_future_attempt_are_rejected(self):
-        controls = {"PAIR_RESULT": "skipped", "PAIR_RESULT": "failure", "PAIR_RESULT": "",
-                    "PAIR_ARTIFACT_ID": "", "PAIR_ARTIFACT_ID": "1,2", "PAIR_ARTIFACT_ID": "02001",
-                    "PAIR_ARTIFACT_ID": str(2 ** 53), "PAIR_ARTIFACT_DIGEST": "sha256:" + D,
-                    "PAIR_SUBJECT_SHA256": "", "PAIR_PRODUCER_ATTEMPT": "3",
-                    "GITHUB_RUN_ATTEMPT": "0", "GITHUB_JOB": "pair", "GITHUB_RUN_ID": "0",
-                    "PAIR_API": "30", "PAIR_SHAPE": "round", "PAIR_API": "28", "PAIR_SHAPE": "square",
-                    "PAIR_API": 19, "PAIR_SHAPE": None}
-        for field, value in controls.items():
+        controls = [
+            ("PAIR_RESULT", "skipped"), ("PAIR_RESULT", "failure"), ("PAIR_RESULT", ""),
+            ("PAIR_ARTIFACT_ID", ""), ("PAIR_ARTIFACT_ID", "1,2"), ("PAIR_ARTIFACT_ID", "02001"),
+            ("PAIR_ARTIFACT_ID", str(2 ** 53)), ("PAIR_ARTIFACT_DIGEST", "sha256:" + D),
+            ("PAIR_SUBJECT_SHA256", ""), ("PAIR_PRODUCER_ATTEMPT", "3"),
+            ("GITHUB_RUN_ATTEMPT", "0"), ("GITHUB_JOB", "pair"), ("GITHUB_RUN_ID", "0"),
+            ("PAIR_API", "30"), ("PAIR_SHAPE", "round"), ("PAIR_API", "28"), ("PAIR_SHAPE", "square"),
+            ("PAIR_API", 19), ("PAIR_SHAPE", None),
+        ]
+        for field, value in controls:
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 pair.binding(dict(environment(), **{field: value}), PROFILE)
+        for api, shape in (("30", "round"), ("28", "square"), ("19", "square"), ("21", "legacy-square")):
+            with self.subTest(lane=(api, shape)), self.assertRaises(ValueError):
+                pair.binding(dict(environment(), PAIR_API=api, PAIR_SHAPE=shape), PROFILE)
 
 
 def service_metadata(s, b, profile):
@@ -506,6 +511,8 @@ class ArchiveTests(unittest.TestCase):
                                           pair.core.file_hash(z), pair.members(PROFILE))
             self.assertFalse((self.root / ("v%d" % index)).exists())
         for label, name in (("traversal", "../escape.apk"), ("nested", "sub/subject.json"),
+                            ("nested-settings-artifact-dir", "settings-debug-apks-1/subject.json"),
+                            ("nested-recommend-artifact-dir", "recommend-debug-apks-1/subject.json"),
                             ("short-video member", "app-debug.apk"), ("extra", "extra.txt")):
             index += 1
             z = self.root / ("v%d.zip" % index)
@@ -516,6 +523,21 @@ class ArchiveTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(ValueError):
                 pair.core.archive_members(z, self.root / ("v%d" % index), z.stat().st_size,
                                           pair.core.file_hash(z), pair.members(PROFILE))
+            self.assertFalse((self.root / ("v%d" % index)).exists())
+        # All members wrapped in an artifact-named subdirectory (as download-artifact
+        # with merge-multiple: false produces) must fail closed before extraction.
+        for label, prefix, prof in (
+                ("all-nested-settings", "settings-debug-apks-1/", PROFILE),
+                ("all-nested-recommend", "recommend-debug-apks-1/", RECOMMEND)):
+            index += 1
+            z = self.root / ("v%d.zip" % index)
+            with zipfile.ZipFile(z, "w") as archive:
+                for member in sorted(pair.members(prof)):
+                    archive.write(folder / member, prefix + member)
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                pair.core.archive_members(z, self.root / ("v%d" % index), z.stat().st_size,
+                                          pair.core.file_hash(z), pair.members(prof))
+            self.assertFalse((self.root / ("v%d" % index)).exists())
         z = self.root / "tampered.zip"
         raw = bytearray(archive_of(folder, z))
         raw[-1] ^= 1
@@ -1445,6 +1467,8 @@ def contract_problems(text, observer, spec):
     triggers = text.split("\njobs:\n")[0]
     for name in profile["events"]:
         need(re.search(r"(?m)^  " + name + r":", triggers) is not None, "trigger " + name)
+    for path_filter in ("      - 'scripts/ci_pair/**'\n", "      - 'scripts/short-video-ci/pair.py'\n"):
+        need(path_filter in triggers, "pull_request path filter " + path_filter.strip())
     if observer is not None:
         for needle in ("android.buildTypes.getByName('debug').signingConfig",
                        "selected.storeFile?.absoluteFile != expected.absoluteFile",
@@ -1510,6 +1534,8 @@ def settings_mutations(text):
         ("producer baseline checkout dropped", lambda: drop("          ref: " + PIN + "\n")),
         ("evidence path dropped", lambda: drop("            settings-evidence/diff/\n")),
         ("push trigger removed", lambda: drop("  push:\n    branches: [feature/settings-reglass]\n")),
+        ("ci_pair trigger path dropped", lambda: drop("      - 'scripts/ci_pair/**'\n")),
+        ("shared core trigger path dropped", lambda: drop("      - 'scripts/short-video-ci/pair.py'\n")),
     ]
 
 
@@ -1557,6 +1583,8 @@ def recommend_mutations(text):
             "bash scripts/ui/recommend-cards.sh 19 square")),
         ("evidence path dropped", lambda: drop("            ${{ runner.temp }}/recommend-cards-pair-binding.json\n")),
         ("dispatch trigger removed", lambda: drop("  workflow_dispatch:\n")),
+        ("ci_pair trigger path dropped", lambda: drop("      - 'scripts/ci_pair/**'\n")),
+        ("shared core trigger path dropped", lambda: drop("      - 'scripts/short-video-ci/pair.py'\n")),
     ]
 
 
