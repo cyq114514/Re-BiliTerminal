@@ -40,6 +40,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
     private Bundle pullArgs;
     private String shortMediaCase;
     private String offlineFeedShape;
+    private boolean offlineAcore;
 
     @Override public void onCreate(Bundle args) {
         if (args != null && "hiwear-manual".equals(args.getString("suite"))) hiwearScale = args.getString("scale");
@@ -57,7 +58,10 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
         if (recommendCards) recommendCardsArgs = args;
         if (args != null && "compactRefresh".equals(args.getString("suite"))) pullArgs = args;
         if (args != null && "short-media".equals(args.getString("suite"))) shortMediaCase = args.getString("case");
-        if (args != null && "offline-cache-feed".equals(args.getString("suite"))) offlineFeedShape = args.getString("shape");
+        if (args != null && "offline-cache-feed".equals(args.getString("suite"))) {
+            offlineFeedShape = args.getString("shape");
+            offlineAcore = OfflineAcoreCrash.VALUE.equals(args.getString(OfflineAcoreCrash.ARG));
+        }
         legacyResources = args != null && "legacy-resources".equals(args.getString("suite"));
         qookieTransferPreflight = args != null && "qookie-transfer-preflight".equals(args.getString("suite"));
         if (args != null && "qookie-transfer-send".equals(args.getString("suite"))) qookieTransferArgs = args;
@@ -215,7 +219,7 @@ public final class KitkatWatchUiDeviceTest extends Instrumentation {
             if (offlineFeedShape != null) {
                 if (!"square".equals(offlineFeedShape) && !"round".equals(offlineFeedShape))
                     throw new IllegalArgumentException("unknown offline feed shape");
-                OfflineFeedPlaybackDeviceTest.run(this, "round".equals(offlineFeedShape));
+                OfflineFeedPlaybackDeviceTest.run(this, "round".equals(offlineFeedShape), offlineAcore);
                 result.putString("stream", "PASS offline-cache-feed " + offlineFeedShape + " SDK " + Build.VERSION.SDK_INT);
                 finish(Activity.RESULT_OK, result);
                 return;

@@ -91,6 +91,13 @@ else
     stage "standard UI method contract: NOT_APPLICABLE (local or separate legacy lane)"
 fi
 
+# Standard's host step provisions these binary dependencies before the AVD.
+# Recheck before touching app data; never start a late apt operation in that
+# lane. The separate Watch acceptance and local route retain their fallback.
+if [[ -n "$METHOD_CONTRACT" && ( "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == small-phone ) ]]; then
+    bash scripts/ui/prepare-media-tools.sh verify
+fi
+
 stage "install APKs"
 adb install -r -t "$APP_APK" >/dev/null
 adb install -r -t "$TEST_APK" >/dev/null
@@ -221,12 +228,16 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     CLANNAD_RECORD=true
     TEST_ARGS+=(-e clannadRecord "$UI_DEVICE_ID")
 fi
-# Prepare Clannad native MP4 verifier for both hosted watch profiles. The
-# ordinary offline player fixture already provisions the same package on
-# some profiles, but square-watch has no such prerequisite.
+# Prepare Clannad native MP4 verifier for both hosted watch profiles.
+# Standard has already verified it before the AVD and before APK install.
+# Keep the existing bounded fallback only for the separate acceptance route.
 if [[ "$CLANNAD_RECORD" == true ]]; then
     stage "prepare Clannad native recording verifier"
     if ! command -v ffprobe >/dev/null; then
+        if [[ -n "${METHOD_CONTRACT:-}" ]]; then
+            stage "Standard host media tool missing after pre-AVD verification (ffprobe)"
+            exit 2
+        fi
         stage "prepare Clannad native recording verifier: install ffmpeg"
         if ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 update -qq ||
            ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg; then
@@ -263,7 +274,7 @@ fi
 # 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline player resume fixture"
-    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
         sudo apt-get -o Acquire::Retries=3 update -qq
         sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
     fi
@@ -338,7 +349,7 @@ fi
 # 在 PR 的现有设备矩阵里实跑缓存回归；所有素材在 runner 本地合成，不依赖网络或账号。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline 720p cache fixtures"
-    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
         stage "install ffmpeg for offline fixtures"
         sudo apt-get -o Acquire::Retries=3 update -qq
         sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
