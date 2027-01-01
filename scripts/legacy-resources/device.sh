@@ -459,6 +459,9 @@ run_suite() {
     # Filter in memory. Neither raw guest logs nor native addresses are exported.
     if (( proof_rc != 0 )) && [[ $API == 21 && $suite =~ ^hiwear-auto-(square|round)$ ]]; then
         python3 -B scripts/legacy-resources/hiwear_native.py "$out" "$suite" || :
+        # Bare Process crashed has no native longMsg; retain only owned, bounded
+        # phase/crash categories from the same original isolated guest.
+        python3 -B scripts/legacy-resources/hiwear_process_crash.py "$out" "$suite" "$pid" || :
     fi
     if (( proof_rc != 0 )) && [[ $suite != hiwear-auto-square && $suite != hiwear-auto-round ]]; then
         # Print only fixed test filenames and numeric locations, never guest

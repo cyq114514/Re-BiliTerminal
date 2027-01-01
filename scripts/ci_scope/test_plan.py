@@ -18,13 +18,64 @@ class ScopeTests(unittest.TestCase):
         self.assertNotIn("player-media", plan.scope([plan.ACTIVITY + "reply/ReplyActivity.java"])[1])
 
     def test_expand_for_indirect_or_unknown_changes(self):
-        for f in (".github/workflows/ci.yml", "AGENTS.md", "app/build.gradle",
-                  plan.APP + "util/Configuration.java", "future/new-module.py"):
+        for f in (".github/workflows/ci.yml", "AGENTS.md", "app/AGENTS.md",
+                  "docs/AGENTS.md", "docs/ops/AGENTS.md", "docs/agents.md",
+                  "site/AGENTS.md", "netlify/AGENTS.md", "docs/CONTRIBUTING.md",
+                  "DESIGN.md", "CODENAMES.md", "docs/ci-visual-contract.md",
+                  "docs/CI-VISUAL-CONTRACT.MD",
+                  "docs/development/ci.md", "docs/development/testing.md", "docs/DEVELOPMENT/workflow.md",
+                  "UNKNOWN.md", "app/build.gradle", "settings.gradle.kts", "app/proguard-rules.pro",
+                  "app/src/debug/AndroidManifest.xml", "app/src/androidTest/AndroidManifest.xml",
+                  "scripts/ci_scope/risk.py", "scripts/ci_verdict/verdict.py",
+                  plan.ACTIVITY + "reply/ReplyFragment.java",
+                  plan.APP + "BiliTerminal.java", plan.APP + "util/Configuration.java",
+                  plan.APP + "service/DownloadService.java", plan.ACTIVITY + "DownloadActivity.java",
+                  plan.APP + "util/AudioCacheWriteBoundary.java", plan.APP + "util/GlideImageCacheCleaner.java",
+                  "future/new-module.py"):
             with self.subTest(f=f):
-                self.assertEqual(set(plan.scope([f])[1]), plan.ALL)
+                reasons, suites = plan.scope([f])
+                self.assertEqual(set(suites), plan.ALL)
+                if f in ("docs/AGENTS.md", "docs/ops/AGENTS.md", "docs/agents.md",
+                         "site/AGENTS.md", "netlify/AGENTS.md", "docs/CONTRIBUTING.md",
+                         "docs/ci-visual-contract.md", "docs/CI-VISUAL-CONTRACT.MD",
+                         "docs/development/ci.md", "docs/development/testing.md", "docs/DEVELOPMENT/workflow.md",
+                         "scripts/ci_scope/risk.py", "scripts/ci_verdict/verdict.py"):
+                    self.assertEqual(reasons, ["ci-or-governance"])
         self.assertEqual(set(plan.scope([])[1]), plan.ALL)
-        for name in (plan.APP + "service/DashPlaybackProxy.java", "ijkplayer-java/changed.cc"):
-            self.assertTrue(plan.MEDIA.issubset(plan.scope([name])[1]))
+        for name in (plan.APP + "service/DashPlaybackProxy.java", "ijkplayer-java/changed.cc",
+                     plan.APP + "service/AudioPlayerService.java", plan.APP + "util/IjkBackend.java",
+                     plan.ACTIVITY + "video/local/LocalPlaybackPosition.java"):
+            with self.subTest(media=name):
+                self.assertEqual(plan.path_scope(name)[0], "media")
+                self.assertTrue(plan.MEDIA.issubset(plan.scope([name])[1]))
+        self.assertEqual(plan.path_scope(plan.APP + "service/DownloadService.java")[0], "cache-download")
+        self.assertEqual(plan.path_scope("docs/development/ci.md")[0], "ci-or-governance")
+        self.assertEqual(plan.path_scope("docs/AGENTS.md")[0], "ci-or-governance")
+
+    def test_scope_evidence_map_is_complete_planning_only_and_honest(self):
+        self.assertEqual(set(plan.SCOPE_EVIDENCE), set(plan.ALL))
+        valid_status = {"PLANNED_AUTOMATED_PARTIAL", "PLANNED_METADATA_ONLY", "UNAUTOMATED_MANUAL_REQUIRED"}
+        for name, spec in plan.SCOPE_EVIDENCE.items():
+            with self.subTest(scope=name):
+                self.assertEqual(set(spec), {"execution_status", "automation_status",
+                                             "workflows", "lanes", "required_receipts"})
+                self.assertEqual(spec["execution_status"], "NOT_RUN")
+                self.assertIn(spec["automation_status"], valid_status)
+                self.assertTrue(spec["workflows"] and spec["lanes"] and spec["required_receipts"])
+        for manual_scope in ("android-lint-api", "live-routes", "player-performance", "unsigned-release"):
+            self.assertEqual(plan.SCOPE_EVIDENCE[manual_scope]["automation_status"],
+                             "UNAUTOMATED_MANUAL_REQUIRED")
+
+    def test_ambiguous_or_traversal_paths_fail_closed(self):
+        for bad in ("", "/docs/usage.md", "docs/", "docs//usage.md", "docs/./usage.md",
+                    "docs/../AGENTS.md", "docs/sub/../ci-visual-contract.md",
+                    "site/../app/build.gradle",
+                    plan.ACTIVITY + "search/../../util/NetWorkUtil.java",
+                    "docs\\..\\AGENTS.md", "docs/a\nb.md", "docs/a\x00b.md", "docs/a\x7fb.md"):
+            with self.subTest(bad=bad):
+                reasons, suites = plan.scope([bad])
+                self.assertEqual(reasons, ["ambiguous-path"])
+                self.assertEqual(set(suites), plan.ALL)
 
     def test_never_reports_untested_suites_as_passing(self):
         for paths in ([], ["site/index.html"], ["docs/使用.md", "new/test"]):
@@ -33,6 +84,10 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(result["mode"], "advisory")
             self.assertEqual({s["status"] for s in result["planned_suites"]}, {"NOT_RUN"})
             self.assertEqual(len(result["planned_suites"]), len(plan.scope(paths)[1]))
+            self.assertEqual(set(result["advisory_domain_evidence"]), set(plan.scope(paths)[1]))
+            self.assertTrue(all(v["execution_status"] == "NOT_RUN"
+                                for v in result["advisory_domain_evidence"].values()))
+            self.assertNotIn("required_evidence", result)
         with self.assertRaises(ValueError):
             plan.candidate("", "b"*40, "c"*40)
 
