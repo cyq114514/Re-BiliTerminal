@@ -138,6 +138,28 @@ class PrepareMatrixTest(unittest.TestCase):
         self.assertEqual("${{ github.event.pull_request.base.sha }}", step["env"]["BASE_SHA"])
         self.assertEqual("${{ github.event.pull_request.head.sha }}", step["env"]["HEAD_SHA"])
 
+    def test_standard_job_pins_same_abi_as_actual_matrix_and_action(self):
+        import yaml
+        workflow = SCRIPT.parents[2] / ".github/workflows/ci.yml"
+        with workflow.open() as stream:
+            jobs = yaml.load(stream, Loader=yaml.BaseLoader)["jobs"]
+        job=jobs["ui-smoke"]
+        self.assertIn("CI_EXPECTED_ABI",job["env"])
+        self.assertEqual(job["env"]["CI_EXPECTED_ABI"],"${{ matrix.arch }}")
+        self.assertEqual(job["env"]["UI_ARCH"],"${{ matrix.arch }}")
+        [emulator]=[step for step in job["steps"] if step.get("id")=="emulator"]
+        self.assertEqual(emulator["with"]["arch"],"${{ matrix.arch }}")
+        with tempfile.TemporaryDirectory() as temporary:
+            output=Path(temporary)/"output"
+            env=dict(os.environ,EVENT_NAME="workflow_dispatch",REF_NAME="main",
+                     UI_DEVICES="all",GITHUB_OUTPUT=str(output))
+            subprocess.run([sys.executable,str(SCRIPT)],env=env,check=True,capture_output=True,text=True)
+            matrix=json.loads(dict(line.split("=",1) for line in output.read_text().splitlines())["matrix"])
+        self.assertEqual([item["id"] for item in matrix["include"]],ALL)
+        self.assertEqual([item["arch"] for item in matrix["include"]],["x86"]*len(ALL))
+        [pilot]=[step for step in jobs["cache-pilot"]["steps"] if step.get("id")=="emulator"]
+        self.assertIn("CI_EXPECTED_ABI=x86",pilot["with"]["script"])
+
     def test_exact_evidence_change_routes_all_profiles_once(self):
         # Real git trees, including a move *out* of the contract directory.
         for path, renamed, message, expected in [
@@ -146,6 +168,7 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/ui/contracts/lane.json", True, "[watch-regression]", ALL),
             (".github/workflows/ci.yml", False, "workflow", ALL),
             ("scripts/ui/run-on-device.sh", False, "common runner", ALL),
+            ("scripts/ui/prepare-media-tools.sh", False, "media prerequisite for all hosted watch/small lanes", ALL),
             ("scripts/ui/make-report.py", False, "reporter", ALL),
             ("scripts/junit_evidence.py", False, "parser", ALL),
             ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),

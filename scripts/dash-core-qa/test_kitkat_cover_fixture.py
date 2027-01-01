@@ -181,7 +181,7 @@ class CoverFixtureTest(unittest.TestCase):
         self.assertRegex(workflow,r"(?ms)^  device:\n(?:(?!^  \w).)*?timeout-minutes:\s*38")
         runner=(HERE/"run-device.sh").read_text()
         self.assertIn('python3 -B "$script/cover_fixture.py" create "$priv/au.m4a" "$priv/au-cover-motion.m4a"',runner)
-        self.assertIn('timeout -k 5s "${cover_timeout}s" adb shell am instrument',runner)
+        self.assertIn('timeout --foreground -k 5s "${cover_timeout}s" adb shell am instrument',runner)
         self.assertIn('python3 -B "$script/cover_fixture.py" lifecycle "$out/au-round-animation-logcat.txt"',runner)
         self.assertEqual(runner.count("cover_fixture.py\" create"),1)
         self.assertIn('-c copy -movflags +faststart "$priv/au.m4a"',runner)
@@ -190,7 +190,10 @@ class CoverFixtureTest(unittest.TestCase):
                            ("MIN_REMAINING",cover.INITIAL_REMAINING_MS)):
             self.assertIn(f"COVER_{name}_MS={value}L",java)
         scope=java.split("private static void runCoverFixture(",1)[1].split("private static String selectedLyricText",1)[0]
-        order=["IjkMediaPlayer expected=pinCoverFixture(inst,item)","inst.startActivitySync",
+        order=["CoverOwnerState lease=pinCoverFixture(inst,item)","IjkMediaPlayer expected=lease.current",
+               "Intent launch=new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)",
+               "CoverTrace.begin(launch,lease)",'CoverTrace.mark(trace,"CALL")',"inst.startActivitySync(launch)",
+               'CoverTrace.mark(trace,"RETURN")',"requireWatchViewport(player)",
                "verifyRoundCoverMotion(inst,player,prefs,ctx,expected)",
                'coverNativeClock(inst,expected,true,"round page closed")',
                "verifySquareCoverMotion(inst,prefs,ctx,expected)"]

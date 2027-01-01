@@ -195,7 +195,9 @@ jobs:
             adb shell run-as "$app" rm -rf files/offline-feed-proof
             offline_log_start
             result=0
-            timeout 180 adb shell am instrument -w -r -e suite offline-cache-feed -e shape "$shape" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out" || result=$?
+            acore_args=()
+            if [[ "$TEST_API" == 19 ]]; then acore_args=(-e offline-acore-ack fenced-api19-entry); fi
+            timeout 180 adb shell am instrument -w -r -e suite offline-cache-feed -e shape "$shape" "${acore_args[@]}" "$app.test/com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest" | tr -d '\r' | tee "$out" || result=$?
             audit=0
             offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?
             if [[ "$result" != 0 || "$audit" != 0 ]] || ! verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then failed=1; fi
@@ -213,6 +215,22 @@ jobs:
                 if [[ "$proof" != failure && "$proof" != entry-unmatched && "$proof" != entry-reentry-unmatched && "$proof" != entry-last-drag && "$proof" != entry-reentry-last-drag ]]; then failed=1; fi
               fi
             done
+            # Separate first observed foreign crash frame, never a replacement
+            # for failure.png or any original receipt/hidden/media/privacy gate.
+            acore_png="$RUNNER_TEMP/short-result-offline-$shape-acore-before.png"
+            rm -f "$acore_png"
+            if [[ "$TEST_API" == 19 ]]; then
+              # Check the actual private file even if the instrumentation receipt
+              # was lost. Absence is explicit, not a failed base64 decode.
+              presence=$(adb shell "run-as $app sh -c 'if [ -f files/offline-feed-proof/acore-before.png.b64 ]; then echo RB_ACORE_FILE=1; else echo RB_ACORE_FILE=0; fi'" | tr -d '\r') || failed=1
+              if [[ "$presence" == RB_ACORE_FILE=1 ]]; then
+                if ! adb shell run-as "$app" cat files/offline-feed-proof/acore-before.png.b64 2>/dev/null \
+                    | tr -d '\r\n' | base64 -d > "$acore_png"; then failed=1; fi
+              elif [[ "$presence" != RB_ACORE_FILE=0 ]]; then failed=1; fi
+            fi
+            terminal_pass=false
+            if verify_terminal "$out" "PASS offline-cache-feed $shape SDK $TEST_API"; then terminal_pass=true; fi
+            if ! python3 -B scripts/ui/verify_offline_acore_receipt.py "$out" "$TEST_API" "$terminal_pass" "$acore_png"; then failed=1; fi
             # Both shape jobs and the final API21 aggregation use the same strict
             # paired receipt plus independent full pixel decoding of the two actual
             # hidden PNGs. Terminal/privacy and all original PNG gates remain separate.

@@ -924,7 +924,7 @@ WATCH_LATER_OPTIONS_SOURCE = {
     "await_throw": 1792, "require_throw": 1794,
     "hold_wait": 750, "snackbar_wait": 681, "menu_wait": 796,
     "open_hold": 618, "open_menu": 619, "open_last": 380, "open_first": 386,
-    "ordinary_open": 409, "run_options": 182, "runner_options": 144,
+    "ordinary_open": 409, "run_options": 182, "runner_options": 148,
     "last_back_wait": 382, "cancel_wait": 401,
     "ordinary_action_wait": 412, "ordinary_back_wait": 414,
     "hold_settled": 686, "hold_scroll": 725, "settled_wait": 1333,
@@ -1216,7 +1216,8 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
                 unsafe=l<0 or t<0 or r>w or b>h or (shape=="round" and depth>0)
                 if unsafe and abs(int(badge[6])-math.ceil(depth))<=1:
                     return " " + marker
-    title_marker,sep,control=marker.partition(" menuControl=")
+    prefix,origin_sep,origin=marker.partition(" originBracket=")
+    title_marker,sep,control=prefix.partition(" menuControl=")
     title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
                        rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
                        rf" area=([0-9]{{1,9}}) shown={rect} scroll={rect} score=({number}),({number}) late=([01])"
@@ -1236,6 +1237,23 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
             if (index>counts[-1] or cov>1000 or delta>255
                     or (same and (coverage,contrast)!=(cov,delta))):
                 return ""
+        if origin_sep:
+            match=re.fullmatch(r"([1-9][0-9]{0,3}),(0|[1-9][0-9]{0,9});"
+                               r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19});"
+                               r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19})",origin)
+            if (not match or api!="21" or shape!="round" or (w,h)!=(480,800) or late
+                    or (coverage>=450 and contrast>=20)
+                    or not title_marker.startswith("HIWEAR_AUTO_TITLE round recommend ")):
+                return ""
+            index,bound_window=map(int,match.groups()[:2])
+            if index>min(6,counts[-1]) or bound_window!=window:
+                return ""
+            for value in match.groups()[2:]:
+                values=list(map(int,value.split(",")))
+                if any(abs(n)>4096 for n in values):
+                    return ""
+                if any(l>=r or t>=b for l,t,r,b in (values[8:12],values[12:16],values[16:20])):
+                    return ""
         if (100<=w<=2000 and 100<=h<=2000 and counts[0]>0
                 and all(a>=b for a,b in zip(counts,counts[1:]))
                 and -1<=window<=2147483647 and 0<=area<=999999999

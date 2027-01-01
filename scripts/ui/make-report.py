@@ -11,11 +11,31 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from junit_evidence import EvidenceError, add_contract_options, check_contract, read_reports
-from ci_emulator.preflight import failure_receipt
+from ci_emulator.preflight import ABI_VALUES, failure_receipt, standard_abi_matches, workflow_lane
 
 
 def esc(s):
     return html.escape("" if s is None else str(s))
+
+
+def preflight_abi_binding(env):
+    """Bind preflight diagnostics to the configured lane, never receipt data."""
+    expected = env.get("CI_EXPECTED_ABI") or None
+    lane = workflow_lane(env)
+    if lane == "standard":
+        return standard_abi_matches(env, expected), expected
+    # The existing Watch acceptance is deliberately still an unwired lane:
+    # only its old null ABI receipt is admissible until that lane is migrated.
+    if lane == "watch":
+        return expected is None, expected
+    # Cache uses its separate report reader; ambiguous hosted workflow/job is
+    # not evidence. Local report callers retain their explicit/null binding.
+    if env.get("GITHUB_ACTIONS") == "true":
+        return False, expected
+    if expected is None:
+        return True, None
+    arch = env.get("UI_ARCH")
+    return expected in ABI_VALUES and (not arch or arch == expected), expected
 
 
 def main():
@@ -91,11 +111,12 @@ def main():
                           {p.name for p in rd.iterdir()} <= {expected_file, "infra-failure.txt"})
     except OSError:
         preflight_only = False
+    abi_bound, expected_abi = preflight_abi_binding(os.environ)
     if (result != "PASS" and not parsed and not args.cold_start_failed
-            and not args.hiwear_ime_host_exit and preflight_only and len(pins) == 1):
+            and not args.hiwear_ime_host_exit and preflight_only and len(pins) == 1 and abi_bound):
         proof = failure_receipt(rd, sha=args.commit, api=args.api, serial=next(iter(pins)),
                                 run=os.environ.get("GITHUB_RUN_ID"),
-                                run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"))
+                                run_attempt=os.environ.get("GITHUB_RUN_ATTEMPT"), expected_abi=expected_abi)
         if proof is not None:
             classification, execution = proof["classification"], proof["device_checks"]
     screenshots = sorted(p.name for p in (rd / "screenshots").glob("*.png")) if (rd / "screenshots").is_dir() else []

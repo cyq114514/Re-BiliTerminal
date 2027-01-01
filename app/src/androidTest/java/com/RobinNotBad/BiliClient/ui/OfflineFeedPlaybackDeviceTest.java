@@ -66,14 +66,14 @@ public class OfflineFeedPlaybackDeviceTest {
     @Test(timeout = 165000)
     public void cacheFeedRetriesSameFileWithoutNetworkAndReleasesOnPause() throws Exception {
         Instrumentation inst = InstrumentationRegistry.getInstrumentation();
-        run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false);
+        run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false, false);
     }
 
-    static void run(Instrumentation inst, boolean round) throws Exception {
-        run(inst, round, true);
+    static void run(Instrumentation inst, boolean round, boolean allowKnownAcore) throws Exception {
+        run(inst, round, true, allowKnownAcore);
     }
 
-    private static void run(Instrumentation inst, boolean round, boolean highZoom) throws Exception {
+    private static void run(Instrumentation inst, boolean round, boolean highZoom, boolean allowKnownAcore) throws Exception {
         Context ctx = inst.getTargetContext();
         assertTrue("only disposable debug emulator fixture", BuildConfig.DEBUG &&
                 (Build.PRODUCT.contains("sdk") || Build.FINGERPRINT.contains("generic")));
@@ -153,14 +153,17 @@ public class OfflineFeedPlaybackDeviceTest {
             // Keep the flags from the exact main-thread poll that failed, not
             // a later window snapshot after instrumentation has unwound.
             boolean[] entryState = new boolean[4];
-            boolean ready = await(inst,10000,()->{
+            Check entryCheck=()->{
                 View v=listing.findViewById(R.id.local_feed_entry);
                 entryState[0] = listing.hasWindowFocus();
                 entryState[1] = v != null;
                 entryState[2] = v != null && v.getVisibility() == View.VISIBLE;
                 entryState[3] = v != null && v.isClickable();
                 return entryState[0] && entryState[1] && entryState[2] && entryState[3];
-            });
+            };
+            OfflineAcoreCrash acore=OfflineAcoreCrash.create(inst,listing,highZoom&&allowKnownAcore,
+                    (frame,name)->saveProof(ctx,frame,name));
+            boolean ready=acore==null?await(inst,10000,entryCheck):acore.awaitEntry(entryCheck::get,entryState);
             assertTrue("cache header never exposes a clickable 刷视频 card focus=" + entryState[0]
                     + " present=" + entryState[1] + " visible=" + entryState[2]
                     + " clickable=" + entryState[3], ready);

@@ -40,7 +40,23 @@ jobs:
           java-version: '17'
           cache: gradle
       - run: bash scripts/ci-prepare-sdk.sh
-      - run: ./gradlew -PkitkatIjkTest :app:testDebugUnitTest
+      - run: ./gradlew -PkitkatIjkTest :app:testDebugUnitTest --stacktrace
+      - name: Summarize required JVM regression evidence
+        if: always()
+        run: >-
+          python3 scripts/summarize-tests.py app/build/test-results/testDebugUnitTest
+          --required
+          --expect-method com.RobinNotBad.BiliClient.source.play.LiveHttpsRelayTest#masterAndChildSlideWithoutExposingOriginAndPreserveExactSignedQuery
+      - name: Retain JVM regression XML and HTML
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: animeko-jvm-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: error
+          retention-days: 14
   build:
     name: Build tested fixture and signed-out emulator APKs
     runs-on: ubuntu-latest

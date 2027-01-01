@@ -232,6 +232,7 @@ jobs:
       UI_LABEL: ${{ matrix.label }}
       UI_API: ${{ matrix.api }}
       CI_EXPECTED_API: ${{ matrix.api }}
+      CI_EXPECTED_ABI: ${{ matrix.arch }}
       CI_EXPECTED_SERIAL: emulator-5554
       UI_TARGET: ${{ matrix.target }}
       UI_ARCH: ${{ matrix.arch }}
@@ -257,6 +258,13 @@ jobs:
 
       - name: 安装视觉差异依赖（失败时 diff 报告标记 SKIP，不隐藏测试失败）
         run: python3 -m pip install --quiet pillow || echo 'pillow install failed; visual diff will be skipped' 
+
+      - name: Provision host media fixture tools before AVD
+        # Watches require native Clannad verification (and visual audit may also
+        # generate media); small-phone requires offline player/cache fixtures.
+        if: ${{ matrix.id == 'round-watch' || matrix.id == 'square-watch' || matrix.id == 'small-phone' }}
+        timeout-minutes: 7
+        run: bash scripts/ui/prepare-media-tools.sh provision
 
       - name: Enable KVM group perms
         run: |
@@ -302,6 +310,20 @@ jobs:
         with:
           name: ui-report-${{ matrix.id }}-api${{ matrix.api }}-${{ github.run_number }}
           path: ui-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+
+      # Keep host-only preparation evidence out of the strict device report
+      # namespace and preserve the existing UI artifact's layout.
+      - name: Upload host media preparation evidence
+        if: ${{ always() && (matrix.id == 'round-watch' || matrix.id == 'square-watch' || matrix.id == 'small-phone') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-media-tools-${{ matrix.id }}-api${{ matrix.api }}-${{ github.run_number }}-attempt${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rebili-ui-media-tools-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}/before-avd.txt
+            ${{ runner.temp }}/rebili-ui-media-tools-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.id }}/before-apk.txt
           if-no-files-found: warn
           retention-days: 14
 

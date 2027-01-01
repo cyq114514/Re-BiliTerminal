@@ -302,6 +302,28 @@ run_suite "$1" "$2"
             self.assertNotIn("HIWEAR_AUTO_TITLE",hiwear_auto_failure_diagnostic(bad,suite,"21"))
         self.assertNotIn("HIWEAR_AUTO_TITLE",hiwear_auto_failure_diagnostic(raw,suite,"28"))
 
+    def test_origin_bracket_is_bounded_red_only(self):
+        marker=("HIWEAR_AUTO_TITLE round recommend physical=480,800 "
+                "counts=156,155,155,155,155,155,155,155,155,155,155,155,155,155 "
+                "window=132 area=83640 shown=79,297,401,532 scroll=79,263,401,532 "
+                "score=79,9 late=0 state=1,1,0,2,0,1,1,1,1,0,4,0 warning=0,0")
+        geometry="73,259,0,0,79,297,6,38,6,38,328,273,0,24,480,776,73,240,407,565"
+        suffix=" originBracket=2,132;"+geometry+";"+geometry
+        raw=("INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: "+marker+suffix+
+             "\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch"
+             "(HiwearLegacyAutomaticContract.java:738)\nINSTRUMENTATION_CODE: 0\n")
+        suite="hiwear-auto-round"
+        self.assertIn(suffix,hiwear_auto_failure_diagnostic(raw,suite,"21"))
+        with self.assertRaises(ValueError):verify_result(raw,"21",suite,"180")
+        for bad in (raw.replace("2,132;","7,132;"),raw.replace("2,132;","2,133;"),
+                    raw.replace("73,259","5000,259",1),raw.replace(",407,565",",407,240",1),
+                    raw.replace(";" + geometry,";" + geometry + ",0",1),
+                    raw.replace("2,132;","2,132;PRIVATE"),
+                    raw.replace("recommend","menu"),raw.replace("score=79,9 late=0","score=990,30 late=1")):
+            self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(bad,suite,"21"))
+        self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(raw,suite,"28"))
+        self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(raw.replace("round recommend","square recommend"),"hiwear-auto-square","21"))
+
     def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
         badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "
                "viewport=0,68,480,776 padding=0,130,0,120 badgeAt=382,210 badgeSize=24,24 "
