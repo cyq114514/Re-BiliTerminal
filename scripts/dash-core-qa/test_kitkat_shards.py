@@ -9,13 +9,14 @@ import zlib
 from pathlib import Path
 import tempfile
 import unittest
+import short_reference_fixture as short_ref
 
 DIR=Path(__file__).parent
 spec=importlib.util.spec_from_file_location("shards",DIR/"kitkat-shards.py")
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 EXPECTED={"au-square.txt","au-round.txt","au-round-animation.txt","au-queue-square.txt","au-queue-round.txt","ugc-mirror.txt","native-single-file-proxy.txt",
           "native-single-file-proxy-fails.txt","default.txt","old.txt","indexed.txt","indexed302.txt",
-          "p2.txt","supply.txt","midplay.txt","midplay-indexed.txt","short-transport.txt","short-native-soft.txt"}
+          "p2.txt","supply.txt","midplay.txt","midplay-indexed.txt","short-transport.txt","short-native-soft.txt","short-ref-off.txt"}
 
 BOUNDARY="LYRIC_BOUNDARY_QA branch=clamp lines=3 page=120.0 clip=43,168 block=120.0 center=108.0 expected=108.0 ink=53,167 rows=100,101,102 minRowScore=0.7 minRowContrast=80.0"
 
@@ -93,6 +94,7 @@ class Test(unittest.TestCase):
             receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS+wrapped_records()) if f=="au-round-animation.txt" else ""
             (self.root/shard/f).write_text(receipts+marker+"\n"+("INSTRUMENTATION_CODE: -1\n" if f=="au-round-animation.txt" or f.startswith("au-queue-") else ""))
         self.synthetic_frames()
+        self.synthetic_short_reference(19)
     def synthetic_frames(self):
         # Structural placeholder bytes only: these do not attest real PNG pixels.
         for surface in ("music","queue"):
@@ -139,6 +141,38 @@ class Test(unittest.TestCase):
             for stage in ("pause","resume","repeat","once"):
                 (self.root/"au"/f"au-queue-{shape}-{stage}.png").write_bytes(
                     b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"+(240).to_bytes(4,"big")*2+b"\0\0\0\0IEND\xaeB`\x82")
+    def synthetic_short_reference(self,api):
+        # Structural host test only: none of these values claim actual device playback.
+        core=self.root/"core"
+        fixture={}
+        for track,(count,scale,ticks) in short_ref.SPECS.items():
+            prefix=[80000]*23+[76000,1000] if track=="video" else []
+            q,r=divmod(ticks-sum(prefix),count-len(prefix))
+            durations=prefix+[q+1]*r+[q]*(count-len(prefix)-r)
+            parts=[]
+            offset=20
+            for i,duration in enumerate(durations):
+                size=short_ref.TARGET_BYTES if track=="video" and i==24 else 256
+                parts.append([offset,offset+size-1,duration]);offset+=size
+            fixture[track]={"sha256":("a" if track=="audio" else "b")*64,"bytes":offset,"initialization":"0-9",
+                            "indexRange":"10-19","timescale":scale,"earliest":0,"parts":parts}
+        (core/"short-reference-fixture.json").write_text(json.dumps(fixture))
+        rows=[]
+        for lane in ("short-ref-off",) if api==19 else short_ref.LANES:
+            on=lane=="short-ref-on"
+            (core/(lane+".txt")).write_text(f"PASS DASH-SHORT-REFERENCE api={api} lane={lane} analyzeduration=100 indexed=true"
+                " startupMs=110000 crossedMs=122000 endSeekMs=397000 completedMs=404500 durationMs=404667"
+                " framesAfterBoundary=20 completionCount=1 seeks=2 redGreenBlue=true audio=true"
+                f" p2BeforeSeek={str(on).lower()} videoHits={int(on)} audioHits={int(on)} nativeError=0\n"
+                +"INSTRUMENTATION_CODE: -1\n")
+            for track,parts in (("video",(24,25,83)),("audio",(23,24,80))):
+                for i in parts:
+                    lo,hi,_=fixture[track]["parts"][i]
+                    rows.append({"route":lane,"track":track,"status":206,"range_requested":True,
+                                 "lo":lo,"hi":hi,"body_bytes":hi-lo+1})
+        (core/"origin.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
+        for lane in ("short-ref-off",) if api==19 else short_ref.LANES:
+            (core/(lane+"-origin.json")).write_text(json.dumps(short_ref.verify_device(core,api,lane)))
     def cli_export(self,api):
         # Exactly the workflow's real script entry point (not an import-only
         # test), on the same synthetic shard fixtures for each supported API.
@@ -148,6 +182,91 @@ class Test(unittest.TestCase):
         self.cli_export(19)
         self.assertEqual(set(json.loads((self.root/"kitkat-combined.json").read_text())["cases"]),EXPECTED)
         for f in EXPECTED:self.assertTrue((self.root/f).exists())
+    def test_short_reference_cannot_pass_on_early_completion_missing_next_bytes_or_wrong_scope(self):
+        core=self.root/"core"
+        marker=core/"short-ref-off.txt";valid=marker.read_text()
+        for bad in (valid.replace("completedMs=404500","completedMs=119754"),
+                    valid.replace("crossedMs=122000","crossedMs=119754"),
+                    valid.replace("redGreenBlue=true","redGreenBlue=false"),
+                    valid.replace("analyzeduration=100","analyzeduration=4000000"),
+                    valid.replace("p2BeforeSeek=false","p2BeforeSeek=true"),
+                    valid.replace("completionCount=1","completionCount=2"),valid+valid):
+            marker.write_text(bad)
+            with self.assertRaises(ValueError):s.export(self.root)
+        marker.write_text(valid)
+        origins=core/"origin.jsonl";raw=origins.read_text()
+        rows=[json.loads(x) for x in raw.splitlines()]
+        for i in (0,1,2,3,4,5):
+            bad=[dict(r) for r in rows];bad[i]["body_bytes"]-=1
+            origins.write_text("".join(json.dumps(r)+"\n" for r in bad))
+            with self.assertRaises(ValueError):s.export(self.root)
+        origins.write_text(raw)
+        summary=core/"short-ref-off-origin.json";actual=summary.read_text()
+        summary.write_text(actual.replace('"completedMs": 404500','"completedMs": 119754'))
+        with self.assertRaises(ValueError):s.export(self.root)
+        summary.write_text(actual)
+        s.export(self.root)
+
+    def test_short_reference_kitkat_missing_code_does_not_erase_raw_failures(self):
+        # Actual new verifier and combined exporter, with a structurally valid
+        # synthetic marker/origin. API19 may omit the terminal only if clean.
+        core=self.root/"core"
+        marker=core/"short-ref-off.txt"
+        valid=marker.read_text()
+        pass_only=valid.replace("INSTRUMENTATION_CODE: -1\n","")
+        expected=short_ref.verify_device(core,19,"short-ref-off")
+        marker.write_text(pass_only)
+        self.assertEqual(short_ref.verify_device(core,19,"short-ref-off"),expected)
+        for line in ("INSTRUMENTATION_STATUS_CODE: -2",
+                     "  INSTRUMENTATION_STATUS_CODE: -1  ",
+                     "INSTRUMENTATION_RESULT: stack=java.lang.AssertionError: synthetic",
+                     "  INSTRUMENTATION_STATUS: Error=synthetic",
+                     "INSTRUMENTATION_STATUS: error=synthetic",
+                     "  INSTRUMENTATION_RESULT: shortMsg=synthetic",
+                     "java.lang.RuntimeException: synthetic",
+                     "  java.lang.AssertionError: synthetic",
+                     "Caused by: android.os.DeadObjectException",
+                     "FAIL synthetic",
+                     "  INSTRUMENTATION_FAILED: synthetic",
+                     "INSTRUMENTATION_ABORTED: synthetic",
+                     "Process crashed."):
+            for raw in (pass_only+line+"\n",pass_only+line+"\nINSTRUMENTATION_CODE: -1\n"):
+                marker.write_text(raw)
+                with self.subTest(line=line),self.assertRaises(ValueError):
+                    short_ref.verify_device(core,19,"short-ref-off")
+                with self.assertRaises(ValueError):s.export(self.root)
+        for raw in ("INSTRUMENTATION_CODE: -1\n"+pass_only,
+                    valid+"INSTRUMENTATION_CODE: -1\n",
+                    valid+"trailing result text\n",
+                    pass_only+"INSTRUMENTATION_CODE: 0\n",
+                    pass_only+"INSTRUMENTATION_CODE: missing\n",
+                    pass_only+"INSTRUMENTATION_CODE\n"):
+            marker.write_text(raw)
+            with self.subTest(raw=raw),self.assertRaises(ValueError):
+                short_ref.verify_device(core,19,"short-ref-off")
+            with self.assertRaises(ValueError):s.export(self.root)
+        marker.write_text(pass_only)
+        s.export(self.root)
+        self.assertTrue((self.root/"kitkat-combined.json").is_file())
+
+    def test_short_reference_api21_28_require_clean_ordered_terminal(self):
+        for api in (21,28):
+            self.native(api)
+            core=self.root/"core"
+            for lane in short_ref.LANES:
+                marker=core/(lane+".txt")
+                valid=marker.read_text()
+                self.assertEqual(short_ref.verify_device(core,api,lane)["api"],api)
+                pass_only=valid.replace("INSTRUMENTATION_CODE: -1\n","")
+                for bad in (pass_only,"INSTRUMENTATION_CODE: -1\n"+pass_only,
+                            pass_only+"INSTRUMENTATION_STATUS_CODE: -2\nINSTRUMENTATION_CODE: -1\n",
+                            pass_only+"INSTRUMENTATION_RESULT: stack=synthetic\nINSTRUMENTATION_CODE: -1\n"):
+                    marker.write_text(bad)
+                    with self.subTest(api=api,lane=lane),self.assertRaises(ValueError):
+                        short_ref.verify_device(core,api,lane)
+                    with self.assertRaises(ValueError):s.export(self.root,api)
+                marker.write_text(valid)
+
     def test_launcher_ack_requires_complete_actual_default_lane_receipt_and_original_frame(self):
         from kitkat_launcher_ack import MARKERS
         core=self.root/"core"
@@ -165,6 +284,53 @@ class Test(unittest.TestCase):
         frame.write_bytes(image)
         other=core/"indexed.txt";before=other.read_bytes();other.write_bytes(markers+before)
         with self.assertRaisesRegex(ValueError,"unexpected Launcher accommodation"):s.export(self.root)
+        other.write_bytes(before)
+        s.export(self.root)
+        self.assertEqual((self.root/frame.name).read_bytes(),image)
+
+    def test_email_ack_requires_original_default_lane_terminal_and_exclusive_frame(self):
+        from kitkat_email_ack import MARKERS
+        from kitkat_launcher_ack import MARKERS as LAUNCHER
+        core=self.root/"core"
+        p=core/"default.txt";good=p.read_bytes()
+        frame=core/"default-email-before.png"
+        image=(b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",320,640,8,2,0,0,0))
+               +png_chunk(b"IDAT",zlib.compress(b"\0"*(320*3+1)*640))+png_chunk(b"IEND",b""))
+        markers=b"\n".join(MARKERS)+b"\n"
+        for invalid in (markers+good+markers, good+markers, MARKERS[0]+b"\n"+good, good,
+                        markers+good+b"FAIL: original product failure\n"):
+            p.write_bytes(invalid);frame.write_bytes(image)
+            with self.assertRaises(ValueError):s.export(self.root)
+        p.write_bytes(markers+good);frame.unlink()
+        with self.assertRaises(ValueError):s.export(self.root)
+        frame.write_bytes(image)
+        # Even allowing KitKat's legitimate absent success terminal, explicit
+        # negative runner records must never be hidden behind an Email receipt.
+        terminal=b"INSTRUMENTATION_CODE: -1\n"
+        clean=(markers+good).replace(terminal,b"")
+        for suffix in (b"INSTRUMENTATION_STATUS_CODE: -2\n",b"  INSTRUMENTATION_STATUS_CODE: -2\n",
+                       b"INSTRUMENTATION_RESULT: stack=java.lang.AssertionError: actual failed\n",
+                       b"java.lang.AssertionError: actual failed\n",b"java.lang.RuntimeException: actual failed\n",
+                       b"FAIL: actual failed\n",b"INSTRUMENTATION_RESULT: shortMsg=process crashed\n",
+                       b"INSTRUMENTATION_FAILED\n",terminal+terminal,terminal+b"trailing unrelated line\n",
+                       b"INSTRUMENTATION_CODE: 0\n"):
+            p.write_bytes(clean+suffix)
+            with self.subTest(suffix=suffix),self.assertRaises(ValueError):s.export(self.root)
+        import shutil
+        for ending in (b"",terminal):
+            # Exporter intentionally refuses overwriting a prior combined result.
+            # Validate each clean variant in a separate fresh copy.
+            p.write_bytes(clean+ending)
+            with tempfile.TemporaryDirectory() as tmp:
+                fresh=Path(tmp)/"fresh"
+                shutil.copytree(self.root,fresh)
+                s.export(fresh)
+        launch=core/"default-launcher-before.png";launch.write_bytes(image)
+        p.write_bytes(b"\n".join(LAUNCHER)+b"\n"+markers+good)
+        with self.assertRaises(ValueError):s.export(self.root)
+        launch.unlink();p.write_bytes(markers+good)
+        other=core/"indexed.txt";before=other.read_bytes();other.write_bytes(markers+before)
+        with self.assertRaisesRegex(ValueError,"unexpected Email accommodation"):s.export(self.root)
         other.write_bytes(before)
         s.export(self.root)
         self.assertEqual((self.root/frame.name).read_bytes(),image)
@@ -230,6 +396,7 @@ class Test(unittest.TestCase):
             receipts="".join("INSTRUMENTATION_STATUS: stream=\n"+line+"\nINSTRUMENTATION_STATUS_CODE: 2\n" for line in s.MORE_RECEIPTS+wrapped_records()) if f=="au-round-animation.txt" else ""
             (self.root/shard/f).write_text(receipts+marker+"\nINSTRUMENTATION_CODE: -1\n")
         self.synthetic_frames()
+        self.synthetic_short_reference(api)
     def test_queue_marker_without_raw_terminal_rejected_on_kitkat(self):
         p=self.root/"au"/"au-queue-square.txt"
         good=p.read_text()
@@ -256,12 +423,12 @@ class Test(unittest.TestCase):
     def test_native21_complete_including_proxy_and_rapid_cases(self):
         self.native(21);self.cli_export(21)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
-                         EXPECTED|{"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt"})
+                         EXPECTED|{"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-ref-on.txt"})
     def test_native28_complete_including_relay(self):
         self.native(28);self.cli_export(28)
         self.assertEqual(set(json.loads((self.root/"legacy-native-combined.json").read_text())["cases"]),
                          (EXPECTED-{"ugc-mirror.txt","native-single-file-proxy.txt","native-single-file-proxy-fails.txt","short-transport.txt","short-native-soft.txt"})|
-                         {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt"})
+                         {"au-round-animation.txt","p2rapid-6.txt","p2rapid-7.txt","short-relay-refresh.txt","short-ref-on.txt"})
     def test_native_missing_or_contradictory_raw_terminal_rejected(self):
         self.native(28);p=self.root/"core"/"p2rapid-7.txt";good=p.read_text()
         for bad in (good.splitlines()[0]+"\n",good+"INSTRUMENTATION_CODE: -1\n",

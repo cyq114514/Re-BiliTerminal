@@ -59,6 +59,8 @@ def tail_reference(payload):
 def server(folder,port,trace,delay_ms=0):
     data={k:(folder/f).read_bytes() for k,f in FILES.items()}
     sustained={k:(folder/'supply'/f).read_bytes() for k,f in FILES.items()} if (folder/'supply').is_dir() else {}
+    short_ref={k:(folder/'short-reference'/f).read_bytes() for k,f in FILES.items()} if (folder/'short-reference').is_dir() else {}
+    short_hashes={k:hashlib.sha256(v).hexdigest() for k,v in short_ref.items()}
     starts={k:fragment_starts(v) for k,v in sustained.items()}
     gaps=set()
     hashes={k:hashlib.sha256(v).hexdigest() for k,v in data.items()}
@@ -74,11 +76,13 @@ def server(folder,port,trace,delay_ms=0):
         def log_message(self,*args): pass
         def do_GET(self):
             t0=time.monotonic_ns();path=urlsplit(self.path).path
-            m=re.fullmatch('/(entry|cdn|supply|tail)/(video|audio)\\.mp4',path)
+            m=re.fullmatch('/(entry|cdn|supply|tail|short-ref-off|short-ref-on)/(video|audio)\\.mp4',path)
             if not m:self.send_error(404);return
             route,track=m.groups()
             if route=='supply' and not sustained:self.send_error(404);return
-            payload=(sustained if route=='supply' else data)[track]
+            short_lane=route in ('short-ref-off','short-ref-on')
+            if short_lane and not short_ref:self.send_error(404);return
+            payload=(short_ref if short_lane else sustained if route=='supply' else data)[track]
             if route=='tail':payload=tail_reference(payload)
             raw=self.headers.get('Range'); br=bounds(raw,len(payload))
             if not br:self.send_response(416);self.send_header('Content-Range','bytes */'+str(len(payload)));self.send_header('Content-Length','0');self.end_headers();return
@@ -99,7 +103,7 @@ def server(folder,port,trace,delay_ms=0):
                 self.send_header('Location','/cdn/'+track+'.mp4');self.send_header('Content-Length','0')
             else:
                 self.send_header('Content-Type',('video' if track=='video' else 'audio')+'/mp4');self.send_header('Accept-Ranges','bytes')
-                self.send_header('ETag','"'+(hashlib.sha256(payload).hexdigest() if route in ('tail','supply') else hashes[track])+'"');self.send_header('Content-Length',str(z-a+1))
+                self.send_header('ETag','"'+(short_hashes[track] if short_lane else hashlib.sha256(payload).hexdigest() if route in ('tail','supply') else hashes[track])+'"');self.send_header('Content-Length',str(z-a+1))
                 if status==206:self.send_header('Content-Range',f'bytes {a}-{z}/{len(payload)}')
             try:
                 self.end_headers();head=time.monotonic_ns()
@@ -113,7 +117,7 @@ def server(folder,port,trace,delay_ms=0):
                             paused=time.monotonic_ns();time.sleep(gap/1000);continued=time.monotonic_ns()
                             i=split
                         self.wfile.write(payload[i:end]);self.wfile.flush();written+=end-i
-                elif route in ('tail','cdn'):
+                elif route in ('tail','cdn','short-ref-off','short-ref-on'):
                     for i in range(a,z+1,16384):
                         chunk=payload[i:min(i+16384,z+1)]
                         self.wfile.write(chunk);written+=len(chunk)

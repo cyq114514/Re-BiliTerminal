@@ -155,6 +155,7 @@ class OfflineBlockerProbe {
   static class RoundEntryWindows implements AutoCloseable {
     final UiAutomation ui;
     RoundEntryWindows(Instrumentation i){events.add("open");ui=i.getUiAutomation();}
+    void refreshObserver(){events.add("refreshObserver");}
     public void close(){events.add("close");}
   }
   interface Check {boolean get();}
@@ -285,6 +286,17 @@ class OfflineBlockerProbe {
     // Exact original 34 poll timeout (fake monotonic clock), no extra query or gesture.
     checkFinish(30,true,null,new int[]{43},List.of(eligible)," [blocker-owner-v1 polls=34 initial_ROOT_MISSING=34]");
     checkFinish(30,true,ok,new int[]{43},List.of(win(43,true,false,1))," [blocker-owner-v1 polls=34 REGISTRY_UNFOCUSED=34]");
+    // Stale ROOT_HIDDEN triggers exactly one observer refresh; persistent hidden root still fails closed.
+    Build.VERSION.SDK_INT=30;
+    AccessibilityNodeInfo hidden=node(43,"fixture",true,false);
+    reset();String hiddenResult=finish(false,true,fixture(new int[]{43},hidden,List.of(eligible)),true);
+    need(hiddenResult.equals("offline feed did not recover its active application window [blocker-owner-v1 polls=34 initial_ROOT_HIDDEN=34]"),"persistent ROOT_HIDDEN failed closed");
+    need(Collections.frequency(events,"refreshObserver")==1,"persistent ROOT_HIDDEN refreshed exactly once");
+    reset();
+    Instrumentation recovers=new Instrumentation(new int[]{43},new AccessibilityNodeInfo[]{hidden,ok,ok},List.of(eligible));
+    String recoveredResult=finish(false,true,recovers,true);
+    need(recoveredResult.equals("PASS"),"refreshed visible root recovers");
+    need(Collections.frequency(events,"refreshObserver")==1,"recovered ROOT_HIDDEN refreshed exactly once");
     checkFinish(30,true,ok,new int[]{43},List.of(eligible),"");
     checkFinish(30,false,ok,new int[]{43},List.of(eligible),"");
     for(int sdk:new int[]{19,21,28,29,31})checkFinish(sdk,true,ok,new int[]{43},List.of(eligible),"");

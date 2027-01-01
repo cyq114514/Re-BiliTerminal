@@ -23,13 +23,54 @@ on:
       - 'scripts/ui/test_check_offline_feed_log.py'
       - 'app/src/androidTest/java/**/KitkatWatchUiDeviceTest.java'
       - '.github/workflows/short-video-legacy.yml'
+      - 'scripts/short-video-ci/**'
 permissions:
   contents: read
 concurrency:
   group: short-media-kitkat-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      producer_attempt: ${{ steps.build_pair.outputs.producer_attempt }}
+      subject_sha256: ${{ steps.build_pair.outputs.subject_sha256 }}
+      artifact_id: ${{ steps.upload_pair.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload_pair.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17', cache: gradle}
+      - name: Test and build one KitKat Watch Debug APK pair
+        id: build_pair
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s scripts/short-video-ci -p 'test_*.py'
+          python3 -B scripts/short-video-ci/pair.py preflight
+          bash scripts/ci-prepare-sdk.sh
+          export SHORT_PAIR_TOOLCHAIN="$RUNNER_TEMP/short-video-toolchain.json"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/short-video-debug-home"
+          python3 -B scripts/short-video-ci/pair.py prepare-debug-home
+          ./gradlew -I scripts/short-video-ci/record-toolchain.gradle -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+          python3 -B scripts/short-video-ci/pair.py build
+      - name: Upload immutable short-video APK pair
+        id: upload_pair
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-video-pair-${{ steps.build_pair.outputs.producer_attempt }}
+          path: ${{ runner.temp }}/short-video-pair/
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 3
   first-frame:
+    needs: pair
+    # A failed/skipped producer must not turn all three device contexts green.
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -39,13 +80,26 @@ jobs:
     env:
       TEST_API: ${{ matrix.api }}
       CI_EXPECTED_API: ${{ matrix.api }}
+      PAIR_RESULT: ${{ needs.pair.result }}
+      PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}
+      PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}
+      PAIR_ARTIFACT_ID: ${{ needs.pair.outputs.artifact_id }}
+      PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}
     steps:
+      - name: Require successful pair producer
+        run: test "$PAIR_RESULT" = success
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17', cache: gradle}
-      - name: Assemble unsigned Debug and legacy instrumentation
-        run: bash scripts/ci-prepare-sdk.sh && ./gradlew -PkitkatWatchUiTest :app:assembleDebug :app:assembleDebugAndroidTest
+        with: {distribution: temurin, java-version: '17'}
+      - name: Validate successful same-run artifact binding
+        run: python3 -B scripts/short-video-ci/pair.py preflight-consumer
+      - name: Download and hash exact immutable archive before extraction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/short-video-ci/pair.py download
+      - name: Validate both APKs and stage original install paths
+        run: python3 -B scripts/short-video-ci/pair.py stage
       - name: Prepare anonymous local fixture
         run: |
           sudo chmod 666 /dev/kvm
@@ -96,6 +150,7 @@ jobs:
             if grep -q '^Override ' "$RUNNER_TEMP/short-result-screen.txt"; then exit 1; fi
           fi
           sha256sum app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk > "$prefix-apk-sha256.txt"
+          cmp "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"
           app=com.RobinNotBad.BiliClient.re.test
           adb shell svc wifi disable; adb shell svc data disable
           adb shell input keyevent 82
