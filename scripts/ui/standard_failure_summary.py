@@ -320,7 +320,7 @@ def offline_reach_primary(key, node, trace):
                  "at org.junit.Assert.assertTrue(Assert.java:42)"]
     caller = [frame(cls, "run", "OfflineFeedDeviceEvidence.EntryTarget target="
                     "OfflineFeedDeviceEvidence.reach(inst,listing,(frame,name)->saveProof(ctx,frame,name));"),
-              frame(cls, method, "run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false);")]
+              frame(cls, method, "run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false, false);")]
     frames = [x.lstrip(" \t") for x in lines[1:]]
 
     def stage(label, inner, statement):

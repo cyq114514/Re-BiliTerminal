@@ -21,6 +21,10 @@ TRANSIENT = {
     ("root", "adb: unable to connect for root: closed"): "ADB_ROOT_TRANSPORT_CLOSED",
 }
 APP_PREFIX = "package:com.RobinNotBad.BiliClient"
+ABI_VALUES = frozenset({"x86", "x86_64", "armeabi-v7a", "arm64-v8a"})
+STANDARD_UI_IDS = frozenset({"round-watch", "small-phone", "standard-phone", "square-watch"})
+STANDARD_UI_KEYS = ("UI_DEVICE_ID", "UI_ARCH", "UI_API", "UI_PROFILE", "UI_AVD",
+                    "UI_TARGET", "UI_LABEL", "UI_ROUND", "UI_SHAPE")
 
 
 class Failure(Exception):
@@ -88,6 +92,25 @@ def expected_api(env):
     return next(iter(known))
 
 
+def workflow_lane(env):
+    """Bind the two current CI device callers using the actual Actions job ID."""
+    workflow, sep, ref = env.get("GITHUB_WORKFLOW_REF", "").partition("@")
+    repo, job = env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_JOB", "")
+    if not (repo and sep and ref):
+        return "unknown"
+    if workflow == repo + "/.github/workflows/ci.yml":
+        return {"ui-smoke": "standard", "cache-pilot": "cache"}.get(job, "ci-other")
+    if (workflow == repo + "/.github/workflows/watch-acceptance.yml" and job == "device"
+            and env.get("UI_ACCEPTANCE_RUN") == "true"):
+        return "watch"
+    return "other"
+
+
+def standard_abi_matches(env, expected):
+    return (env.get("UI_DEVICE_ID") in STANDARD_UI_IDS and expected in ABI_VALUES
+            and env.get("UI_ARCH") == expected)
+
+
 def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
     if env.get("GITHUB_ACTIONS") != "true" or env.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise Failure("DEVICE_IDENTITY", "runner")
@@ -97,7 +120,18 @@ def preflight(env, receipt, run=subprocess.run, sleep=time.sleep):
     receipt["expected_api"] = want_api
     receipt["observed_api"] = None
     want_abi = env.get("CI_EXPECTED_ABI", "")
-    if want_abi and want_abi not in ("x86", "x86_64", "armeabi-v7a", "arm64-v8a"):
+    lane = workflow_lane(env)
+    ui_marked = any(env.get(key) for key in STANDARD_UI_KEYS)
+    # Only Standard is migrated here. Its configured ABI must bind both the
+    # actual job and matrix before any ADB command, even when a pin is absent.
+    # The existing cache-pilot, separate Watch and KitKat paths retain their
+    # prior ABI/receipt semantics. Do not interpret an ambiguous CI job as one
+    # of those old paths (or let a Standard job disguise itself as the cache).
+    if ((want_abi and want_abi not in ABI_VALUES)
+            or (lane == "standard" and not standard_abi_matches(env, want_abi))
+            or lane == "ci-other" or (lane == "cache" and ui_marked)
+            or (lane == "unknown" and ui_marked)
+            or (env.get("GITHUB_JOB") == "ui-smoke" and lane != "standard")):
         raise Failure("CANDIDATE_OR_CONFIGURATION", "expected-abi")
     receipt["expected_abi"] = want_abi or None
     receipt["observed_abi"] = None

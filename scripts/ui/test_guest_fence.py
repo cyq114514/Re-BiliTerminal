@@ -63,6 +63,13 @@ esac
 '''
 
 
+def workflow_context(name, job):
+    # Actual caller identity, not an asserted ABI or a product test result.
+    ref = "refs/heads/fix/qookie-159-review-cloud" if name == "qookie-159" else "refs/pull/42/merge"
+    return {"GITHUB_REPOSITORY":"owner/repo","GITHUB_JOB":job,
+            "GITHUB_WORKFLOW_REF":f"owner/repo/.github/workflows/{name}.yml@{ref}"}
+
+
 class GuestFenceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -93,12 +100,25 @@ class GuestFenceTest(unittest.TestCase):
         self.pull = self.base / 'check-pull.sh'
         self.pull.write_text('\n'.join(line[10:] for line in code.splitlines()))
 
-    def run_cmd(self, cmd, case):
+    def run_cmd(self, cmd, case, bind_identity=True):
         self.calls.write_text('')
         # Distinct actual caller invocations must not overwrite receipts.
         directory = Path(tempfile.mkdtemp(dir=self.base))
         env = dict(self.env, CASE=case, CI_PREFLIGHT_DIR=str(directory / "direct-preflight"),
                    UI_REPORT_DIR=str(directory / "reports"), MOCK_API="19")
+        if bind_identity:
+            # The direct wrapper uses the existing, unwired Watch context;
+            # each specialized entry below models its actual workflow/job.
+            callers = {
+                "scripts/ci-isolate-emulator.sh": ("watch-acceptance", "device"),
+                "scripts/ui/watch-acceptance-on-device.sh": ("watch-acceptance", "device"),
+                "scripts/animeko-qa/run-device.sh": ("animeko-playback-acceptance", "playback"),
+                "scripts/ui/settings-acceptance.sh": ("settings-acceptance", "settings"),
+                "scripts/ui/watch-video-picker.sh": ("watch-video-picker", "picker"),
+                str(self.qookie): ("qookie-159", "device"),
+                str(self.pull): ("kitkat-pull-refresh", "api19"),
+            }
+            env.update(workflow_context(*callers[cmd[0]]))
         cwd = directory
         (cwd / "scripts").symlink_to(ROOT / "scripts")
         # Real historical qookie/pull/picker/settings callers have no API env.
@@ -150,9 +170,9 @@ class GuestFenceTest(unittest.TestCase):
     def test_known_api_workflow_callers_without_any_api_env(self):
         import json
         import yaml
-        for name, api, folder in (
-                ("recommend-card-layout","30","recommend-evidence"),
-                ("myspace-kitkat","19","myspace-evidence")):
+        for name, job, api, folder in (
+                ("recommend-card-layout","layout","30","recommend-evidence"),
+                ("myspace-kitkat","square","19","myspace-evidence")):
             with self.subTest(workflow=name):
                 raw = yaml.load((ROOT / ".github/workflows" / (name+".yml")).read_text(), Loader=yaml.BaseLoader)
                 scripts=[step["with"]["script"] for spec in raw["jobs"].values() for step in spec["steps"]
@@ -161,7 +181,7 @@ class GuestFenceTest(unittest.TestCase):
                 command=scripts[0].replace("${{ matrix.api }}",api).replace("${{ matrix.shape }}","round")
                 d=Path(tempfile.mkdtemp(dir=self.base));(d/"scripts").symlink_to(ROOT/"scripts")
                 env={k:v for k,v in self.env.items() if k not in ("API","UI_API","CI_EXPECTED_API","TEST_API")}
-                env.update(CASE="dirty",MOCK_API=api)
+                env.update(workflow_context(name,job),CASE="dirty",MOCK_API=api)
                 ran=subprocess.run(["/bin/bash","-c",command],cwd=d,env=env,text=True,capture_output=True,timeout=10)
                 self.assertNotEqual(ran.returncode,0)
                 receipt=json.loads(next((d/folder).glob("emulator-preflight-*.json")).read_text())
@@ -169,6 +189,17 @@ class GuestFenceTest(unittest.TestCase):
                 self.assertEqual(receipt["observed_api"],api)
                 self.assertEqual(receipt["category"],"DEVICE_NOT_CLEAN")
                 self.assertEqual(receipt["device_checks"],"NOT_RUN")
+
+    def test_ambiguous_hosted_ui_fixture_identity_refuses_before_any_adb(self):
+        # Record every ADB invocation, not just the root or fence commands
+        # tracked by the other fixture assertions.
+        self.adb.write_text(GUEST.replace("set -eu\n",'set -eu\necho attempted >> "$CALLS"\n',1))
+        r=self.run_cmd(["scripts/ci-isolate-emulator.sh"],"ok",bind_identity=False)
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(self.calls.read_text(),"")
+        self.assertIn('"category": "CANDIDATE_OR_CONFIGURATION"',r.stderr)
+        self.assertIn('"phase": "expected-abi"',r.stderr)
+        self.assertNotIn("Verified clean offline emulator",r.stdout)
 
     def test_missing_adb_and_unrecognized_allowance_abort(self):
         self.adb.unlink()

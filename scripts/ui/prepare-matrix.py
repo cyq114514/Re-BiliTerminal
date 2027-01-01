@@ -102,6 +102,7 @@ def is_watch_regression_pr(event, ref):
 EVIDENCE_FILES = {
     ".github/workflows/ci.yml", "scripts/ui/prepare-matrix.py",
     "scripts/ui/run-on-device.sh", "scripts/ui/make-report.py",
+    "scripts/ui/prepare-media-tools.sh",
     "scripts/junit_evidence.py", "scripts/ci_scope/plan.py",
     "scripts/ci-isolate-emulator.sh",
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiReportListener.java",

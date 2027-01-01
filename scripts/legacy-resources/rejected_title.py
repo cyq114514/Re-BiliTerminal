@@ -55,6 +55,9 @@ def verify(data, raw, shape):
     if (not match or not 1 <= sample <= int(match[1].split(',')[-1])
             or (window,cov,delta) != tuple(map(int,match.groups()[1:])) or (cov>=450 and delta>=20)):
         raise ValueError
+    origin = re.search(r" originBracket=([1-9][0-9]{0,3}),([0-9]{1,10});",diag)
+    if origin and tuple(map(int,origin.groups())) != (sample,window):
+        raise ValueError
     geo = struct.unpack('>21i', data[40:124])
     if any(abs(v)>4096 for v in geo):
         raise ValueError

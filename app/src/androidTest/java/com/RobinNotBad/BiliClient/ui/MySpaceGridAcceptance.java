@@ -74,6 +74,7 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         // Passive lifecycle registry, only for failure-time ownership diagnosis.
         try (FailureWindowWitness.Registry registry = new FailureWindowWitness.Registry(this)) {
         launch = SystemClock.uptimeMillis();
+        MySpaceFocusContrast.mark("START",scale,launch,launch);
         final Activity a = startActivitySync(new Intent().setClassName(target,
                 "com.RobinNotBad.BiliClient.activity.user.MySpaceActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
@@ -137,9 +138,17 @@ public final class MySpaceGridAcceptance extends Instrumentation {
         }
         if (!(cleanSince >= 0 && SystemClock.uptimeMillis() - cleanSince >= 800)) {
             long age=SystemClock.uptimeMillis()-launch;
-            trace.append("MYSPACE_FOCUS_WITNESS").append(FailureWindowWitness.capture(this,a,failedTarget[0],
+            MySpaceFocusContrast.mark("FAIL",scale,launch,launch+age);
+            String witness=FailureWindowWitness.capture(this,a,failedTarget[0],
                     ()->registry.resumed(a),age,"myspace-grid-"+scale+"-failure.png.b64",
-                    ()->getUiAutomation().takeScreenshot())).append('\n');
+                    ()->getUiAutomation().takeScreenshot());
+            // After the original failure only. Keep the original owned-frame
+            // witness adjacent to its AssertionError, regardless of contrast.
+            if(previous==3&&witness.endsWith(" capture=NOT_OWNED")){
+                try{trace.append(MySpaceFocusContrast.capture(this,a,failedTarget[0],registry,scale,launch,launch+age)).append('\n');}
+                catch(Throwable unavailable){}
+            }
+            trace.append("MYSPACE_FOCUS_WITNESS").append(witness).append('\n');
             throw new AssertionError("offline retry/banner/focus did not settle after "+age+" ms; lastRetry="
                     +((previous&1)!=0)+" lastClickable="+((previous&2)!=0)+" lastFocus="+((previous&4)!=0)
                     +" lastBanner="+((previous&8)!=0));

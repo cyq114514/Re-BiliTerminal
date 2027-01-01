@@ -201,12 +201,13 @@ final class ReplyLoadedCountContract {
                     inst.runOnMainSync(dialog::finish);
                     throw failure;
                 }
+                AtomicReference<Runnable> retirementDiagnostic=new AtomicReference<>();
                 try {
                     // Do not start paging behind a still-registered old prompt. In
                     // particular BaseActivity.isDestroyed() also returns true for finishing.
                     assertNotNull("exact captured explanation identity",prompt);
                     Rect display=new Rect(0,0,device.getDisplayWidth(),device.getDisplayHeight());
-                    awaitPromptRetirement(inst,screen,fragment.get(),pkg,dialog,dialogDecor[0],prompt,display);
+                    awaitPromptRetirement(inst,screen,fragment.get(),pkg,dialog,dialogDecor[0],prompt,display,retirementDiagnostic);
                     // Preserve the existing input-window settle before ACTION_DOWN.
                     device.waitForIdle(2000);
                     assertEquals("no next-page fetch on dialog return",0,secondReads.get());
@@ -234,7 +235,11 @@ final class ReplyLoadedCountContract {
                     reportWitness(inst,"REPLY_PAGING_WITNESS gesture=touch newRow=21 header=2+4 page1=2 page2=1 writes="+writes.get());
                 } catch (AssertionError failure) {
                     recordFailure(ctx,device,pkg,screen,fragment.get(),firstReads.get(),secondReads.get(),writes.get());
-                    throw failure;
+                    // Keep the original failure PNG/geometry capture first. This is
+                    // a later independent contrast, not the same compositor frame.
+                    Runnable diagnostic=retirementDiagnostic.get();
+                    try { if(diagnostic!=null)diagnostic.run(); }
+                    finally { throw failure; }
                 }
                 try {
                     tapReachableSort(inst,device,ctx,pkg,fragment.get(),firstReads,secondReads,writes);
@@ -427,7 +432,8 @@ final class ReplyLoadedCountContract {
 
     private static void awaitPromptRetirement(Instrumentation inst,ActivityScenario<SettingRepliesActivity> screen,
                                                ReplyFragment fragment,String pkg,DialogActivity dialog,
-                                               View decor,PromptIdentity prompt,Rect display) {
+                                               View decor,PromptIdentity prompt,Rect display,
+                                               AtomicReference<Runnable> retirementDiagnostic) {
         assertTrue("captured the actual explanation window ID",prompt.id>=0);
         assertNotNull(decor);
         UiAutomation automation=inst.getUiAutomation();
@@ -492,6 +498,20 @@ final class ReplyLoadedCountContract {
                 +" trueDestroyed="+state[0]+" decorDetached="+state[1]+" hostFocus="+state[2]
                 +" rebound="+rebound+" "+last.describe();
         reportWitness(inst,"REPLY_PROMPT_RETIRE_FAILED "+failure);
+        // Prepare only after the original deadline. The original catch saves
+        // its own picture before this optional, bounded read-only contrast.
+        if (!rebound && state[0] && state[1] && state[2] && last.hostFresh && last.hostOwner
+                && last.hostVisible && last.hostActiveFocused && last.retiredPresent
+                && !last.retiredActive && !last.retiredFocused && last.retiredRootAbsent
+                && last.retiredType==AccessibilityWindowInfo.TYPE_APPLICATION
+                && last.hostLayer==0 && last.retiredLayer==1 && last.windows==3 && last.otherOccluders==1
+                && last.hostBounds.equals(display) && last.retiredBounds.equals(display)
+                && prompt.bounds.equals(display)) {
+            final int hostId=last.hostId;
+            final String third=last.otherWindows.toString();
+            retirementDiagnostic.set(()->reportWitness(inst,"REPLY_PROMPT_RETIRE_DIAGNOSTIC "+
+                    ReplyRetirementProbe.read(automation,screen,fragment,pkg,dialog,decor,hostId,prompt.id,display,third)));
+        }
         fail(failure);
     }
 

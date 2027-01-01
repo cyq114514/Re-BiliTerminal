@@ -15,10 +15,12 @@ failure. The evidence guard stays strict:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import errno
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -28,9 +30,10 @@ import sys
 import time
 from pathlib import Path
 
+import device_budget
+
 
 MARKER = b"OS_INFRA_FAILURE: android.process.acore\n"
-BOOT_TIMEOUT = 900
 SERIAL = re.compile(r"emulator-(\d+)")
 
 
@@ -251,11 +254,12 @@ def _find_emulator(emulator: Path, port: str, avd: str,
     known = _known_emulator_executables(emulator)
     uid = os.getuid()
     found = None
+    partial = False
     stop = time.monotonic() + 1
     with os.scandir(proc) as entries:
         for index, entry in enumerate(entries):
             if index == 1024 or time.monotonic() >= stop:
-                return "scan-limited", None
+                return ("matched-partial", found) if found is not None else ("scan-limited", None)
             if not re.fullmatch(r"[1-9][0-9]{0,9}", entry.name):
                 continue
             path = proc / entry.name
@@ -275,11 +279,18 @@ def _find_emulator(emulator: Path, port: str, avd: str,
                     return "unknown", None
             except (FileNotFoundError, ProcessLookupError):
                 continue
+            except PermissionError:
+                # An inaccessible same-UID candidate must not hide a later
+                # positive match, nor can it establish complete observation.
+                partial = True
+                continue
             except (OSError, ValueError):
                 return "unknown", None
             if found is not None:
                 return "ambiguous", None
             found = (pid, first)
+    if partial:
+        return ("matched-partial", found) if found is not None else ("partial-scan", None)
     return ("matched", found) if found is not None else ("unobserved", None)
 
 
@@ -301,6 +312,56 @@ def _emulator_state(identity: tuple[int, int] | None, proc: Path = Path("/proc")
         return "pid-not-found"
     except (OSError, ValueError):
         return "unknown"
+
+
+@contextmanager
+def _hold_pidfd(identity: tuple[int, int] | None):
+    """Observe the exact pre-kill process only; never signal or reap it."""
+    pidfd = None
+    if identity is not None and hasattr(os, "pidfd_open"):
+        candidate = None
+        try:
+            pid, _ = identity
+            if _emulator_state(identity) == "same-pid-live":
+                candidate = os.pidfd_open(pid, 0)
+                # PID can be recycled between proc scan and pidfd_open.
+                # After this comparison, the held fd cannot follow reuse.
+                if _emulator_state(identity) == "same-pid-live":
+                    pidfd = candidate
+                    candidate = None
+        except (OSError, ValueError):
+            pass
+        finally:
+            if candidate is not None:
+                _close_diagnostic_fd(candidate)
+    try:
+        yield pidfd
+    finally:
+        if pidfd is not None:
+            _close_diagnostic_fd(pidfd)
+
+
+def _close_diagnostic_fd(fd: int) -> None:
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _pidfd_observation(pidfd: int | None) -> str:
+    if pidfd is None:
+        return "unavailable"
+    try:
+        poll = select.poll()
+        poll.register(pidfd, select.POLLIN)
+        events = poll.poll(0)
+    except (OSError, ValueError):
+        return "unknown"
+    if not events:
+        return "not-signaled"
+    if len(events) == 1 and events[0][0] == pidfd and events[0][1] & select.POLLIN:
+        return "exit-signaled"
+    return "unknown"
 
 
 def _lock_types(env: dict[str, str], avd: str) -> dict:
@@ -359,13 +420,13 @@ def _observe_shutdown_start(env: dict[str, str], emulator: Path, port: str, avd:
 
 
 def _write_shutdown_observation(env: dict[str, str], shard: str, root: Path,
-                                avd: str, start, kill, previous, final) -> None:
+                                avd: str, start, kill, previous, final, *, pidfd=None) -> None:
     match, identity, locks_before = start
     # Identity is a pre-kill observation only, never proof of lock ownership.
     # An unobserved or gone PID does not prove no other VM is live.
     process = {"match": match, "final": _emulator_state(identity)}
     if identity is not None:
-        process.update(pid=identity[0], start_ticks=identity[1])
+        process.update(pid=identity[0], start_ticks=identity[1], pidfd=_pidfd_observation(pidfd))
     receipt = {"schema": 1, "observation_only": True, "process": process,
                "locks_before": locks_before, "locks_after": _observe_locks(env, avd),
                "emu_kill": kill, "previous_poll": previous, "final_poll": final}
@@ -429,44 +490,52 @@ def restart_emulator(
             observation = _observe_shutdown_start(env, emulator, port, avd)
         except Exception:
             pass
-    deadline = monotonic() + 120
-    try:
-        kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=20).returncode
-    except subprocess.TimeoutExpired:
-        kill = "timeout"
-    transport, locks = "not-queried", None
-    console = data = "not-queried"
-    previous = current = None
-    while (remaining := deadline - monotonic()) > 0:
-        transport = _transport_state(run, env, serial, min(5, remaining))
-        locks = _avd_lock_count(env, avd)
-        console, data = port_state(int(port)), port_state(int(port) + 1)
-        previous, current = current, (transport, locks, console, data)
-        remaining = deadline - monotonic()
+    # Hold only a complete unique match. Partial scans remain diagnostic
+    # and never change the existing transport/ports/all-locks admission.
+    with _hold_pidfd(observation[1] if observation[0] == "matched" else None) as pidfd:
+        deadline = monotonic() + device_budget.SHUTDOWN_SECONDS
+        try:
+            kill = run(_adb(serial, "emu", "kill"), env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=20).returncode
+        except subprocess.TimeoutExpired:
+            kill = "timeout"
+        transport, locks = "not-queried", None
+        console = data = "not-queried"
+        previous = current = None
+        while (remaining := deadline - monotonic()) > 0:
+            transport = _transport_state(run, env, serial, min(5, remaining))
+            locks = _avd_lock_count(env, avd)
+            console, data = port_state(int(port)), port_state(int(port) + 1)
+            previous, current = current, (transport, locks, console, data)
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            if transport == "absent" and locks == 0 and console == data == "free":
+                break
+            sleep(min(1, remaining))
         if remaining <= 0:
-            break
-        if transport == "absent" and locks == 0 and console == data == "free":
-            break
-        sleep(min(1, remaining))
-    if remaining <= 0:
-        if diagnostics:
-            try:
-                _write_shutdown_observation(
-                    env, shard, root, avd, observation, kill,
-                    _shutdown_poll(*previous) if previous is not None else None,
-                    _shutdown_poll(transport, locks, console, data),
-                )
-            except Exception:
-                pass
-        raise RuntimeError("KitKat guest shutdown timeout; refusing to launch a second one "
-                           "(emu-kill=%s, adb=%s, avd-locks=%s, console-port=%s, adb-port=%s)"
-                           % (kill, transport, "unknown" if locks is None else locks, console, data))
+            if diagnostics:
+                try:
+                    _write_shutdown_observation(
+                        env, shard, root, avd, observation, kill,
+                        _shutdown_poll(*previous) if previous is not None else None,
+                        _shutdown_poll(transport, locks, console, data), pidfd=pidfd,
+                    )
+                except Exception:
+                    pass
+            raise RuntimeError("KitKat guest shutdown timeout; refusing to launch a second one "
+                               "(emu-kill=%s, adb=%s, avd-locks=%s, console-port=%s, adb-port=%s)"
+                               % (kill, transport, "unknown" if locks is None else locks, console, data))
     sleep(2)
 
     log_path = root / "kitkat-os-retry" / (shard + "-attempt2-emulator.log")
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "wb") as log:
+        # The actual shutdown may have spent a different amount than its cap.
+        # Recompute now, after old guest closure; spawning cannot reset the
+        # computed deadline. Limit each probe to the *remaining* boot window.
+        stamp = monotonic()
+        deadline = stamp + device_budget.authorize(env, "19", shard, "respawn")
         process = popen(
             [
                 str(emulator),
@@ -483,8 +552,7 @@ def restart_emulator(
             env=env,
             start_new_session=True,
         )
-        deadline = monotonic() + BOOT_TIMEOUT
-        while monotonic() < deadline:
+        while (remaining := deadline - monotonic()) > 0:
             if process.poll() is not None:
                 tail = log_path.read_text(errors="replace").splitlines()[-20:]
                 raise RuntimeError(
@@ -496,19 +564,21 @@ def restart_emulator(
                     env=env,
                     capture_output=True,
                     text=True,
-                    timeout=20,
+                    timeout=min(20, remaining),
                 )
             except subprocess.TimeoutExpired:
                 state = None
+            if monotonic() >= deadline:
+                raise RuntimeError("KitKat retry emulator boot timed out")
             if state is not None and state.returncode == 0 and state.stdout.strip() == "1":
                 break
-            sleep(2)
+            sleep(min(2, max(0, deadline - monotonic())))
         else:
             raise RuntimeError("KitKat retry emulator boot timed out")
 
         # Match the android-emulator-runner defaults that the fresh guest lost.
         run(
-            _adb(serial, "shell", "input", "keyevent", "82"),
+            _adb(serial, "shell", "input", "keyevent", "82"), timeout=10,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -519,7 +589,7 @@ def restart_emulator(
             "animator_duration_scale",
         ):
             run(
-                _adb(serial, "shell", "settings", "put", "global", setting, "0.0"),
+                _adb(serial, "shell", "settings", "put", "global", setting, "0.0"), timeout=10,
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -561,11 +631,13 @@ def retry_once(
     move(str(attempt), str(archive))
     print(
         "[kitkat-os-retry] %s: OS_INFRA_FAILURE archived at %s; "
-        "starting one fresh guest for the single retry" % (shard, archive),
+        "checking fresh guest admission for the single retry" % (shard, archive),
         flush=True,
     )
     try:
+        device_budget.authorize(env, "19", shard, "restart")
         restart_fn(env, shard, base)
+        device_budget.authorize(env, "19", shard, "fence")
     except Exception as error:  # Keep the failed run, but never mask the reason.
         print("[kitkat-os-retry] %s: fresh guest unavailable: %s" % (shard, error), flush=True)
         return 1
