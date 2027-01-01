@@ -299,8 +299,8 @@ public final class HiwearAccountUiContract {
                 catch(AssertionError original){
                     // Still inside the original Windows observer. Never replace the failure.
                     try{
-                        if(fixtureIme!=null&&scale==1f&&"square".equals(shape))
-                            visual.returnFailure(noticeUi,announcement,retired,original);
+                        if(fixtureIme!=null&&((scale==1f&&"square".equals(shape))||(scale==1.8f&&"round".equals(shape))))
+                            visual.returnFailure(noticeUi,announcement,retired,original,scale==1f?"square-100":"round-180");
                     }catch(Throwable ignored){}
                     throw original;
                 }
