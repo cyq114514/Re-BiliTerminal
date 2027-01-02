@@ -207,6 +207,10 @@ public class SettingSearchActivity extends BaseActivity {
             }
         }
 
+        Bundle layoutEditor = new Bundle();
+        layoutEditor.putBoolean(SettingsHomeLayoutEditor.OPEN_EDITOR, true);
+        list.add(new Entry(SettingsHomeLayoutEditor.TITLE, "设置", SettingMainActivity.class,
+                layoutEditor, "排版 分类 入口 排序 恢复默认"));
         addPage(list, WallpaperLibraryActivity.class, "壁纸库", "背景图轮换 轮换壁纸 背景图库");
         ui(list, "界面大小", R.id.ui_scale_input, "缩放 DPI");
         ui(list, "左右留白", R.id.ui_padding_horizontal, "界面边距 横向");

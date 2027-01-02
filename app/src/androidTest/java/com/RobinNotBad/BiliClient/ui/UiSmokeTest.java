@@ -191,6 +191,11 @@ shotDir = new File(context.getExternalFilesDir(null), "ui-shots");
         PlayerMoreSortTouch.runSettings(inst,1.8f,false);
     }
 
+    @Test(timeout = 240000)
+    public void settingsHomeLayoutUsesActualSearchAndTouch() throws Exception {
+        SettingsHomeLayoutContract.run(InstrumentationRegistry.getInstrumentation());
+    }
+
     @Test(timeout = 45000)
     public void notificationSettingsOptInViaActualTouch() throws Exception {
         NotificationSettingsDeviceContract.run();

@@ -15,6 +15,8 @@ import com.RobinNotBad.BiliClient.ui.widget.recycler.ScreenCenterScroll;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 
 public class SettingMainActivity extends InstanceActivity {
+    private SettingsHomeLayoutEditor homeLayout;
+    private boolean pendingEditor;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -41,6 +43,7 @@ public class SettingMainActivity extends InstanceActivity {
             bind(R.id.refresh_tutorial, getString(R.string.pagename_tutorial_manager), "查看或重置教程进度",
                     new Intent(this, TutorialManagerActivity.class));
             bind(R.id.test, "功能测试", "仅供开发调试", new Intent(this, TestActivity.class));
+            homeLayout = new SettingsHomeLayoutEditor(this, findViewById(R.id.settingsHomeRows));
             updateVisibility();
 
             findViewById(R.id.about).setOnLongClickListener(v -> {
@@ -49,7 +52,14 @@ public class SettingMainActivity extends InstanceActivity {
             });
 
             ScreenCenterScroll.applyScrollView(findViewById(R.id.scrollView));
-            findViewById(R.id.scrollView).requestFocus();
+            View scroll = findViewById(R.id.scrollView);
+            scroll.requestFocus();
+            if (savedInstanceState == null && getIntent().getBooleanExtra(SettingsHomeLayoutEditor.OPEN_EDITOR, false)) {
+                // Finish the ordinary async-inflated tree and background focus setup first.
+                // Wait for its real window focus (also for the synchronous inflate path).
+                pendingEditor = true;
+                scroll.post(this::openPendingEditor);
+            }
         });
     }
 
@@ -57,7 +67,10 @@ public class SettingMainActivity extends InstanceActivity {
         View card = findViewById(id);
         ((TextView) card.findViewById(R.id.setting_open_name)).setText(title);
         ((TextView) card.findViewById(R.id.setting_open_desc)).setText(summary);
-        card.setOnClickListener(v -> startActivity(intent));
+        card.setOnClickListener(v -> {
+            // A stale view or an accessibility action must not bypass the existing account/developer conditions.
+            if (allowed(id)) startActivity(intent);
+        });
     }
 
     @Override
@@ -66,12 +79,41 @@ public class SettingMainActivity extends InstanceActivity {
         if (findViewById(R.id.searchSetting) != null) updateVisibility();
     }
 
+    private boolean allowed(int id) {
+        if (id == R.id.test) return SharedPreferencesUtil.getBoolean("developer", false);
+        if (id == R.id.login) return SharedPreferencesUtil.getLong("mid", 0) == 0;
+        if (id == R.id.account_switch || id == R.id.login_cookie) {
+            return SharedPreferencesUtil.getLong("mid", 0) != 0;
+        }
+        return true;
+    }
+
     private void updateVisibility() {
-        boolean signedIn = SharedPreferencesUtil.getLong("mid", 0) != 0;
-        findViewById(R.id.login).setVisibility(signedIn ? View.GONE : View.VISIBLE);
-        findViewById(R.id.login_cookie).setVisibility(signedIn ? View.VISIBLE : View.GONE);
-        findViewById(R.id.account_switch).setVisibility(signedIn ? View.VISIBLE : View.GONE);
-        findViewById(R.id.test).setVisibility(SharedPreferencesUtil.getBoolean("developer", false)
-                ? View.VISIBLE : View.GONE);
+        for (int id : new int[]{R.id.login, R.id.login_cookie, R.id.account_switch, R.id.test}) {
+            findViewById(id).setVisibility(allowed(id) ? View.VISIBLE : View.GONE);
+        }
+        if (homeLayout != null) homeLayout.refresh();
+    }
+
+    private void openPendingEditor() {
+        if (!pendingEditor || homeLayout == null || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
+        pendingEditor = false;
+        homeLayout.open();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) openPendingEditor();
+    }
+
+    @Override protected void onPause() {
+        // Discard a stale draft if the Activity loses its foreground/session.
+        if (homeLayout != null) homeLayout.close();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (homeLayout != null) homeLayout.close();
+        super.onDestroy();
     }
 }
