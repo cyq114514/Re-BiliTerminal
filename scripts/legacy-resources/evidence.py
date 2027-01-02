@@ -1185,7 +1185,7 @@ def hiwear_auto_warning_evidence(api, ack, probes):
             and (api=="28" or (ack,probes)==(0,0)))
 
 
-def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
+def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None, preceding=()):
     """Only fixed shape/phase/numeric fields bound to the primary test frame."""
     if suite not in HIWEAR_AUTO_SUITES:
         return ""
@@ -1229,7 +1229,10 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
                 unsafe=l<0 or t<0 or r>w or b>h or (shape=="round" and depth>0)
                 if unsafe and abs(int(badge[6])-math.ceil(depth))<=1:
                     return " " + marker
-    prefix,origin_sep,origin=marker.partition(" originBracket=")
+    title_and_origin,menu_sep,menu=marker.partition(" menuOrigin=")
+    prefix,origin_sep,origin=title_and_origin.partition(" originBracket=")
+    if menu_sep and (not origin_sep or shape!="square"):
+        return ""
     title_marker,sep,control=prefix.partition(" menuControl=")
     title=re.fullmatch(rf"HIWEAR_AUTO_TITLE {shape} (?:menu|recommend) physical=({pair})"
                        rf" counts=({number}(?:,{number}){{13}}) window=(-1|[0-9]{{1,10}})"
@@ -1254,14 +1257,38 @@ def hiwear_auto_geometry_diagnostic(header, primary, suite, api=None):
             match=re.fullmatch(r"([1-9][0-9]{0,3}),(0|[1-9][0-9]{0,9});"
                                r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19});"
                                r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19})",origin)
-            if (not match or api!="21" or shape!="round" or (w,h)!=(480,800) or late
+            if (not match or api!="21" or (w,h)!=(480,800) or late
                     or (coverage>=450 and contrast>=20)
-                    or not title_marker.startswith("HIWEAR_AUTO_TITLE round recommend ")):
+                    or not title_marker.startswith(f"HIWEAR_AUTO_TITLE {shape} recommend ")):
                 return ""
             index,bound_window=map(int,match.groups()[:2])
             if index>min(6,counts[-1]) or bound_window!=window:
                 return ""
-            for value in match.groups()[2:]:
+            snapshots=list(match.groups()[2:])
+            if menu_sep:
+                anchor=re.fullmatch(r"(0|[1-9][0-9]{0,4}),([0-9a-f]{64});"
+                                    r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19});"
+                                    r"(-?[0-9]{1,4}(?:,-?[0-9]{1,4}){19})",menu)
+                if not anchor or int(anchor[1])==bound_window:
+                    return ""
+                # Match only the earlier Menu receipt's window and title PNG, not another
+                # phase's SHA, unpaired text or post-failure output. Never a PASS receipt.
+                lines=[s for s in preceding if s.strip()]
+                indices=[i for i,s in enumerate(lines) if s.startswith("HIWEAR_AUTO square-180 menu ")]
+                if len(indices)!=1:
+                    return ""
+                i=indices[0]
+                n=r"[0-9]{1,5}"
+                rect=rf"{n}(?:,{n}){{3}}"
+                digest=r"[0-9a-f]{64}"
+                binding=(rf"HIWEAR_AUTO square-180 menu w=480 h=800 physicalDpi={n} dpi={n} native=0 logical=0 "
+                         rf"window={anchor[1]} x={n} y={n} strokes=[0-6] title={anchor[2]} first={digest} "
+                         rf"touch={digest} after={digest} titleInk={rect} touchInk={rect} requests=2 warningAck=0 warningProbes=0")
+                if (not 0<i<len(lines)-1 or lines[i-1]!="INSTRUMENTATION_STATUS: stream="
+                        or lines[i+1]!="INSTRUMENTATION_STATUS_CODE: 0" or not re.fullmatch(binding,lines[i])):
+                    return ""
+                snapshots.extend(anchor.groups()[2:])
+            for value in snapshots:
                 values=list(map(int,value.split(",")))
                 if any(abs(n)>4096 for n in values):
                     return ""
@@ -1404,7 +1431,7 @@ def hiwear_auto_failure_diagnostic(raw, suite=None, api=None):
             break
     return ("auto-failure diagnostic=runner-fail framing=" + ("tabbed-stack" if used_tab else "lf")
             + " exception=" + header[1] + " primary_frames=" + (",".join(frames) or "unavailable")
-            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api))
+            + hiwear_auto_geometry_diagnostic(lines[start],primary,suite,api,lines[:start]))
 
 
 def hiwear_auto_receipts(text, api, suite, scale):
