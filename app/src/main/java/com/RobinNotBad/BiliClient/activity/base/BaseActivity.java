@@ -1702,6 +1702,23 @@ public class BaseActivity extends AppCompatActivity {
         }
     }
 
+    // AndroidX StartActivityForResult passes this exact Intent to startActivityForResult.
+    // Only the initiating call may handle a missing component; unrelated launches keep the
+    // ordinary error UI (including nested launches while applying transitions).
+    private Intent resultWithFallback;
+    public final boolean tryResultWithFallback(ActivityResultLauncher<Intent> launcher, Intent intent) {
+        Intent previous = resultWithFallback;
+        resultWithFallback = intent;
+        try {
+            launcher.launch(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        } finally {
+            resultWithFallback = previous;
+        }
+    }
+
     /** Only a caller with its own synchronous fallback chain should opt in during launch. */
     protected boolean rethrowMissingResultHandler() { return false; }
 
@@ -1711,7 +1728,7 @@ public class BaseActivity extends AppCompatActivity {
             super.startActivityForResult(intent, requestCode);
             applyNoTransition();
         } catch (ActivityNotFoundException e) {
-            if (rethrowMissingResultHandler()) throw e;
+            if ((resultWithFallback != null && intent == resultWithFallback) || rethrowMissingResultHandler()) throw e;
             handleActivityNotFound(intent);
         }
     }
@@ -1722,7 +1739,7 @@ public class BaseActivity extends AppCompatActivity {
             super.startActivityForResult(intent, requestCode, options);
             applyNoTransition();
         } catch (ActivityNotFoundException e) {
-            if (rethrowMissingResultHandler()) throw e;
+            if ((resultWithFallback != null && intent == resultWithFallback) || rethrowMissingResultHandler()) throw e;
             handleActivityNotFound(intent);
         }
     }

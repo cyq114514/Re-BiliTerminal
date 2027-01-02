@@ -114,6 +114,8 @@ EVIDENCE_FILES = {
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/OfflineFeedDeviceEvidence.java",
     # Return travel also needs the tall API 29 viewport, absent from small/round PR lanes.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FavoriteSubscriptionScrollContract.java",
+    # Settings migration and picker controls have distinct round/square/tall geometry.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java",
     # Clannad return to the About viewport has failed at 180% night scale on API 29.
     "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollView.java",
     "app/src/main/res/layout/activity_setting_about.xml",

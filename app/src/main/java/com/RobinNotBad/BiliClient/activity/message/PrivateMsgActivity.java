@@ -127,7 +127,7 @@ public class PrivateMsgActivity extends BaseActivity {
     private final Runnable clearProgrammaticScroll = () -> programmaticScroll = false;
 
     //相册选图；回调在主线程，IO 与网络在 sendPic 里转后台线程
-    private final ActivityResultLauncher<Intent> pickImageLauncher =
+    private final PickImageUtil.Request pickImageLauncher =
             PickImageUtil.registerSingle(this, uri -> {
                 //选图后不直接上传：先让用户确认，避免手滑把图片发出去
                 if (uri != null) confirmSendPic(uri);
@@ -464,7 +464,7 @@ public class PrivateMsgActivity extends BaseActivity {
         View.OnClickListener picClick = view -> {
             if (sendingImage) MsgUtil.showMsg("正在发送图片，稍等喵~");
             //没有系统文件选择器的手表/精简 ROM 上 GetContent 会直接抛，统一走安全入口
-            else PickImageUtil.launchImage(this, pickImageLauncher, 1);
+            else pickImageLauncher.launch(1);
         };
         bindAuxClick(R.id.pic_new_btn, picClick);
         bindAuxClick(R.id.pic_btn, picClick);

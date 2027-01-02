@@ -11,6 +11,13 @@ on:
       - 'scripts/ui/test_settings_native_square.py'
       - 'scripts/ci_pair/**'
       - 'scripts/short-video-ci/pair.py'
+      # Settings switch, routing, defaults and backup all participate in the same upgrade acceptance.
+      - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingPrefActivity.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/PickImageUtil.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/SettingSchema.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/SharedPreferencesUtil.java'
+      - 'app/src/main/java/com/RobinNotBad/BiliClient/util/SettingsBackupUtil.java'
 permissions:
   contents: read
 concurrency:

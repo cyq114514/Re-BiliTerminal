@@ -175,6 +175,9 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/junit_evidence.py", False, "parser", ALL),
             ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),
             ("scripts/ui/contracts-lookalike.json", False, "unrelated", PR),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java", False, "settings evidence", ALL),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java", True, "moved evidence", ALL),
+            ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptanceExtra.java", False, "lookalike", PR),
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearManualAnnouncementContract.java",
              False, "manual HiWear marker evidence", ALL),
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearManualAnnouncementContractOther.java",
@@ -187,6 +190,7 @@ class PrepareMatrixTest(unittest.TestCase):
              False, "shared complete glyph and capture evidence", ALL),
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/OfflineFeedDeviceEvidenceOther.java",
              False, "unrelated lookalike", PR),
+
             ("app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollView.java",
              False, "About viewport", ALL),
             ("app/src/main/res/layout/activity_setting_about.xml", False, "About layout", ALL),
@@ -228,6 +232,36 @@ class PrepareMatrixTest(unittest.TestCase):
                 self.assertEqual(NORMAL, self.run_matrix(payload=push_payload("ordinary"),
                                                          cwd=root, scope=(base, head)))
 
+
+    def test_picker_settings_specialized_scope_is_additive_and_keeps_exact_devices(self):
+        import yaml
+        spec = yaml.load((SCRIPT.parents[2] / ".github/workflows/settings-acceptance.yml").read_text(),
+                         Loader=yaml.BaseLoader)
+        self.assertEqual({"workflow_dispatch", "push", "pull_request"}, set(spec["on"]))
+        self.assertEqual({"branches": ["feature/settings-reglass"]}, spec["on"]["push"])
+        pr = spec["on"]["pull_request"]
+        self.assertEqual({"branches", "paths"}, set(pr))
+        self.assertEqual(pr["branches"], ["main"])
+        expected_old = {
+            ".github/workflows/settings-acceptance.yml", "scripts/ui/settings-acceptance.sh",
+            "scripts/ui/test_settings_native_square.py", "scripts/ci_pair/**", "scripts/short-video-ci/pair.py",
+        }
+        expected_picker = {
+            "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java",
+            "app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/SettingPrefActivity.java",
+            "app/src/main/java/com/RobinNotBad/BiliClient/util/PickImageUtil.java",
+            "app/src/main/java/com/RobinNotBad/BiliClient/util/SettingSchema.java",
+            "app/src/main/java/com/RobinNotBad/BiliClient/util/SharedPreferencesUtil.java",
+            "app/src/main/java/com/RobinNotBad/BiliClient/util/SettingsBackupUtil.java",
+        }
+        self.assertEqual(len(pr["paths"]), len(expected_old | expected_picker))
+        self.assertEqual(set(pr["paths"]), expected_old | expected_picker)
+        settings = spec["jobs"]["settings"]
+        self.assertEqual(settings["needs"], "pair")
+        self.assertEqual(settings["if"], "${{ !cancelled() }}")
+        self.assertEqual(settings["strategy"]["fail-fast"], "false")
+        self.assertEqual([(d["api"], d["shape"]) for d in settings["strategy"]["matrix"]["include"]],
+                         [("19", "legacy-square"), ("21", "phone"), ("28", "round"), ("30", "square")])
 
     def test_l1_trigger_never_filters_pr_paths(self):
         import yaml
