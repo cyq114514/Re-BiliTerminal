@@ -47,7 +47,7 @@ class Probe {
  static Activity first=new AudioPlayerMoreSortActivity(), other=new AudioPlayerMoreSortActivity();
  static class SortWindow {
     Activity activity=new AudioPlayerMoreSortActivity(); View decor=activity.v; int id=17;
-    SortRetirementPolicy.Navigation navigation; android.os.IBinder token; Rect bounds;
+    SortRetirementPolicy.Navigation navigation; android.os.IBinder token; Rect bounds; boolean requestedScale100;
  }
  static class Instrumentation {
     void runOnMainSync(Runnable r){
@@ -111,8 +111,8 @@ class Probe {
     static boolean canRefresh(Object... x){throw new AssertionError();}
  }
  static class SortRecreationBracket {
-    static int calls;
-    static void capture(Object... ignored){calls++;throw new AssertionError("probe unavailable");}
+    static int calls; static boolean strong;
+    static void capture(Object... ignored){calls++;strong=(Boolean)ignored[ignored.length-1];throw new AssertionError("probe unavailable");}
  }
  static class HiwearReturnProbe {
     static String readSort(Object... x){event("H");return null;}
@@ -128,10 +128,14 @@ class Probe {
 """ + section("        static int observe(Instrumentation inst,Activity a,int expected,int retiredId",
               "    public static int currentWindow(Instrumentation inst,Activity a)") + r"""
  static void run(String name,String suffix,String perPoll,String last) throws Exception {
-    SortRecreationBracket.calls=0;
+    runRequested(name,suffix,perPoll,last,false,false);
+ }
+ static void runRequested(String name,String suffix,String perPoll,String last,boolean requestedScale100,boolean strong) throws Exception {
+    SortRecreationBracket.calls=0;SortRecreationBracket.strong=false;
     mode=name;poll=now=reads=0;pages.resumed.set(first);trace.setLength(0);
     String failure=null;
-    try{awaitSortRetired(new Instrumentation(),new SortWindow(),null,pages);}
+    SortWindow old=new SortWindow();old.requestedScale100=requestedScale100;
+    try{awaitSortRetired(new Instrumentation(),old,null,pages);}
     catch(AssertionError e){
         failure=e.getMessage();
         require(failure.startsWith("known previous sort Activity/window did not fully retire old="),"unexpected "+failure);
@@ -139,6 +143,7 @@ class Probe {
     require((failure==null)==name.equals("pass"),name+" verdict");
     if(failure!=null)require(suffix==null?!failure.contains("sort-empty-v1"):failure.endsWith(suffix),name+" "+failure);
     require(SortRecreationBracket.calls==(suffix==null?0:1),name+" red-only probe");
+    require(SortRecreationBracket.strong==strong,name+" exact requested scale scope");
     String expected="tt"+perPoll+last;
     require(trace.toString().equals(expected),name+" trace "+trace.substring(0,Math.min(trace.length(),100)));
  }
@@ -149,6 +154,8 @@ class Probe {
     String full="[sort-empty-v1 polls=108 hits=108 streak=";
     run("pass",null,"",start+root+end+"dtD");
     run("empty",full+"108"+ok,all,"");
+    runRequested("empty",full+"108"+ok,all,"",true,true);
+    runRequested("swap",full+"1"+ok,all,"",true,false);
     run("swap",full+"1"+ok,all,"");
     run("decor",full+"0"+ok.replace("decorRecheck=true","decorRecheck=false"),all,"");
     run("resumed",full+"0"+ok.replace("resumed=true","resumed=false"),all,"");

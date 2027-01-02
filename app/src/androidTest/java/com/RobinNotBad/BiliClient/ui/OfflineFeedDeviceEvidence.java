@@ -73,17 +73,25 @@ final class OfflineFeedDeviceEvidence {
 
     /** Real active test-app window, no injection privilege expansion or unknown overlay input. */
     static void requireOwnedWindow(Instrumentation inst,Activity a) {
+        requireOwnedWindow(inst,a,null);
+    }
+    private static void requireOwnedWindow(Instrumentation inst,Activity a,SquareDownWitness passiveRoot) {
         long end=SystemClock.uptimeMillis()+3000;
         do {
             AtomicBoolean focused=new AtomicBoolean();
             main(()->focused.set(a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()
                     &&a.getWindow().getDecorView().isAttachedToWindow()&&a.getWindow().getDecorView().isShown()));
             if(focused.get()) {
-                android.view.accessibility.AccessibilityNodeInfo root=inst.getUiAutomation().getRootInActiveWindow();
+                android.app.UiAutomation automation=inst.getUiAutomation();
+                android.view.accessibility.AccessibilityNodeInfo root=automation.getRootInActiveWindow();
                 try {
                     if(root!=null&&root.getPackageName()!=null&&a.getPackageName().contentEquals(root.getPackageName())&&root.isVisibleToUser()){
                         main(()->focused.set(a.hasWindowFocus()&&!a.isFinishing()&&!a.isDestroyed()));
-                        if(focused.get())return;
+                        if(focused.get()){
+                            // Only cache the already-read root ID. Never add a UI query or receipt before DOWN.
+                            if(passiveRoot!=null)passiveRoot.remember(automation,root);
+                            return;
+                        }
                     }
                 }finally{if(root!=null)root.recycle();}
             }
@@ -740,6 +748,137 @@ final class OfflineFeedDeviceEvidence {
             return new EntryTarget(cardRect,titleRect,ink,crop,mask);
         }finally{template.recycle();}
     }
+    // BEGIN SQUARE DOWN POST-FAILURE DIAGNOSTIC.
+    static boolean squareDownScope(int api,boolean physicalRound,int width,int height,int uiMode) {
+        return api==30&&!physicalRound&&width==360&&height==360
+                &&(uiMode&android.content.res.Configuration.UI_MODE_TYPE_MASK)
+                ==android.content.res.Configuration.UI_MODE_TYPE_WATCH;
+    }
+
+    private static final class SquareDownWitness {
+        android.app.UiAutomation automation;
+        int rootId=-1;
+        void remember(android.app.UiAutomation ui,android.view.accessibility.AccessibilityNodeInfo root) {
+            try{rootId=root.getWindowId();automation=ui;}
+            catch(Throwable unavailable){rootId=-1;automation=null;}
+        }
+    }
+
+    // This is an accessibility-registry observation AFTER the original rejected
+    // DOWN, never a claim about the input dispatcher's actual touch target.
+    // Do not enable tracking, refresh the observer, poll, or inject additional input.
+    @androidx.annotation.RequiresApi(30)
+    private static final class SquareDownPost30 {
+        private static final String PREFIX="OFFLINE_SQUARE_DOWN_POST_V2 ";
+        private static final AtomicBoolean OBSERVER_USED=new AtomicBoolean();
+        private static String unknown(String state) {
+            return PREFIX+"state="+state+" post-owner-region-at-original-point=unknown"
+                    +" post-above-system=unknown post-above-application=unknown post-above-other=unknown post-equal-hit=unknown";
+        }
+        static String sample(SquareDownWitness before,String expectedPackage,int x,int y) {
+            if(before.automation==null||before.rootId<0||x<0||x>=360||y<0||y>=360)
+                return unknown("pre-root-unavailable");
+            AtomicBoolean cancelled=new AtomicBoolean();
+            android.app.UiAutomation ui=before.automation;
+            int beforeId=before.rootId;
+            // Capture no Activity, exception, or instrumentation receipt in the worker.
+            return bounded(()->observe(ui,expectedPackage,beforeId,x,y,cancelled),cancelled,OBSERVER_USED);
+        }
+        private static String bounded(java.util.concurrent.Callable<String> observation,
+                                      AtomicBoolean cancelled,AtomicBoolean used) {
+            // A Binder call may ignore interruption. At most one read-only daemon
+            // may remain in flight in this process; cancellation bars subsequent reads
+            // and only this waiting test thread can attach the returned fixed label.
+            if(!used.compareAndSet(false,true))return unknown("observer-already-used");
+            FutureTask<String> work=new FutureTask<>(observation);
+            Thread worker=new Thread(work,"offline-square-post-down");worker.setDaemon(true);
+            try {
+                worker.start();
+                String label=work.get(250,TimeUnit.MILLISECONDS);
+                return label==null?unknown("observation-unavailable"):label;
+            } catch(TimeoutException timeout) {
+                return unknown("observation-timeout");
+            } catch(InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return unknown("observation-interrupted");
+            } catch(ExecutionException|RuntimeException unavailable) {
+                return unknown("observation-unavailable");
+            } finally {
+                cancelled.set(true);work.cancel(true);
+            }
+        }
+        static String observe(android.app.UiAutomation ui,String expectedPackage,int beforeId,int x,int y,
+                              AtomicBoolean cancelled) {
+            if(beforeId<0||x<0||x>=360||y<0||y>=360||expectedPackage==null)
+                return unknown("pre-root-unavailable");
+            try {
+                if(cancelled.get())return unknown("observation-cancelled");
+                android.view.accessibility.AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+                if(root==null)return unknown("post-root-unavailable");
+                try {
+                    if(cancelled.get())return unknown("observation-cancelled");
+                    if(!root.isVisibleToUser()||root.getPackageName()==null
+                            ||!expectedPackage.contentEquals(root.getPackageName())
+                            ||root.getWindowId()!=beforeId)return unknown("post-root-mismatch");
+                } finally {root.recycle();}
+                if(cancelled.get())return unknown("observation-cancelled");
+                android.accessibilityservice.AccessibilityServiceInfo info=ui.getServiceInfo();
+                if(cancelled.get())return unknown("observation-cancelled");
+                if(info==null)return unknown("tracking-unavailable");
+                if((info.flags&android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS)==0)
+                    return unknown("tracking-off");
+                if(cancelled.get())return unknown("observation-cancelled");
+                java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=ui.getWindows();
+                if(windows==null)return unknown("windows-unavailable");
+                try {
+                    if(cancelled.get())return unknown("observation-cancelled");
+                    if(windows.isEmpty()||windows.size()>64)return unknown("windows-unavailable");
+                    return describe(windows,beforeId,x,y);
+                } finally {
+                    for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w!=null)
+                        try{w.recycle();}catch(Throwable unavailable){/* preserve original failure */}
+                }
+            } catch(Throwable unavailable){return unknown("observation-unavailable");}
+        }
+        private static String describe(java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows,
+                                       int beforeId,int x,int y) {
+            android.view.accessibility.AccessibilityWindowInfo owner=null;
+            java.util.Set<Integer> ids=new java.util.HashSet<>();
+            for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(w==null||w.getId()<0||!ids.add(w.getId()))return unknown("ambiguous-registry");
+                if(w.getId()==beforeId)owner=w;
+            }
+            if(owner==null||owner.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                    ||!owner.isActive()||!owner.isFocused()||owner.getDisplayId()<0)
+                return unknown("owner-unverified");
+            android.graphics.Region ownerRegion=region(owner);
+            if(ownerRegion==null)return unknown("region-unavailable");
+            int aboveSystem=0,aboveApplication=0,aboveOther=0,equalHit=0;
+            for(android.view.accessibility.AccessibilityWindowInfo w:windows){
+                if(w==owner||w.getLayer()<owner.getLayer())continue;
+                int display=w.getDisplayId();
+                if(display<0)return unknown("display-unavailable");
+                if(display!=owner.getDisplayId())continue;
+                android.graphics.Region peer=region(w);
+                if(peer==null)return unknown("region-unavailable");
+                if(!peer.contains(x,y))continue;
+                if(w.getLayer()==owner.getLayer())equalHit++;
+                else if(w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM)aboveSystem++;
+                else if(w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)aboveApplication++;
+                else aboveOther++;
+            }
+            return PREFIX+"state=post-registry-same-root post-owner-region-at-original-point="+(ownerRegion.contains(x,y)?"hit":"miss")
+                    +" post-above-system="+aboveSystem+" post-above-application="+aboveApplication
+                    +" post-above-other="+aboveOther+" post-equal-hit="+equalHit;
+        }
+        private static android.graphics.Region region(android.view.accessibility.AccessibilityWindowInfo w) {
+            Rect bounds=new Rect();w.getBoundsInScreen(bounds);
+            android.graphics.Region r=new android.graphics.Region();w.getRegionInScreen(r);
+            return !r.isEmpty()&&bounds.equals(r.getBounds())?r:null;
+        }
+    }
+    // END SQUARE DOWN POST-FAILURE DIAGNOSTIC.
+
     static EntryTarget reach(Instrumentation inst,LocalListActivity a,Save save){
         for(int drag=0;drag<=9;drag++){
             AtomicReference<EntryTarget> stable=new AtomicReference<>();
@@ -773,8 +912,9 @@ final class OfflineFeedDeviceEvidence {
                 up[0]=y>area.centerY();distance[0]=Math.abs(y-area.centerY());
             });
             int slop=android.view.ViewConfiguration.get(a).getScaledTouchSlop();
-            // Only the real modern circular display has this system-edge risk;
-            // keep all legacy 240px/forced-shape gestures exactly as before.
+            // Keep the established real modern circular display guard and all
+            // square/legacy/forced-shape coordinates exactly as before. The
+            // square-watch failure-only observation below is not a new input guard.
             boolean guardedRound=Build.VERSION.SDK_INT>=29&&a.getResources().getConfiguration().isScreenRound();
             Rect safe=new Rect(area);
             if(guardedRound)main(()->safe.set(Insets29.roundEntryInterior(a,area,slop)));
@@ -790,8 +930,12 @@ final class OfflineFeedDeviceEvidence {
             assertTrue("real scroll endpoints must be physically inside screen",inside(a,x,from)&&inside(a,x,to));
             Bitmap preDrag=capture(inst,a);
             assertNotNull("real pre-drag app frame",preDrag);
+            SquareDownWitness squareRoot=Build.VERSION.SDK_INT==30&&!guardedRound
+                    &&squareDownScope(Build.VERSION.SDK_INT,guardedRound,
+                    preDrag.getWidth(),preDrag.getHeight(),a.getResources().getConfiguration().uiMode)
+                    ?new SquareDownWitness():null;
             try{save.proof(preDrag,"entry-last-drag");}finally{preDrag.recycle();}
-            requireOwnedWindow(inst,a);
+            requireOwnedWindow(inst,a,squareRoot);
             AtomicReference<Rect> current=new AtomicReference<>();
             main(()->current.set(gestureArea(a,R.id.recyclerView)));
             assertEquals("actual app gesture region changed before injection",area,current.get());
@@ -808,7 +952,18 @@ final class OfflineFeedDeviceEvidence {
                 receipt(inst,"OFFLINE_ENTRY_PRE_DRAG rect="+area+" from="+x+","+from+" to="+x+","+to+" sameAppFocused=true");
                 if(guardedRound)windows.requirePath(a,x,from,to); // Recheck after binder receipts, immediately before DOWN.
                 if(guardedRound)scroll.arm();
-                long now=SystemClock.uptimeMillis();pointer(inst,now,MotionEvent.ACTION_DOWN,x,from);
+                long now=SystemClock.uptimeMillis();
+                try{pointer(inst,now,MotionEvent.ACTION_DOWN,x,from);}
+                catch(SecurityException rejected){
+                    if(squareRoot!=null)try{
+                        // A sendStatus receipt would add an unbounded Binder write.
+                        // Attach only the bounded fixed label to the original trace.
+                        AssertionError label=new AssertionError(SquareDownPost30.sample(squareRoot,a.getPackageName(),x,from));
+                        label.setStackTrace(new StackTraceElement[0]);
+                        rejected.addSuppressed(label);
+                    }catch(Throwable unavailable){/* diagnostics must never replace the original exception */}
+                    throw rejected;
+                }
                 for(int n=1;n<=7;n++){SystemClock.sleep(45);pointer(inst,now,MotionEvent.ACTION_MOVE,x,from+(to-from)*n/7);}
                 pointer(inst,now,MotionEvent.ACTION_UP,x,to);
                 assertTrue("cache RecyclerView did not settle after real drag",await(4000,()->a.hasWindowFocus()&&a.<RecyclerView>findViewById(R.id.recyclerView).getScrollState()==RecyclerView.SCROLL_STATE_IDLE));
