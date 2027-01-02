@@ -437,18 +437,27 @@ final class OfflineFeedDeviceEvidence {
     }
 
     static Bitmap capture(Instrumentation inst,Activity a) {
+        return capture(inst,a,null);
+    }
+
+    static Bitmap capture(Instrumentation inst,Activity a,HiwearPaintTiming timing) {
         android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
-        main(()->a.getWindowManager().getDefaultDisplay().getRealMetrics(metrics));
-        return capture(inst,metrics.widthPixels,metrics.heightPixels);
+        main(HiwearPaintTiming.measured(timing==null?null:timing.metrics,
+                ()->a.getWindowManager().getDefaultDisplay().getRealMetrics(metrics)));
+        return capture(inst,metrics.widthPixels,metrics.heightPixels,timing==null?null:timing.worker);
     }
 
     // Caller may measure these actual display dimensions in its existing before-frame
     // main-thread snapshot. No screenshot rescaling or additional guest main task.
     static Bitmap capture(Instrumentation inst,int width,int height) {
+        return capture(inst,width,height,null);
+    }
+
+    private static Bitmap capture(Instrumentation inst,int width,int height,HiwearPaintTiming.Span timing) {
         assertTrue("actual display geometry unavailable",width>0&&height>0);
         AtomicReference<ParcelFileDescriptor> pipe=new AtomicReference<>();
         AtomicBoolean expired=new AtomicBoolean();
-        FutureTask<Bitmap> work=new FutureTask<>(()->{
+        FutureTask<Bitmap> work=new FutureTask<>(HiwearPaintTiming.worker(timing,()->{
             Bitmap screen;
             // API 19–22 expose the compositor directly. Do not launch a second guest
             // process to deflate a PNG on the oldest single-core emulator.
@@ -462,7 +471,7 @@ final class OfflineFeedDeviceEvidence {
             } else screen=inst.getUiAutomation().takeScreenshot();
             if(expired.get()&&screen!=null){screen.recycle();return null;}
             return screen;
-        });
+        }));
         Thread worker=new Thread(work,"offline-proof-capture");worker.setDaemon(true);worker.start();
         Bitmap frame;
         try{frame=work.get(5,TimeUnit.SECONDS);}

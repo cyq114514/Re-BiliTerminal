@@ -55,6 +55,7 @@ public final class SettingSchema {
                 SharedPreferencesUtil.SNACKBAR_ENABLE, SharedPreferencesUtil.SPLASH_NEW_UI, "tags_enable",
                 SharedPreferencesUtil.UPDATE_CHECK_ON_START, SharedPreferencesUtil.VIDEO_SUMMARY_NOTE_ENABLE);
         flags(false, "back_disable", "danmaku_auto_load_limit",
+                SharedPreferencesUtil.CACHE_AUTO_CLEAN,
                 SharedPreferencesUtil.API_ERROR_DETAIL, "dev_download_old", "dev_http_trace", "dev_log_file",
                 "dev_logd", "dev_logi", "dev_logv", "dev_player_rotate_software", "diag_readback",
                 "download_summary_failures", "fav_single", SharedPreferencesUtil.FOLDED_REPLY_HINT,
