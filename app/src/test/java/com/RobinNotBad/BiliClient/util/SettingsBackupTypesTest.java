@@ -42,6 +42,22 @@ public class SettingsBackupTypesTest {
         SharedPreferencesUtil.sharedPreferences = sp;
     }
 
+    @Test public void homeOrderBackupIsBoundedStringOnlyAndNeverUsedAsAnIntent() throws Exception {
+        String key = SharedPreferencesUtil.SETTINGS_HOME_LAYOUT;
+        String value = "v1;homeGroupAppearance:audioSetting;homeGroupPlayback:playerSetting";
+        sp.edit().putString(key, value).commit();
+        File file = SettingsBackupUtil.exportToFile(ctx, false);
+        assertNotNull(file);
+        String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        sp.edit().remove(key).commit();
+        assertEquals(1, SettingsBackupUtil.importFromJson(json));
+        assertEquals(value, sp.getString(key, null));
+        for (Object invalid : new Object[]{true, 123, "other", "v1;g:https://example.invalid"}) {
+            assertEquals(0, SettingsBackupUtil.importFromJson(new org.json.JSONObject().put(key, invalid).toString()));
+            assertEquals(value, sp.getString(key, null));
+        }
+    }
+
     @Test
     public void commentLoadedCountIsOptInAndKeepsItsBooleanThroughBackup() throws Exception {
         String key = SharedPreferencesUtil.FOLDED_REPLY_HINT;

@@ -108,6 +108,10 @@ EVIDENCE_FILES = {
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiReportListener.java",
     # Both native watch shapes have rejected the high-scale return to the notice.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
+    # Manual HiWear marker/capture evidence has also failed on the tall API 29 viewport.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearManualAnnouncementContract.java",
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearPaintTiming.java",
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/OfflineFeedDeviceEvidence.java",
     # Return travel also needs the tall API 29 viewport, absent from small/round PR lanes.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FavoriteSubscriptionScrollContract.java",
     # Clannad return to the About viewport has failed at 180% night scale on API 29.

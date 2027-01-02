@@ -109,8 +109,8 @@ BASE_GATES = ("cold-start", "junit-contract")
 BASE_EVIDENCE = ("preflight_receipt", "guest_identity", "device_info", "junit_xml", "status_json", "cold_start_log")
 
 # Built-in whole-class shard topologies for API 30 round-watch.
-# - "3shard": aligns 1:1 with #371 R4 domain breakdown (core=64, hiwear=6, media=28; total 98).
-# - "4shard": splits core along whole-class boundary (smoke=34, ui=30, hiwear=6, media=28; total 98)
+# - "3shard": keeps #371 R4 domain boundaries (now core=65, hiwear=6, media=28; total 99).
+# - "4shard": splits core along whole-class boundary (smoke=35, ui=30, hiwear=6, media=28; total 99)
 #   to balance per-shard wall clock into the 10-15 min target window without splitting any class.
 TOPOLOGIES = {
     "3shard": {

@@ -201,12 +201,17 @@ public final class PlayerMoreSortTouch {
         inst.waitForIdleSync();
     }
 
-    private static View findText(View v, String text) {
-        if (v instanceof TextView && text.contentEquals(((TextView)v).getText())) return v;
+    static View findText(View v, String text) {
+        return findText(v, View.NO_ID, text);
+    }
+
+    static View findText(View v, int id, String text) {
+        if (v instanceof TextView && (id == View.NO_ID || v.getId() == id)
+                && text.contentEquals(((TextView)v).getText())) return v;
         if (v instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)v;
             for (int i=0; i<group.getChildCount(); i++) {
-                View found = findText(group.getChildAt(i), text);
+                View found = findText(group.getChildAt(i), id, text);
                 if (found != null) return found;
             }
         }
@@ -227,12 +232,19 @@ public final class PlayerMoreSortTouch {
     }
 
     private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a,String... labels) {
-        return labels(a,null,labels);
+        return labels(a, android.R.id.content, View.NO_ID, null, labels);
     }
     private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a,EntryGlyphProbe probe,String... labels) {
+        return labels(a, android.R.id.content, View.NO_ID, probe, labels);
+    }
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a, int container, int id, String... labels) {
+        return labels(a, container, id, null, labels);
+    }
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a, int container, int id,
+                                                                      EntryGlyphProbe probe, String... labels) {
         List<OfflineFeedDeviceEvidence.EntryTarget> result=new ArrayList<>();
         for(String label:labels) {
-            View v=findText(a.findViewById(android.R.id.content),label);
+            View v=findText(a.findViewById(container),id,label);
             OfflineFeedDeviceEvidence.EntryTarget t=v instanceof TextView
                     ? OfflineFeedDeviceEvidence.completeTextGlyph(a,(TextView)v):null;
             if(probe!=null)probe.sample(v,t);
@@ -435,10 +447,22 @@ public final class PlayerMoreSortTouch {
     }
 
     private static Proof labelWithScroll(Instrumentation inst, Activity a, String text,Capture failure) throws Exception {
-        return labelWithScroll(inst,a,text,failure,null);
+        return labelWithScroll(inst, a, android.R.id.content, View.NO_ID, text, failure, null);
     }
-    private static Proof labelWithScroll(Instrumentation inst, Activity a, String text,Capture failure,EntryGlyphProbe probe) throws Exception {
-        Glyphs provider=probe==null?()->labels(a,text):probe;
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, int container, int id,
+                                         String text, Capture failure) throws Exception {
+        return labelWithScroll(inst, a, container, id, text, failure, null);
+    }
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, String text, Capture failure,
+                                         EntryGlyphProbe probe) throws Exception {
+        return labelWithScroll(inst, a, android.R.id.content, View.NO_ID, text, failure, probe);
+    }
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, int container, int id,
+                                         String text, Capture failure, EntryGlyphProbe probe) throws Exception {
+        Glyphs provider=probe==null?()->labels(a,container,id,text):probe;
         for (int i=0; i<=36; i++) {
             if(read(inst,provider)!=null)return settled(inst,a,provider,text,failure);
             View scroll = a.findViewById(R.id.recyclerView);
@@ -461,7 +485,7 @@ public final class PlayerMoreSortTouch {
             if(read(inst,provider)!=null)return settled(inst,a,provider,text,failure);
             int[] targetY={Integer.MAX_VALUE};
             inst.runOnMainSync(()->{
-                View v=findText(a.findViewById(android.R.id.content),text);
+                View v=findText(a.findViewById(container),id,text);
                 if(v!=null){int[] xy=new int[2];v.getLocationOnScreen(xy);targetY[0]=xy[1]+v.getHeight()/2;}
             });
             int x=viewport.centerX(),top=viewport.top+8,bottom=viewport.bottom-9;
@@ -489,6 +513,18 @@ public final class PlayerMoreSortTouch {
         try(Proof proof=labelWithScroll(inst,a,text,capture,probe)) {
             if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
             recheck(inst,a,()->labels(a,text),proof,text);
+            tap(inst,proof.targets.get(0).ink);
+        }
+    }
+
+    /** For a screen with repeated text (e.g. search input and result), require the actual result
+     * resource in its list throughout reveal, frame proof, pre-touch recheck and physical touch. */
+    static void tapScopedLabel(Instrumentation inst, Activity a, int container, int id, String text,
+                               Capture capture, String stage) throws Exception {
+        require(container != View.NO_ID && id != View.NO_ID, "exact label scope required");
+        try (Proof proof = labelWithScroll(inst,a,container,id,text,capture)) {
+            if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
+            recheck(inst,a,()->labels(a,container,id,text),proof,text);
             tap(inst,proof.targets.get(0).ink);
         }
     }

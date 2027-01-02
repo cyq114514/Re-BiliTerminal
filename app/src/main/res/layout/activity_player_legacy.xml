@@ -405,6 +405,17 @@
                         android:src="@drawable/icon_jump_time" />
 
                     <ImageButton
+                        android:id="@+id/live_reconnect_btn"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:adjustViewBounds="true"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:scaleType="fitXY"
+                        android:contentDescription="重新连接直播"
+                        android:src="@drawable/icon_refresh"
+                        android:visibility="gone" />
+
+                    <ImageButton
                         android:id="@+id/sleep_timer_btn"
                         android:layout_width="34dp"
                         android:layout_height="34dp"

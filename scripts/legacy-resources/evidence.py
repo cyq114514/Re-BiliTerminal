@@ -11,6 +11,8 @@ import sys
 import zlib
 from pathlib import Path
 from wear_ime import fixture_component, verify_route
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci_pair"))
+from pr_lineage import clean_graph, verified_stale
 
 
 def check(ok, message):
@@ -39,7 +41,7 @@ def sha256_value(value, field):
     return value
 
 
-def subject(folder, env, event, sha, raw):
+def merge_identity(env, event, sha, raw):
     check(env["GITHUB_EVENT_NAME"] == "pull_request", "not a pull_request")
     check(event["pull_request"]["base"]["ref"] == "main", "not main")
     check(env["GITHUB_REF"] == f"refs/pull/{event['number']}/merge", "not a PR merge ref")
@@ -47,12 +49,20 @@ def subject(folder, env, event, sha, raw):
     trees = [x[5:] for x in headers if x.startswith("tree ")]
     parents = [x[7:] for x in headers if x.startswith("parent ")]
     ordered = [event["pull_request"][key]["sha"] for key in ("base", "head")]
-    check(env["GITHUB_SHA"] == sha and len(trees) == 1 and parents == ordered, "checkout/parents mismatch")
-    check(all(re.fullmatch("[0-9a-f]{40}", x) for x in [sha, *parents, *trees]), "invalid object id")
-    return {"repo": env["GITHUB_REPOSITORY"], "run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
+    check(env["GITHUB_SHA"] == sha and len(trees) == 1 and len(parents) == 2
+          and len(set(parents)) == 2 and parents[1] == ordered[1], "checkout/parents mismatch")
+    check(all(re.fullmatch("[0-9a-f]{40}", x) for x in [sha, *parents, *trees, *ordered]), "invalid object id")
+    data = {"repo": env["GITHUB_REPOSITORY"], "run": positive_number(env.get("GITHUB_RUN_ID"), "workflow run"),
             "attempt": positive_number(env.get("GITHUB_RUN_ATTEMPT"), "producing attempt", 9), "pr": event["number"],
-            "merge": sha, "tree": trees[0], "base": parents[0], "head": parents[1],
-            "apks": {n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")}}
+            "merge": sha, "tree": trees[0], "base": parents[0], "head": parents[1]}
+    if parents[0] != ordered[0]:
+        data["lineage"] = verified_stale(Path.cwd(), env, event, sha, trees[0], parents)
+    return data
+
+
+def subject(folder, env, event, sha, raw):
+    return dict(merge_identity(env, event, sha, raw),
+                apks={n: apk_hash(folder / n) for n in ("app-debug.apk", "app-debug-androidTest.apk")})
 
 
 def canonical_subject(data):
@@ -100,8 +110,11 @@ def verify_pair(folder, env, event, sha, raw):
     record = (folder/"subject.json").read_bytes()
     check(hashlib.sha256(record).hexdigest() == binding["subject_sha256"]
           and record == canonical_subject(data), "APK pair/subject/run/producer attempt mismatch")
-    return data, dict(binding, repo=data["repo"], pr=data["pr"], merge=data["merge"], tree=data["tree"],
-                      base=data["base"], head=data["head"], apks=data["apks"])
+    handoff = dict(binding, repo=data["repo"], pr=data["pr"], merge=data["merge"], tree=data["tree"],
+                   base=data["base"], head=data["head"], apks=data["apks"])
+    if "lineage" in data:
+        handoff["lineage"] = data["lineage"]
+    return data, handoff
 
 
 def verify_native_seek(width, values, pixels, inputs, api):
@@ -1739,13 +1752,19 @@ def main(argv):
         binding = producer_binding(os.environ)
         print("Legacy pair producer:", binding["run"], binding["producer_attempt"], binding["device_attempt"], binding["artifact_id"])
         return
-    check((len(argv) == 2 and argv[0] == "build") or (len(argv) == 3 and argv[0] == "verify"),
-          "expected build FOLDER, verify FOLDER HANDOFF, producer, or result FILE API SUITE SCALE")
-    folder = Path(argv[1])
+    check(argv == ["preflight"] or (len(argv) == 2 and argv[0] == "build") or (len(argv) == 3 and argv[0] == "verify"),
+          "expected preflight, build FOLDER, verify FOLDER HANDOFF, producer, or result FILE API SUITE SCALE")
+    clean_graph(Path.cwd())
     def git(*args):
-        return subprocess.check_output(["git", *args], text=True)
+        return subprocess.check_output(["git", "--no-replace-objects", *args], text=True)
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     sha, raw = git("rev-parse", "HEAD").strip(), git("cat-file", "-p", "HEAD")
+    clean_graph(Path.cwd())
+    if argv == ["preflight"]:
+        data = merge_identity(os.environ, event, sha, raw)
+        print("Legacy candidate identity verified:", data["merge"], data.get("lineage", {}).get("identity", "EXACT_EVENT"))
+        return
+    folder = Path(argv[1])
     if argv[0] == "build":
         data = subject(folder, os.environ, event, sha, raw)
         with (folder/"subject.json").open("xb") as out:
