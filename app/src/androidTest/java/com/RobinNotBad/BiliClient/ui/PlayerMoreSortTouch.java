@@ -287,55 +287,107 @@ public final class PlayerMoreSortTouch {
         return altered*100<all && totalDelta*2<all;
     }
 
-    private static void saveOwnedFailure(Instrumentation inst,Activity a,Capture failure) {
-        if(failure==null)return;
+    private static boolean saveOwnedFailure(Instrumentation inst,Activity a,Capture failure) {
+        if(failure==null)return false;
         try {
             int window=currentWindow(inst,a);
-            if(window<0)return;
+            if(window<0)return false;
             Bitmap frame=OfflineFeedDeviceEvidence.capture(inst,a);
-            if(frame!=null)try{if(currentWindow(inst,a)==window)failure.save(a,"readiness-failure",frame);}
+            if(frame!=null)try{if(currentWindow(inst,a)==window){failure.save(a,"readiness-failure",frame);return true;}}
             finally{frame.recycle();}
         }catch(Exception|AssertionError failed){android.util.Log.w("AU-QA","sort diagnostic unavailable: "+failed.getClass().getSimpleName());}
+        return false;
+    }
+
+    private enum SampleReason {
+        NO_OWNER, BEFORE_NULL, NO_FRAME, OWNER_CHANGED, AFTER_NULL, COUNT_CHANGED,
+        CARD_CHANGED, TITLE_CHANGED, INK_CHANGED, CROP_CHANGED, MASK_CHANGED,
+        SCORE_LOW, FIRST_MATCH, PRIOR_OWNER_CHANGED, PRIOR_TARGET_CHANGED, FRAME_CHANGED
+    }
+
+    // Called only after same() rejected these immutable, already sampled targets.
+    private static SampleReason mismatch(List<OfflineFeedDeviceEvidence.EntryTarget> before,
+                                         List<OfflineFeedDeviceEvidence.EntryTarget> after) {
+        if(after==null)return SampleReason.AFTER_NULL;
+        if(before.size()!=after.size())return SampleReason.COUNT_CHANGED;
+        for(int i=0;i<before.size();i++){
+            OfflineFeedDeviceEvidence.EntryTarget a=before.get(i), b=after.get(i);
+            if(b==null)return SampleReason.AFTER_NULL;
+            if(!a.card.equals(b.card))return SampleReason.CARD_CHANGED;
+            if(!a.title.equals(b.title))return SampleReason.TITLE_CHANGED;
+            if(!a.ink.equals(b.ink))return SampleReason.INK_CHANGED;
+            if(!a.crop.equals(b.crop))return SampleReason.CROP_CHANGED;
+        }
+        return SampleReason.MASK_CHANGED;
     }
 
     private static Proof settled(Instrumentation inst,Activity a,Glyphs provider,String name,Capture failure) throws Exception {
-        long end=SystemClock.uptimeMillis()+7000;
+        long tick=SystemClock.uptimeMillis(), end=tick+7000;
+        int sample=0, saved=0, missing=0, lastTarget=0;
+        long savedStart=0;
+        SampleReason reason=null, savedReason=null, lastTargetReason=null;
         Proof prior=null; Bitmap diagnostic=null; String message="no actual focused target";
         try {
             do {
+                sample++;
                 int window=currentWindow(inst,a);
                 List<OfflineFeedDeviceEvidence.EntryTarget> before=window>=0?read(inst,provider):null;
                 if(before==null){
+                    reason=window<0?SampleReason.NO_OWNER:SampleReason.BEFORE_NULL;
+                    missing++;
                     message="window="+window+" complete target glyph not available";
                     if(prior!=null){prior.close();prior=null;}
                     SystemClock.sleep(80);continue;
                 }
+                lastTarget=sample;
+                missing=0;
                 Bitmap frame=OfflineFeedDeviceEvidence.capture(inst,a);
-                if(frame==null){if(prior!=null){prior.close();prior=null;}message="null physical frame";continue;}
+                if(frame==null){lastTargetReason=reason=SampleReason.NO_FRAME;if(prior!=null){prior.close();prior=null;}message="null physical frame";continue;}
                 int after=currentWindow(inst,a);
-                boolean match=window==after&&same(before,read(inst,provider));
+                List<OfflineFeedDeviceEvidence.EntryTarget> post=window==after?read(inst,provider):null;
+                boolean targetsMatch=window==after&&same(before,post);
+                boolean match=targetsMatch;
                 StringBuilder scores=new StringBuilder();
                 for(OfflineFeedDeviceEvidence.EntryTarget target:before){
                     double[] score=target.score(frame);
                     scores.append(target.ink).append('=').append(score[0]).append('/').append(score[1]).append(' ');
                     match&=score[0]>=.45&&score[1]>=20;
                 }
-                boolean stable=match&&prior!=null&&prior.window==window&&same(prior.targets,before)&&sameFrame(prior.frame,frame);
+                boolean comparable=match&&prior!=null&&prior.window==window&&same(prior.targets,before);
+                boolean stable=comparable&&sameFrame(prior.frame,frame);
                 message="window="+window+" after="+after+" glyphs="+scores+" match="+match+" stable="+stable;
                 android.util.Log.i("AU-QA","PLAYER_MORE_COMPOSITOR "+name+" "+message);
                 if(stable){if(prior!=null){prior.close();prior=null;}return new Proof(frame,before,window);}
+                if(after!=window)reason=SampleReason.OWNER_CHANGED;
+                else if(!targetsMatch)reason=mismatch(before,post);
+                else if(!match)reason=SampleReason.SCORE_LOW;
+                else if(prior==null)reason=SampleReason.FIRST_MATCH;
+                else if(prior.window!=window)reason=SampleReason.PRIOR_OWNER_CHANGED;
+                else reason=comparable?SampleReason.FRAME_CHANGED:SampleReason.PRIOR_TARGET_CHANGED;
+                lastTargetReason=reason;
                 if(prior!=null){prior.close();prior=null;}
                 if(after==window){
                     if(diagnostic!=null)diagnostic.recycle();
                     diagnostic=frame.copy(Bitmap.Config.ARGB_8888,false);
+                    saved=sample;
+                    savedStart=tick;
+                    savedReason=reason;
                 }
                 if(match)prior=new Proof(frame,before,window);else frame.recycle();
                 SystemClock.sleep(90);
-            }while(SystemClock.uptimeMillis()<end);
+            }while((tick=SystemClock.uptimeMillis())<end);
+            // Clock reads are the original loop boundaries, not screenshot timestamps.
+            String source="NONE";
             if(diagnostic!=null&&failure!=null)try{
                 failure.save(a,"readiness-failure",diagnostic);
-            }catch(Exception|AssertionError failed){message+=" diagnostic="+failed.getClass().getSimpleName();}
-            else saveOwnedFailure(inst,a,failure);
+                source=saved==sample?"TERMINAL":"EARLIER";
+            }catch(Exception|AssertionError failed){source="SAVE_FAILED";message+=" diagnostic="+failed.getClass().getSimpleName();}
+            else if(saveOwnedFailure(inst,a,failure))source="POST_TIMEOUT";
+            message+=" [sort-sample-v1 terminal="+sample+" reason="+reason+" lastTarget="+lastTarget
+                    +" lastTargetReason="+(lastTargetReason==null?"NONE":lastTargetReason)+" missingRun="+missing+" source="+source;
+            if(diagnostic!=null&&failure!=null)message+=" sample="+saved+" sampleReason="+savedReason
+                    +" sampleStartToExitMs="+(tick-savedStart);
+            message+="]";
             throw new AssertionError("compositor not settled for "+name+": "+message);
         } finally {if(prior!=null)prior.close();if(diagnostic!=null)diagnostic.recycle();}
     }

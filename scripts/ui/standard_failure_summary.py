@@ -355,17 +355,36 @@ def offline_reach_primary(key, node, trace):
                          r"type=(application|input-method|system|accessibility-overlay|split-screen-divider|unknown) "
                          r"display=(same|different|unknown) owner-path=(covered|incomplete|unknown) "
                          r"owner-decor=unknown path=(intersects|disjoint|unknown) down=(hit|miss|unknown) "
-                         r"moves=(all|some|none|unknown)\])?", msg)
+                         r"moves=(all|some|none|unknown)\](?: \[entry-path-v3 drag=([1-9]) direction=(up|down) "
+                         r"pixels=(0|[1-9][0-9]{0,3}) moveBits=(0|[1-9][0-9]{0,2})\])?)?", msg)
     if msg == overlap or (match and int(match[1]) <= int(match[2]) <= 2147483647):
         region = ""
         if match and match[3]:
-            kind, display, owner, path, down, moves = match.groups()[2:]
+            kind, display, owner, path, down, moves = match.groups()[2:8]
             if ((path == "unknown" and (owner, down, moves) != ("unknown",)*3)
                     or (path != "unknown" and (display != "same" or "unknown" in (owner, down, moves)))
                     or (path == "disjoint" and (down, moves) != ("miss", "none"))):
                 return ""
             region = (f" region-type={kind} display={display} owner-path={owner} owner-decor=unknown"
                       f" path={path} down={down} moves={moves}")
+            if match[9]:
+                drag, direction, pixels, bits = match.groups()[8:]
+                pixels, bits, length = int(pixels), int(bits), int(match[2])
+                if (path == "unknown" or not 2 <= length <= 4096 or pixels > int(match[1])
+                        or (pixels > 0) != (path == "intersects") or bits > 127
+                        or moves != ("all" if bits == 127 else "none" if not bits else "some")):
+                    return ""
+                # Distinct sampled offsets only. Short gestures can repeat a coordinate.
+                samples = {0: down == "hit"}
+                for n in range(1, 8):
+                    offset, value = (length-1)*n//7, bool(bits & (1 << (n-1)))
+                    if samples.setdefault(offset, value) != value:
+                        return ""
+                hits = [offset for offset, value in samples.items() if value]
+                if (len(hits) > pixels or length-len(samples)+len(hits) < pixels
+                        or (hits and max(hits)-min(hits)+1 > int(match[1]))):
+                    return ""
+                region += f" drag={drag} direction={direction} pixels={pixels} moveBits={bits}"
         guard = assertion+["at org.junit.Assert.assertFalse(Assert.java:65)",
                            frame(helper+"$RoundEntryWindows", "requirePath",
                                  "assertFalse(overlap?entryOverlapWithRegion(path,bounds,layer,ownerLayer,"

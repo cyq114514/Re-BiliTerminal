@@ -16,6 +16,7 @@ class OfflineEntryOverlapReceiptTest(unittest.TestCase):
         source = SRC.read_text()
         start = source.index("        // BEGIN OFFLINE ENTRY OVERLAP DIAGNOSTIC")
         end = source.index("        @Override public void close()", start)
+        self.assertIn("guardedRound?new RoundEntryWindows(inst,drag+1):null", source)
         actual = source[start:end]
         program = r'''
 import java.util.*;
@@ -114,7 +115,9 @@ class EntryOverlapReceipt {
     }
     static class RoundEntryWindows {
         final Automation ui;
-        RoundEntryWindows(Automation ui){this.ui=ui;}
+        final int dragNumber;
+        RoundEntryWindows(Automation ui){this(ui,0);}
+        RoundEntryWindows(Automation ui,int dragNumber){this.ui=ui;this.dragNumber=dragNumber;}
         ACTUAL_SOURCE
 
         // Pre-diagnostic exact read order and predicates.
@@ -180,6 +183,11 @@ class EntryOverlapReceipt {
     static void compareRegion(android.view.accessibility.AccessibilityWindowInfo owner,
                               android.view.accessibility.AccessibilityWindowInfo other,int from,int to,
                               String v1,String v2,String... extra){
+        compareDrag(owner,other,from,to,0,v1,v2,extra);
+    }
+    static void compareDrag(android.view.accessibility.AccessibilityWindowInfo owner,
+                            android.view.accessibility.AccessibilityWindowInfo other,int from,int to,
+                            int drag,String v1,String v2,String... extra){
         var windows=List.of(owner,other);
         events.clear();
         String prior=outcome(new RoundEntryWindows(new Automation(windows,true,"fixture")),true,from,to);
@@ -189,7 +197,7 @@ class EntryOverlapReceipt {
         need(at>0,"old recycle order");
         reads.addAll(at,List.of(extra));
         events.clear();
-        String actual=outcome(new RoundEntryWindows(new Automation(windows,true,"fixture")),false,from,to);
+        String actual=outcome(new RoundEntryWindows(new Automation(windows,true,"fixture"),drag),false,from,to);
         need(actual.equals(PREFIX+v1+v2),"region receipt "+actual);
         need(events.equals(reads),"red-only fields before existing recycle: "+events+" vs "+reads);
     }
@@ -238,6 +246,30 @@ class EntryOverlapReceipt {
         compare(List.of(owner,owner,equalHit),true,"fixture",10,30,
                 "actual round entry active app window absent or ambiguous","");
         compare(List.of(owner,equalHit),false,"fixture",10,30,"round entry drag active root is not the actual app","");
+
+        var app=w(17,5,new Rect(0,0,100,240));
+        for(boolean reverse:new boolean[]{false,true}){
+            int start=reverse?193:10, end=reverse?10:193;
+            int top=reverse?135:10;
+            var sys=w(21,8,new Rect(19,top,22,top+59));
+            sys.type=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM;
+            for(boolean sparse:new boolean[]{false,true}){
+                int move=start+(end-start)/7;
+                if(sparse)sys.region=cells(new Rect(19,top,20,top+59),new Rect(21,top,22,top+59),
+                    new Rect(20,start,21,start+1),new Rect(20,move,21,move+1));
+                String v1=suffix("above",59,184);
+                String v2=region("system","same","covered","intersects","hit","some");
+                compareRegion(app,sys,start,end,v1,v2,ALL_READS);
+                int drag=reverse?9:1;
+                compareDrag(app,sys,start,end,drag,v1,v2+" [entry-path-v3 drag="+drag+
+                        " direction="+(reverse?"up":"down")+" pixels="+(sparse?2:59)+
+                        " moveBits="+(sparse?1:3)+"]",ALL_READS);
+            }
+        }
+        var tall=w(17,5,new Rect(20,0,21,4097));
+        var narrow=w(21,8,new Rect(20,0,21,1));
+        compareDrag(tall,narrow,0,4096,1,suffix("above",1,4097),
+            region("application","same","covered","intersects","hit","none"),ALL_READS);
         var hole=w(21,5,new Rect(19,9,22,18));
         hole.type=android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM;
         hole.region=cells(new Rect(19,9,20,18),new Rect(21,9,22,18));
