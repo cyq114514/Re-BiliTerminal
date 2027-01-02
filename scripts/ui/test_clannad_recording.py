@@ -152,15 +152,42 @@ command(){
 }
 ffprobe(){
     if [[ "$MODE" == badprobe ]]; then return 1; fi
-    if [[ "$MODE" == wrongduration ]]; then
-        printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"0.2"}}'
-    else
-        printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"12.0"}}'
-    fi
+    printf '%s\n' "$*" >> probes.txt
+    # Only synthetic ffprobe JSON; the actual verifier and exit gate run unchanged.
+    case "$MODE" in
+        wrongduration) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"0.2"}}' ;;
+        longduration) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"15.01"}}' ;;
+        nan) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"NaN"}}' ;;
+        inf) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"Inf"}}' ;;
+        neginf) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"-Inf"}}' ;;
+        zero_streams) printf '{"streams":[],"format":{"duration":"12.0"}}' ;;
+        two_streams) printf '{"streams":[{"width":384,"height":384},{"width":384,"height":384}],"format":{"duration":"12.0"}}' ;;
+        zero_dim) printf '{"streams":[{"width":0,"height":384}],"format":{"duration":"12.0"}}' ;;
+        negative_dim) printf '{"streams":[{"width":384,"height":-1}],"format":{"duration":"12.0"}}' ;;
+        nan_dim) printf '{"streams":[{"width":NaN,"height":384}],"format":{"duration":"12.0"}}' ;;
+        string_dim) printf '{"streams":[{"width":"384","height":"384"}],"format":{"duration":"12.0"}}' ;;
+        missing_dim) printf '{"streams":[{"width":384}],"format":{"duration":"12.0"}}' ;;
+        missing_duration) printf '{"streams":[{"width":384,"height":384}],"format":{}}' ;;
+        malformed_value) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"DO_NOT_PRINT_RAW"}}' ;;
+        malformed_json) printf 'DO_NOT_PRINT_RAW' ;;
+        lower_boundary) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"1"}}' ;;
+        upper_boundary) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"15"}}' ;;
+        *) printf '{"streams":[{"width":384,"height":384}],"format":{"duration":"12.0"}}' ;;
+    esac
 }
 """ + COLLECT + "\n" + EXIT
-        for mode, status in (("fixture_valid", 0), ("missing", 2), ("short", 2),
-                             ("noverifier", 2), ("badprobe", 2), ("wrongduration", 2)):
+        reasons = {
+            "wrongduration": "DURATION_LT_1", "longduration": "DURATION_GT_15",
+            "nan": "DURATION_NONFINITE", "inf": "DURATION_NONFINITE", "neginf": "DURATION_NONFINITE",
+            "zero_streams": "STREAM_COUNT", "two_streams": "STREAM_COUNT",
+            "zero_dim": "DIMENSIONS", "negative_dim": "DIMENSIONS", "nan_dim": "DIMENSIONS",
+            "string_dim": "SCHEMA_OR_VALUE", "missing_dim": "SCHEMA_OR_VALUE",
+            "missing_duration": "SCHEMA_OR_VALUE", "malformed_value": "SCHEMA_OR_VALUE",
+            "malformed_json": "SCHEMA_OR_VALUE",
+        }
+        cases = [(mode, 0) for mode in ("fixture_valid", "lower_boundary", "upper_boundary")]
+        cases += [(mode, 2) for mode in ("missing", "short", "noverifier", "badprobe", *reasons)]
+        for mode, status in cases:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 directory = Path(folder)
                 result = self.execute(harness, directory, mode)
@@ -171,12 +198,25 @@ ffprobe(){
                 receipt = (directory / "report/clannad-recordings/status.txt").read_text()
                 if status:
                     self.assertIn("native recording NOT VERIFIED", receipt)
-                    expected = {"missing": "pull-failed", "short": "invalid-size",
-                                "noverifier": "ffprobe-missing", "badprobe": "ffprobe-failed", "wrongduration": "invalid-metadata"}[mode]
+                    expected = "invalid-metadata" if mode in reasons else {
+                        "missing": "pull-failed", "short": "invalid-size",
+                        "noverifier": "ffprobe-missing", "badprobe": "ffprobe-failed"}[mode]
                     self.assertIn(expected, receipt)
                     self.assertIn(f"recording NOT VERIFIED ({expected})", result.stdout)
                 else:
                     self.assertEqual(receipt.count("verified original video container"), 2)
+                lines = [line for line in result.stderr.splitlines() if line.startswith("CLANNAD_METADATA_V1 ")]
+                self.assertEqual(lines, [
+                    f"CLANNAD_METADATA_V1 theme={theme} reason={reasons[mode]}"
+                    for theme in ("day", "night")
+                ] if mode in reasons else [])
+                self.assertNotIn("DO_NOT_PRINT_RAW", result.stdout + result.stderr)
+                if mode in reasons or status == 0:
+                    probes = (directory / "probes.txt").read_text().splitlines()
+                    self.assertEqual(probes, [
+                        f"-v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json {directory / 'report/clannad-recordings' / ('rebili-clannad-'+theme+'-180.mp4')}"
+                        for theme in ("day", "night")
+                    ])
 
 
 if __name__ == "__main__":
