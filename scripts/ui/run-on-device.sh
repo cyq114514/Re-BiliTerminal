@@ -239,8 +239,9 @@ if [[ "$CLANNAD_RECORD" == true ]]; then
             exit 2
         fi
         stage "prepare Clannad native recording verifier: install ffmpeg"
-        if ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 update -qq ||
-           ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg; then
+        # 保留 runner 托管的 Acquire 重试/传输超时策略（同 prepare-media-tools.sh）。
+        if ! timeout -k 5 180 sudo apt-get update -qq ||
+           ! timeout -k 5 180 sudo apt-get install -y -qq ffmpeg; then
             stage "Clannad recording verifier provisioning failed (ffprobe)"
             exit 2
         fi
@@ -275,8 +276,8 @@ fi
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline player resume fixture"
     if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
-        sudo apt-get -o Acquire::Retries=3 update -qq
-        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg
     fi
     command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行黑屏设备回归"; exit 2; }
     FIXTURE_DIR=$(mktemp -d "$REPORT/.player-fixture.XXXXXX")
@@ -351,8 +352,8 @@ if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATC
     stage "prepare offline 720p cache fixtures"
     if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
         stage "install ffmpeg for offline fixtures"
-        sudo apt-get -o Acquire::Retries=3 update -qq
-        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg
     fi
     command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行缓存设备回归"; exit 2; }
     FIXTURES=$(mktemp -d "$REPORT/.dash-fixtures.XXXXXX")

@@ -676,6 +676,34 @@ public final class PlayerMoreSortTouch {
         awaitSortRetired(inst,prior,returning,pages);
     }
 
+    // API 30 recreation only. Observe existing reads, never query a window here.
+    // The two bounds reads are from the SAME cached AccessibilityWindowInfo.
+    private static final class EmptySortSamples {
+        private int polls, hits, lastHit, streak, previousId=-1;
+        private Activity previous;
+        private boolean resumed, decor, secondEmpty;
+
+        void begin(){polls++;}
+
+        void record(Activity host,int id,boolean resumedHere,boolean decorHere,boolean emptyAgain){
+            hits++;
+            resumed=resumedHere;
+            decor=decorHere;
+            secondEmpty=emptyAgain;
+            boolean consecutive=lastHit==polls-1&&host==previous&&id==previousId;
+            streak=resumed&&decor&&secondEmpty?(consecutive?streak+1:1):0;
+            previous=host;
+            previousId=id;
+            lastHit=polls;
+        }
+
+        String failure(){
+            if(polls==0||lastHit!=polls)return "";
+            return " [sort-empty-v1 polls="+polls+" hits="+hits+" streak="+streak
+                    +" resumed="+resumed+" decorRecheck="+decor+" secondEmpty="+secondEmpty+"]";
+        }
+    }
+
     /** Back must retire the independent old window. Activity.recreate may legitimately retain
      * its actual Decor/Window ID; prove the distinct NEW Activity/resumed owner and only allow
      * an attached old Decor if it is that actual new Activity's own Decor. */
@@ -689,10 +717,12 @@ public final class PlayerMoreSortTouch {
         android.os.IBinder[] authorizedToken={null};int[] authorizedWindow={-1};
         final boolean navRecovery=Build.VERSION.SDK_INT==29&&returning!=null&&old.navigation!=null;
         final long deadline=SystemClock.uptimeMillis()+7000;
-        // Retain only the final already-read rejection; no extra reads on a passing path.
+        final EmptySortSamples samples=Build.VERSION.SDK_INT==30&&returning==null?new EmptySortSamples():null;
+        // A missing final sample invalidates any earlier observation.
         int[] hiddenWindow={-1};Activity[] hiddenHost={null};
         try {
             await(()->{
+                if(samples!=null)samples.begin();
                 hiddenWindow[0]=-1;hiddenHost[0]=null;
                 Activity next=returning==null?pages.resumed.get():returning;
                 boolean correct=next!=null&&next!=old.activity&&pages.resumed.get()==next
@@ -738,7 +768,8 @@ public final class PlayerMoreSortTouch {
                 }
                 StringBuilder observation=new StringBuilder();String[] stale={null};
                 int visible=InteractiveWindows21.observe(inst,next,expected,reused?-1:old.id,observation,stale,
-                        exact29?old.navigation:null,navRecovery&&rebound[0],hiddenWindow);
+                        exact29?old.navigation:null,navRecovery&&rebound[0],hiddenWindow,
+                        !reused&&state[1]&&!state[2]?samples:null,seenResumed[0]==next);
                 if(returning==null&&!reused&&state[0]&&state[1]&&!state[2]&&visible<0
                         &&hiddenWindow[0]==expected)hiddenHost[0]=next;
                 detail.append(' ').append(observation);
@@ -814,7 +845,14 @@ public final class PlayerMoreSortTouch {
                     if(result!=null)visibility=" sortVisibility="+result;
                 }catch(Throwable unavailable){/* retain the original failure */}
             }
+            if(samples!=null&&visibility.isEmpty()
+                    &&"known previous sort Activity/window did not fully retire".equals(missing.getMessage()))
+                visibility=samples.failure();
             AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);
+            if(samples!=null&&visibility.startsWith(" [sort-empty-v1 "))try {
+                SortRecreationBracket.capture(inst,samples.previous,old.activity,old.decor,
+                        samples.previousId,pages.resumed,deadline);
+            }catch(Throwable unavailable){/* The original rejection always wins. */}
             throw failure;
         }
     }
@@ -1241,10 +1279,11 @@ public final class PlayerMoreSortTouch {
         }
 
         static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale) {
-            return observe(inst,a,expected,retiredId,detail,stale,null,false,null);
+            return observe(inst,a,expected,retiredId,detail,stale,null,false,null,null,false);
         }
         static int observe(Instrumentation inst,Activity a,int expected,int retiredId,StringBuilder detail,String[] stale,
-                           SortRetirementPolicy.Navigation knownNav,boolean requireRecovered29,int[] hidden) {
+                           SortRetirementPolicy.Navigation knownNav,boolean requireRecovered29,int[] hidden,
+                           EmptySortSamples samples,boolean resumedHere) {
             android.app.UiAutomation automation=inst.getUiAutomation();
             android.accessibilityservice.AccessibilityServiceInfo info=automation.getServiceInfo();
             if(stale!=null)stale[0]=null;
@@ -1261,7 +1300,7 @@ public final class PlayerMoreSortTouch {
                 windows=automation.getWindows();
                 if(windows==null)return -1;
                 int active=0,focused=0,match=0;
-                boolean oldPresent=false;
+                boolean oldPresent=false, firstEmpty=false;
                 StringBuilder layers=new StringBuilder();
                 android.view.accessibility.AccessibilityWindowInfo candidate=null,retired=null;
                 for(android.view.accessibility.AccessibilityWindowInfo window:windows){
@@ -1275,20 +1314,26 @@ public final class PlayerMoreSortTouch {
                     if(window.getId()==expected&&window.isFocused()&&window.isActive()
                             &&window.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION){
                         candidate=window;match++;
+                        if(samples!=null)firstEmpty=bounds.isEmpty();
                     }
                 }
-                proof+=" count="+windows.size()+" active="+active+" focused="+focused+" exact="+match+" oldPresent="+oldPresent+layers;
+                int count=windows.size();
+                proof+=" count="+count+" active="+active+" focused="+focused+" exact="+match+" oldPresent="+oldPresent+layers;
                 if(active==1&&focused==1&&match==1){
                     AccessibilityNodeInfo actual=candidate.getRoot();
                     if(actual!=null)try{
                         boolean fresh=actual.refresh(),app=actual.getPackageName()!=null&&a.getPackageName().contentEquals(actual.getPackageName());
                         boolean visible=actual.isVisibleToUser();
                         proof+=" windowRoot="+actual.getWindowId()+" fresh="+fresh+" samePackage="+app+" rootVisible="+visible;
-                        boolean exact=fresh&&app&&actual.getWindowId()==expected&&decorWindow(inst,a)==expected;
+                        boolean sameRoot=fresh&&app&&actual.getWindowId()==expected;
+                        boolean exact=sameRoot&&decorWindow(inst,a)==expected;
                         if(Build.VERSION.SDK_INT==30&&stale!=null){
                             Rect bounds=new Rect();
                             candidate.getBoundsInScreen(bounds);
-                            exact&=!bounds.isEmpty();
+                            boolean secondEmpty=bounds.isEmpty();
+                            if(samples!=null&&count==1&&!oldPresent&&sameRoot&&!visible&&firstEmpty)
+                                samples.record(a,expected,resumedHere,exact,secondEmpty);
+                            exact&=!secondEmpty;
                         }
                         if(hidden!=null&&Build.VERSION.SDK_INT==30&&windows.size()==1&&exact&&!visible&&!oldPresent)
                             hidden[0]=expected;
