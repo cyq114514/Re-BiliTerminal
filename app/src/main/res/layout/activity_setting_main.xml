@@ -48,6 +48,7 @@
         android:layout_below="@id/top">
 
         <LinearLayout
+            android:id="@+id/settingsHomeRows"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:paddingBottom="@dimen/list_margin_vertical"
@@ -78,6 +79,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupPlayback"
                 android:text="播放与音频"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -94,6 +96,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupAppearance"
                 android:text="外观与交互"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -112,6 +115,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupAccount"
                 android:text="账号与安全"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -130,6 +134,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupContent"
                 android:text="内容与提醒"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -148,6 +153,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupStorage"
                 android:text="存储与备份"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -162,6 +168,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupNetwork"
                 android:text="网络与诊断"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -178,6 +185,7 @@
                 android:layout_marginTop="8dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
+                android:id="@+id/homeGroupHelp"
                 android:text="帮助与关于"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -185,6 +193,9 @@
             <include android:id="@+id/refresh_tutorial" layout="@layout/cell_setting_open" />
 
             <include android:id="@+id/about" layout="@layout/cell_setting_open" />
+
+            <!-- Keep the editor reachable regardless of the chosen order. -->
+            <include android:id="@+id/editSettingsHome" layout="@layout/cell_setting_open" />
         </LinearLayout>
     </com.RobinNotBad.BiliClient.ui.widget.RotaryScrollView>
 </RelativeLayout>
