@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 public class SharedPreferencesUtil {
     public static final String DOWNLOAD_MP4_RESUME = "download_mp4_resume";
     /** 图片磁盘缓存档位：0 自动，1 16MB，2 32MB，3 64MB（默认）；保留原 #294 的取值。 */
+    public static final String USE_SYSTEM_IMAGE_PICKER = "use_system_image_picker";
     public static final String CACHE_IMAGE_LIMIT = "cache_image_limit_index";
     public static final String LINK_ENABLE = "link_enable";
     public static final String MENU_SORT = "menu_sort";

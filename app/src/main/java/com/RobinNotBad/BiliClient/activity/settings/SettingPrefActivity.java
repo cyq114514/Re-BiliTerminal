@@ -54,6 +54,8 @@ public class SettingPrefActivity extends GroupedSettingsActivity {
             sectionList.add(new SettingSection("switch", "活跃设备统计", SharedPreferencesUtil.USAGE_STATS_ENABLE,
                     context.getString(R.string.desc_usage_stats), String.valueOf(SharedPreferencesUtil.USAGE_STATS_DEFAULT)));
             sectionList.add(new SettingSection("title", "日常操作", "", "", ""));
+            sectionList.add(new SettingSection("switch", "使用系统图片选择器", SharedPreferencesUtil.USE_SYSTEM_IMAGE_PICKER,
+                    "默认使用内置相册。开启后选图时打开系统选择器；设备不支持时仍使用内置相册。", "false"));
             sectionList.add(new SettingSection("switch", "长按复制", "copy_enable", context.getString(R.string.desc_copy_enable), "true"));
             //「显示主页刷新按钮」开关已删除：随滚动刷新 chip 功能整体移除，下拉刷新保留。
 

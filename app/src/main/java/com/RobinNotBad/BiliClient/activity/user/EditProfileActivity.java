@@ -19,7 +19,6 @@ import com.RobinNotBad.BiliClient.util.GlideUtil;
 import com.RobinNotBad.BiliClient.util.MsgUtil;
 import com.RobinNotBad.BiliClient.util.PickImageUtil;
 
-import androidx.activity.result.ActivityResultLauncher;
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -35,7 +34,7 @@ public class EditProfileActivity extends BaseActivity {
 
     private boolean isUploading = false;
 
-    private final ActivityResultLauncher<Intent> avatarPicker = PickImageUtil.registerSingle(this, uri -> {
+    private final PickImageUtil.Request avatarPicker = PickImageUtil.registerSingle(this, uri -> {
         if (uri != null && !isUploading) uploadAvatar(uri);
     });
 
@@ -96,7 +95,7 @@ public class EditProfileActivity extends BaseActivity {
             return;
         }
 
-        PickImageUtil.launchImage(this, avatarPicker, 1);
+        avatarPicker.launch(1);
     }
 
     private void uploadAvatar(Uri imageUri) {

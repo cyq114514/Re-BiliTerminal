@@ -110,6 +110,8 @@ EVIDENCE_FILES = {
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
     # Return travel also needs the tall API 29 viewport, absent from small/round PR lanes.
     "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FavoriteSubscriptionScrollContract.java",
+    # Settings migration and picker controls have distinct round/square/tall geometry.
+    "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java",
 }
 
 
