@@ -185,6 +185,12 @@ class PrepareMatrixTest(unittest.TestCase):
             ("scripts/junit_evidence.py", False, "parser", ALL),
             ("scripts/ci_emulator/preflight.py", False, "preflight", ALL),
             ("scripts/ui/contracts-lookalike.json", False, "unrelated", PR),
+            ("app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollView.java",
+             False, "About viewport", ALL),
+            ("app/src/main/res/layout/activity_setting_about.xml", False, "About layout", ALL),
+            ("app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollViewOther.java",
+             False, "unrelated widget", PR),
+            ("app/src/main/res/layout/activity_setting_about_other.xml", False, "unrelated layout", PR),
         ]:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as repo:
                 root = Path(repo)
