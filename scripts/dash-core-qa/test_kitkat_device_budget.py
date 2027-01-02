@@ -30,6 +30,9 @@ case "$*" in
   *" ls files/"*) exit 1 ;;
   *AU_FRAME_ABSENT*) echo AU_FRAME_ABSENT ;;
   *"settings get global animator_duration_scale") echo 1 ;;
+  "-s emulator-5554 shell "*"read -r before "*"settings put global animator_duration_scale 0.0;"*"read -r after "*)
+    echo restore >> calls
+    echo '1967.56 1967.59' ;;
   *"settings put global animator_duration_scale 0.0") echo restore >> calls ;;
   "-s emulator-5554 logcat "*)
     echo 'phase=COVER_START_ACTIVITY_ENTER mono=987'
@@ -174,6 +177,8 @@ echo "package: name='$p'"
                 process.terminate()
             log = process.communicate(timeout=13)[0]
             self.assertEqual(process.returncode, 143 if interrupt else 124, log)
+            self.assertIn("AU_HOST restore rc=0", log)
+            self.assertIn("guest_before_cs=196756 guest_after_cs=196759", log)
             self.assertEqual((self.root / "calls").read_text(), "restore\n")
             self.assertEqual((self.root / "env").read_text(), "" if interrupt else "DASH_AU_EXHAUSTED=true\n")
             self.assertEqual((self.out / "animation-phases.txt").read_text(),
@@ -218,6 +223,22 @@ echo "package: name='$p'"
             live.kill()
             live.wait(timeout=3)
         self.assert_proc_stopped(str(live.pid), timeout=0.2)
+
+    def test_restore_clock_is_only_a_bounded_hint(self):
+        for raw in (b"", b"1.20 1.21", b"2.00 1.00\n", b"secret\n1.20 1.21\n",
+                    b"1.20 1.21\n" * 2, b"1.200 1.21\n", b"0.00 0.00\n"):
+            self.assertEqual(budget.restore_clock(raw, 0), "guest_clock=UNKNOWN")
+        self.assertEqual(budget.restore_clock(b"1.00 1.00\r\n", 0),
+                         "guest_before_cs=100 guest_after_cs=100")
+        for path in ("/proc/uptime", "missing-clock"):
+            for rc in (0, 73):
+                shell = 'settings() { echo "$*" >> calls; return %d; }; ' % rc
+                run = subprocess.run(["sh", "-c", shell + budget.RESTORE_CLOCK.replace("/proc/uptime", path)],
+                                     cwd=self.root, capture_output=True, timeout=3)
+                self.assertEqual(run.returncode, rc)
+                hint = budget.restore_clock(run.stdout, rc)
+                self.assertEqual(hint == "guest_clock=UNKNOWN", bool(rc or not Path(path).exists()))
+        self.assertEqual((self.root / "calls").read_text(), "put global animator_duration_scale 0.0\n" * 4)
 
     def test_cutoff(self):
         self.check_stuck(False)
