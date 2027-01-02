@@ -18,6 +18,25 @@ class Probe {
         Intent addFlags(int flags){return this;}
     }
     static class AudioPlayerActivity {}
+    static class CoverLaunchWitness28 {
+        static int observed,closed;
+        static boolean race;
+        static volatile Thread sampler;
+        static java.util.concurrent.CountDownLatch snapshotStarted, launchClosed;
+        static CoverLaunchWitness28 attach(Object ctx,Intent i){observed++;return new CoverLaunchWitness28();}
+        static String snapshot(CoverLaunchWitness28 w){
+            if(race){
+                sampler=Thread.currentThread();
+                snapshotStarted.countDown();
+                try {
+                    if(!launchClosed.await(12,java.util.concurrent.TimeUnit.SECONDS))
+                        throw new AssertionError("launch never closed");
+                } catch(InterruptedException e){throw new AssertionError(e);}
+            }
+            return " life=RESUMED idle=NO";
+        }
+        void close(){closed++;if(race)launchClosed.countDown();}
+    }
     static class CoverOwnerState {
         Object current=new Object();
         long queueGeneration=12;
@@ -44,6 +63,7 @@ class Probe {
     }
     static class Instrumentation {
         int calls,sends;
+        Object getTargetContext(){return null;}
         String fault;
         void sendStatus(int code,Bundle bundle){
             if(code!=2 || !bundle.text.startsWith("\nAU_ANIMATION_PHASE phase="))throw new AssertionError();
@@ -51,7 +71,10 @@ class Probe {
         }
         Object startActivitySync(Intent intent) throws Exception {
             calls++;
-            if(fault.equals("throw"))throw new IllegalStateException("original");
+            if(CoverLaunchWitness28.race
+                    && !CoverLaunchWitness28.snapshotStarted.await(12,java.util.concurrent.TimeUnit.SECONDS))
+                throw new AssertionError("observer never began lifecycle sample");
+            if(fault.equals("throw")||fault.equals("race-throw"))throw new IllegalStateException("original");
             if(fault.equals("wait") && !sample.await(12,java.util.concurrent.TimeUnit.SECONDS))
                 throw new AssertionError("observer never sampled");
             return new AudioPlayerActivity();
@@ -67,11 +90,27 @@ class Probe {
             Instrumentation inst=new Instrumentation();
             inst.fault=fault;
             Build.VERSION.SDK_INT=fault.equals("other")?21:28;
+            CoverLaunchWitness28.observed=CoverLaunchWitness28.closed=0;
+            CoverLaunchWitness28.race=fault.startsWith("race");
+            CoverLaunchWitness28.sampler=null;
+            CoverLaunchWitness28.snapshotStarted=new java.util.concurrent.CountDownLatch(1);
+            CoverLaunchWitness28.launchClosed=new java.util.concurrent.CountDownLatch(1);
+            boolean throwsOriginal=fault.equals("throw")||fault.equals("race-throw");
             System.out.println("#"+fault);
-            try {launch(inst,null,new CoverOwnerState());if(fault.equals("throw"))throw new AssertionError();}
-            catch(IllegalStateException e){if(!fault.equals("throw")||!"original".equals(e.getMessage()))throw e;}
-            if(inst.calls!=1 || inst.sends!=(fault.equals("other")?0:fault.equals("throw")?1:2))
+            try {launch(inst,null,new CoverOwnerState());if(throwsOriginal)throw new AssertionError();}
+            catch(IllegalStateException e){if(!throwsOriginal||!"original".equals(e.getMessage()))throw e;}
+            // Test-only synchronization, outside launch: force observer completion before output assertions.
+            if(CoverLaunchWitness28.race){
+                Thread sampler=CoverLaunchWitness28.sampler;
+                if(sampler==null)throw new AssertionError("no race sample");
+                sampler.join(5000);
+                if(sampler.isAlive())throw new AssertionError("observer not stopped");
+            }
+            if(inst.calls!=1 || inst.sends!=(fault.equals("other")?0:throwsOriginal?1:2))
                 throw new AssertionError("launch or status count changed");
+            int expected=fault.equals("other")?0:1;
+            if(CoverLaunchWitness28.observed!=expected||CoverLaunchWitness28.closed!=expected)
+                throw new AssertionError("witness not paired");
         }
     }
     // TRACE
@@ -80,7 +119,8 @@ class Probe {
 
 
 class CoverTraceTest(unittest.TestCase):
-    def test_real_calls_and_no_new_status(self):
+    @staticmethod
+    def run_probe(*faults):
         java = JAVA.read_text()
         trace = java[java.index("private enum AuAnimationPhase"):java.index("// END AU AFTER STALE")]
         start = java.index("Intent launch=new Intent(ctx,AudioPlayerActivity.class)")
@@ -88,8 +128,10 @@ class CoverTraceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp)/"Probe.java"
             source.write_text(STUBS.replace("// TRACE", trace).replace("// LAUNCH", launch))
-            rows = subprocess.check_output(["java", str(source), "wait", "throw", "send", "other"],
-                                           timeout=25).splitlines()
+            return subprocess.check_output(["java", str(source), *faults], timeout=25).splitlines()
+
+    def test_real_calls_and_no_new_status(self):
+        rows = self.run_probe("wait", "throw", "send", "other")
         groups = {}
         for row in rows:
             if row.startswith(b"#"):
@@ -105,7 +147,26 @@ class CoverTraceTest(unittest.TestCase):
         normal = [b"ENTER_SEND", b"ENTER_SENT", b"CALL", b"RETURN", b"EXIT_SEND", b"EXIT_SENT"]
         edges = {key: [row[0][7:] for row in group] for key, group in groups.items()}
         self.assertEqual(edges[b"#wait"], normal[:3] + [b"CALL"] + normal[3:])
-        self.assertNotEqual(groups[b"#wait"][3][-2], b"runner=NA")
+        self.assertNotIn(b"runner=NA", groups[b"#wait"][3])
+        self.assertTrue(any(v.startswith(b"runner=") for v in groups[b"#wait"][3]))
+        self.assertEqual(groups[b"#wait"][3][-2:], [b"life=RESUMED", b"idle=NO"])
         self.assertEqual(edges[b"#throw"], normal[:3])
         self.assertEqual(edges[b"#send"], [normal[0], b"STATUS_ERROR"] + normal[2:])
         self.assertEqual(edges[b"#other"], [])
+
+    def test_lifecycle_sample_crossing_return_or_cancel_is_discarded(self):
+        # The mock lifecycle read cannot finish until the original launch either
+        # returns or throws, and its finally has closed the witness. R5 emitted
+        # this late RESUMED observation as CALL; neither case may publish it.
+        rows = self.run_probe("race-return", "race-throw")
+        groups = {}
+        for row in rows:
+            if row.startswith(b"#"):
+                group = groups[row] = []
+            else:
+                self.assertIsNotNone(LAUNCH.fullmatch(row))
+                self.assertNotIn(b" life=", row, "late lifecycle observation")
+                group.append(row.split()[0][7:])
+        self.assertEqual(groups[b"#race-return"],
+                         [b"ENTER_SEND", b"ENTER_SENT", b"CALL", b"RETURN", b"EXIT_SEND", b"EXIT_SENT"])
+        self.assertEqual(groups[b"#race-throw"], [b"ENTER_SEND", b"ENTER_SENT", b"CALL"])
