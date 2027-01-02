@@ -121,8 +121,8 @@ These receipt observations are **limited, not a full attestation**:
 
 All reports deliberately return exit **2** and `merge_authorized: false`. Do not
 install as a green required check or enable production heavy-test suppression.
-Before any draft shortcut: real L1 on EVERY PR (today's paths-ignore can exclude
-whole Standard runs), actual ready-event heavy dispatch, all required specialist
+Before any draft shortcut: real L1 on EVERY PR (verify hosted all-path triggers and
+strict lintDebug separately from the PR-only lintReportDebug artifact), actual ready-event heavy dispatch, all required specialist
 and attempt attesters, full expected method inventories, installed-APK provenance,
 hosted acceptance of exact latest-base candidates, independent reviews, and
 separately approved enforcement (required exact-base check or serial merge queue).
@@ -135,3 +135,42 @@ defer two Standard guests (and matching dedicated lanes) until the final frozen
 candidate. Final actual matrix costs remain. These are possible guest starts, not
 measured minutes or workflow counts. Only estimate redundant *executed* guest-step
 durations at equivalent scope, not skipped/cancelled workflow counts.
+
+
+### L1 trigger correction (CI 2.1 candidate)
+
+The historical shadow census found that #340 (plain documentation) and #319
+(governance) never started Standard CI because its PR-level paths-ignore
+filtered the entire workflow. Removing that filter is additive: every PR now
+runs the existing repository checks, unsigned Debug build and JVM tests with
+their original assertions. The existing API19 JVM guards remain. The independently added PR-only lint report is observational, not proof of
+strict lintDebug, and a green advisory is not L1.
+
+Only ordinary Markdown in the explicit known README/module files and dated CI 2.1 baseline/scope-shadow audit-report names
+can omit newly introduced UI jobs, and only with the exact same-repository
+PR event, ordered synthetic merge parents and tested head tree; the head must
+have one direct parent equal to the event's base. The exact Git path count
+must match the event count and be at most 300, and every raw change must be
+a regular mode-100644 addition or modification. This proves the old static
+path-exclusion semantics without deeper fetches or a truncated filename list.
+Renames, deletions, mode changes, forks, mixed code, unknown documentation,
+governance, configuration, multi-commit histories or unproven identity cannot
+create this exception. An explicit watch opt-in retains its lanes; absent opt-in
+must be established by both the normal message read and the exact raw commit
+object (verified length/hash and UTF-8 body). If either read is unknown,
+malformed or disagrees about the marker, do not use the plain-doc exception.
+The planner prints **UI NOT_REQUIRED** only for the verified previously excluded plain-doc
+case; it neither executes UI nor claims it passed. Previously ignored-only
+diffs without that proof take the full standard UI matrix. Real non-doc PRs
+retain the existing matrix routing, including evidence-path expansion.
+
+Cache, specialists, scheduled/manual/main validation, release/Pages/Netlify
+triggers, APK pairing, existing status checks and permissions are untouched.
+The newly checked docs PRs consume build, JVM and host time; that incremental
+cost has not yet been measured. GitHub could formerly run on diff-service
+fallback; this is an exact static-subject proof, not a replay of GitHub's
+historical trigger implementation. No product gate is inferred from this
+candidate-owned script, no production suppression for TARGETED risk is
+enabled, and future trusted required-verdict policy still needs separately
+reviewed enforcement. Revalidate on the exact latest-base candidate before integration, including the
+all-path trigger, the strict all-workflow guard, and existing device gates.

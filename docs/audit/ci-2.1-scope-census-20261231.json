@@ -1,0 +1,112 @@
+{
+ "341": {
+  "candidate": {"repository":"cyq114514/Re-BiliTerminal","pr":341,"base":"acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","merge":"0dd3fc1e3ac8340f2e714b9c73f96bca566e3f66","tree":"433858221734c56d9a9a73e1d09fe2fc220cd43d"},
+  "parents": ["acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2","4b1ccf71973c22a34f6effe8902be56fb5a4efbd"],
+  "total_runs": 5,
+  "runs": [
+   {"workflow":"ci-scope-advisory.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","id":52943746405,"attempt":1,"conclusion":"success","checkout":"0dd3fc1e3ac8340f2e714b9c73f96bca566e3f66","checkout_job":163916106252,"total_jobs":2, "jobs":[
+    {"id":163916106252,"name":"Frozen event identity (metadata only)","conclusion":"success"},
+    {"id":163916216779,"name":"Scope plan (advisory only)","conclusion":"success"}
+   ]},
+   {"workflow":"short-video-legacy.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","id":52938807620,"attempt":1,"conclusion":"success","checkout":"0dd3fc1e3ac8340f2e714b9c73f96bca566e3f66","checkout_job":163899550382,"total_jobs":4, "jobs":[
+    {"id":163899550382,"name":"pair","conclusion":"success"},
+    {"id":163901045064,"name":"first-frame (21)","conclusion":"success"},
+    {"id":163901045090,"name":"first-frame (19)","conclusion":"success"},
+    {"id":163901045092,"name":"first-frame (28)","conclusion":"success"}
+   ]},
+   {"workflow":"ci.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","id":52938806651,"attempt":1,"conclusion":"success","checkout":"0dd3fc1e3ac8340f2e714b9c73f96bca566e3f66","checkout_job":163899582335,"total_jobs":11, "jobs":[
+    {"id":163899582335,"name":"规范与环境检查","conclusion":"success"},
+    {"id":163899582804,"name":"生成 UI 设备矩阵","conclusion":"success"},
+    {"id":163899582899,"name":"JVM 单元测试","conclusion":"success"},
+    {"id":163899582997,"name":"编译自检（Debug）","conclusion":"success"},
+    {"id":163900443253,"name":"测试包（手动 / 含凭据 / 不发版）","conclusion":"skipped"},
+    {"id":163901212097,"name":"UI 冒烟（小屏手机）","conclusion":"success","ui_step":["success"]},
+    {"id":163901212111,"name":"UI 冒烟（圆屏手表）","conclusion":"success","ui_step":["success"]},
+    {"id":163901212188,"name":"Cache pilot (API26, unsigned, offline)","conclusion":"success"},
+    {"id":163901316440,"name":"发布（tag）","conclusion":"skipped"},
+    {"id":163901317265,"name":"备用官网（GitHub Pages）","conclusion":"skipped"},
+    {"id":163901317716,"name":"官网部署（Netlify / 每 4 个 release）","conclusion":"skipped"}
+   ]},
+   {"workflow":"watch-acceptance.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","id":52938806574,"attempt":1,"conclusion":"skipped","checkout":null,"checkout_job":null,"total_jobs":2, "jobs":[
+    {"id":163899549119,"name":"Build one unsigned Debug pair","conclusion":"skipped"},
+    {"id":163899549888,"name":"matrix.label","conclusion":"skipped"}
+   ]},
+   {"workflow":"ci-scope-advisory.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"4b1ccf71973c22a34f6effe8902be56fb5a4efbd","id":52938807299,"attempt":1,"conclusion":"success","checkout":"0dd3fc1e3ac8340f2e714b9c73f96bca566e3f66","checkout_job":163899548268,"total_jobs":2, "jobs":[
+    {"id":163899548268,"name":"Frozen event identity (metadata only)","conclusion":"success"},
+    {"id":163899652731,"name":"Scope plan (advisory only)","conclusion":"success"}
+   ]}
+  ]
+ },
+ "342": {
+  "candidate": {"repository":"cyq114514/Re-BiliTerminal","pr":342,"base":"acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2","head":"6abec8684541c6de0b01fc85695dac2d871042f6","merge":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","tree":"82f6571a4bfdbea918fc32001bf34a2ea2c89b77"},
+  "parents": ["acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2","6abec8684541c6de0b01fc85695dac2d871042f6"],
+  "total_runs": 11,
+  "runs": [
+   {"workflow":"watch-acceptance.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170087,"attempt":1,"conclusion":"skipped","checkout":null,"checkout_job":null,"total_jobs":2, "jobs":[
+    {"id":163897428608,"name":"Build one unsigned Debug pair","conclusion":"skipped"},
+    {"id":163897430809,"name":"matrix.label","conclusion":"skipped"}
+   ]},
+   {"workflow":"ci-scope-advisory.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170051,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427056,"total_jobs":2, "jobs":[
+    {"id":163897427056,"name":"Frozen event identity (metadata only)","conclusion":"success"},
+    {"id":163897625391,"name":"Scope plan (advisory only)","conclusion":"success"}
+   ]},
+   {"workflow":"legacy-resource-compat.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170059,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427267,"total_jobs":4, "jobs":[
+    {"id":163897427267,"name":"pair","conclusion":"success"},
+    {"id":163898523907,"name":"device (21)","conclusion":"success"},
+    {"id":163898523936,"name":"device (28)","conclusion":"success"},
+    {"id":163898523960,"name":"device (19)","conclusion":"success"}
+   ]},
+   {"workflow":"ci.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170137,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427540,"total_jobs":13, "jobs":[
+    {"id":163897427540,"name":"JVM 单元测试","conclusion":"success"},
+    {"id":163897427906,"name":"生成 UI 设备矩阵","conclusion":"success"},
+    {"id":163897427961,"name":"规范与环境检查","conclusion":"success"},
+    {"id":163897428053,"name":"编译自检（Debug）","conclusion":"success"},
+    {"id":163898267301,"name":"测试包（手动 / 含凭据 / 不发版）","conclusion":"skipped"},
+    {"id":163898410926,"name":"Cache pilot (API26, unsigned, offline)","conclusion":"success"},
+    {"id":163898410941,"name":"UI 冒烟（方屏手表）","conclusion":"success","ui_step":["success"]},
+    {"id":163898410963,"name":"UI 冒烟（圆屏手表）","conclusion":"success","ui_step":["success"]},
+    {"id":163898410964,"name":"UI 冒烟（小屏手机）","conclusion":"success","ui_step":["success"]},
+    {"id":163898410987,"name":"UI 冒烟（标准手机）","conclusion":"success","ui_step":["success"]},
+    {"id":163899027093,"name":"备用官网（GitHub Pages）","conclusion":"skipped"},
+    {"id":163899027298,"name":"发布（tag）","conclusion":"skipped"},
+    {"id":163899027623,"name":"官网部署（Netlify / 每 4 个 release）","conclusion":"skipped"}
+   ]},
+   {"workflow":"indexed-dash-compat.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170079,"attempt":1,"conclusion":"cancelled","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427460,"total_jobs":4, "jobs":[
+    {"id":163897427460,"name":"Verify production packaging and build test harness","conclusion":"success"},
+    {"id":163900261978,"name":"device (19)","conclusion":"success"},
+    {"id":163900261979,"name":"device (28)","conclusion":"cancelled"},
+    {"id":163900262112,"name":"device (21)","conclusion":"success"}
+   ]},
+   {"workflow":"kitkat-pull-refresh.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170154,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427082,"total_jobs":1, "jobs":[
+    {"id":163897427082,"name":"api19","conclusion":"success"}
+   ]},
+   {"workflow":"recommend-card-layout.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170049,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897426712,"total_jobs":2, "jobs":[
+    {"id":163897426712,"name":"layout (19, default, Nexus One, square)","conclusion":"success"},
+    {"id":163897427210,"name":"layout (30, android-wear, wearos_small_round, round)","conclusion":"success"}
+   ]},
+   {"workflow":"animeko-playback-acceptance.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170104,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897426895,"total_jobs":7, "jobs":[
+    {"id":163897426895,"name":"JVM regression tests","conclusion":"success"},
+    {"id":163897427472,"name":"Build tested fixture and signed-out emulator APKs","conclusion":"success"},
+    {"id":163898573717,"name":"Click manual and auto episodes (kitkat)","conclusion":"success"},
+    {"id":163898573741,"name":"Click manual and auto episodes (square)","conclusion":"success"},
+    {"id":163898573789,"name":"Click manual and auto episodes (lollipop)","conclusion":"success"},
+    {"id":163898573817,"name":"Click manual and auto episodes (round)","conclusion":"success"},
+    {"id":163898573831,"name":"Click manual and auto episodes (phone)","conclusion":"success"}
+   ]},
+   {"workflow":"myspace-kitkat.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170113,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897426958,"total_jobs":1, "jobs":[
+    {"id":163897426958,"name":"square","conclusion":"success"}
+   ]},
+   {"workflow":"watch-video-picker.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170038,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897426610,"total_jobs":4, "jobs":[
+    {"id":163897426610,"name":"build","conclusion":"success"},
+    {"id":163898455173,"name":"picker (28, android-wear, wearos_small_round, round)","conclusion":"success"},
+    {"id":163898455222,"name":"picker (21, default, Nexus One, square)","conclusion":"success"},
+    {"id":163898455252,"name":"picker (19, default, Nexus One, square)","conclusion":"success"}
+   ]},
+   {"workflow":"short-video-legacy.yml","repo":"cyq114514/Re-BiliTerminal","event":"pull_request","head":"6abec8684541c6de0b01fc85695dac2d871042f6","id":52938170100,"attempt":1,"conclusion":"success","checkout":"bd31f9ac3e91a31fc42a7c130794841ada44ede7","checkout_job":163897427110,"total_jobs":3, "jobs":[
+    {"id":163897427110,"name":"first-frame (19)","conclusion":"success"},
+    {"id":163897427546,"name":"first-frame (21)","conclusion":"success"},
+    {"id":163897427589,"name":"first-frame (28)","conclusion":"success"}
+   ]}
+  ]
+ }
+}

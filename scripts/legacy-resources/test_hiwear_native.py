@@ -68,7 +68,8 @@ class NativeDiagnostic(unittest.TestCase):
             steps += f"I/HiwearAutoStep( 1234): round {phase}\n"
             if phase in stages:
                 self.assertEqual(classify(RESULT, SUITE, steps+debug),
-                    f"API21 native lastStep={phase} thread=gc signal=SIGSEGV libs=libart,other art=0-gc gcScope=0-collector")
+                    f"API21 native lastStep={phase} thread=gc signal=SIGSEGV libs=libart,other art=0-gc gcScope=0-collector"
+                    + (" relpc4=UNKNOWN exactElf=UNKNOWN" if phase=="disabled-badge" else ""))
         for bad in (steps.replace("round disable\n", "round SECRET\n"),
                     steps.replace("1234): round disabled-owner", "1235): round disabled-owner"),
                     steps.replace("round disable\n", "round reopen\n"), steps+steps):
@@ -102,3 +103,56 @@ class NativeDiagnostic(unittest.TestCase):
                     self.assertIsNone(classify(RESULT, suite, bad+debug))
             with self.assertRaises(ValueError):
                 verify_result(RESULT, "21", suite, "180")
+
+
+    def test_round_disabled_gc_uses_only_four_mapped_relative_pcs(self):
+        from hiwear_native import STEPS
+        steps = "".join("I/HiwearAutoStep( 1234): round "+s+"\n"
+                        for s in STEPS[:STEPS.index("disabled-badge")+1])
+        log = ("I/DEBUG   (   99): ")
+        sig = "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0xdeadbeef"
+        rows = ["pid: 1234, tid: 1235, name: GCDaemon  >>> com.RobinNotBad.BiliClient.re.test <<<",
+                sig, "backtrace:", "    #00 pc 00000100  /system/lib/libart.so"]
+        rows += [f"    #0{i} pc 00000{i}10  /system/lib/libart.so (art::gc::collector::SyntheticSecret::Run()+5)"
+                 for i in (1,2,3)]
+        rows.append("    #04 pc 00000700  /system/lib/libc.so")
+        raw = steps+"".join(log+x+"\n" for x in rows)
+        envelope = RESULT.replace(b"SECRET", b"Segmentation fault")
+        result = classify(envelope, SUITE, raw)
+        self.assertTrue(result.endswith(" relpc4=00000100,00000110,00000210,00000310 exactElf=UNKNOWN"))
+        self.assertIn("relpc4=UNKNOWN", classify(RESULT, SUITE, raw))
+        self.assertEqual(result, classify(envelope.replace(b"\n", b"\r\n"), SUITE, raw))
+        self.assertNotIn("deadbeef", result)
+        self.assertNotIn("SyntheticSecret", result)
+        # Compare with a second relative layout. Never infer a common runtime/ELF.
+        self.assertIn("relpc4=000001f0,00000110,00000210,00000310",
+                      classify(envelope, SUITE, raw.replace("00000100", "000001f0")))
+        self.assertNotEqual(result, classify(envelope, SUITE, raw.replace("00000100", "000001f0")))
+        regs = raw.replace(log+"backtrace:\n",log+"    eax 00000000  ebx 00000000\n"+log+"backtrace:\n")
+        self.assertEqual(result, classify(envelope, SUITE, regs))
+        for broken in (
+                raw.replace(log+"backtrace:", log+"tid: 4321 name: foreign\n"+log+"backtrace:"),
+                raw.replace(log+"backtrace:", log+"new debuggerd section\n"+log+"backtrace:"),
+                raw+log+"pid=4321 tid=4322\n", raw+log+rows[4]+"\n",                raw.replace("#00 pc 00000100", "#00 pc 00000000"),
+                raw.replace("00000100", "deadbeef"), raw.replace("00000100", "01000000"),
+                raw.replace("00000100", "0x100"), raw.replace("00000100", "0000ABCD"),
+                raw.replace("00000100", "010001100"), raw.replace("#01 pc", "#02 pc"),
+                raw.replace("/system/lib/libart.so", "/other/libart.so", 1),
+                raw.replace("/system/lib/libart.so", "<unknown>", 1),
+                raw.replace(log+rows[2], "bad debug header\n"+log+rows[2]),
+                raw.replace(log+rows[4], "unrelated line SECRET\n"+log+rows[4]),
+                raw.replace(log+rows[4], "F/DEBUG (   88): "+rows[4]),
+                raw+log+rows[3]+"\n", raw+log+rows[0]+"\n", raw+log+sig+"\n",
+                raw.replace("tid: 1235", "tid: 1234"), raw.replace("pid: 1234,", "pid: 4321,"),
+                raw.replace("GCDaemon", "HeapTaskDaemon"), raw.replace("code 1 (SEGV_MAPERR)", "code SECRET"),
+                raw.replace("round disabled-badge\n", "round disabled-state\n"), raw[:-1],
+                raw.replace(log+rows[-1]+"\n", ""), raw.replace(rows[-1], "    #06 pc 00000700  /system/lib/libc.so"),
+                raw.replace("libart.so", "libart.so (BuildId: f00d)", 1),
+                raw+"x"*1048577, raw.replace("SIGSEGV", "SIGABRT"),
+                raw.replace("libart.so", "libart.so\x01", 1)):
+            hint = classify(envelope, SUITE, broken) or ""
+            self.assertNotRegex(hint, r"relpc4=[a-f0-9]")
+            self.assertNotIn("SECRET", hint)
+        # An absent fourth-frame delimiter cannot pass the device verdict.
+        with self.assertRaises(ValueError):
+            verify_result(RESULT, "21", SUITE, "180")

@@ -437,7 +437,9 @@ final class HiwearLegacyAutomaticContract {
         // enabled, success, failure, accepted/invalid request counts.
         final int[] state=new int[12];
         void hit(int stage){count[stage]++;}
-        String control="";
+        String control="", originBracket="";
+        int[] beforeOrigin, afterOrigin;
+        int originAttempts;
         void score(double[] s,OfflineFeedDeviceEvidence.EntryTarget reference,
                    OfflineFeedDeviceEvidence.EntryTarget current,Bitmap frame){
             // Floor the pair from the same sampled frame: a near miss
@@ -448,10 +450,16 @@ final class HiwearLegacyAutomaticContract {
             if(cov>bestCoverage||(cov==bestCoverage&&contrast>bestContrast)){
                 bestCoverage=cov;bestContrast=contrast;
                 control="";
+                originBracket="";
                 rejected=null;
                 if(reference!=null&&(s[0]<.45||s[1]<20)){
                     try{rejected=RejectedTitle.capture(frame,current,count[13],lastWindow,cov,contrast,geometry);}
                     catch(RuntimeException|OutOfMemoryError ignored){/* optional, no replacement sample */}
+                    if(rejected!=null&&beforeOrigin!=null&&afterOrigin!=null){
+                        try{originBracket=" originBracket="+count[13]+","+lastWindow+";"+
+                                numbers(beforeOrigin)+";"+numbers(afterOrigin);}
+                        catch(RuntimeException|OutOfMemoryError ignored){/* red-only optional evidence */}
+                    }
                 }
                 // Red-only paired control on the very same rejected compositor frame.
                 // Never relocate or search for ink. Keep only the previously accepted
@@ -471,7 +479,7 @@ final class HiwearLegacyAutomaticContract {
         void lateFrame(){
             // A qualifying frame returned only after the deadline is not
             // a witness. Preserve the actual paired score for red diagnosis.
-            late=true;control="";bestCoverage=lastCoverage;bestContrast=lastContrast;
+            late=true;control="";originBracket="";bestCoverage=lastCoverage;bestContrast=lastContrast;
         }
         private static String numbers(int[] a){
             StringBuilder out=new StringBuilder();
@@ -521,13 +529,47 @@ final class HiwearLegacyAutomaticContract {
         finally{node.recycle();}
     }
     private boolean exactActive(Owned o){
+        return exactActive(o,null,false);
+    }
+    private boolean exactActive(Owned o,TitleProbe origin,boolean after){
         if(o==null)return false;
         AccessibilityNodeInfo active=runner.getUiAutomation().getRootInActiveWindow();
         if(active==null)return false;
-        try{if(!active.isVisibleToUser()||active.getWindowId()!=o.window
-                ||active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName()))return false;}
-        finally{active.recycle();}
-        Owned[] again={null};main(()->again[0]=observed());return o.same(again[0]);
+        Rect activeBounds=null;
+        try{
+            if(!active.isVisibleToUser()||active.getWindowId()!=o.window
+                    ||active.getPackageName()==null||!context.getPackageName().contentEquals(active.getPackageName()))return false;
+            if(origin!=null){
+                try{activeBounds=new Rect();active.getBoundsInScreen(activeBounds);}
+                catch(RuntimeException|OutOfMemoryError ignored){activeBounds=null;}
+            }
+        }finally{active.recycle();}
+        final Rect nativeBounds=activeBounds;
+        Owned[] again={null};main(()->{
+            again[0]=observed();
+            if(origin!=null&&nativeBounds!=null&&!nativeBounds.isEmpty()&&o.same(again[0])){
+                try{
+                    int[] snapshot=titleOrigin(o,nativeBounds);
+                    if(after)origin.afterOrigin=snapshot;else origin.beforeOrigin=snapshot;
+                }catch(RuntimeException|OutOfMemoryError ignored){/* optional diagnostic only */}
+            }
+        });return o.same(again[0]);
+    }
+    // Existing same-owner main-thread read, no new screenshot, accessibility
+    // query, window lookup, input or wait. No coordinates feed the gate.
+    private int[] titleOrigin(Owned o,Rect activeBounds){
+        View message=o.root.findViewById(R.id.dialog_message);
+        if(message==null||!message.isAttachedToWindow()||message.getWindowToken()!=o.token)return null;
+        int[] rs=new int[2],rw=new int[2],ms=new int[2],mw=new int[2];
+        o.root.getLocationOnScreen(rs);o.root.getLocationInWindow(rw);
+        message.getLocationOnScreen(ms);message.getLocationInWindow(mw);
+        Rect raw=new Rect(),visible=new Rect();
+        if(!message.getGlobalVisibleRect(raw)||raw.isEmpty())return null;
+        o.root.getWindowVisibleDisplayFrame(visible);
+        if(visible.isEmpty())return null;
+        return new int[]{rs[0],rs[1],rw[0],rw[1],ms[0],ms[1],mw[0],mw[1],
+                raw.left,raw.top,raw.right,raw.bottom,visible.left,visible.top,visible.right,visible.bottom,
+                activeBounds.left,activeBounds.top,activeBounds.right,activeBounds.bottom};
     }
     static int titleRows(int height,int top,int bottom){
         if(height<8||top<=0||bottom>=height||bottom-top<4)return 0;
@@ -651,11 +693,18 @@ final class HiwearLegacyAutomaticContract {
         return realFrame(o,glyph,null);
     }
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
-        if(!exactActive(o))return null;
+        // At most six bracket attempts after the already accepted API21
+        // round Menu. Reuse both existing owner reads around this screenshot.
+        // The original score, ownership and title deadline remain authoritative.
+        TitleProbe origin=proof!=null&&acceptedMenu!=null&&round&&Build.VERSION.SDK_INT==21
+                &&proof.originAttempts<6?proof:null;
+        if(origin!=null)origin.originAttempts++;
+        if(proof!=null){proof.beforeOrigin=null;proof.afterOrigin=null;}
+        if(!exactActive(o,origin,false))return null;
         if(proof!=null)proof.hit(12);
         Bitmap frame=runner.getUiAutomation().takeScreenshot();
         if(frame==null)return null;
-        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o)){
+        if(frame.getWidth()!=physical.widthPixels||frame.getHeight()!=physical.heightPixels||!exactActive(o,origin,true)){
             frame.recycle();return null;
         }
         double[] score=glyph.score(frame);
@@ -736,7 +785,7 @@ final class HiwearLegacyAutomaticContract {
             }
             throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
-                +" warning="+warningAck+","+warningProbes+titleProof.control);
+                +" warning="+warningAck+","+warningProbes+titleProof.control+titleProof.originBracket);
         }
         step(phase+"-button");
         Owned fixed=owner[0];

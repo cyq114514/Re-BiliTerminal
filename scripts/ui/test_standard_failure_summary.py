@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.sax.saxutils import escape, quoteattr
 
 import standard_failure_summary as s
@@ -62,6 +63,24 @@ class StandardFailureSummaryTest(unittest.TestCase):
         single = trace.replace("count=2", "count=1").replace("oldPresent=true", "oldPresent=false").replace(
             " [17/1 layer=2 active=false focus=false bounds=Rect(0, 0 - 384, 384)]", "").replace(
             " retiredRootAbsent=true", "")
+        empty = single.replace("384, 384", "0, 0")
+        suffix = (" [sort-empty-v1 polls=65 hits=61 streak=60 resumed=true"
+                  " decorRecheck=true secondEmpty=true]")
+        bound = empty.replace("rootVisible=false", "rootVisible=false"+suffix)
+        for receipt, target in ((bound, "audio"), (bound.replace("AudioPlayer", "MusicPlayer"), "music"),
+                                (bound.replace("streak=60", "streak=0").replace("decorRecheck=true", "decorRecheck=false"), "audio")):
+            result, = s.failure_ids(suite([row(*key, "failure", receipt)], failures=1), self.selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertIn("sort recreation scale=100", result)
+            self.assertTrue(result.endswith(" target="+target+receipt.splitlines()[0].split("rootVisible=false")[1]), result)
+            self.assertNotIn("nextId=", result)
+        for bad in (bound.replace("0, 0 - 0, 0", "0, 0 - 384, 384"), bound.replace("hits=61", "hits=66"),
+                    bound.replace("polls=65", "polls=109"), bound.replace("streak=60", "streak=0"),
+                    bound.replace("streak=60", "streak=62"), bound.replace("resumed=true", "resumed=false"),
+                    bound.replace("windowRoot=18", "windowRoot=19"), bound.replace("detached=true", "detached=false"),
+                    bound.replace("secondEmpty=true", "secondEmpty=SECRET"), bound.replace(suffix, suffix*2),
+                    bound.replace("rootVisible=false", "rootVisible=true"), header+suffix+"\n"+primary):
+            self.assertEqual(s.sort_recreate_primary(key, bad), "")
         high = site("UiSmokeTest", {"PlayerMoreSortTouch.runSettings(inst,1.8f,false);"})
         single = single.replace(f"UiSmokeTest.java:{call}", f"UiSmokeTest.java:{high}")
         for size, empty in (("384, 384", "false"), ("0, 0", "true"), ("0, 384", "true")):
@@ -318,9 +337,10 @@ class StandardFailureSummaryTest(unittest.TestCase):
             src = (s.SOURCE/Path(*outer.split(".")).with_suffix(".java")).read_text().splitlines()
             at, = [n for n, line in enumerate(src, 1) if marker in line]
             return f"\tat {owner}.{name}({outer.split('.')[-1]}.java:{at})\n"
-        end = (frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
-               +frame(cls, method, "run(inst, ScreenProfile.isRoundUi(")
-               +"\tat java.lang.reflect.Method.invoke(Native Method)\n")
+        standard_call="run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false, false);"
+        standard_frame=frame(cls, method, standard_call)
+        first_entry=frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
+        end = (first_entry+standard_frame+"\tat java.lang.reflect.Method.invoke(Native Method)\n")
         assertion = ("\tat org.junit.Assert.fail(Assert.java:89)\n"
                      "\tat org.junit.Assert.assertTrue(Assert.java:42)\n")
         overlap = "actual round entry path overlaps a higher/ambiguous window"
@@ -347,6 +367,37 @@ class StandardFailureSummaryTest(unittest.TestCase):
             result, = s.failure_ids(suite([case(msg, stack)], failures=1), selected)
             self.assertTrue(result.endswith(" offline-reach="+stage), result)
             self.assertNotIn(msg, result)
+        # The new diagnostics are classification only; even disjoint actual
+        # Regions retain the original kind=FAIL and first/before-DOWN guard.
+        disjoint = (" [entry-region-v2 type=system display=same owner-path=covered owner-decor=unknown"
+                    " path=disjoint down=miss moves=none]")
+        intersect = disjoint.replace("system", "input-method").replace("covered", "incomplete").replace(
+            "disjoint down=miss moves=none", "intersects down=hit moves=some")
+        unknown = (" [entry-region-v2 type=unknown display=unknown owner-path=unknown owner-decor=unknown"
+                   " path=unknown down=unknown moves=unknown]")
+        mismatch = unknown.replace("type=unknown display=unknown", "type=application display=different")
+        for region, stage, stack in ((disjoint, "overlap-first", guard+first),
+                                     (intersect, "overlap-before-down", guard+second),
+                                     (unknown, "overlap-first", guard+first),
+                                     (mismatch, "overlap-first", guard+first)):
+            result, = s.failure_ids(suite([case(overlap+suffix+region, stack)], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertTrue(result.endswith(" offline-reach="+stage+region.replace(" [entry-region-v2 type=",
+                " region-type=").rstrip("]")), result)
+            self.assertNotIn("overlap=1x", result)
+        for bad_region in (disjoint.replace("down=miss", "down=hit"), disjoint.replace("moves=none", "moves=some"),
+                           intersect.replace("display=same", "display=different"), intersect.replace("owner-path=incomplete", "owner-path=unknown"),
+                           intersect.replace("down=hit", "down=unknown"), unknown.replace("moves=unknown", "moves=all"),
+                           unknown.replace("owner-decor=unknown", "owner-decor=SECRET"),
+                           disjoint.replace("type=system", "type=123"), disjoint.replace("display=same", "display=0"),
+                           disjoint.replace("moves=none", "moves=none id=SECRET"), disjoint.replace("path=disjoint", "path=SECRET")):
+            result, = s.failure_ids(suite([case(overlap+suffix+bad_region, guard+first)], failures=1), selected)
+            self.assertIn("kind=FAIL", result)
+            self.assertNotIn("offline-reach", result)
+            self.assertNotIn("SECRET", result)
+        result, = s.failure_ids(suite([case(overlap+disjoint, guard+first)], failures=1), selected)
+        self.assertIn("kind=FAIL", result)
+        self.assertNotIn("offline-reach", result)
         good = case(overlap+suffix, guard+first)
         original = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,listing,")
         other = frame(cls, "run", "EntryTarget target=OfflineFeedDeviceEvidence.reach(inst,list,")
@@ -355,6 +406,8 @@ class StandardFailureSummaryTest(unittest.TestCase):
                     good.replace("RoundEntryWindows", "Other"),
                     good.replace(guard, guard+guard), good.replace(first, first+second),
                     good.replace(original, other), good.replace(first, ""),
+                    good.replace(original, original.replace(":173)", ":170)")),
+                    good.replace(standard_frame, frame(cls, method, "run(inst, round, true, allowKnownAcore);")),
                     good.replace("java.lang.reflect.Method.invoke", "fake.Method.invoke"),
                     good.replace("Native Method)\n", "Native Method)\n"+original),
                     good.replace("OfflineFeedDeviceEvidence.java:", "OfflineFeedDeviceEvidence.java:99999"),
@@ -373,3 +426,26 @@ class StandardFailureSummaryTest(unittest.TestCase):
             self.assertNotIn("offline-reach", result)
             self.assertNotIn("SECRET", result)
         self.assertEqual([], s.failure_ids(suite([good, good], failures=2), selected))
+        # A stack with unchanged numerical line numbers is still not the
+        # current Standard entry if the checked-out signature has drifted
+        # to the old overload or the special KitKat route.
+        with tempfile.TemporaryDirectory() as directory:
+            sources={}
+            for owner in (cls,helper):
+                relative=Path(*owner.split(".")).with_suffix(".java")
+                target=Path(directory)/relative
+                target.parent.mkdir(parents=True,exist_ok=True)
+                raw=(s.SOURCE/relative).read_text()
+                target.write_text(raw)
+                sources[owner]=(target,raw)
+            target,raw=sources[cls]
+            with patch.object(s,"SOURCE",Path(directory)):
+                for wrong in (standard_call.replace("false, false", "false"),
+                              standard_call.replace("false, false", "true, false"),
+                              standard_call.replace("false, false", "false, true"),
+                              standard_call):
+                    changed=raw+"\n"+standard_call+"\n" if wrong==standard_call else raw.replace(standard_call,wrong)
+                    target.write_text(changed)
+                    result,=s.failure_ids(suite([good],failures=1),selected)
+                    self.assertIn("kind=FAIL",result)
+                    self.assertNotIn("offline-reach",result)

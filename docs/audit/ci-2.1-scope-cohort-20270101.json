@@ -1,0 +1,1887 @@
+{
+  "schema_version": 1,
+  "audit_date": "2027-01-01",
+  "baseline_main_sha": "310d0a8a968cbe1131efcd785463b38ce2418982",
+  "mode": "STATIC_POLICY_BENCHMARK_ONLY",
+  "suppress_jobs": false,
+  "merge_authorized": false,
+  "total_cases": 21,
+  "cases": [
+    {
+      "id": "pr-366",
+      "pr": 366,
+      "domain": "ci-scripts",
+      "internal": true,
+      "base": "6b156007716a8345a30d387cf19c113da61711cb",
+      "head": "cf497f621f627a3f4bd3a9878902890dc4b4ea4f",
+      "landed_merge": "310d0a8a968cbe1131efcd785463b38ce2418982",
+      "tree": "40eaed6c839886f9bf62ce7ac5a8896b3ff3755a",
+      "changed_files_count": 3,
+      "files": [
+        ".github/workflows/recommend-card-layout.yml",
+        ".github/workflows/settings-acceptance.yml",
+        "scripts/ci_pair/test_apk_pair.py"
+      ],
+      "observed": {
+        "ci_run_id": 53110087705,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": false,
+        "specialists": [
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-365",
+      "pr": 365,
+      "domain": "ci-ui-evidence",
+      "internal": true,
+      "base": "bf8269a2ee194e6ff7f4c80d92705aba135b3f31",
+      "head": "29e353cda687a7b0c858f1fff2a10321ba57f359",
+      "landed_merge": "6b156007716a8345a30d387cf19c113da61711cb",
+      "tree": "1317f71e0ba4ec77511686a47fd4b470b2bf76aa",
+      "changed_files_count": 18,
+      "files": [
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/hiwear/HiwearAccountUiContract.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearAccountVisualEvidence.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearReturnProbe.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearServerWindowEvidence.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/HiwearWindowObserver.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/PlayerBatteryAudioDeviceTest.java",
+        "scripts/legacy-resources/test_hiwear_observer.py",
+        "scripts/ui/api26_guest.py",
+        "scripts/ui/hiwear_failure_summary.py",
+        "scripts/ui/interrupted_runner_summary.py",
+        "scripts/ui/run-on-device.sh",
+        "scripts/ui/test_api26_guest.py",
+        "scripts/ui/test_hiwear_api30_manual_owner.py",
+        "scripts/ui/test_hiwear_failure_summary.py",
+        "scripts/ui/test_hiwear_return_probe.py",
+        "scripts/ui/test_interrupted_runner_summary.py",
+        "scripts/ui/test_interrupted_standard_runner.py",
+        "scripts/ui/test_round_battery_reset.py"
+      ],
+      "observed": {
+        "ci_run_id": 53097010125,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "cache_pilot": false,
+        "specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-363",
+      "pr": 363,
+      "domain": "ci-release-security",
+      "internal": true,
+      "base": "45711071cdc7d8452025e560e53e509f83d80057",
+      "head": "755ba7e58bcb668486893a75fd00bd6d022a72a1",
+      "landed_merge": "bf8269a2ee194e6ff7f4c80d92705aba135b3f31",
+      "tree": "41ea3881b9f910da36ef1d0daee4236af1e5594b",
+      "changed_files_count": 6,
+      "files": [
+        ".github/workflows/ci.yml",
+        "docs/development/ci.md",
+        "scripts/check-release.sh",
+        "scripts/release-lookup.py",
+        "scripts/ui/test_ci_stopgap_contract.py",
+        "scripts/ui/test_release_lookup.py"
+      ],
+      "observed": {
+        "ci_run_id": 53026148258,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-358",
+      "pr": 358,
+      "domain": "gradle-settings-ci",
+      "internal": true,
+      "base": "41939eb7963243045ed2ccecefaa471221a9b88d",
+      "head": "7e83d6086ea8ccc3044f1ad4e7b9b5b8436f0095",
+      "landed_merge": "d5ac676a21355950acecb5d10cbaacddd80d100c",
+      "tree": "e43fe4f82463220506bd1a69bdc4d9d921181387",
+      "changed_files_count": 7,
+      "files": [
+        ".github/workflows/settings-acceptance.yml",
+        "docs/development/ci.md",
+        "scripts/ci_pair/README.md",
+        "scripts/ci_pair/apk_pair.py",
+        "scripts/ci_pair/observe-recipe.gradle",
+        "scripts/ci_pair/test_apk_pair.py",
+        "scripts/short-video-ci/pair.py"
+      ],
+      "observed": {
+        "ci_run_id": 53007132609,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "settings-acceptance.yml",
+          "short-video-legacy.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "settings-acceptance.yml",
+          "short-video-legacy.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-354",
+      "pr": 354,
+      "domain": "dash-ijk-native",
+      "internal": true,
+      "base": "d5ac676a21355950acecb5d10cbaacddd80d100c",
+      "head": "ec82a387fa14e35de0b239fcb1ea3f1b9e4c0b46",
+      "landed_merge": "ded0c0a29ced8302b2e87d6afc506238dfb7b024",
+      "tree": "331e325d7b823414bf18ad580d9229e0905a5594",
+      "changed_files_count": 27,
+      "files": [
+        ".github/workflows/indexed-dash-compat.yml",
+        "app/libs/armeabi-v7a/libijkffmpeg.so",
+        "app/libs/armeabi-v7a/libijkplayer.so",
+        "app/libs/armeabi-v7a/libijksdl.so",
+        "app/libs/x86/libijkffmpeg.so",
+        "app/libs/x86/libijkplayer.so",
+        "app/libs/x86/libijksdl.so",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/FixtureDecoder.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/KitkatLauncherCrash.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/SettingsEntryCheck.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/ShortReferenceCompletionCheck.java",
+        "docs/modules/player.md",
+        "scripts/dash-core-qa/fixture.py",
+        "scripts/dash-core-qa/kitkat-au-guest.py",
+        "scripts/dash-core-qa/kitkat-shards.py",
+        "scripts/dash-core-qa/kitkat_email_ack.py",
+        "scripts/dash-core-qa/run-device.sh",
+        "scripts/dash-core-qa/short_reference_fixture.py",
+        "scripts/dash-core-qa/test_kitkat_au_guest.py",
+        "scripts/dash-core-qa/test_kitkat_launcher_ack.py",
+        "scripts/dash-core-qa/test_kitkat_shards.py",
+        "scripts/ijk-api19/ijk-api19-parity.patch",
+        "scripts/ijk-api19/prebuilt/armeabi-v7a/SHA256SUMS",
+        "scripts/ijk-api19/prebuilt/armeabi-v7a/build-info.txt",
+        "scripts/ijk-api19/prebuilt/x86/SHA256SUMS",
+        "scripts/ijk-api19/prebuilt/x86/build-info.txt",
+        "scripts/ijk-api19/verify-ijk-package.py"
+      ],
+      "observed": {
+        "ci_run_id": 52993837061,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "documentation",
+          "media",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-353",
+      "pr": 353,
+      "domain": "player-dash",
+      "internal": true,
+      "base": "970cfea11202c7262b4a63624ab09cc4a5665085",
+      "head": "a45c11e4ce86aaa68713776d720c64fb0536ad32",
+      "landed_merge": "27417abe3b878675666ee38f01a672382b5148e0",
+      "tree": "732be921fed482514c48509ff90f9db32c64a6c6",
+      "changed_files_count": 4,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/DashReadFailure.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/DashReadFailureTest.java",
+        "scripts/ui/test_indexed_dash_premature_completion.py"
+      ],
+      "observed": {
+        "ci_run_id": 52981455221,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-346",
+      "pr": 346,
+      "domain": "ci-scope-self-change",
+      "internal": true,
+      "base": "b30ffdf6f46d4ea841022bae24b031461d93d899",
+      "head": "902b8c0cdcce6ea4765173ac8d146ce5a8870c29",
+      "landed_merge": "8c17040813efcd89c61122a23a736aa528b7d0a6",
+      "tree": "71b70ae3177a12f05c82f187d59ed7147d8d8297",
+      "changed_files_count": 5,
+      "files": [
+        ".github/workflows/ci-scope-advisory.yml",
+        "docs/audit/ci-2.1-scope-census-20261231.json",
+        "docs/audit/ci-2.1-scope-shadow-20261231.md",
+        "scripts/ci_scope/shadow_compare.py",
+        "scripts/ci_scope/test_shadow_compare.py"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "NOT_COLLECTED"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "documentation",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": "Modifies scripts/ci_scope/shadow_compare.py and ci-scope-advisory.yml (planner self-change)"
+    },
+    {
+      "id": "pr-341",
+      "pr": 341,
+      "domain": "gradle-short-video-ci",
+      "internal": true,
+      "base": "acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2",
+      "head": "4b1ccf71973c22a34f6effe8902be56fb5a4efbd",
+      "landed_merge": "6c61f9afb813ffd0a563f809a9f360031fc4dfc9",
+      "tree": "433858221734c56d9a9a73e1d09fe2fc220cd43d",
+      "changed_files_count": 5,
+      "files": [
+        ".github/workflows/short-video-legacy.yml",
+        "scripts/short-video-ci/README.md",
+        "scripts/short-video-ci/pair.py",
+        "scripts/short-video-ci/record-toolchain.gradle",
+        "scripts/short-video-ci/test_pair.py"
+      ],
+      "observed": {
+        "ci_run_id": 52938806651,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "short-video-legacy.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "short-video-legacy.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-340",
+      "pr": 340,
+      "domain": "docs-plain",
+      "internal": true,
+      "base": "88fffb55d81257e561c4df842e80d8e2be286285",
+      "head": "4c549d3b47ffdceec50cee720afd1638f1737644",
+      "landed_merge": "acf7fc667fcb4ed74c3ff97cd28e7de1e36b6da2",
+      "tree": "72843270014aabc99acf932bba8d19ebd1ddff24",
+      "changed_files_count": 2,
+      "files": [
+        "docs/README.md",
+        "docs/audit/ci-2.1-baseline-20261231.md"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "SKIPPED_BY_CI_PATHS_IGNORE"
+      },
+      "expected": {
+        "risk": "LIGHT",
+        "min_standard_profiles": [],
+        "min_specialists": [],
+        "cache_pilot_required": false
+      },
+      "predicted": {
+        "plan_reasons": [
+          "documentation"
+        ],
+        "plan_suites": [
+          "android-lint-api",
+          "debug-build",
+          "jvm",
+          "repo-config-security"
+        ],
+        "risk": "LIGHT",
+        "standard_profiles": [],
+        "specialized_workflows": [],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": "ci.yml skipped via paths-ignore (L1 NOT_RUN until #352)"
+    },
+    {
+      "id": "pr-336",
+      "pr": 336,
+      "domain": "network-cache-storage",
+      "internal": true,
+      "base": "10dcf62024b55bf8242383379bb6cfaf06718fd3",
+      "head": "1d11ac393d6e0ffa06fc4ff8afd6915670b456e1",
+      "landed_merge": "88fffb55d81257e561c4df842e80d8e2be286285",
+      "tree": "e9dec31ee6622b26626ded8b2441cd66cbc8243a",
+      "changed_files_count": 9,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/DownloadActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/AudioCacheWriteBoundary.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/CompletedDownload.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/DownloadDestination.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/FileUtil.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/LegacyDanmakuXml.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/AudioCacheWriteBoundaryTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/AudioCacheXmlPublicationTest.java",
+        "docs/modules/download.md"
+      ],
+      "observed": {
+        "ci_run_id": 52886440306,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "cache-download",
+          "documentation",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": "DownloadActivity/AudioCacheWriteBoundary did not trigger indexed-dash-compat.yml path filter"
+    },
+    {
+      "id": "pr-320",
+      "pr": 320,
+      "domain": "player-dash-resume",
+      "internal": true,
+      "base": "3fe300c5e0924d2ea5dfcf6cca63a218567ed929",
+      "head": "40ad929b0ebd38035863f41a464f20ac79d92d09",
+      "landed_merge": "e091900b106fcc51924d7b47ed773ca1ae121c22",
+      "tree": "491efa08bbd317016347e552b114233b131fc9d9",
+      "changed_files_count": 14,
+      "files": [
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/FixtureDecoder.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/service/dashqa/MidplayResumeCheck.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/DashPlaybackProxy.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/DashReadFailure.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/IndexedDashCore.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/IndexedDashSeekQueue.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/DashPlaybackProxyTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/ContinuousSupplyTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/DashReadFailureTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/IndexedDashSeekQueueTest.java",
+        "scripts/dash-core-qa/kitkat-shards.py",
+        "scripts/dash-core-qa/run-device.sh",
+        "scripts/dash-core-qa/test_kitkat_shards.py"
+      ],
+      "observed": {
+        "ci_run_id": 52629802214,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-319",
+      "pr": 319,
+      "domain": "docs-governance",
+      "internal": true,
+      "base": "b8bf19031b19fa6639ef6883906010fe7f31b81d",
+      "head": "6c2c7505cb296026e0f99ff3f0856bfed84e2fbd",
+      "landed_merge": "3fe300c5e0924d2ea5dfcf6cca63a218567ed929",
+      "tree": "e6a14fb1e79d5790e4b3cf2b08d77c991c9ca89a",
+      "changed_files_count": 1,
+      "files": [
+        "AGENTS.md"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "SKIPPED_BY_CI_PATHS_IGNORE"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": "AGENTS.md governance change skipped by ci.yml paths-ignore (L1 NOT_RUN until #352)"
+    },
+    {
+      "id": "pr-317",
+      "pr": 317,
+      "domain": "ui-reply-dynamic",
+      "internal": true,
+      "base": "251bd30c19f0d6d74cb30894352f67fe1003201b",
+      "head": "eb69754afe8faf36ab3f8b01f21c21e0869b1543",
+      "landed_merge": "b8bf19031b19fa6639ef6883906010fe7f31b81d",
+      "tree": "b01c3ace688a02ce3b15be9b12590abe8fe11bcc",
+      "changed_files_count": 17,
+      "files": [
+        ".github/workflows/legacy-resource-compat.yml",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/EndHintDeviceContract.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/LegacyCommentPagingAcceptance.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/UiSmokeTest.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/base/RefreshListFragment.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/base/RefreshMainActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/dynamic/DynamicActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/reply/ReplyFragment.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/view/LoadMoreTipController.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/view/EndHintViewportTest.java",
+        "scripts/legacy-resources/evidence.py",
+        "scripts/legacy-resources/test_evidence.py",
+        "scripts/ui/contracts/round-watch-api30.json",
+        "scripts/ui/contracts/small-phone-api26.json",
+        "scripts/ui/contracts/square-watch-api30.json",
+        "scripts/ui/contracts/standard-phone-api29.json",
+        "scripts/ui/standard_failure_summary.py"
+      ],
+      "observed": {
+        "ci_run_id": 52557985286,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "shared",
+          "social",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-308",
+      "pr": 308,
+      "domain": "resources-codename-settings",
+      "internal": true,
+      "base": "30b128fc90f9557c7da13f78c7d9e5f3ad491ae6",
+      "head": "609a6e0d7a82613def1180ab2704306e24371268",
+      "landed_merge": "1a32d4bd5b28caf59e632a07e562ea2ffc6c2313",
+      "tree": "cff25ae2383f350ee227d26b6c856c66c7ca1c79",
+      "changed_files_count": 26,
+      "files": [
+        ".github/workflows/legacy-resource-compat.yml",
+        "CODENAMES.md",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/CodenameAcceptance.java",
+        "app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/VersionCodenameDeviceTest.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/AboutActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/VersionCodenameActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/model/VersionCodename.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/ClannadFamilyView.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/CodenameScrollView.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/VersionCodenames.java",
+        "app/src/main/res/layout/activity_version_codename.xml",
+        "app/src/main/res/values/codename.xml",
+        "app/src/test/java/com/RobinNotBad/BiliClient/activity/settings/VersionCodenameActivityTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/ui/widget/CodenameScrollViewTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/VersionCodenamesTest.java",
+        "scripts/legacy-resources/device.sh",
+        "scripts/legacy-resources/evidence.py",
+        "scripts/legacy-resources/test_evidence.py",
+        "scripts/legacy-resources/test_hiwear_auto_evidence.py",
+        "scripts/ui/contracts/round-watch-api30.json",
+        "scripts/ui/contracts/small-phone-api26.json",
+        "scripts/ui/contracts/square-watch-api30.json",
+        "scripts/ui/contracts/standard-phone-api29.json",
+        "scripts/ui/run-on-device.sh",
+        "scripts/ui/settings-acceptance.sh",
+        "scripts/ui/test_clannad_recording.py"
+      ],
+      "observed": {
+        "ci_run_id": 52379265745,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [
+          "legacy-resource-compat.yml",
+          "settings-acceptance.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance",
+          "settings-and-consumers",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-306",
+      "pr": 306,
+      "domain": "settings-adapter",
+      "internal": true,
+      "base": "f86ad86e19145950e6e0edcec98aab6fe9847302",
+      "head": "eb1a5e4e27eeec738252e502fe7e062e2484985d",
+      "landed_merge": "75758a51220a0738d259c5658707c585740bc203",
+      "tree": "f8d116e541b51efbb49b28b3f1b0bcf466e18aaf",
+      "changed_files_count": 2,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/adapter/SettingsAdapter.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/adapter/SettingsControlsTest.java"
+      ],
+      "observed": {
+        "ci_run_id": 52332874927,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "settings-acceptance.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": "SettingsAdapter.java did not trigger settings-acceptance.yml path filter"
+    },
+    {
+      "id": "pr-305",
+      "pr": 305,
+      "domain": "dash-core-prefetch",
+      "internal": true,
+      "base": "5a6e71e72dac54aa4bacd20c3bdc5002030d9c93",
+      "head": "0121330faa7ce21ac7ca8fa7a3ff49b8311d1d64",
+      "landed_merge": "f78a8f2a74bc043f1ed643b394db65cb26ae21b3",
+      "tree": "33daec398af1d894e39b5ad20b30324bf498fbcf",
+      "changed_files_count": 4,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/IndexedDashCore.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/service/dash/ParallelPrefetch.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/IndexedDashWorkerStartTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/service/dash/ParallelPrefetchTest.java"
+      ],
+      "observed": {
+        "ci_run_id": 52350827678,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-288",
+      "pr": 288,
+      "domain": "resources-theme-settings-player",
+      "internal": true,
+      "base": "5432570a3c1dc2d87baeb96c9d67c090da6a6f51",
+      "head": "ba8d6b5792ac0f7bf560ded5f3abf8c4bd152960",
+      "landed_merge": "22d985d6c214abbc03e76852d3ed890603c63377",
+      "tree": "300dc957d7a1dc3c5f718b9b9556b6431c392863",
+      "changed_files_count": 17,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/QookieHudView.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/settings/ThemeColorActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/theme/ThemeApplier.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AccentEditText.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/CircleDrawable.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/HighEnergyProgressBar.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/SettingSwitch.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/RoundPlayerUi.java",
+        "app/src/main/res/layout/activity_setting_theme_color.xml",
+        "app/src/main/res/layout/activity_setting_ui.xml",
+        "app/src/main/res/layout/cell_setting_input.xml",
+        "app/src/main/res/values/ids.xml",
+        "app/src/test/java/com/RobinNotBad/BiliClient/ui/theme/ThemeAccentInputTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/ui/widget/CircleDrawableTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/ui/widget/CircleThumbTest.java",
+        "scripts/ui/standard_failure_summary.py",
+        "scripts/ui/test_standard_failure_summary.py"
+      ],
+      "observed": {
+        "ci_run_id": 52204446465,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "legacy-resource-compat.yml",
+          "settings-acceptance.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media",
+          "settings-and-consumers",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": ""
+    },
+    {
+      "id": "pr-281",
+      "pr": 281,
+      "domain": "manifest-music-menu",
+      "internal": true,
+      "base": "6760a36a3a64f9bbf856aeb307f63a0aeb32f058",
+      "head": "e5b4740412c21a488cb0dada917dfb1efb2a506d",
+      "landed_merge": "45beffcd13e276318ee66cd2f1f2654eee9ab659",
+      "tree": "6bbed0076426ef14f8169194de44d47d9578182e",
+      "changed_files_count": 13,
+      "files": [
+        "app/src/main/AndroidManifest.xml",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/MenuActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/music/MusicHomeActivity.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/music/MusicQuery.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/MenuVisibility.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/QookieQuickActions.java",
+        "app/src/main/java/com/RobinNotBad/BiliClient/util/SettingsBackupUtil.java",
+        "app/src/main/res/drawable/icon_menu_music.xml",
+        "app/src/main/res/layout/activity_music_home.xml",
+        "app/src/test/java/com/RobinNotBad/BiliClient/activity/music/MusicHomeActivityTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/activity/music/MusicQueryTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/MenuVisibilityTest.java",
+        "app/src/test/java/com/RobinNotBad/BiliClient/util/QookieQuickActionsTest.java"
+      ],
+      "observed": {
+        "ci_run_id": 52005146825,
+        "standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "cache_pilot": true,
+        "specialists": [
+          "legacy-resource-compat.yml"
+        ],
+        "ci_status": "EXECUTED_PR_HEAD_METADATA_SUMMARY"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone"
+        ],
+        "min_specialists": [
+          "legacy-resource-compat.yml",
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media",
+          "shared",
+          "unknown"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": "ci.yml attempt 1 round-watch failed, attempt 2 passed; Manifest + Menu + MusicHome"
+    },
+    {
+      "id": "pr-267",
+      "pr": 267,
+      "domain": "player-audio",
+      "internal": false,
+      "base": "3dbfb84f1b8e680666c1c5275b84a22af02bf259",
+      "head": "17c7623adc1b372fe1cd1eaa35444b639fd420d9",
+      "landed_merge": "9fc0524fac40b4d267b8ac7648472504f4dd63a4",
+      "tree": "3e60421baf247d3ce4114b464196575ebd663fdf",
+      "changed_files_count": 1,
+      "files": [
+        "app/src/main/java/com/RobinNotBad/BiliClient/activity/player/AudioPlayerActivity.java"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": true,
+        "specialists": [],
+        "ci_status": "NOT_COLLECTED"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [
+          "indexed-dash-compat.yml"
+        ],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "media"
+        ],
+        "plan_suites": [
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "SELECTED"
+      },
+      "note": "External fork single-file AudioPlayerActivity.java change"
+    },
+    {
+      "id": "pr-169",
+      "pr": 169,
+      "domain": "docs-governance-template",
+      "internal": true,
+      "base": "d33d7e482e1136face40b9740135442d835880ef",
+      "head": "db2263c22fe1abf4e362e84fa1aaa2e183d86fe3",
+      "landed_merge": "157d611459c9a91a5cde07961de85518f5042e50",
+      "tree": "2f02aeec339e03b9db03667d6b0477e9b9852060",
+      "changed_files_count": 5,
+      "files": [
+        ".github/pull_request_template.md",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "docs/development/agent-handoff.md",
+        "docs/development/workflow.md"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "SKIPPED_BY_CI_PATHS_IGNORE"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "ci-or-governance"
+        ],
+        "plan_suites": [
+          "account-session",
+          "android-lint-api",
+          "bangumi-sources",
+          "cache-resume",
+          "compat-matrix",
+          "content-browsing",
+          "debug-build",
+          "jvm",
+          "live-routes",
+          "player-media",
+          "player-performance",
+          "repo-config-security",
+          "settings-migration",
+          "site-checks",
+          "social-reply",
+          "unsigned-release",
+          "visual-regression",
+          "watch-ui"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": ".github/pull_request_template.md + AGENTS.md + CONTRIBUTING.md skipped by ci.yml paths-ignore"
+    },
+    {
+      "id": "commit-8f24d358",
+      "pr": null,
+      "domain": "site-only",
+      "internal": true,
+      "base": "771a4dfa29ee25a2eaa18ce9797c042c92c21484",
+      "head": "8f24d3585ecfc4a32c4e0b769016fdce8bae758d",
+      "landed_merge": "8f24d3585ecfc4a32c4e0b769016fdce8bae758d",
+      "tree": "e729644b56a52771372b76cead1d8f7544d6d59d",
+      "changed_files_count": 3,
+      "files": [
+        "site/assets/site.js",
+        "site/faq.html",
+        "site/index.html"
+      ],
+      "observed": {
+        "ci_run_id": null,
+        "standard_profiles": [],
+        "cache_pilot": false,
+        "specialists": [],
+        "ci_status": "NON_PR_DIRECT_COMMIT"
+      },
+      "expected": {
+        "risk": "FULL",
+        "min_standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "min_specialists": [],
+        "cache_pilot_required": true
+      },
+      "predicted": {
+        "plan_reasons": [
+          "site"
+        ],
+        "plan_suites": [
+          "android-lint-api",
+          "debug-build",
+          "jvm",
+          "repo-config-security",
+          "site-checks"
+        ],
+        "risk": "FULL",
+        "standard_profiles": [
+          "round-watch",
+          "small-phone",
+          "square-watch",
+          "standard-phone"
+        ],
+        "specialized_workflows": [
+          "animeko-playback-acceptance.yml",
+          "indexed-dash-compat.yml",
+          "kitkat-pull-refresh.yml",
+          "legacy-resource-compat.yml",
+          "myspace-kitkat.yml",
+          "recommend-card-layout.yml",
+          "settings-acceptance.yml",
+          "short-video-legacy.yml",
+          "visual-contract-selftest.yml",
+          "watch-video-picker.yml"
+        ],
+        "cache_pilot": "NOT_SELECTED"
+      },
+      "note": "Executable site JS/HTML; ci.yml PR paths-ignore currently omits site/** and no workflow executes scripts/test-console.mjs"
+    }
+  ],
+  "proof_scope": "Static policy benchmark (plan.scope + risk.policy + cache_pilot.select) against landed-commit file lists and PR-head run summaries. Not 21 checkout-bound from_event() or shadow_compare.compare() executions; see ci-2.1-scope-census-20261231.json for checkout-verified archived census replay."
+}

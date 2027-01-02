@@ -1,0 +1,111 @@
+{
+  "version": 2,
+  "base_branch": "main",
+  "protected_paths": [
+    ".github/workflows/",
+    "gradlew",
+    "gradlew.bat",
+    "gradle/",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "build.gradle",
+    "build.gradle.kts",
+    "gradle.properties",
+    "app/build.gradle",
+    "app/build.gradle.kts",
+    "scripts/check-env.sh",
+    "scripts/check-repo.sh",
+    "scripts/check-links.sh",
+    "scripts/validate-ci.sh",
+    "scripts/check-tests.sh",
+    "scripts/junit_evidence.py",
+    "scripts/ui/",
+    "scripts/ci_scope/",
+    "scripts/ci_verdict/",
+    "scripts/ci_required_verdict/",
+    "scripts/ci_emulator/",
+    "scripts/short-video-ci/",
+    "scripts/ci_pair/",
+    "scripts/legacy-resources/",
+    "scripts/ijk-api19/",
+    "scripts/ci-prepare-sdk.sh",
+    "app/src/test/",
+    "app/src/androidTest/"
+  ],
+  "required_checks": {
+    "checks": {
+      "check_name": "规范与环境检查",
+      "workflow_path": ".github/workflows/ci.yml",
+      "required_evidence": [
+        "repo_checks"
+      ],
+      "max_age_seconds": 43200,
+      "allow_infra_retry": false,
+      "artifact_adapters": [
+        {
+          "adapter": "checks_job",
+          "role": "repo_checks",
+          "required_step": "环境与仓库自检（6 个只读脚本）"
+        }
+      ]
+    },
+    "build": {
+      "check_name": "编译自检（Debug）",
+      "workflow_path": ".github/workflows/ci.yml",
+      "required_evidence": [
+        "apk_pair"
+      ],
+      "max_age_seconds": 43200,
+      "allow_infra_retry": false,
+      "artifact_adapters": [
+        {
+          "adapter": "debug_pair",
+          "artifact_name": "Re-BiliTerminal-debug",
+          "role": "apk_pair",
+          "upload_step": "上传 Debug 包与 UI 测试 APK"
+        }
+      ]
+    },
+    "unit-test": {
+      "check_name": "JVM 单元测试",
+      "workflow_path": ".github/workflows/ci.yml",
+      "required_evidence": [
+        "junit_xml"
+      ],
+      "max_age_seconds": 43200,
+      "allow_infra_retry": false,
+      "artifact_adapters": [
+        {
+          "adapter": "junit_xml",
+          "artifact_name": "unit-test-results",
+          "role": "junit_xml",
+          "entry_prefix": "test-results/testDebugUnitTest/",
+          "upload_step": "上传测试报告（XML + HTML）",
+          "inventory_path": "scripts/ci_required_verdict/jvm_unit_test_inventory.json"
+        }
+      ]
+    },
+    "ui-round": {
+      "check_name": "UI 冒烟（圆屏手表）",
+      "workflow_path": ".github/workflows/ci.yml",
+      "required_evidence": [
+        "preflight",
+        "junit"
+      ],
+      "max_age_seconds": 43200,
+      "allow_infra_retry": true,
+      "artifact_adapters": [
+        {
+          "adapter": "device_report",
+          "artifact_prefix": "ui-report-round-watch-api30-",
+          "device_id": "round-watch",
+          "api": "30",
+          "contract_path": "scripts/ui/contracts/round-watch-api30.json",
+          "upload_step": "上传 UI 测试报告与截图（始终）",
+          "preflight_role": "preflight",
+          "junit_role": "junit"
+        }
+      ]
+    }
+  }
+}

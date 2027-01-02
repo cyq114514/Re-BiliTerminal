@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci_scope"))
-from plan import SHA, candidate
+from plan import SHA, candidate, main_history
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ci_emulator.preflight import failure_receipt
 
@@ -48,17 +48,92 @@ def select(paths):
     return "NOT_SELECTED"
 
 
-def route(env):
+def ordered_base(env):
+    base, head, merge = (env[k] for k in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA"))
+    if len({base, head, merge}) != 3 or any(not SHA.fullmatch(x) or x == "0" * 40 for x in (base, head, merge)):
+        raise ValueError("invalid event subject")
+    def git_checked(*args):
+        return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL,
+                                       timeout=5).decode("ascii").split()
+    if git_checked("rev-parse", "--verify", "HEAD") != [merge]:
+        raise ValueError("checkout differs from event merge candidate")
+    parents = git_checked("rev-list", "--parents", "-n1", "HEAD")
+    if (len(parents) != 3 or len(set(parents)) != 3 or parents[0] != merge or parents[2] != head
+            or any(not SHA.fullmatch(x) or x == "0" * 40 for x in parents)):
+        raise ValueError("unverified ordered merge candidate")
+    if any(git_checked("cat-file", "-t", parent) != ["commit"] for parent in parents[1:]):
+        raise ValueError("missing ordered parent commit")
+    return parents[1]
+
+
+def stale_base_proven(env, actual_base):
+    # Only the real GitHub pull-request merge checkout may use this additive
+    # fallback. Fetch is the existing bounded, noninteractive main-history
+    # query, never a checkout or an alternate tested tree.
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if (env.get("GITHUB_SERVER_URL") != "https://github.com"
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+            or not re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", env.get("GITHUB_REF", ""))):
+        return False
+    origin = subprocess.check_output(["git", "remote", "get-url", "origin"],
+                                     stderr=subprocess.DEVNULL, timeout=5).decode("ascii").strip()
+    if origin not in ("https://github.com/" + repo, "https://github.com/" + repo + ".git"):
+        return False
+    chain = main_history()
+    event_base = env["BASE_SHA"]
+    return (len(chain) <= 64 and len(set(chain)) == len(chain)
+            and all(SHA.fullmatch(x) for x in chain)
+            and actual_base in chain and event_base in chain
+            and chain.index(actual_base) < chain.index(event_base))
+
+
+def selection(env):
+    """Plan one actual candidate; stale base can only expand, never skip a lane."""
     if env.get("GITHUB_EVENT_NAME") != "pull_request":
-        return "NOT_APPLICABLE"
+        return "NOT_APPLICABLE", "", "NOT_APPLICABLE"
+    unknown = ("UNVERIFIABLE", "", "UNVERIFIABLE")
     try:
-        base, head, merge = (env[k] for k in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA"))
-        paths = candidate(base, head, merge)
-        return select(paths) if paths else "UNVERIFIABLE"
-    except (KeyError, OSError, subprocess.CalledProcessError, ValueError):
-        # Fail only the pilot verification, not other existing UI lanes. Never
-        # proceed to an AVD on unverifiable input or quietly turn it into a pass.
-        return "UNVERIFIABLE"
+        actual_base = ordered_base(env)
+        paths = candidate(actual_base, env["HEAD_SHA"], env["GITHUB_SHA"])
+        if not paths:
+            return unknown
+        if actual_base == env["BASE_SHA"]:
+            return select(paths), actual_base, "EXACT_EVENT"
+        if stale_base_proven(env, actual_base):
+            # Different frozen base: never infer a negative scope result, even
+            # if the actual diff looks unrelated to cache. Execute the full
+            # pilot on the exact synthetic checkout, not the old event tree.
+            return "SELECTED", actual_base, "VERIFIED_STALE_BASE"
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return unknown
+
+
+def route(env):
+    return selection(env)[0]
+
+
+def verify_selection(env):
+    """Independently recheck checkout, both parents and ancestry in consumer."""
+    measured = selection(env)
+    if (measured[0] != "SELECTED" or measured !=
+            (env.get("DECISION"), env.get("PLANNED_ACTUAL_BASE_SHA"), env.get("PLANNED_IDENTITY"))):
+        raise ValueError("unverified cache selection")
+    return measured
+
+
+def verified_selection_subject(env):
+    # After the device run, rebind successful consumer outputs to the local
+    # candidate. The validated selection did not authorize a merge.
+    actual = ordered_base(env)
+    identity = env.get("SELECTION_IDENTITY")
+    if (env.get("GITHUB_EVENT_NAME") != "pull_request" or env.get("SELECTION_OUTCOME") != "success"
+            or env.get("SELECTION_ACTUAL_BASE_SHA") != actual
+            or identity != ("EXACT_EVENT" if actual == env["BASE_SHA"] else "VERIFIED_STALE_BASE")):
+        raise ValueError("unverified selection receipt")
+    return {"event_base_sha": env["BASE_SHA"], "actual_base_sha": actual,
+            "head_sha": env["HEAD_SHA"], "merge_sha": env["GITHUB_SHA"],
+            "identity": identity, "merge_authorized": False}
 
 
 def verified(data):
@@ -129,7 +204,11 @@ def report(env, directory):
                "elapsed_seconds_after_checkout": elapsed, "executed_methods": None, "scenarios": {}}
     # Never copy or upload the source JSON (it may contain arbitrary fields). Recompute
     # the two local digests only for a selected pilot with a successful validation step.
-    if env.get("PROVENANCE_OUTCOME") == "success":
+    try:
+        payload["verified_selection"] = verified_selection_subject(env)
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+        pass
+    if env.get("PROVENANCE_OUTCOME") == "success" and "verified_selection" in payload:
         try:
             payload["verified_build"] = verified_build_subject(env, env["PILOT_APK_DIR"])
         except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
@@ -191,11 +270,22 @@ def report(env, directory):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["select"]:
-        decision = route(os.environ)
+        decision, actual_base, identity = selection(os.environ)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print("decision=" + decision, file=output)
+            print("actual_base=" + actual_base, file=output)
+            print("identity=" + identity, file=output)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            print("API26 cache pilot: " + decision + " (planning only; no device evidence here).", file=summary)
+            print("API26 cache pilot: " + decision + " / " + identity +
+                  " (planning only; no device or merge authorization).", file=summary)
+    elif sys.argv[1:] == ["verify-selection"]:
+        try:
+            _, actual_base, identity = verify_selection(os.environ)
+        except ValueError:
+            raise SystemExit("unverified cache selection; no device provisioned") from None
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("actual_base=" + actual_base, file=output)
+            print("identity=" + identity, file=output)
     elif len(sys.argv) == 3 and sys.argv[1] in ("write-subject", "verify-subject"):
         directory = Path(sys.argv[2])
         receipt = directory / "ci-debug-subject.json"
@@ -209,4 +299,4 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "report":
         raise SystemExit(report(os.environ, sys.argv[2]))
     else:
-        raise SystemExit("usage: cache_pilot.py select | {write-subject,verify-subject,report} DIRECTORY")
+        raise SystemExit("usage: cache_pilot.py {select,verify-selection} | {write-subject,verify-subject,report} DIRECTORY")

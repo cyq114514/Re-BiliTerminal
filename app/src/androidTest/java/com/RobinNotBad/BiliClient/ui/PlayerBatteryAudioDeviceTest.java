@@ -2,7 +2,10 @@ package com.RobinNotBad.BiliClient.ui;
 
 import static org.junit.Assert.*;
 
+import android.app.UiAutomation;
 import android.content.Context;
+import android.os.Build;
+import android.view.accessibility.AccessibilityEvent;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -27,6 +30,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import tv.danmaku.ijk.media.player.AbstractMediaPlayer;
@@ -136,7 +140,7 @@ public class PlayerBatteryAudioDeviceTest {
                 }
             } finally {
                 network.compareAndSet(fixtures, original);
-                try { battery("reset"); } finally { restorePrefs(prefs, previous); }
+                try { resetBattery(context); } finally { restorePrefs(prefs, previous); }
             }
         }
     }
@@ -371,6 +375,41 @@ public class PlayerBatteryAudioDeviceTest {
         Field field = NetWorkUtil.class.getDeclaredField("INSTANCE");
         field.setAccessible(true);
         return (AtomicReference<OkHttpClient>) field.get(null);
+    }
+
+    // On API 30 Wear, restoring AC can start ChargingActivity asynchronously,
+    // overtaking the next ActivityScenario.launch. Observe the transition before
+    // returning from teardown. Never inject input or dismiss a system window.
+    private static void resetBattery(Context context) throws IOException {
+        if (Build.VERSION.SDK_INT != 30
+                || !"round".equals(InstrumentationRegistry.getArguments().getString("shape"))
+                || !context.getPackageManager().hasSystemFeature("android.hardware.type.watch")) {
+            battery("reset");
+            return;
+        }
+        boolean[] started = {false};
+        try {
+            UiAutomation ui = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+            AccessibilityEvent event = ui.executeAndWaitForEvent(() -> {
+                started[0] = true;
+                try {
+                    battery("reset");
+                } catch (IOException failure) {
+                    throw new IllegalStateException("battery reset failed", failure);
+                }
+            }, e -> e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && "com.google.android.wearable.sysui".equals(e.getPackageName())
+                    && "com.google.android.clockwork.sysui.experiences.charging.ChargingActivity"
+                            .equals(e.getClassName()), 3000);
+            event.recycle();
+            android.util.Log.i("WearProbe", "battery reset: charging window observed");
+        } catch (TimeoutException absent) {
+            // A reset does not always reconnect power. No window is required.
+            android.util.Log.i("WearProbe", "battery reset: no charging window observed");
+        } finally {
+            // Even if UiAutomation fails before scheduling the action, restore power.
+            if (!started[0]) battery("reset");
+        }
     }
 
     private static void battery(String args) throws IOException {

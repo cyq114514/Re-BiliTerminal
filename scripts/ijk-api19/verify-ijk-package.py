@@ -13,8 +13,20 @@ ABIS = {"armeabi-v7a", "x86"}
 
 
 def check_inputs():
+    # A changed native patch with the previous binary checksums is not evidence
+    # that the patch was built. Require both committed ABI provenance receipts.
+    patch_hash = hashlib.sha256((HERE / "ijk-api19-parity.patch").read_bytes()).hexdigest()
     for abi in ABIS:
         folder = HERE / "prebuilt" / abi
+        fields = (folder / "build-info.txt").read_text().splitlines()
+        info = dict(line.split("=", 1) for line in fields)
+        if (len(info) != len(fields) or set(info) != {"ijkplayer", "wolfssl", "ndk", "app_api", "patch_sha256", "raw_ffmpeg_config_sha256"}
+                or info["ijkplayer"] != "fcd780d737aa71ff4bd50f23353b77f73ab6a655"
+                or info["wolfssl"] != "3c5eead44904df64e6a5a1f4ebdce377d35a849a"
+                or info["ndk"] not in {"r10e (64-bit)", "r10e-rc4 (64-bit)"}
+                or info["app_api"] != "19" or info["patch_sha256"] != patch_hash
+                or not re.fullmatch(r"[a-f0-9]{64}", info["raw_ffmpeg_config_sha256"])):
+            raise ValueError(f"Unverified IJK source/toolchain provenance: {abi}")
         rows = (folder / "SHA256SUMS").read_text().splitlines()
         hashes = dict((filename, digest) for digest, filename in (row.split() for row in rows))
         if len(hashes) != len(rows) or set(hashes) != LIBS | {"ffmpeg-config.h"}:

@@ -153,6 +153,41 @@ class Test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"infrastructure crash"):
             self.stage("core-end")
 
+    def test_email_post_failure_identity_is_bounded_non_authorizing_and_preserved(self):
+        self.adb.shard="core"; self.adb.size="320x640"
+        self.adb.window="mCurrentFocus=Window{42 u0 Application Error: com.android.email}"
+        self.adb.logs=("\n".join(("E/AndroidRuntime( 901): FATAL EXCEPTION: main",
+                                  "E/AndroidRuntime( 901): Process: com.android.email, PID: 901",
+                                  "E/AndroidRuntime( 901): java.lang.RuntimeException: PRIVATE_SENTINEL")))
+        self.stage("core-failure")
+        data=(self.out/"kitkat-email-core-failure.json").read_text()
+        proof=json.loads(data)
+        self.assertEqual(proof,{"schema":1,"scope":"post-failure-only","focus_unique":True,"email_focus":True,
+                                "log_scan_complete":True,"email_fatal_seen":True,
+                                "multiple_fatal_pids":False,"retry_authorized":False})
+        self.assertNotIn("PRIVATE_SENTINEL",data)
+        self.assertNotIn("901",data)
+        self.assertFalse((self.out/"kitkat-os-failed.txt").exists())
+        self.assertFalse((self.out/"kitkat-preapk-os-failed.json").exists())
+        self.assertFalse((self.out/"kitkat-os-core-end.json").exists())
+        for window,logs in (
+            (self.adb.window, self.adb.logs.replace("PID: 901","PID: 902")),
+            (self.adb.window, self.adb.logs.replace("FATAL EXCEPTION: main","unrelated")),
+            (self.adb.window, self.adb.logs.replace("Process: com.android.email","Process: com.RobinNotBad.BiliClient.re.test")),
+            (self.adb.window, "E/AndroidRuntime( 902): FATAL EXCEPTION: main\n"+self.adb.logs.splitlines()[1]),
+            (self.adb.window, "\n".join("E/AndroidRuntime(%d): FATAL EXCEPTION: main"%x for x in range(257))),
+            (self.adb.window, "\n".join(["noise"]*16385))):
+            with self.subTest(window=window,bytes=len(logs)):
+                value=guest.email_failure_evidence(window,logs)
+                self.assertIs(value["email_fatal_seen"],False)
+                self.assertIs(value["retry_authorized"],False)
+        for window in (self.adb.window+"\nmCurrentFocus=null","mCurrentFocus=Window{42 u0 com.android.email}",
+                       "mCurrentFocus=Window{42 u0 Application Error: com.android.email.other}",
+                       "mCurrentFocus=Window{42 u0 Application Error: com.RobinNotBad.BiliClient.re.test}"):
+            value=guest.email_failure_evidence(window,self.adb.logs)
+            self.assertFalse(value["email_focus"])
+            self.assertFalse(value["retry_authorized"])
+
     def test_pid_bound_frames_only_no_message_data(self):
         lines = [
             "E/AndroidRuntime( 901): FATAL EXCEPTION: main",

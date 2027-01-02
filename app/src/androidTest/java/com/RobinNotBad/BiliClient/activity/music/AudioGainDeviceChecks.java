@@ -2202,8 +2202,8 @@ final class AudioGainDeviceChecks {
     private static final long COVER_MIN_DURATION_MS=2430000L;
     private static final long COVER_MAX_DURATION_MS=2460000L;
     private static final long COVER_MIN_REMAINING_MS=2400000L;
-    private static IjkMediaPlayer pinCoverFixture(Instrumentation inst,VideoCard expectedItem)throws Exception {
-        IjkMediaPlayer[] initial={null};
+    private static CoverOwnerState pinCoverFixture(Instrumentation inst,VideoCard expectedItem)throws Exception {
+        CoverOwnerState[] initial={null};
         ui(inst,()->{
             // No Activity is opened yet. song(null) reads the actual service
             // queue, not a page-owned/synthetic player. This is the exact
@@ -2218,7 +2218,7 @@ final class AudioGainDeviceChecks {
             require(duration>=COVER_MIN_DURATION_MS&&duration<=COVER_MAX_DURATION_MS
                             &&position>=0&&position<duration&&duration-position>=COVER_MIN_REMAINING_MS,
                     "cover fixture initial actual native remaining time outside bound");
-            initial[0]=lease.current;
+            initial[0]=lease;
             android.util.Log.i("AU-QA","COVER_FIXTURE_LEASE mono="+SystemClock.elapsedRealtime()
                     +" service="+System.identityHashCode(lease.service)+" native="+System.identityHashCode(lease.current)
                     +" song="+System.identityHashCode(lease.item)+" queue="+lease.queueGeneration
@@ -2380,21 +2380,38 @@ final class AudioGainDeviceChecks {
             VideoCard item=new VideoCard();item.title="cover motion offline fixture";
             item.localPath=media.getAbsolutePath();item.cover=android.net.Uri.fromFile(art).toString();
             AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
+            auAnimationPhase(inst,AuAnimationPhase.COVER_QUEUE_STARTED);
             until=SystemClock.elapsedRealtime()+18000;
             while((!AudioPlayerService.isPlaying()||AudioPlayerService.getPositionMs()<300)
                     &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
             require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,"long cover fixture not playing");
-            IjkMediaPlayer expected=pinCoverFixture(inst,item);
-            player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            CoverOwnerState lease=pinCoverFixture(inst,item);
+            IjkMediaPlayer expected=lease.current;
+            auAnimationPhase(inst,AuAnimationPhase.COVER_LEASE_PIN_RETURNED);
+            Intent launch=new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            CoverTrace trace=CoverTrace.begin(launch,lease);
+            try {
+                auAnimationPhase(inst,AuAnimationPhase.COVER_START_ACTIVITY_ENTER,trace);
+                CoverTrace.mark(trace,"CALL");
+                player=(AudioPlayerActivity)inst.startActivitySync(launch);
+                CoverTrace.mark(trace,"RETURN");
+                auAnimationPhase(inst,AuAnimationPhase.COVER_START_ACTIVITY_RETURNED,trace);
+            }finally{
+                if(trace!=null)trace.done.countDown();
+            }
             requireWatchViewport(player);
+            auAnimationPhase(inst,AuAnimationPhase.WATCH_VIEWPORT_RETURNED);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_PAGE_READY);
             verifyRoundCoverMotion(inst,player,prefs,ctx,expected);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_MOTION_RETURNED);
             AudioPlayerActivity roundPlayer=player;
             ui(inst,roundPlayer::finish);
             awaitCoverDisposed(inst,roundPlayer);
             player=null;
             coverNativeClock(inst,expected,true,"round page closed");
+            auAnimationPhase(inst,AuAnimationPhase.COVER_ROUND_DISPOSE_RETURNED);
             verifySquareCoverMotion(inst,prefs,ctx,expected);
+            auAnimationPhase(inst,AuAnimationPhase.COVER_SQUARE_MOTION_RETURNED);
         }finally{
             try{
                 if(player!=null)ui(inst,player::finish);
@@ -2403,6 +2420,7 @@ final class AudioGainDeviceChecks {
                 while(AudioPlayerService.isRunning()&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
                 require(!AudioPlayerService.isRunning(),"cover native service cleanup");
                 require((!art.exists()||art.delete())&&(!lyrics.exists()||lyrics.delete()),"cover fixture cleanup");
+                auAnimationPhase(inst,AuAnimationPhase.COVER_CLEANUP_RETURNED);
             }finally{android.util.Log.i("AU-QA","COVER_FIXTURE_END mono="+SystemClock.elapsedRealtime());}
         }
     }
@@ -2451,9 +2469,11 @@ final class AudioGainDeviceChecks {
                     &&SystemClock.elapsedRealtime()<until)SystemClock.sleep(80);
             require(AudioPlayerService.isPlaying()&&AudioPlayerService.getPositionMs()>=300,
                     "wrapped lyric native fixture not playing");
+            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_NATIVE_READY);
             player=(AudioPlayerActivity)inst.startActivitySync(new Intent(ctx,AudioPlayerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             requireWatchViewport(player);
+            auAnimationPhase(inst,AuAnimationPhase.WRAPPED_PAGE_READY);
             final AudioPlayerActivity a=player;
             tap(inst,a.findViewById(R.id.btnPlay),false,.5f);
             until=SystemClock.elapsedRealtime()+3500;
@@ -2536,6 +2556,112 @@ final class AudioGainDeviceChecks {
         }
     }
 
+    // BEGIN AU AFTER STALE PHASE RECEIPTS (diagnostic only)
+    private enum AuAnimationPhase {
+        STALE_SEEK_RETURNED,
+        QUEUE_FINISH_BEFORE, QUEUE_FINISH_AFTER,
+        QUEUE_STOP_BEFORE, QUEUE_STOP_AFTER,
+        QUEUE_FIXTURE_DELETE_BEFORE, QUEUE_FIXTURE_DELETE_AFTER,
+        COVER_BEFORE, COVER_QUEUE_STARTED, COVER_LEASE_PIN_RETURNED,
+        COVER_START_ACTIVITY_ENTER, COVER_START_ACTIVITY_RETURNED, WATCH_VIEWPORT_RETURNED,
+        COVER_ROUND_PAGE_READY, COVER_ROUND_MOTION_RETURNED, COVER_ROUND_DISPOSE_RETURNED,
+        COVER_SQUARE_MOTION_RETURNED, COVER_CLEANUP_RETURNED, COVER_AFTER,
+        WRAPPED_BEFORE, WRAPPED_NATIVE_READY, WRAPPED_PAGE_READY, WRAPPED_AFTER
+    }
+
+    // Diagnostic only. Reuse the pinned lease, never poll JNI or post work to the UI.
+    private static final class CoverTrace extends Thread {
+        final Thread runner=Thread.currentThread();
+        final Thread main=android.os.Looper.getMainLooper().getThread();
+        final String ids;
+        final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        volatile String edge="BOUND";
+
+        CoverTrace(Intent intent,CoverOwnerState lease) {
+            super("AU-cover-observer");
+            setDaemon(true);
+            ids=" pid="+android.os.Process.myPid()+" intent="+System.identityHashCode(intent)
+                    +" native="+System.identityHashCode(lease.current)+" queue="+lease.queueGeneration
+                    +" generation="+lease.resolving;
+        }
+        static CoverTrace begin(Intent intent,CoverOwnerState lease) {
+            if(Build.VERSION.SDK_INT!=28)return null;
+            try {
+                CoverTrace trace=new CoverTrace(intent,lease);
+                trace.start();
+                return trace;
+            }catch(RuntimeException | LinkageError | OutOfMemoryError ignored){return null;}
+        }
+        static void mark(CoverTrace trace,String edge) {
+            if(trace==null)return;
+            trace.edge=edge;
+            try {trace.write(edge,SystemClock.elapsedRealtime(),"NA","NA");}
+            catch(RuntimeException | LinkageError | OutOfMemoryError ignored){}
+        }
+        void write(String at,long mono,String worker,String ui) {
+            String row="launch="+at+" mono="+mono+ids+" runner="+worker+" main="+ui;
+            android.util.Log.i("AU-Phase",row); // Existing host cutoff recovery.
+            android.util.Log.i("AU-QA",row);    // Existing normal animation log.
+        }
+        static String classify(StackTraceElement[] frames) {
+            boolean waiting=false;
+            for(StackTraceElement frame:frames){
+                String c=frame.getClassName(),m=frame.getMethodName();
+                if(c.equals("java.lang.Object")&&m.equals("wait"))waiting=true;
+                if(c.equals("android.os.BinderProxy")&&m.startsWith("transact"))return "BINDER";
+                if(c.equals("android.app.Instrumentation")&&m.equals("startActivitySync"))
+                    return waiting?"ACTIVITY_WAIT":"START";
+                if(c.equals("android.app.Instrumentation")&&m.equals("sendStatus"))return "STATUS";
+                if(c.equals("android.os.MessageQueue")&&m.equals("nativePollOnce"))return "POLL";
+                if(c.equals("tv.danmaku.ijk.media.player.IjkMediaPlayer")&&frame.isNativeMethod())return "IJK";
+                if(c.equals("com.RobinNotBad.BiliClient.activity.player.AudioPlayerActivity"))return "PLAYER";
+                if(c.equals("android.app.ActivityThread")&&m.equals("performLaunchActivity"))return "LAUNCH";
+            }
+            return "UNKNOWN";
+        }
+        @Override public void run() {
+            try {
+                // Finite samples only. Drop snapshots straddling a transition.
+                for(int delay:new int[]{5,55,420,420,600,150}){
+                    if(done.await(delay,java.util.concurrent.TimeUnit.SECONDS))return;
+                    String at=edge;
+                    long mono=SystemClock.elapsedRealtime();
+                    String worker=classify(runner.getStackTrace()),ui=classify(main.getStackTrace());
+                    if(done.getCount()==0)return;
+                    if(at.equals(edge))write(at,mono,worker,ui);
+                }
+            }catch(InterruptedException | RuntimeException | LinkageError | OutOfMemoryError ignored){}
+        }
+    }
+
+    /** Live fixed phase categories for the API28 animation hang. Existing
+     * instrumentation stdout is already retained if the outer job is cancelled.
+     * No phase is a pass, native lease proof or prerequisite for acceptance.
+     */
+    private static void auAnimationPhase(Instrumentation inst, AuAnimationPhase phase) {
+        auAnimationPhase(inst,phase,null);
+    }
+    private static void auAnimationPhase(Instrumentation inst, AuAnimationPhase phase,CoverTrace trace) {
+        if(Build.VERSION.SDK_INT!=28)return;
+        try {
+            android.util.Log.i("AU-Phase","phase="+phase.name()+" mono="+SystemClock.elapsedRealtime());
+        }catch(RuntimeException | LinkageError | OutOfMemoryError unavailable){
+            // Independent of the instrumentation status channel.
+        }
+        try {
+            Bundle report=new Bundle();
+            report.putString("stream","\nAU_ANIMATION_PHASE phase="+phase.name()+"\n");
+            boolean enter=phase==AuAnimationPhase.COVER_START_ACTIVITY_ENTER;
+            CoverTrace.mark(trace,enter?"ENTER_SEND":"EXIT_SEND");
+            inst.sendStatus(2,report);
+            CoverTrace.mark(trace,enter?"ENTER_SENT":"EXIT_SENT");
+        }catch(RuntimeException | LinkageError | OutOfMemoryError unavailable){
+            CoverTrace.mark(trace,"STATUS_ERROR");
+            // Best effort only; keep the original operation and its verdict.
+        }
+    }
+    // END AU AFTER STALE PHASE RECEIPTS
+
     /** Additional isolated animation-on run; original animation-off assertions still run unchanged. */
     static void runAnimated(Instrumentation inst, SharedPreferences prefs, Context ctx) throws Exception {
         require(com.RobinNotBad.BiliClient.ui.theme.DesignTokens.duration(190)>0,"system or project animation disabled");
@@ -2563,6 +2689,7 @@ final class AudioGainDeviceChecks {
         try(java.io.FileOutputStream file=new java.io.FileOutputStream(lyrics)){file.write(json.getBytes("UTF-8"));}
         VideoCard item=new VideoCard();item.title="cached lyrics fixture";item.localPath=media.getAbsolutePath();
         AudioPlayerActivity cached=null;
+        boolean reportAfterStale=false;
         try {
             AudioPlayerService.startQueue(ctx,Collections.singletonList(item),-1,"","fixture");
             long until=SystemClock.elapsedRealtime()+15000;
@@ -2579,13 +2706,25 @@ final class AudioGainDeviceChecks {
             verifyMore(inst,cached,AudioPlayerActivity.class);
             rejectStaleOverlayTap(inst,cached,AudioPlayerActivity.class,"停止并退出");
             rejectReplacedSeekOwner(inst,cached,ctx,media);
+            reportAfterStale=Build.VERSION.SDK_INT==28;
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.STALE_SEEK_RETURNED);
         } finally {
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_BEFORE);
             if(cached!=null)ui(inst,cached::finish);
+            if(reportAfterStale&&cached!=null)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FINISH_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_BEFORE);
             AudioPlayerService.stopService(ctx);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_STOP_AFTER);
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_BEFORE);
             require(lyrics.delete(),"temporary fixture lyric cleanup");
+            if(reportAfterStale)auAnimationPhase(inst,AuAnimationPhase.QUEUE_FIXTURE_DELETE_AFTER);
         }
+        auAnimationPhase(inst,AuAnimationPhase.COVER_BEFORE);
         runCoverFixture(inst,prefs,ctx);
+        auAnimationPhase(inst,AuAnimationPhase.COVER_AFTER);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_BEFORE);
         verifyWrappedFocus(inst,ctx,media);
+        auAnimationPhase(inst,AuAnimationPhase.WRAPPED_AFTER);
     }
 
     static void run(Instrumentation inst, boolean round, SharedPreferences prefs, Context ctx) throws Exception {

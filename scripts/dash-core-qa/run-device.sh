@@ -5,7 +5,11 @@ api=${1:?19/21/28}; debug=${2:?Debug APK}; tests=${3:?instrumentation APK}
 mode=${4:?au/core}
 shard=$mode
 case "$api/$mode" in 19/au|19/core|21/au|21/core|28/au|28/core) ;;*) echo 'unexpected API/shard'; exit 2;;esac
-script="$(cd "$(dirname "$0")" && pwd)"
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Both hosted guests spend the same clock, including setup and the first guest.
+if [[ ${GITHUB_ACTIONS:-} == true && ${BASH_SOURCE[0]} == "$0" ]]; then
+    exec python3 -B "$script/device_budget.py" "$0" "$@"
+fi
 source "$script/queue-first-black.sh"
 case "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" in 1) ;;*) echo 'A disposable emulator is required'; exit 2;;esac
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
@@ -16,7 +20,15 @@ test "$dp" = "com.RobinNotBad.BiliClient.re.test"; test "$tp" = "$dp.test"
 out="${DASH_REWRITE_OUTPUT:-dash-core-qa-device}"
 out="$out/$shard"
 test ! -e "$out"; mkdir -p "$out"; priv=$(mktemp -d);server=''
-cleanup(){ if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || :;wait "$server" 2>/dev/null || :; fi; rm -rf "$priv"; }
+cleanup() {
+    local rc=$?
+    trap - EXIT
+    if [[ -n "$server" ]] && ! python3 -B "$script/origin_guard.py" stop "$server" "$priv" "$out"; then
+        if (( rc == 0 )); then rc=2; fi
+    fi
+    rm -rf "$priv" || { if (( rc == 0 )); then rc=2; fi; }
+    exit "$rc"
+}
 trap cleanup EXIT
 if [[ "$api" == 19 ]]; then
     # Never accept a previous shard, an override, or an unknown guest. Fence already verified by workflow.
@@ -52,6 +64,7 @@ sha256sum "$debug" "$tests" | cut -d' ' -f1 > "$out/apk-sha256.txt"
 bash "$script/fixture.sh" "$priv/media" > "$out/fixture.json"
 if [[ $mode == core ]]; then
     bash "$script/fixture.sh" "$priv/media/supply" supply > "$out/supply-fixture.json"
+    python3 -B "$script/short_reference_fixture.py" create "$priv/media/short-reference" > "$out/short-reference-fixture.json"
 fi
 openssl req -new -newkey rsa:2048 -x509 -sha256 -nodes -days 2 -subj /CN=QA-DASH-Ephemeral-CA -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout "$priv/ca.key" -out "$priv/ca.crt" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=10.0.2.2 -keyout "$priv/s.key" -out "$priv/s.csr" 2>/dev/null
@@ -60,8 +73,7 @@ openssl x509 -req -sha256 -days 2 -in "$priv/s.csr" -CA "$priv/ca.crt" -CAkey "$
 ca=$(openssl x509 -in "$priv/ca.crt" -outform der | base64 -w0) # public cert only
 python3 "$script/fixture.py" serve "$priv/media" --port 18726 --trace "$out/origin.jsonl" --cert "$priv/s.crt" --key "$priv/s.key" &
 server=$!
-for i in {1..25}; do curl -fsS --connect-timeout 1 --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/video.mp4 >/dev/null && break; sleep .5; done
-curl -fsS --cacert "$priv/ca.crt" -r 0-1 https://127.0.0.1:18726/cdn/audio.mp4 >/dev/null
+python3 -B "$script/origin_guard.py" readiness "$server" "$priv" "$out"
 # Mark consumption of the pre-APK boundary even if the first install fails.
 # The retry wrapper must never replay this shard after this point.
 printf 'APK_INSTALL_STARTED\n' > "$out/apk-install-started.txt"
@@ -122,14 +134,24 @@ for shape in square round; do
         adb push "$priv/au-cover-motion.m4a" /data/local/tmp/rebili-au-cover-motion.m4a >/dev/null
         adb shell "run-as $dp sh -c 'cat /data/local/tmp/rebili-au-cover-motion.m4a > files/au-cover-motion.m4a'"
         # Exercise the deliberately skipped motion branch separately; preserve the ordinary zero-scale suite.
+        if [[ -n ${DASH_STATE:-} ]]; then touch "$DASH_STATE/restore"; fi
         adb shell settings put global animator_duration_scale 1.0
         adb shell settings get global animator_duration_scale | tr -d '\r' | grep -E '^1(\.0)?$'
         adb logcat -c
-        if ! timeout -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
-            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tr -d '\r' | tee "$out/au-round-animation.txt"; then
+        if [[ -n ${DASH_STATE:-} ]]; then touch "$DASH_STATE/animation"; fi
+        echo "AU_HOST animation enter api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())')" | tee "$out/animation-host.txt" || echo "AU_HOST enter diagnostic unavailable"
+        # Keep the timer, adb and both pipe readers in the supervisor's group.
+        # Flush complete status lines even if the last writer never closes.
+        if timeout --foreground -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
+            "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | stdbuf -oL tr -d '\r' | tee "$out/au-round-animation.txt"; then
+            animation_rc=("${PIPESTATUS[@]}")
+        else
+            animation_rc=("${PIPESTATUS[@]}")
             au_failed=1
         fi
+        echo "AU_HOST animation returned api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())') pipe=${animation_rc[*]}" | tee -a "$out/animation-host.txt" || echo "AU_HOST return diagnostic unavailable"
         adb shell settings put global animator_duration_scale 0.0
+        if [[ -n ${DASH_STATE:-} ]]; then rm "$DASH_STATE/restore"; fi
         adb logcat -d -v brief -s 'AU-QA:D' 'ijk-proxy:D' 'AndroidRuntime:E' > "$out/au-round-animation-logcat.txt"
         # Supplement the same original raw artifact with only allowlisted numeric
         # lifecycle categories from the isolated cover fixture. Never publish raw
@@ -356,6 +378,9 @@ for track in ("video","audio"):
         test "$(adb emu avd name | tr -d '\r')" = "$(printf 'dash_core19\nOK')"
         adb shell "run-as $dp sh -c 'test ! -e files/dash-settings-launcher-before.png.b64 && echo DASH_LAUNCHER_FRAME_FRESH'" |
             tr -d '\r' | grep -Fx DASH_LAUNCHER_FRAME_FRESH
+        # The separate Email evidence belongs to the same one-shot guard.
+        adb shell "run-as $dp sh -c 'test ! -e files/dash-settings-email-before.png.b64 && echo DASH_EMAIL_FRAME_FRESH'" |
+            tr -d '\r' | grep -Fx DASH_EMAIL_FRAME_FRESH
         launcher_ack=(-e kitkatLauncherAcknowledgement hosted-fenced-core19-default)
     fi
     if ! adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
@@ -366,13 +391,21 @@ for track in ("video","audio"):
     if [[ "$api/$lane" == 19/default && ${#launcher_ack[@]} != 0 ]]; then
         launcher_frame="$out/default-launcher-before.png"
         if grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
-            if ! timeout -k 2 10 adb shell run-as "$dp" cat files/dash-settings-launcher-before.png.b64 </dev/null |
+            if ! timeout --foreground -k 2 10 adb shell run-as "$dp" cat files/dash-settings-launcher-before.png.b64 </dev/null |
                     tr -d '\r\n' | python3 -B "$script/kitkat_launcher_ack.py" png "$launcher_frame"; then
                 lane_failed=1
             fi
         fi
         python3 -B "$script/kitkat_launcher_ack.py" verify "$evidence" "$launcher_frame" || lane_failed=1
-    elif grep -Fq 'DASH_KITKAT_LAUNCHER' "$evidence"; then
+        email_frame="$out/default-email-before.png"
+        if grep -Fq 'DASH_KITKAT_EMAIL' "$evidence"; then
+            if ! timeout --foreground -k 2 10 adb shell run-as "$dp" cat files/dash-settings-email-before.png.b64 </dev/null |
+                    tr -d '\r\n' | python3 -B "$script/kitkat_launcher_ack.py" png "$email_frame"; then
+                lane_failed=1
+            fi
+        fi
+        python3 -B "$script/kitkat_email_ack.py" "$evidence" "$email_frame" || lane_failed=1
+    elif grep -Eq 'DASH_KITKAT_(LAUNCHER|EMAIL)' "$evidence"; then
         lane_failed=1
     fi
     if ! grep -F "PASS DASH-PIXELS lane=$lane api=$api " "$evidence"; then lane_failed=1; fi
@@ -428,7 +461,7 @@ adb shell "run-as $dp sh -c 'mkdir -p files && cat /data/local/tmp/short-offline
 modes=(relay-refresh)
 if [[ "$api" == 19 || "$api" == 21 ]]; then modes=(transport native-soft); fi
 for mode in "${modes[@]}"; do
-    timeout 100 adb shell am instrument "${instrument_args[@]}" -e shortTransport "$mode" -e expectedSdk "$api" \
+    timeout --foreground 100 adb shell am instrument "${instrument_args[@]}" -e shortTransport "$mode" -e expectedSdk "$api" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$out/short-$mode.txt"
     grep -F "PASS SHORT-TRANSPORT api=$api pixels+clock credentials=0 mode=$mode" "$out/short-$mode.txt"
 done
@@ -437,7 +470,7 @@ midplay_lanes=(midplay midplay-indexed)
 if [[ "$api" != 19 ]]; then midplay_lanes+=(midplay-tail-off midplay-tail-on); fi
 for lane in "${midplay_lanes[@]}"; do
     evidence="$out/$lane.txt"
-    if ! timeout 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+    if ! timeout --foreground 75 adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
         -e vi "${short_spec[0]}" -e vx "${short_spec[1]}" -e ai "${short_spec[2]}" -e ax "${short_spec[3]}" \
         "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"; then midplay_failed=1; fi
     if ! grep -F "PASS DASH-MIDPLAY api=$api " "$evidence"; then midplay_failed=1; fi
@@ -448,4 +481,20 @@ for lane in "${midplay_lanes[@]}"; do
     if grep -Eq '^FAIL:|INSTRUMENTATION_(FAILED|ABORTED)|^INSTRUMENTATION_STATUS_CODE: -' "$evidence"; then midplay_failed=1; fi
 done
 test "$midplay_failed" = 0
+# One startup seek before the internal short reference, natural playback across
+# it, then an explicit second seek and native completion at the true end.
+# Separate lanes so the parallel path is witnessed before the interactive seek.
+readarray -t short_ref_spec < <(python3 -c 'import json,sys
+x=json.load(open(sys.argv[1]))
+for track in ("video","audio"):
+    print(x[track]["initialization"]);print(x[track]["indexRange"])' "$out/short-reference-fixture.json")
+short_ref_lanes=(short-ref-off)
+if [[ "$api" != 19 ]]; then short_ref_lanes+=(short-ref-on); fi
+for lane in "${short_ref_lanes[@]}"; do
+    evidence="$out/$lane.txt"
+    timeout --foreground -k 5s 100s adb shell am instrument "${instrument_args[@]}" -e indexedFixture 1 -e expectedSdk "$api" -e coreLane "$lane" -e fixtureCa "$ca" \
+        -e vi "${short_ref_spec[0]}" -e vx "${short_ref_spec[1]}" -e ai "${short_ref_spec[2]}" -e ax "${short_ref_spec[3]}" \
+        "$tp/com.RobinNotBad.BiliClient.service.LegacyIjkPlaybackTest" | tee "$evidence"
+    python3 -B "$script/short_reference_fixture.py" verify "$out" "$api" "$lane" > "$out/$lane-origin.json"
+done
 if [[ "$api" == 19 ]]; then python3 "$script/kitkat-au-guest.py" core-end "$out"; else native_geometry end; fi

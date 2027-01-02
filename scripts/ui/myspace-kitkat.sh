@@ -36,6 +36,8 @@ for scale in 100 150 180; do
                   "myspace-evidence/$scale.txt" "myspace-evidence/$scale-focus-failure.png" ||
                 echo 'owned failure screenshot transport unavailable'
         fi
+        python3 -B scripts/ui/myspace_focus_diagnostic.py "$scale" ||
+            echo 'MySpace foreign focus diagnostic unavailable'
         if (( rc != 0 )); then exit "$rc"; fi
         exit 1
     fi

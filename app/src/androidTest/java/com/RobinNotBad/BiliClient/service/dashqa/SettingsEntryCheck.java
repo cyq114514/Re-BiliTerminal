@@ -226,7 +226,7 @@ public final class SettingsEntryCheck {
         return dashSwitch(inst,activity,expected,click,null);
     }
     // Only the first initial OFF observation may acknowledge a proved foreign
-    // KitKat system HOME crash. Every original assertion and its deadline stays.
+    // KitKat system HOME or stock Email crash. Every original assertion and its deadline stays.
     private static boolean dashSwitch(Instrumentation inst, Activity activity, boolean expected, boolean click,
                                       KitkatLauncherCrash blocker) throws Exception {
         long end = SystemClock.elapsedRealtime() + CLICK_TIMEOUT_MS;
@@ -254,7 +254,7 @@ public final class SettingsEntryCheck {
                         CompoundButton actual=findDashSwitch(activity.getWindow().getDecorView());
                         stillOff[0]=activity.hasWindowFocus()&&actual!=null&&!actual.isChecked();
                     });
-                    if(!stillOff[0])throw new AssertionError("original DASH OFF switch changed after known Launcher acknowledgement");
+                    if(!stillOff[0])throw new AssertionError("original DASH OFF switch changed after known system-app acknowledgement");
                     blocker.originalOffObserved(PlayerMoreSortTouch.currentWindow(inst,activity),end);
                 }
                 return true;

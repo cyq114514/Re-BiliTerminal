@@ -91,6 +91,13 @@ else
     stage "standard UI method contract: NOT_APPLICABLE (local or separate legacy lane)"
 fi
 
+# Standard's host step provisions these binary dependencies before the AVD.
+# Recheck before touching app data; never start a late apt operation in that
+# lane. The separate Watch acceptance and local route retain their fallback.
+if [[ -n "$METHOD_CONTRACT" && ( "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == square-watch || "$UI_DEVICE_ID" == small-phone ) ]]; then
+    bash scripts/ui/prepare-media-tools.sh verify
+fi
+
 stage "install APKs"
 adb install -r -t "$APP_APK" >/dev/null
 adb install -r -t "$TEST_APK" >/dev/null
@@ -221,15 +228,20 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hoste
     CLANNAD_RECORD=true
     TEST_ARGS+=(-e clannadRecord "$UI_DEVICE_ID")
 fi
-# Prepare Clannad native MP4 verifier for both hosted watch profiles. The
-# ordinary offline player fixture already provisions the same package on
-# some profiles, but square-watch has no such prerequisite.
+# Prepare Clannad native MP4 verifier for both hosted watch profiles.
+# Standard has already verified it before the AVD and before APK install.
+# Keep the existing bounded fallback only for the separate acceptance route.
 if [[ "$CLANNAD_RECORD" == true ]]; then
     stage "prepare Clannad native recording verifier"
     if ! command -v ffprobe >/dev/null; then
+        if [[ -n "${METHOD_CONTRACT:-}" ]]; then
+            stage "Standard host media tool missing after pre-AVD verification (ffprobe)"
+            exit 2
+        fi
         stage "prepare Clannad native recording verifier: install ffmpeg"
-        if ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 update -qq ||
-           ! timeout -k 5 180 sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg; then
+        # 保留 runner 托管的 Acquire 重试/传输超时策略（同 prepare-media-tools.sh）。
+        if ! timeout -k 5 180 sudo apt-get update -qq ||
+           ! timeout -k 5 180 sudo apt-get install -y -qq ffmpeg; then
             stage "Clannad recording verifier provisioning failed (ffprobe)"
             exit 2
         fi
@@ -263,9 +275,9 @@ fi
 # 在同一轮模拟器使用合成片源验证实际播放器，不连接 B 站。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline player resume fixture"
-    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
-        sudo apt-get -o Acquire::Retries=3 update -qq
-        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg
     fi
     command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行黑屏设备回归"; exit 2; }
     FIXTURE_DIR=$(mktemp -d "$REPORT/.player-fixture.XXXXXX")
@@ -350,10 +362,10 @@ fi
 # 在 PR 的现有设备矩阵里实跑缓存回归；所有素材在 runner 本地合成，不依赖网络或账号。
 if [[ "$UI_DEVICE_ID" == round-watch || "$UI_DEVICE_ID" == small-phone || "$WATCH_VISUAL_AUDIT" == true ]]; then
     stage "prepare offline 720p cache fixtures"
-    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ]; then
+    if ! command -v ffmpeg >/dev/null && [ "${GITHUB_ACTIONS:-false}" = "true" ] && [[ -z "${METHOD_CONTRACT:-}" ]]; then
         stage "install ffmpeg for offline fixtures"
-        sudo apt-get -o Acquire::Retries=3 update -qq
-        sudo apt-get -o Acquire::Retries=3 install -y -qq ffmpeg
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg
     fi
     command -v ffmpeg >/dev/null || { stage "缺少 ffmpeg，未执行缓存设备回归"; exit 2; }
     FIXTURES=$(mktemp -d "$REPORT/.dash-fixtures.XXXXXX")
@@ -397,15 +409,43 @@ HIWEAR_IME_HOST_EXIT=0
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py prepare "$REPORT/hiwear-ime-host.json"
 fi
+# Bind the existing private log to its pre-instrumentation boundary. No new adb client.
+API26_OBSERVE=false
+API26_BOUNDARY=
+if [[ "$UI_DEVICE_ID" == small-phone && "$UI_API" == 26 && "$OFFLINE_CAPTURE_ENABLED" == true &&
+      "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    API26_OBSERVE=true
+    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok && "${CI_EXPECTED_API:-}" == 26 &&
+          "${ANDROID_SERIAL:-}" == emulator-5554 && "${CI_EXPECTED_SERIAL:-}" == emulator-5554 ]]; then
+        API26_BOUNDARY=$(timeout -k 1 2 stat -c '%d:%i:%s' -- "${OFFLINE_LOG_RAW:-}" 2>/dev/null) || API26_BOUNDARY=
+    fi
+fi
 INSTRUMENT_EXIT=0
 # Explicitly capture expected command failures. set +e alone does not disable
 # the ERR trap and previously discarded the original JUnit/diagnostics.
 # Both Watch Later and HiWear now collect complete paired frames. Keep
 # individual deadlines unchanged and reserve time for both suites.
+INSTRUMENT_START=$SECONDS
 timeout 1650 adb shell am instrument -w -r \
     -e class "$TEST_CSV" "${TEST_ARGS[@]}" \
     -e listener com.RobinNotBad.BiliClient.ui.UiReportListener \
     "$TEST_PKG/androidx.test.runner.AndroidJUnitRunner" > "$REPORT/instrumentation.txt" 2>&1 || INSTRUMENT_EXIT=$?
+INSTRUMENT_ELAPSED=$((SECONDS - INSTRUMENT_START))
+if (( INSTRUMENT_EXIT != 0 )) && [[ "$API26_OBSERVE" == true ]]; then
+    hints=UNKNOWN
+    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok && -n "$API26_BOUNDARY" ]]; then
+        hints=$(timeout -k 1 2 python3 -B scripts/ui/api26_guest.py "${OFFLINE_LOG_RAW:-}" \
+            "${OFFLINE_CAPTURE_ID:-}" "$API26_BOUNDARY" 2>/dev/null) || hints=UNKNOWN
+    fi
+    stage "API26 rc=$INSTRUMENT_EXIT elapsed_s=$INSTRUMENT_ELAPSED untimed_log_hints=${hints:-UNKNOWN} same_guest=UNKNOWN cause=UNKNOWN" || :
+fi
+# The cold-start snapshot predates instrumentation. Sample the current guest
+# before IME cleanup can change focus. Diagnostic failure must not replace rc.
+if (( INSTRUMENT_EXIT != 0 )) && [[ "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30 ]]; then
+    foreground=$(timeout -k 1 3 adb shell dumpsys activity activities 2>/dev/null |
+        python3 -B scripts/ui/interrupted_runner_summary.py --foreground 2>/dev/null) || foreground=UNKNOWN
+    stage "round interruption elapsed_s=$INSTRUMENT_ELAPSED limit_s=1650 foreground=$foreground" || :
+fi
 if [[ "$HIWEAR_WEAR_IME" == hosted-wear-30 ]]; then
     ANDROID_SERIAL="$HIWEAR_IME_SERIAL" HIWEAR_IME_PIN="$HIWEAR_IME_SERIAL" python3 -B scripts/ui/hiwear_fixture_ime_host.py finish "$REPORT/hiwear-ime-host.json" "$INSTRUMENT_EXIT" || HIWEAR_IME_HOST_EXIT=$?
 fi
@@ -442,6 +482,17 @@ if (( ORIGINAL_FAILURE != 0 )); then
         fi
         python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
         python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
+        # An interrupted runner may have no complete XML. Emit only an exact
+        # source-bound transcript observation; never infer the failure's cause
+        # or change its original rc, and never replay a test.
+        if (( INSTRUMENT_EXIT != 0 )) && [[ -n "${METHOD_CONTRACT:-}" ]]; then
+            observation=$(python3 -B scripts/ui/interrupted_runner_summary.py "$REPORT/instrumentation.txt" \
+                "$REPORT/TEST-ui-smoke.xml" "$METHOD_CONTRACT" "$TEST_CSV" 2>/dev/null) || \
+                observation='Standard interrupted runner: cause=UNKNOWN last=NONE status=UNKNOWN terminal=UNKNOWN'
+            if [[ -n "$observation" ]]; then
+                stage "$observation" >&2 || :
+            fi
+        fi
         timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-shots" "$REPORT/.interrupted-shots" >/dev/null 2>&1 || :
         if [[ -d "$REPORT/.interrupted-shots" ]]; then
             find "$REPORT/.interrupted-shots" -type f -name '*.png' -exec cp {} "$REPORT/screenshots/" \; 2>/dev/null || :

@@ -106,3 +106,11 @@ index 9820c49..36116c4 100644
 -                   c->ca_file ? ": " : "", c->ca_file ? c->ca_file : "");
 +        if (wolfssl_load_ca(p->ctx, c->ca_file) != WOLFSSL_SUCCESS) {
 +            av_log(h, AV_LOG_ERROR, "WolfSSL: unable to load CA trust roots\n");
+diff --git a/android/contrib/ffmpeg-4.4.8/libavformat/dashdec.c b/android/contrib/ffmpeg-4.4.8/libavformat/dashdec.c
+index 94768b6..afffd50 100644
+--- a/android/contrib/ffmpeg-4.4.8/libavformat/dashdec.c
++++ b/android/contrib/ffmpeg-4.4.8/libavformat/dashdec.c
+@@ -2286,0 +2287 @@ static int dash_read_packet(AVFormatContext *s, AVPacket *pkt)
++            cur->is_restart_needed = 0;
+@@ -2289 +2289,0 @@ static int dash_read_packet(AVFormatContext *s, AVPacket *pkt)
+-            cur->is_restart_needed = 0;

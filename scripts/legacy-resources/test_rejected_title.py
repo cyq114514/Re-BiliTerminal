@@ -82,6 +82,10 @@ class Test {
                  '\n\tat com.RobinNotBad.BiliClient.ui.HiwearLegacyAutomaticContract.touch'
                  '(HiwearLegacyAutomaticContract.java:708)\nINSTRUMENTATION_CODE: 0\n')
             self.assertEqual(verify(data,raw,'round')[:2],(1,130))
+            geometry="73,259,0,0,79,297,6,38,6,38,328,273,0,24,480,776,73,240,407,565"
+            bound=raw.replace("warning=0,0","warning=0,0 originBracket=1,130;"+geometry+";"+geometry)
+            self.assertEqual(verify(data,bound,'round')[:2],(1,130))
+            with self.assertRaises(ValueError):verify(data,bound.replace("originBracket=1,130;","originBracket=2,130;"),'round')
             with self.assertRaises(ValueError):verify_result(raw,'21','hiwear-auto-round','180')
             for d,r,s in [(data[:-1],raw,'round'),(data,raw*2,'round'),(data,raw,'square'),
                           (data,raw.replace('window=130','window=131'),'round'),
