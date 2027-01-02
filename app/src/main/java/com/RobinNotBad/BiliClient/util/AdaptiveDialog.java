@@ -92,6 +92,7 @@ public final class AdaptiveDialog {
         private boolean compactControlTitle;
         private boolean fitWatchActions;
         private boolean fitWatchConfirmation;
+        private boolean confirmationBeforeDetails;
         private ChoiceAdapter choiceAdapter;
         private int checkedIndex = -1;
         private DialogInterface.OnClickListener itemPickListener;
@@ -171,6 +172,17 @@ public final class AdaptiveDialog {
         /** Watch Later removal only: preserve translated button labels and full touch areas. */
         public Builder fitWatchConfirmation() {
             fitWatchConfirmation = true;
+            return this;
+        }
+
+        /**
+         * A details dialog may have a long custom body. Keep its explicit actions
+         * before that body whenever the fitted button group must scroll. This is
+         * opt-in; normal confirmations and details keep their original order.
+         */
+        public Builder fitWatchConfirmationBeforeDetails() {
+            fitWatchConfirmation = true;
+            confirmationBeforeDetails = true;
             return this;
         }
 
@@ -446,7 +458,9 @@ public final class AdaptiveDialog {
                     LinearLayout.LayoutParams moved=new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
                     moved.topMargin=physicalDp(metrics,2);
-                    body.addView(buttonBar,moved);
+                    if (confirmationBeforeDetails && customContainer.getParent() == body)
+                        body.addView(buttonBar,body.indexOfChild(customContainer),moved);
+                    else body.addView(buttonBar,moved);
                     content.setVisibility(contentVisibility);
                     root.measure(exactly(maxWidth),unspecified());
                     arrangeConfirmationButtons(metrics,buttonBar.getMeasuredWidth());
