@@ -91,13 +91,15 @@ timeout(){
 }
 sudo(){
     printf '%s\n' "$*" >> provisioning.txt
-    [[ "$1" == apt-get && "$2" == -o && "$3" == Acquire::Retries=3 ]]
-    if [[ "$4" == update ]]; then
-        [[ "$5" == -qq && "$#" == 5 ]]
-    else
-        [[ "$4" == install && "$5" == -y && "$6" == -qq && "$7" == ffmpeg && "$#" == 7 ]]
+    [[ "$1" == apt-get ]]
+    if [[ "$2" == update ]]; then
+        [[ "$3" == -qq && "$#" == 3 ]]
+    elif [[ "$2" == install ]]; then
+        [[ "$3" == -y && "$4" == -qq && "$5" == ffmpeg && "$#" == 5 ]]
         if [[ "$MODE" == failed_install ]]; then return 1; fi
         installed=true
+    else
+        return 1
     fi
 }
 """ + PROVISION
@@ -111,8 +113,8 @@ sudo(){
                     self.assertFalse(log.exists())
                 else:
                     self.assertEqual(log.read_text().splitlines(), [
-                        "apt-get -o Acquire::Retries=3 update -qq",
-                        "apt-get -o Acquire::Retries=3 install -y -qq ffmpeg"])
+                        "apt-get update -qq",
+                        "apt-get install -y -qq ffmpeg"])
                 if status == 0:
                     self.assertIn("Clannad native recording verifier ready", result.stdout)
                 else:

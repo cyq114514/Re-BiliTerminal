@@ -6,6 +6,7 @@ device, APK, media artifact, or external network is contacted by these tests.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -487,7 +488,7 @@ stage(){ echo "$1"; }
 command(){ [[ "$1 $2" == '-v ffmpeg' && "$installed" == true ]]; }
 sudo(){
     printf 'apt %s\n' "$*"
-    if [[ "$4" == install ]]; then installed=true; fi
+    if [[ " $* " == *" install "* ]]; then installed=true; fi
 }
 '''
         for start_marker,end_marker in (('stage "prepare offline player resume fixture"', 'FIXTURE_DIR=$(mktemp'),
@@ -502,6 +503,52 @@ sudo(){
                         capture_output=True,text=True,timeout=5)
                     self.assertEqual(result.returncode,expected,result.stderr)
                     self.assertEqual(sum(x.startswith("apt ") for x in result.stdout.splitlines()),packages)
+
+    def test_late_fallback_apt_also_keeps_runner_acquire_policy(self):
+        # #376 only rewrote pre-AVD provisioning; the late hosted fallback apt
+        # calls in run-on-device.sh still overrode the runner's mirror failover
+        # policy. Reject every valid apt-get Acquire retry/timeout override form
+        # (-o Opt, -oOpt, --option=Opt, --option Opt, quoted values) and preserve
+        # the original 180s / 150s APT budgets unchanged.
+        def overrides(text):
+            joined, logical = [], ""
+            for raw in text.splitlines():
+                if raw.endswith("\\"):
+                    logical += raw[:-1] + " "
+                    continue
+                logical += raw
+                if "apt-get" in logical and not logical.lstrip().startswith("#"):
+                    joined.append(logical)
+                logical = ""
+            if logical and "apt-get" in logical and not logical.lstrip().startswith("#"):
+                joined.append(logical)
+            pat = re.compile(
+                r"""(?:^|\s)(?:-o\s*|--option(?:=|\s+))["']?Acquire::"""
+                r"""(?:Retries|http::Timeout|https::Timeout|ftp::Timeout)\b"""
+            )
+            return [line for line in joined if pat.search(line)]
+
+        helper_text = HELPER.read_text()
+        self.assertEqual(overrides(RUNNER), [])
+        self.assertEqual(overrides(helper_text), [])
+        self.assertNotIn("Acquire::Retries", RUNNER)
+        # Preserve original bounded budgets: 180s total, 150s max download.
+        self.assertIn("apt_stage APT_UPDATE 180 update -q", helper_text)
+        self.assertIn("package_deadline=$((package_start + 180))", helper_text)
+        self.assertIn("if (( download_limit > 150 )); then download_limit=150; fi", helper_text)
+        self.assertIn("timeout -k 5 180 sudo apt-get update -qq", RUNNER)
+        # Negative controls: old override forms and compact/long/quoted variants fail guard.
+        for bad in (
+            "sudo apt-get -o Acquire::Retries=3 update -qq",
+            "sudo apt-get -oAcquire::Retries=3 update -qq",
+            'sudo apt-get -o "Acquire::Retries=3" install -y -qq ffmpeg',
+            "sudo apt-get --option=Acquire::Retries=3 update -qq",
+            "sudo apt-get --option Acquire::http::Timeout=20 update -qq",
+            "sudo apt-get -o Acquire::https::Timeout=20 update -qq",
+            "sudo apt-get -o Acquire::ftp::Timeout=20 update -qq",
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(overrides(bad), [bad])
 
 
 if __name__ == "__main__":
