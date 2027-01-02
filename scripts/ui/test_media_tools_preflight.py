@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 import yaml
+from sort_repro_subject import EXPECTED, HEAD, REPO
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "scripts/ui/prepare-media-tools.sh"
@@ -145,6 +146,43 @@ printf '%s\n' next-stage >> "$EVENTS"
         return subprocess.run([BASH, "-c", cmd], cwd=root, env=dict(env, BASH_BIN=BASH,
             HELPER=str(HELPER), OP=mode),
             capture_output=True, text=True, timeout=15)
+
+    def test_dedicated_sort_media_subject_and_fork_refusal(self):
+        for fork in (False, True):
+            with self.subTest(fork=fork), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                env = self.environment(root, "normal", ())
+                env.update(EXPECTED)
+                env.update(GITHUB_REF="refs/pull/42/merge",
+                           GITHUB_WORKFLOW_REF=REPO + "/.github/workflows/round-sort-repro.yml@refs/pull/42/merge")
+                repo = {"id": 123, "full_name": REPO}
+                origin = {"id": 124, "full_name": "fork/repo"} if fork else repo
+                event = {"action": "opened", "number": 42, "repository": repo,
+                         "pull_request": {"number": 42, "state": "open",
+                                          "head": {"ref": HEAD, "repo": origin},
+                                          "base": {"ref": "main", "repo": repo}}}
+                event_path = root / "event.json"
+                event_path.write_text(json.dumps(event), encoding="utf-8")
+                env["GITHUB_EVENT_PATH"] = str(event_path)
+                result = self.call(root, env, "provision")
+                if fork:
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual((root / "events").read_text(), "")
+                    self.assertFalse(self.receipt_dir(env).exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    lines = (root / "events").read_text().splitlines()
+                    self.assertEqual(lines, [
+                        "-n timeout -k 5 180" + APT_PREFIX + "update -q",
+                        "-n timeout -k 5 150" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --download-only install ffmpeg",
+                        "-n timeout -k 5 167" + APT_PREFIX + "-q -y --no-install-recommends --no-remove --no-download install ffmpeg",
+                        "ffmpeg version", "ffprobe version", "next-stage"])
+                    result = self.call(root, env, "verify")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((root / "events").read_text().splitlines()[len(lines):],
+                                     ["ffmpeg version", "ffprobe version", "next-stage"])
+                    self.assertIn("phase=BEFORE_APK stage=END outcome=READY_FOR_NEXT_STAGE",
+                                  (self.receipt_dir(env) / "before-apk.txt").read_text())
 
     def test_pre_guest_provision_missing_or_already_present_then_recheck(self):
         for present in ((), ("ffmpeg",), ("ffprobe",), ("ffmpeg", "ffprobe")):
