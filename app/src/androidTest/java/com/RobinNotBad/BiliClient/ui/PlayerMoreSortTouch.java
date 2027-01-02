@@ -232,15 +232,22 @@ public final class PlayerMoreSortTouch {
     }
 
     private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a,String... labels) {
-        return labels(a, android.R.id.content, View.NO_ID, labels);
+        return labels(a, android.R.id.content, View.NO_ID, null, labels);
     }
-
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a,EntryGlyphProbe probe,String... labels) {
+        return labels(a, android.R.id.content, View.NO_ID, probe, labels);
+    }
     private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a, int container, int id, String... labels) {
+        return labels(a, container, id, null, labels);
+    }
+    private static List<OfflineFeedDeviceEvidence.EntryTarget> labels(Activity a, int container, int id,
+                                                                      EntryGlyphProbe probe, String... labels) {
         List<OfflineFeedDeviceEvidence.EntryTarget> result=new ArrayList<>();
         for(String label:labels) {
             View v=findText(a.findViewById(container),id,label);
             OfflineFeedDeviceEvidence.EntryTarget t=v instanceof TextView
                     ? OfflineFeedDeviceEvidence.completeTextGlyph(a,(TextView)v):null;
+            if(probe!=null)probe.sample(v,t);
             if(t==null)return null;
             result.add(t);
         }
@@ -307,22 +314,92 @@ public final class PlayerMoreSortTouch {
         }catch(Exception|AssertionError failed){android.util.Log.w("AU-QA","sort diagnostic unavailable: "+failed.getClass().getSimpleName());}
     }
 
+    // Additional passive getters piggyback on the original provider's main-thread
+    // callback. No added main-thread posts, input, callbacks, retries or waits.
+    private static final class EntryGlyphProbe implements Glyphs {
+        final Activity a;
+        final SortEntryTrace trace=new SortEntryTrace();
+        SortEntryTrace.Sample last=SortEntryTrace.NOT_READ;
+        EntryGlyphProbe(Activity a){this.a=a;}
+        @Override public List<OfflineFeedDeviceEvidence.EntryTarget> read(){
+            last=SortEntryTrace.UNAVAILABLE;
+            return labels(a,this,"内置播放器设置");
+        }
+        void sample(View v,OfflineFeedDeviceEvidence.EntryTarget t){
+            try {
+                Rect shown=new Rect();boolean visible=v!=null&&OfflineFeedDeviceEvidence.screenBounds(v,shown);
+                int[] xy={Integer.MIN_VALUE,Integer.MIN_VALUE};if(v!=null)v.getLocationOnScreen(xy);
+                View scroll=a.findViewById(R.id.recyclerView);
+                if(scroll==null)scroll=a.findViewById(R.id.scrollView);
+                int state=scroll instanceof RecyclerView?((RecyclerView)scroll).getScrollState():-1;
+                int offset=scroll instanceof RecyclerView?((RecyclerView)scroll).computeVerticalScrollOffset():
+                        scroll==null?Integer.MIN_VALUE:scroll.getScrollY();
+                SortEntryTrace.Missing reason=t!=null?SortEntryTrace.Missing.PRESENT:
+                        v==null?SortEntryTrace.Missing.NO_VIEW:!a.hasWindowFocus()?SortEntryTrace.Missing.FOCUS_LOST:
+                        !visible?SortEntryTrace.Missing.NO_VISIBLE_BOUNDS:SortEntryTrace.Missing.GLYPH_REJECTED;
+                // Read-only geometry/focus observed after completeTextGlyph in this same
+                // provider call. Missing labels describe that observation, not why the
+                // earlier glyph decision failed, a terminal state, or a proven root.
+                last=new SortEntryTrace.Sample(reason,v,xy[0],xy[1],v==null?-1:v.getWidth(),v==null?-1:v.getHeight(),
+                        shown.left,shown.top,shown.right,shown.bottom,state,offset,
+                        t==null?-1:t.ink.left,t==null?-1:t.ink.top,t==null?-1:t.ink.right,t==null?-1:t.ink.bottom,
+                        v!=null&&v.isAttachedToWindow()?1:0,a.hasWindowFocus()?1:0);
+            }catch(RuntimeException|AssertionError|LinkageError|OutOfMemoryError unavailable){trace.unavailable();}
+        }
+        SortEntryTrace.Observation record(List<OfflineFeedDeviceEvidence.EntryTarget> before,List<OfflineFeedDeviceEvidence.EntryTarget> after,
+                boolean frame,int window,int next,SortEntryTrace.Sample b,SortEntryTrace.Sample n,
+                boolean sameGlyph,boolean match,boolean stable){
+            try{
+                boolean geometry=false;
+                if(before!=null&&after!=null&&before.size()==1&&after.size()==1){
+                    OfflineFeedDeviceEvidence.EntryTarget x=before.get(0),y=after.get(0);
+                    geometry=x.card.equals(y.card)&&x.title.equals(y.title)&&x.ink.equals(y.ink)&&x.crop.equals(y.crop);
+                }
+                return trace.observe(SortEntryTrace.outcome(before!=null,frame,window==next,after!=null,
+                        geometry,sameGlyph,match,stable),window,next,b,n);
+            }catch(RuntimeException|AssertionError|LinkageError|OutOfMemoryError unavailable){trace.unavailable();return null;}
+        }
+        void failure(SortEntryTrace.FrameSource source,SortEntryTrace.Observation retained){
+            try{for(String line:trace.report(source,retained))android.util.Log.i("AU-QA","SORT_ENTRY "+line);}
+            catch(RuntimeException|AssertionError|LinkageError|OutOfMemoryError unavailable){/* original red remains */}
+        }
+    }
+    private static EntryGlyphProbe firstAudioEntryProbe(Activity a,float scale,boolean legacy){
+        try{
+            if(Build.VERSION.SDK_INT!=30||scale!=1f||legacy||a.getClass()!=SettingMainActivity.class)return null;
+            android.util.DisplayMetrics m=new android.util.DisplayMetrics();
+            a.getWindowManager().getDefaultDisplay().getRealMetrics(m);
+            return SortEntryTrace.admitted(Build.VERSION.SDK_INT,
+                    a.getPackageManager().hasSystemFeature("android.hardware.type.watch"),
+                    a.getResources().getConfiguration().isScreenRound(),m.widthPixels,m.heightPixels,m.densityDpi,
+                    scale,legacy)?new EntryGlyphProbe(a):null;
+        }catch(RuntimeException|AssertionError|LinkageError|OutOfMemoryError unavailable){return null;}
+    }
     private static Proof settled(Instrumentation inst,Activity a,Glyphs provider,String name,Capture failure) throws Exception {
+        EntryGlyphProbe probe=provider instanceof EntryGlyphProbe?(EntryGlyphProbe)provider:null;
         long end=SystemClock.uptimeMillis()+7000;
         Proof prior=null; Bitmap diagnostic=null; String message="no actual focused target";
+        SortEntryTrace.Observation retainedObservation=null;
         try {
             do {
                 int window=currentWindow(inst,a);
                 List<OfflineFeedDeviceEvidence.EntryTarget> before=window>=0?read(inst,provider):null;
+                SortEntryTrace.Sample beforeSample=probe==null||window<0?SortEntryTrace.NOT_READ:probe.last;
                 if(before==null){
+                    if(probe!=null)probe.record(null,null,false,window,-1,beforeSample,SortEntryTrace.NOT_READ,false,false,false);
                     message="window="+window+" complete target glyph not available";
                     if(prior!=null){prior.close();prior=null;}
                     SystemClock.sleep(80);continue;
                 }
                 Bitmap frame=OfflineFeedDeviceEvidence.capture(inst,a);
-                if(frame==null){if(prior!=null){prior.close();prior=null;}message="null physical frame";continue;}
+                if(frame==null){
+                    if(probe!=null)probe.record(before,null,false,window,-1,beforeSample,SortEntryTrace.NOT_READ,false,false,false);
+                    if(prior!=null){prior.close();prior=null;}message="null physical frame";continue;}
                 int after=currentWindow(inst,a);
-                boolean match=window==after&&same(before,read(inst,provider));
+                // Preserve the original short-circuit: no extra provider read on window mismatch.
+                List<OfflineFeedDeviceEvidence.EntryTarget> afterTargets=window==after?read(inst,provider):null;
+                boolean sameGlyph=window==after&&same(before,afterTargets);
+                boolean match=sameGlyph;
                 StringBuilder scores=new StringBuilder();
                 for(OfflineFeedDeviceEvidence.EntryTarget target:before){
                     double[] score=target.score(frame);
@@ -332,19 +409,33 @@ public final class PlayerMoreSortTouch {
                 boolean stable=match&&prior!=null&&prior.window==window&&same(prior.targets,before)&&sameFrame(prior.frame,frame);
                 message="window="+window+" after="+after+" glyphs="+scores+" match="+match+" stable="+stable;
                 android.util.Log.i("AU-QA","PLAYER_MORE_COMPOSITOR "+name+" "+message);
+                SortEntryTrace.Observation frameObservation=probe==null?null:
+                        probe.record(before,afterTargets,true,window,after,beforeSample,
+                                window==after?probe.last:SortEntryTrace.NOT_READ,sameGlyph,match,stable);
                 if(stable){if(prior!=null){prior.close();prior=null;}return new Proof(frame,before,window);}
                 if(prior!=null){prior.close();prior=null;}
                 if(after==window){
                     if(diagnostic!=null)diagnostic.recycle();
                     diagnostic=frame.copy(Bitmap.Config.ARGB_8888,false);
+                    retainedObservation=diagnostic==null?null:frameObservation;
                 }
                 if(match)prior=new Proof(frame,before,window);else frame.recycle();
                 SystemClock.sleep(90);
             }while(SystemClock.uptimeMillis()<end);
+            SortEntryTrace.FrameSource frameSource=SortEntryTrace.FrameSource.NONE;
             if(diagnostic!=null&&failure!=null)try{
                 failure.save(a,"readiness-failure",diagnostic);
-            }catch(Exception|AssertionError failed){message+=" diagnostic="+failed.getClass().getSimpleName();}
-            else saveOwnedFailure(inst,a,failure);
+                frameSource=retainedObservation==null?SortEntryTrace.FrameSource.UNBOUND_RETAINED:
+                        SortEntryTrace.FrameSource.RETAINED_SAMPLE;
+            }catch(Exception|AssertionError failed){
+                message+=" diagnostic="+failed.getClass().getSimpleName();
+                frameSource=SortEntryTrace.FrameSource.UNBOUND_SAVE_FAILED;
+            }
+            else {
+                saveOwnedFailure(inst,a,failure);
+                if(failure!=null)frameSource=SortEntryTrace.FrameSource.UNBOUND_FALLBACK;
+            }
+            if(probe!=null)probe.failure(frameSource,retainedObservation);
             throw new AssertionError("compositor not settled for "+name+": "+message);
         } finally {if(prior!=null)prior.close();if(diagnostic!=null)diagnostic.recycle();}
     }
@@ -356,12 +447,22 @@ public final class PlayerMoreSortTouch {
     }
 
     private static Proof labelWithScroll(Instrumentation inst, Activity a, String text,Capture failure) throws Exception {
-        return labelWithScroll(inst, a, android.R.id.content, View.NO_ID, text, failure);
+        return labelWithScroll(inst, a, android.R.id.content, View.NO_ID, text, failure, null);
     }
 
     private static Proof labelWithScroll(Instrumentation inst, Activity a, int container, int id,
                                          String text, Capture failure) throws Exception {
-        Glyphs provider=()->labels(a,container,id,text);
+        return labelWithScroll(inst, a, container, id, text, failure, null);
+    }
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, String text, Capture failure,
+                                         EntryGlyphProbe probe) throws Exception {
+        return labelWithScroll(inst, a, android.R.id.content, View.NO_ID, text, failure, probe);
+    }
+
+    private static Proof labelWithScroll(Instrumentation inst, Activity a, int container, int id,
+                                         String text, Capture failure, EntryGlyphProbe probe) throws Exception {
+        Glyphs provider=probe==null?()->labels(a,container,id,text):probe;
         for (int i=0; i<=36; i++) {
             if(read(inst,provider)!=null)return settled(inst,a,provider,text,failure);
             View scroll = a.findViewById(R.id.recyclerView);
@@ -406,7 +507,10 @@ public final class PlayerMoreSortTouch {
 
     // Also used by the real download/storage setting acceptance on the legacy runner.
     public static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage) throws Exception {
-        try(Proof proof=labelWithScroll(inst,a,text,capture)) {
+        tapLabel(inst,a,text,capture,stage,null);
+    }
+    private static void tapLabel(Instrumentation inst,Activity a,String text,Capture capture,String stage,EntryGlyphProbe probe) throws Exception {
+        try(Proof proof=labelWithScroll(inst,a,text,capture,probe)) {
             if(capture!=null&&stage!=null)capture.save(a,stage,proof.frame);
             recheck(inst,a,()->labels(a,text),proof,text);
             tap(inst,proof.targets.get(0).ink);
@@ -983,7 +1087,8 @@ public final class PlayerMoreSortTouch {
                     main=inst.startActivitySync(new Intent(ctx,SettingMainActivity.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     pages.await(inst,SettingMainActivity.class,null);
-                    tapLabel(inst,main,"内置播放器设置",(a,stage,frame)->save(inst,prefix+"-main-"+stage,false,frame),null);
+                    tapLabel(inst,main,"内置播放器设置",(a,stage,frame)->save(inst,prefix+"-main-"+stage,false,frame),null,
+                            firstAudioEntryProbe(main,scale,legacy));
                     index=pages.await(inst,SettingTerminalPlayerActivity.class,null);
                     tapLabel(inst,index,"音量与音频",(a,stage,frame)->save(inst,prefix+"-index-"+stage,false,frame),null);
                     settings=pages.await(inst,SettingTerminalPlayerActivity.class,index);
