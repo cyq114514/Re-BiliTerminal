@@ -1,163 +1,230 @@
 package com.RobinNotBad.BiliClient.util;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.io.File;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
- * 临时缓存管家：冷启动时按 TTL 回收过期或可再生的临时缓存。
- *
- * <p>背景：用户反馈三天「应用缓存」就到 100MB，而部分目录只增不减或只靠懒清理。
- * 图片缓存（Glide）与音频缓存（audio_cache_v2）各自有上限并由 LRU 管理，不在这里删；
- * 这里只处理：歌词、第三方弹幕、播放页弹幕、导入视频临时文件、旧版音频兜底缓冲、
- * 日志导出临时文件、更新安装包。
- *
- * <p>红线：只动 {@code cacheDir} 与旧版 {@code externalCacheDir/update} 下白名单目录里的普通文件，
- * 不碰账号、设置、数据库与用户下载到公共目录的文件；清理失败不影响启动。
- * 由「下载与存储 → 自动清理过期缓存」开关控制，默认关闭。
+ * Opt-in cleanup of LyricProvider's private, TTL-bound network lyric cache only.
+ * The persistent lyrics.json beside downloaded media is not a network cache.
+ * No audio, danmaku, temporary (.tmp/.part), imported, or other file is eligible.
  */
 public final class CacheJanitor {
-
     private static final String TAG = "cache-janitor";
-    private static final long MINUTE = 60L * 1000L;
-    private static final long HOUR = 60L * MINUTE;
-    private static final long DAY = 24L * HOUR;
+    private static final long DAY_MS = 24L * 60 * 60 * 1000;
+    /** LyricProvider expires reads after 24h. Keep seven days before deletion. */
+    static final long LYRICS_MAX_AGE_MS = 7 * DAY_MS;
 
-    /** 与 PlayerActivity.DANMAKU_CACHE_TTL_MS 一致（30 分钟）。 */
-    static final long DANMAKU_MAX_AGE_MS = 30 * MINUTE;
-    /** 歌词网络缓存 TTL 24 小时，落盘文件多留几天方便离线。 */
-    static final long LYRICS_MAX_AGE_MS = 7 * DAY;
-    /** 与 ThirdPartyDanmaku.TTL_MS 一致（7 天）。 */
-    static final long THIRD_DANMAKU_MAX_AGE_MS = 7 * DAY;
-    /** 与 IncomingVideoCache.MAX_AGE_MS 一致（24 小时）。 */
-    static final long INCOMING_VIDEO_MAX_AGE_MS = DAY;
-    /** 旧版兜底缓冲目录没有 LRU，过期即清。 */
-    static final long LEGACY_AUDIO_MAX_AGE_MS = 7 * DAY;
-    /** 日志导出的临时文本。 */
-    static final long TERMINAL_MAX_AGE_MS = DAY;
-    /** 未安装的更新包保留一天；刚下载一小时内不动，避开正在下载/安装器读取。 */
-    static final long UPDATE_APK_MIN_AGE_MS = HOUR;
-    static final long UPDATE_APK_MAX_AGE_MS = DAY;
-    /** 暂存类目录保留最近一小时的文件，避免删掉正在写入/正在播放的临时内容。 */
-    static final long ACTIVE_FILE_GUARD_MS = HOUR;
+    // Exact canonical network-cache file identities, including pending owners.
+    // Never hold this registry monitor during disk I/O or while waiting on a lease.
+    private static final Map<String, Owners> OWNERS = new HashMap<>();
+    private static long writeEpoch;
 
-    /** 文件名过滤（比 FilenameFilter 更直接，避免与目录参数混淆）。 */
-    interface NameFilter {
-        boolean accept(String name);
+    private static final class Owners {
+        final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
+        int references;
+        boolean cleaning;
     }
 
-    private CacheJanitor() {
+    static final class IoLease implements AutoCloseable {
+        final ReentrantReadWriteLock lock;
+        private final String path;
+        private final Owners owners;
+        private final Lock acquired;
+        private final boolean producerWrite;
+        private final boolean cleanup;
+        private IoLease(String path, Owners owners, Lock acquired, boolean producerWrite, boolean cleanup) {
+            this.path = path;
+            this.owners = owners;
+            this.lock = owners.lock;
+            this.acquired = acquired;
+            this.producerWrite = producerWrite;
+            this.cleanup = cleanup;
+        }
+        @Override public void close() {
+            if (cleanup) {
+                // All deletion I/O is over. Admit new readers before giving a
+                // queued producer its write lock, so a newly published cache
+                // never inherits the old cleanup reservation.
+                releaseReference(path, owners, false, true);
+                acquired.unlock();
+            } else {
+                if (acquired != null) acquired.unlock();
+                releaseReference(path, owners, producerWrite, false);
+            }
+        }
     }
 
-    /** 冷启动后台调用；「自动清理过期缓存」关闭（默认）时直接返回 0（不做任何删除）。 */
+    private static void releaseReference(String path, Owners owners, boolean producerWrite, boolean cleanup) {
+        synchronized (OWNERS) {
+            if (producerWrite) writeEpoch++;
+            if (cleanup) owners.cleaning = false;
+            if (--owners.references == 0) OWNERS.remove(path);
+        }
+    }
+
+    /** Reads reserve the path against deletion, without waiting on ordinary producers.
+     * Network producers publish a complete replacement atomically; an existing valid
+     * file remains readable while the replacement is prepared. Only an already
+     * expired file in an active cleanup reservation is treated as a miss.
+     */
+    static IoLease tryRead(File f) throws IOException {
+        return acquireProducer(f, false);
+    }
+
+    /** Background producer holds the lease through the final close. */
+    static IoLease beginWrite(File f) throws IOException {
+        return acquireProducer(f, true);
+    }
+
+    private static IoLease acquireProducer(File f, boolean writer) throws IOException {
+        String path = f.getCanonicalPath();
+        Owners owners;
+        synchronized (OWNERS) {
+            owners = OWNERS.get(path);
+            if (owners == null) {
+                owners = new Owners();
+                OWNERS.put(path, owners);
+            }
+            if (!writer && owners.cleaning) return null;
+            owners.references++;
+            if (writer) writeEpoch++;
+        }
+        // Writer serialization and cleanup exclusion are separate from reader
+        // reservation. Readers never acquire or wait for a producer write lock.
+        Lock lock = writer ? owners.lock.writeLock() : null;
+        if (lock != null) lock.lock();
+        return new IoLease(path, owners, lock, writer, false);
+    }
+
+    private static long producerWriteEpoch() {
+        synchronized (OWNERS) {
+            return writeEpoch;
+        }
+    }
+
+    private static IoLease tryCleanup(File f, long observedEpoch) throws IOException {
+        String path = f.getCanonicalPath();
+        synchronized (OWNERS) {
+            // A producer may have completed between the age check and acquiring
+            // ownership, even if its filesystem timestamp happened not to change.
+            if (writeEpoch != observedEpoch || OWNERS.containsKey(path)) return null;
+            Owners owners = new Owners();
+            Lock lock = owners.lock.writeLock();
+            if (!lock.tryLock()) return null;
+            owners.references = 1;
+            owners.cleaning = true;
+            OWNERS.put(path, owners);
+            return new IoLease(path, owners, lock, false, true);
+        }
+    }
+
+    private CacheJanitor() {}
+
+    /** Require an actual saved boolean, not legacy string coercion. */
     public static long runIfEnabled(Context context) {
         if (context == null) return 0;
-        if (!SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.CACHE_AUTO_CLEAN, false)) return 0;
         try {
-            return purgeExpired(context.getApplicationContext(), System.currentTimeMillis());
+            SharedPreferences preferences = SharedPreferencesUtil.getSharedPreferences();
+            if (preferences == null || !preferences.getBoolean(SharedPreferencesUtil.CACHE_AUTO_CLEAN, false)) return 0;
+            Context app = context.getApplicationContext();
+            return purgeExpired((app == null ? context : app).getCacheDir(), System.currentTimeMillis());
         } catch (Throwable t) {
-            Log.w(TAG, "自动清理过期缓存失败", t);
+            Log.w(TAG, "自动清理过期歌词缓存失败", t);
             return 0;
         }
     }
 
-    /** 按 TTL 清理过期临时缓存，返回释放的字节数。 */
-    public static long purgeExpired(Context context, long now) {
-        Context app = appContext(context);
-        if (app == null) return 0;
-        File cacheDir = app.getCacheDir();
-        if (cacheDir == null) return 0;
-        long freed = 0;
-        freed += purgeFiles(new File(cacheDir, "lyrics"), now, LYRICS_MAX_AGE_MS, 0, null);
-        freed += purgeFiles(cacheDir, now, LYRICS_MAX_AGE_MS, 0, name ->
-                name.startsWith("lyrics_") && name.endsWith(".json"));
-        freed += purgeFiles(new File(cacheDir, "third_danmaku"), now, THIRD_DANMAKU_MAX_AGE_MS, 0, null);
-        freed += purgeFiles(cacheDir, now, DANMAKU_MAX_AGE_MS, 0, name -> name.startsWith("danmaku_pb_"));
-        freed += purgeFiles(new File(cacheDir, "incoming_video"), now, INCOMING_VIDEO_MAX_AGE_MS,
-                ACTIVE_FILE_GUARD_MS, null);
-        freed += purgeFiles(new File(cacheDir, "audio_cache"), now, LEGACY_AUDIO_MAX_AGE_MS,
-                ACTIVE_FILE_GUARD_MS, null);
-        freed += purgeFiles(new File(cacheDir, "terminal"), now, TERMINAL_MAX_AGE_MS, 0, null);
-        freed += purgeUpdatePackages(app, now);
-        freed += purgeFiles(externalUpdateDir(app), now, UPDATE_APK_MAX_AGE_MS, UPDATE_APK_MIN_AGE_MS,
-                name -> name.endsWith(".apk"));
-        return freed;
+    /** Never recurse, create directories, follow links, or delete a directory. */
+    static long purgeExpired(File cacheDir, long now) {
+        if (cacheDir == null || now <= 0 || Thread.currentThread().isInterrupted()) return 0;
+        File root = cacheDir.getAbsoluteFile();
+        return purgeDirectory(root, new File(root, "lyrics"), now, null)
+                + purgeDirectory(root, root, now, null);
     }
 
-    /**
-     * 更新包：已经安装完成的当前版本包直接回收（新版本首次启动就能释放）；其余过期包按 24 小时清理。
-     * 下载/校验进行中时整个目录跳过，避免删掉正在续传的文件。
-     */
-    private static long purgeUpdatePackages(Context context, long now) {
-        if (UpdateManager.isDownloadActive()) return 0;
-        long freed = 0;
-        File installed = UpdateManager.installedVersionApkFile(context);
-        if (installed != null && installed.isFile()) {
-            long length = installed.length();
-            try {
-                if (installed.delete()) freed += length;
-            } catch (Throwable ignored) {
-            }
-        }
-        freed += purgeFiles(new File(context.getCacheDir(), "update"), now, UPDATE_APK_MAX_AGE_MS,
-                UPDATE_APK_MIN_AGE_MS, name -> name.endsWith(".apk"));
-        return freed;
-    }
+    // Optional *additional* filter for focused host tests; it cannot admit another name,
+    // directory, or TTL. Production always passes null.
+    interface NameFilter { boolean accept(String name); }
 
-    private static File externalUpdateDir(Context context) {
+    static long purgeDirectory(File root, File dir, long now, NameFilter extraFilter) {
+        if (root == null || dir == null || now <= 0 || Thread.currentThread().isInterrupted()) return 0;
+        long freed = 0;
         try {
-            File external = context.getExternalCacheDir();
-            return external == null ? null : new File(external, "update");
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static Context appContext(Context context) {
-        if (context == null) return null;
-        Context app = context.getApplicationContext();
-        return app == null ? context : app;
-    }
-
-    /**
-     * 删除目录里满足过滤条件、且已经过期的普通文件（不递归子目录）。
-     *
-     * @param maxAgeMs 0 表示不限年龄（全部删除，仍受 minAgeMs 保护）
-     * @param minAgeMs 最近这段时间内修改过的文件保留（0 表示不保护）
-     */
-    static long purgeFiles(File dir, long now, long maxAgeMs, long minAgeMs, NameFilter filter) {
-        if (dir == null) return 0;
-        File[] files;
-        try {
-            files = dir.listFiles();
-        } catch (Throwable ignored) {
-            return 0;
-        }
-        if (files == null) return 0;
-        long freed = 0;
-        long keepNewerThan = now - minAgeMs;
-        for (File file : files) {
-            if (file == null) continue;
-            boolean isFile;
-            try {
-                isFile = file.isFile();
-            } catch (Throwable ignored) {
-                continue;
+            root = root.getAbsoluteFile();
+            dir = dir.getAbsoluteFile();
+            boolean rootFallback = dir.equals(root);
+            if (!rootFallback && !dir.equals(new File(root, "lyrics"))) return 0;
+            if (!isRealDirectory(root, dir)) return 0;
+            File[] entries = dir.listFiles();
+            if (entries == null) return 0;
+            for (File entry : entries) {
+                if (Thread.currentThread().isInterrupted()) break;
+                if (!matchesLyricName(entry.getName(), rootFallback)) continue;
+                try {
+                    long observedEpoch = producerWriteEpoch();
+                    if (Thread.currentThread().isInterrupted() || !isRealDirectory(root, dir)
+                            || !entry.isFile() || !entry.getAbsoluteFile().equals(new File(dir, entry.getName()))
+                            || !entry.getCanonicalFile().equals(entry.getAbsoluteFile())) continue;
+                    long modified = entry.lastModified();
+                    long cutoffNow = Math.min(now, System.currentTimeMillis());
+                    if (modified <= 0 || modified >= cutoffNow
+                            || cutoffNow - modified <= LYRICS_MAX_AGE_MS) continue;
+                    // Claim only an already-expired exact path, not another cid or the
+                    // alternate fallback path. A producer which changed anything since
+                    // this stat makes this candidate uncertain and conservatively skipped.
+                    if (extraFilter != null && !extraFilter.accept(entry.getName())) continue;
+                    if (Thread.currentThread().isInterrupted()) break;
+                    try (IoLease lease = tryCleanup(entry, observedEpoch)) {
+                        if (lease == null) continue;
+                        long length = entry.length();
+                        cutoffNow = Math.min(now, System.currentTimeMillis());
+                        if (Thread.currentThread().isInterrupted() || !isRealDirectory(root, dir)
+                                || !entry.isFile() || !entry.getCanonicalFile().equals(entry.getAbsoluteFile())
+                                || entry.lastModified() != modified || entry.length() != length
+                                || cutoffNow - modified <= LYRICS_MAX_AGE_MS) continue;
+                        if (entry.delete()) freed += length;
+                    }
+                } catch (IOException | SecurityException ignored) {
+                    // Unverified entry: keep it, continue with the next one.
+                }
             }
-            if (!isFile) continue;
-            String name = file.getName();
-            if (filter != null && !filter.accept(name)) continue;
-            long modified = file.lastModified();
-            if (minAgeMs > 0 && modified > keepNewerThan) continue;
-            if (maxAgeMs > 0 && modified > now - maxAgeMs) continue;
-            long length;
-            try {
-                length = file.length();
-                if (file.delete()) freed += length;
-            } catch (Throwable ignored) {
-            }
+        } catch (IOException | SecurityException ignored) {
+            // Missing/unreadable/aliased directory: keep all entries.
         }
         return freed;
+    }
+
+    private static boolean isRealDirectory(File root, File dir) throws IOException {
+        // This is deliberately fail-closed even on platform path aliases. On a device
+        // where context's private cache path is not canonical, this maintenance is a no-op.
+        return root.isDirectory() && root.getCanonicalFile().equals(root)
+                && dir.isDirectory() && dir.getCanonicalFile().equals(dir);
+    }
+
+    /** Exact decimal positive long cid, emitted by LyricProvider.cacheFile . */
+    private static boolean matchesLyricName(String name, boolean rootFallback) {
+        if (name == null || !name.endsWith(".json")) return false;
+        String stem = name.substring(0, name.length() - 5);
+        if (rootFallback) {
+            if (!stem.startsWith("lyrics_")) return false;
+            stem = stem.substring(7);
+        }
+        if (stem.isEmpty() || stem.length() > 19 || stem.charAt(0) < '1' || stem.charAt(0) > '9') return false;
+        for (int i = 1; i < stem.length(); i++) {
+            if (stem.charAt(i) < '0' || stem.charAt(i) > '9') return false;
+        }
+        try {
+            return Long.parseLong(stem) > 0;
+        } catch (NumberFormatException overflow) {
+            return false;
+        }
     }
 }

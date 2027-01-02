@@ -242,7 +242,7 @@ public class SharedPreferencesUtil {
     public static final String AUDIO_FAST_LOAD = "audio_fast_load";
     /** 0 auto, 1 16MB, 2 32MB, 3 64MB; appended 4=legacy 80MB default. */
     public static final String CACHE_AUDIO_LIMIT = "cache_audio_limit_index";
-    /** 冷启动后台清理过期的临时缓存（歌词/弹幕/导入视频/旧更新包）；默认关闭，开关在「下载与存储」 */
+    /** 冷启动后台回收过期的网络歌词缓存（见 CacheJanitor）；默认关闭，开关在「下载与存储」 */
     public static final String CACHE_AUTO_CLEAN = "cache_auto_clean_enable";
     /** Feature reference: BiliTerminal-RE AudioLyricProvider (163ebd64, GPLv3). */
     public static final String AUDIO_LYRIC_NETEASE = "audio_lyric_netease_enable";
