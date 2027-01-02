@@ -67,8 +67,40 @@ final class QookieFocusDiagnostics {
     }
     private static final class Active {
         String category="UNAVAILABLE";boolean own,fresh,visible,defined;int ownId=-1;final Rect bounds=new Rect();
+        QookieSystemFocusWitness system=QookieSystemFocusWitness.unknown();
+        Active withSystem(QookieSystemFocusWitness witness){
+            Active out=new Active();out.category=category;out.own=own;out.fresh=fresh;out.visible=visible;
+            out.defined=defined;out.ownId=ownId;out.bounds.set(bounds);out.system=witness;return out;
+        }
+    }
+    // Short in-memory publication lock only; never held across UI/Binder work.
+    // The original task.get(750ms) remains the caller's sole worker wait.
+    private static final class ActivePublication {
+        final long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(750);
+        private boolean sealed;
+        private Active basic,supplement;
+        synchronized boolean allowed(){
+            return !sealed&&System.nanoTime()-deadline<0&&!Thread.currentThread().isInterrupted();
+        }
+        synchronized boolean publish(Active value,boolean supplemental){
+            if(!allowed())return false;
+            Active previous=supplemental?supplement:basic;
+            if(supplemental)supplement=value;else basic=value;
+            // Reject preemption across deadline before making the state visible.
+            if(!allowed()){
+                if(supplemental)supplement=previous;else basic=previous;
+                return false;
+            }
+            return true;
+        }
+        synchronized Active seal(boolean completed){
+            sealed=true;
+            Active value=completed&&supplement!=null?supplement:basic;
+            return value==null?new Active():value;
+        }
     }
     private static Active active(Instrumentation inst,Activity host){
+        ActivePublication publication=new ActivePublication();
         FutureTask<Active> task=new FutureTask<>(()->{
             Active a=new Active();AccessibilityNodeInfo n=inst.getUiAutomation().getRootInActiveWindow();
             if(n==null)return a;
@@ -83,12 +115,23 @@ final class QookieFocusDiagnostics {
                 else if("com.android.launcher".contentEquals(pkg)||"com.android.launcher2".contentEquals(pkg)
                         ||"com.android.launcher3".contentEquals(pkg))a.category="LAUNCHER";
                 else a.category="FOREIGN_OTHER";
+                if(!publication.publish(a,false))return a;
+                if("ANDROID_SYSTEM".equals(a.category)&&a.fresh&&a.visible&&a.defined&&!a.bounds.isEmpty()
+                        &&publication.allowed()){
+                    QookieSystemFocusWitness witness=QookieSystemFocusWitness.observe(
+                            inst.getUiAutomation(),host,n,publication::allowed);
+                    publication.publish(a.withSystem(witness),true);
+                }
                 return a;
             }finally{n.recycle();}
         });
         Thread worker=new Thread(task,"qookie-focus-diagnostic");worker.setDaemon(true);worker.start();
-        try{return task.get(750,TimeUnit.MILLISECONDS);}
-        catch(Exception unavailable){task.cancel(true);return new Active();}
+        try{task.get(750,TimeUnit.MILLISECONDS);return publication.seal(true);}
+        catch(Exception unavailable){
+            // Seal before cancel: Binder may complete despite interruption.
+            // On timeout retain only a genuinely earlier basic observation.
+            Active first=publication.seal(false);task.cancel(true);return first;
+        }
     }
     static final class Snapshot {
         final Local local;final Active active;final boolean exact;final long sampleElapsed;
@@ -98,7 +141,7 @@ final class QookieFocusDiagnostics {
                     +" activeRootVisible="+active.visible+" activeRootDefined="+active.defined+" rootBoundsKnown="+(!active.bounds.isEmpty())+" exactRootOwner="+exact
                     +" localDecorWindow="+(local==null?-1:local.decorId)+" localHudWindow="+(local==null?-1:local.hudId)
                     +" localSameToken="+(local!=null&&local.sameToken)+" activeOwnPackage="+active.own
-                    +" ownWindow="+(exact?active.ownId:-1);
+                    +" ownWindow="+(exact?active.ownId:-1)+active.system.receipt();
         }
     }
     static Snapshot observe(Instrumentation inst,Activity host,View hud){
