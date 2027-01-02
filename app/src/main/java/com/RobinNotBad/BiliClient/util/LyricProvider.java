@@ -394,9 +394,13 @@ public final class LyricProvider {
     public static Lyrics readCache(Context context, long cid) {
         try {
             File file = cacheFile(context, cid);
-            if (!file.exists()) return null;
-            if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null;
-            return parseJson(FileUtil.readString(file));
+            // An already expired path may be undergoing maintenance. A cache
+            // lookup on the UI thread never waits, and other files remain readable.
+            try (CacheJanitor.IoLease lease = CacheJanitor.tryRead(file)) {
+                if (lease == null || !file.exists()) return null;
+                if (System.currentTimeMillis() - file.lastModified() > CACHE_TTL_MS) return null;
+                return parseJson(FileUtil.readString(file));
+            }
         } catch (Throwable t) {
             return null;
         }
@@ -441,8 +445,26 @@ public final class LyricProvider {
     }
 
     private static void writeCache(Context context, long cid, Lyrics lyrics) {
-        if (cid <= 0) return;   // 本地条目没有 cid，只写 lyrics.json
-        writeJson(cacheFile(context, cid), lyrics);
+        if (cid <= 0 || lyrics == null || lyrics.lines.isEmpty()) return;
+        // The local/offline lyrics.json path still uses writeJson directly.
+        File target = cacheFile(context, cid);
+        File staging = null;
+        try (CacheJanitor.IoLease lease = CacheJanitor.beginWrite(target)) {
+            // Keep the prior valid network file readable during serialization,
+            // and publish only after the new file has been fully closed.
+            // Android's same-filesystem private-cache rename is atomic (including
+            // API 19); failure keeps the old file, with no delete/copy fallback.
+            staging = File.createTempFile("network-lyrics-", ".tmp", target.getParentFile());
+            if (writeJson(staging, lyrics) && staging.renameTo(target)) staging = null;
+        } catch (Throwable ignored) {
+            // Network cache is opportunistic; leave the previous publication intact.
+        } finally {
+            // This producer may remove only its own uniquely created staging
+            // file. CacheJanitor never scans or deletes .tmp/.part files.
+            if (staging != null) {
+                try { staging.delete(); } catch (SecurityException ignored) {}
+            }
+        }
     }
 
     private static Lyrics parseJson(String raw) {
@@ -467,9 +489,8 @@ public final class LyricProvider {
         }
     }
 
-    private static void writeJson(File file, Lyrics lyrics) {
-        if (file == null || lyrics == null || lyrics.lines.isEmpty()) return;
-        OutputStreamWriter writer = null;
+    private static boolean writeJson(File file, Lyrics lyrics) {
+        if (file == null || lyrics == null || lyrics.lines.isEmpty()) return false;
         try {
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
@@ -483,17 +504,13 @@ public final class LyricProvider {
                 array.put(item);
             }
             root.put("lines", array);
-            writer = new OutputStreamWriter(new FileOutputStream(file), "UTF-8");
-            writer.write(root.toString());
-            writer.flush();
-        } catch (Throwable ignored) {
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (Throwable ignored) {
-                }
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), "UTF-8")) {
+                writer.write(root.toString());
+                writer.flush();
             }
+            return true; // Requires successful close, not just write/flush.
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 }

@@ -277,7 +277,7 @@ public class BiliTerminal extends Application {
             //延后 300ms + 后台线程：解析 170KB JSON / 63 条规则不占首屏，也避开日志开关与 SP 的初始化窗口
             startupHandler.postDelayed(() -> CenterThreadPool.run(SourceDefaults::seedIfNeeded), 300);
 
-            //冷启动临时缓存管家：后台清理过期的歌词/弹幕/导入视频临时文件/更新包（默认关闭，开关在「下载与存储」）。
+            //冷启动临时缓存管家：后台仅尝试回收过期的网络歌词（默认关闭，开关在「下载与存储」）。
             //延后到首屏之后再跑，避免启动瞬间的磁盘遍历与首屏请求抢资源
             startupHandler.postDelayed(() -> CenterThreadPool.run(() -> CacheJanitor.runIfEnabled(this)), 900);
 
