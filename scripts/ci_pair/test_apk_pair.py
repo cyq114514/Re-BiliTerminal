@@ -492,6 +492,45 @@ class ArchiveTests(unittest.TestCase):
         receipt = dict(b, artifact_digest=pair.core.bytes_hash(raw))
         self.assertEqual(pair.verify_subject(out, s, r, BASE, receipt, PROFILE), data)
 
+    def test_stale_lineage_subject_rejects_relabeling_and_missing_proof(self):
+        actual_base = "f" * 40
+        checkout = {"commit": M, "tree": T, "parents": [actual_base, H]}
+        lineage = {"identity": "VERIFIED_STALE_BASE", "event_base": B,
+                   "actual_base": actual_base, "event_head": H, "tested_merge": M,
+                   "merge_authorized": False}
+        with mock.patch.object(pair, "verified_stale", return_value=lineage) as proof:
+            producer = source(actual=checkout)[0]
+            consumer = source(actual=checkout)[0]
+            self.assertEqual(proof.call_count, 2)
+        self.assertEqual(producer, consumer)
+        self.assertEqual((producer["lineage"], producer["parents"]), (lineage, [actual_base, H]))
+        self.assertNotIn("lineage", source()[0])
+        with mock.patch.object(pair, "verified_stale", side_effect=ValueError("proof missing")):
+            with self.assertRaises(ValueError):
+                source(actual=checkout)
+        folder = self.root / "stale-set"
+        s, r, data, _, env = create_set(folder, s=producer)
+        self.assertEqual(pair.verify_subject(folder, consumer, r, BASE, pair.binding(env, PROFILE), PROFILE), data)
+        self.assertEqual(data["baseline"], BASE)
+        bads = [
+            mutate(data, (("source", "lineage", "event_base"), actual_base)),
+            mutate(data, (("source", "lineage", "actual_base"), B)),
+            mutate(data, (("source", "lineage", "merge_authorized"), True)),
+            mutate(data, (("source", "lineage", "tested_merge"), H)),
+            mutate(data, (("source", "parents"), [B, H])),
+            mutate(data, (("baseline", "commit"), actual_base)),
+            mutate(data, (("source",), source()[0])),
+        ]
+        missing = copy.deepcopy(data)
+        del missing["source"]["lineage"]
+        bads.append(missing)
+        for bad in bads:
+            raw = pair.core.canonical(bad)
+            (folder / "subject.json").write_bytes(raw)
+            binding = pair.binding(dict(env, PAIR_SUBJECT_SHA256=pair.core.bytes_hash(raw)), PROFILE)
+            with self.subTest(source=bad["source"]), self.assertRaises(ValueError):
+                pair.verify_subject(folder, consumer, r, BASE, binding, PROFILE)
+
     def test_missing_duplicate_extra_unsafe_or_tampered_members(self):
         s, r, data, apks, env = create_set(self.root / "set")
         folder = self.root / "set"
@@ -1222,6 +1261,7 @@ def cli_control(mode, profile=PROFILE):
         pinned = git(nested, "rev-parse", "HEAD")
     script = repo / "scripts/ci_pair/apk_pair.py"
     script.write_bytes(Path(pair.__file__).resolve().read_bytes())
+    script.with_name("pr_lineage.py").write_bytes(Path(pair.__file__).resolve().with_name("pr_lineage.py").read_bytes())
     (repo / pair.CORE).write_bytes(Path(pair.core.__file__).resolve().read_bytes())
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "base")

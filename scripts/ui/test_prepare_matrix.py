@@ -178,6 +178,12 @@ class PrepareMatrixTest(unittest.TestCase):
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java", False, "settings evidence", ALL),
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptance.java", True, "moved evidence", ALL),
             ("app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/SettingsAcceptanceExtra.java", False, "lookalike", PR),
+            ("app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollView.java",
+             False, "About viewport", ALL),
+            ("app/src/main/res/layout/activity_setting_about.xml", False, "About layout", ALL),
+            ("app/src/main/java/com/RobinNotBad/BiliClient/ui/widget/AboutMarqueeScrollViewOther.java",
+             False, "unrelated widget", PR),
+            ("app/src/main/res/layout/activity_setting_about_other.xml", False, "unrelated layout", PR),
         ]:
             with self.subTest(path=path), tempfile.TemporaryDirectory() as repo:
                 root = Path(repo)

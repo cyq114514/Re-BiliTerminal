@@ -34,6 +34,8 @@ RAW=re.compile(
     rf" activeRootFresh=(?P<fresh>{BOOL}) activeRootVisible=(?P<visible>{BOOL}) activeRootDefined=(?P<defined>{BOOL}) rootBoundsKnown=(?P<bounds>{BOOL})"
     rf" exactRootOwner=(?P<exact>{BOOL}) localDecorWindow=(?P<decor>{OWN_ID}) localHudWindow=(?P<hud>{OWN_ID})"
     rf" localSameToken=(?P<token>{BOOL}) activeOwnPackage=(?P<own>{BOOL}) ownWindow=(?P<window>{OWN_ID})"
+    r"(?: frameworkDialog=(?P<dialog>UNKNOWN|ACORE_CRASH_NODES) frameworkPackageUid=(?P<package_uid>UNKNOWN|SYSTEM_1000)"
+    r" actualWindowOwnerUid=(?P<window_uid>UNKNOWN))?"
 )
 THREAD=re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\s+([0-9]+)\s+[0-9]+\s+([A-Z])\s+([^:]+?)\s*:\s?(.*)$")
 MARKER=re.compile(
@@ -108,6 +110,22 @@ def raw_failure(text):
         raise ValueError("ambiguous local ownership")
     if (x["category"] in ("OWN_EXACT","OWN_OTHER"))!=(x["own"]=="true"):
         raise ValueError("ambiguous active root category")
+    # Backward-compatible old receipts retain UNKNOWN, independently of any
+    # later host mCurrentFocus observation. Actual owner UID is never inferred
+    # from the registry package UID or the root's package name.
+    expected_fields=1 if x["dialog"] is not None else 0
+    if any(len(re.findall(r"\b"+key+r"\s*=",rows[0]))!=expected_fields
+           for key in ("frameworkDialog","frameworkPackageUid","actualWindowOwnerUid")):
+        raise ValueError("duplicate or partial framework witness")
+    x["dialog"]=x["dialog"] or "UNKNOWN"
+    x["package_uid"]=x["package_uid"] or "UNKNOWN"
+    x["window_uid"]=x["window_uid"] or "UNKNOWN"
+    if x["dialog"]=="ACORE_CRASH_NODES":
+        if (x["category"]!="ANDROID_SYSTEM" or x["exact"]!="false"
+                or any(x[k]!="true" for k in ("fresh","visible","defined","bounds"))):
+            raise ValueError("inconsistent framework root witness")
+    elif x["package_uid"]!="UNKNOWN":
+        raise ValueError("ambiguous framework package UID")
     return x
 
 
@@ -169,6 +187,9 @@ def classify(witness, raw_window, raw_log):
             if process and process[1]==pid:pids.add(int(pid))
     return {
         "in_runner_post_deadline_root_category":witness["category"],
+        "in_runner_framework_dialog":witness["dialog"],
+        "in_runner_framework_package_uid":witness["package_uid"],
+        "in_runner_actual_window_owner_uid":witness["window_uid"],
         "in_runner_sample_delay_ms":int(witness["sample"])-int(witness["fail"]),
         "in_runner_exact_owned_window":witness["exact"]=="true",
         "in_runner_active_root_fresh":witness["fresh"]=="true","in_runner_active_root_visible":witness["visible"]=="true",
