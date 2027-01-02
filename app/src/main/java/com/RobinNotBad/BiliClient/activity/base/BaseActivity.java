@@ -728,6 +728,14 @@ public class BaseActivity extends AppCompatActivity {
         boolean enabled = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this);
         boolean pageHandles = rotaryHandledByPage();
 
+        // An explicitly opened panel still owns recognized crown input when adaptation
+        // is disabled: neither the panel nor a view behind it may move. Preserve its
+        // original continuous scrolling and enabled boundary handoff below.
+        if (isRotary && sdkOk && !enabled && isQuickPanelShowing()) {
+            rotaryPixels.reset();
+            return true;
+        }
+
         //上游 #129（profile 表冠滚动）：分页容器可能保留可见状态的离屏子页。先锁定当前页
         //scope，避免焦点控件或整棵视图树搜索先把事件交给别的页；正在编辑时仍按系统方式分发。
         //无 scope 时回退到整棵视图树，作为下面 findScrollTarget 的搜索根。
@@ -745,9 +753,9 @@ public class BaseActivity extends AppCompatActivity {
             return super.dispatchGenericMotionEvent(ev);
         }
 
-        //测38：快捷面板展开时表冠优先沿弧滚动面板（与播放器更多列表一致，不受全局表冠开关
-        //约束——用户已主动呼出面板）。面板滚到头返回 false，事件继续走下面的页面滚动。
-        if (isRotary && sdkOk && isQuickPanelShowing()) {
+        //快捷面板展开时表冠优先沿弧滚动；全局关闭已在上面独占消费。
+        //开启时保持原连续手感；面板滚到头返回 false，事件继续走下面的页面滚动。
+        if (isRotary && sdkOk && enabled && isQuickPanelShowing()) {
             float axisPanel = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(ev);
             if (axisPanel != 0f && quickPanel.onCrownScroll(axisPanel)) {
                 rotaryPixels.reset();
