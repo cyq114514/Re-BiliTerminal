@@ -46,6 +46,11 @@ case "$*" in
       'push '*'/fence.sh') : ;;
       'shell /system/bin/sh '*'/fence.sh'*)
         echo fence >> "$CALLS"
+        for family in iptables ip6tables; do
+            echo "REBILI_PHASE=$family:create"
+            echo "REBILI_PHASE=$family:rules"
+            echo "REBILI_PHASE=$family:verify"
+        done
         case "$CASE" in
           ok|transient) echo REBILI_OFFLINE_GUARD_OK; echo REBILI_GUEST_EXIT=0 ;;
           nomarker) echo REBILI_GUEST_EXIT=0 ;;
@@ -266,6 +271,141 @@ class RecommendationDensityTest(unittest.TestCase):
                 self.assertEqual(run.returncode == 0, ok, run.stderr)
                 calls = Path(d) / "calls"
                 self.assertEqual(calls.read_text().splitlines() if calls.exists() else [], ["write"] * writes)
+
+
+DIR = b"REBILI_PRIVATE_DIR_OK\n"
+OK = b"REBILI_OFFLINE_GUARD_OK\n"
+EXIT = b"REBILI_GUEST_EXIT=0\n"
+BAD = b"REBILI_GUEST_EXIT=1\n"
+WARNING = (b"WARNING: linker: libdvm.so has text relocations. "
+           b"This is wasting memory and is a security risk. Please fix.\n")
+V4 = b"REBILI_PHASE=iptables:create\nREBILI_PHASE=iptables:rules\nREBILI_PHASE=iptables:verify\n"
+V6 = V4.replace(b"iptables", b"ip6tables")
+V6_ABSENT = b"REBILI_PHASE=ip6tables:absent\n"
+
+# Intercept only the two receipts, leaving serial, API, inventory, root and cleanup intact.
+ADB = """#!/bin/sh
+set -eu
+case "$*" in
+    '-s emulator-5554 shell umask 077;'*) cat dir.out; cat dir.err >&2; exit "$DIR_RC" ;;
+    '-s emulator-5554 push '*) echo push >> calls; exit 0 ;;
+    '-s emulator-5554 shell /system/bin/sh '*)
+        case "$*" in
+            *"/fence.sh' $PORT; echo REBILI_GUEST_EXIT="'$?') : ;;
+            *) exit 22 ;;
+        esac
+        echo fence >> calls
+        cat guest.out
+        exit "$GUEST_RC" ;;
+esac
+""" + GUEST
+
+
+class IsolationReceipt(unittest.TestCase):
+    def probe(self, guest=V4 + V6_ABSENT + OK + EXIT, directory=DIR, *, api="19", dash=False,
+              dir_rc=0, guest_rc=0, dir_err=b"", accepted=False):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adb = root / "adb"
+            adb.write_text(ADB)
+            adb.chmod(0o700)
+            (root / "dir.out").write_bytes(directory)
+            (root / "dir.err").write_bytes(dir_err)
+            (root / "guest.out").write_bytes(guest)
+            calls = root / "calls"
+            calls.touch()
+            workflow = "indexed-dash-compat" if dash else "legacy-resource-compat"
+            env = dict(PATH=folder + os.pathsep + os.defpath, TMPDIR=folder, CASE="ok",
+                       CALLS=str(calls), ANDROID_SERIAL="emulator-5554",
+                       GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                       GITHUB_REPOSITORY="owner/repo", GITHUB_JOB="device",
+                       GITHUB_WORKFLOW_REF=f"owner/repo/.github/workflows/{workflow}.yml@refs/pull/42/merge",
+                       PORT="18726" if dash else "0",
+                       MOCK_API=api, CI_EXPECTED_API=api, CI_PREFLIGHT_DIR=folder,
+                       DIR_RC=str(dir_rc), GUEST_RC=str(guest_rc))
+            cmd = ["bash", str(ROOT / "scripts/ci-isolate-emulator.sh")]
+            result = subprocess.run(cmd + (["dash-fixture"] if dash else []), cwd=root, env=env,
+                                    capture_output=True, timeout=10)
+            self.assertIn(b'"preflight": "READY_FOR_FENCE"', result.stderr)
+            self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+            self.assertEqual(b"Verified clean offline emulator" in result.stdout, accepted)
+            self.assertNotIn(b"PRIVATE_PAYLOAD", result.stdout + result.stderr)
+            if not accepted:
+                self.assertIn(b"refusing to install/launch", result.stderr)
+            return calls.read_text().splitlines(), result.stderr
+
+    def test_real_phase_order_and_shell_framing(self):
+        for api, eol, phases in (("19", b"\r\r\n", V4 + V6_ABSENT), ("21", b"\r\n", V4 + V6),
+                                  ("28", b"\n", V4 + V6), ("30", b"\n", V4 + V6)):
+            with self.subTest(api=api):
+                warning = WARNING if api == "19" else b""
+                self.assertEqual(self.probe((warning + phases + OK + EXIT).replace(b"\n", eol),
+                                            (warning + DIR).replace(b"\n", eol),
+                                            api=api, dash=api == "21", accepted=True)[0], ["push", "fence"])
+
+    def test_complete_ordered_families_required(self):
+        create, rules, verify = V4.splitlines(keepends=True)
+        for phases in (b"", V6, V4, V6_ABSENT, V4 + V6_ABSENT + V6_ABSENT,
+                       V4 + V6 + V6_ABSENT, V4 + V6_ABSENT + V6, create, create + rules, rules + verify, create + verify,
+                       create + create + rules + verify, rules + create + verify,
+                       V6 + V4, V4 + V4, V4 + V6 + V6, V4 + V6.splitlines(keepends=True)[0],
+                       V4 + V6.replace(b":rules", b":create"), V4 + V6[:-1],
+                       V4.replace(b":verify", b":verif"), V4.replace(b":rules", b":ru\rles"),
+                       V4 + WARNING, V4 + b"REBILI_XT_RC=4\n"):
+            with self.subTest(phases=phases):
+                self.assertEqual(self.probe(phases + OK + EXIT)[0], ["push", "fence"])
+
+    def test_guard_must_be_unique_ordered_and_final(self):
+        for raw in (OK + BAD + EXIT, OK + EXIT + BAD, OK + OK + EXIT, OK + EXIT + EXIT,
+                    EXIT + OK, OK, EXIT, b"", OK + EXIT + b"PRIVATE_PAYLOAD\n",
+                    b"PRIVATE_PAYLOAD\n" + OK + EXIT, OK + WARNING + EXIT, OK + EXIT + WARNING,
+                    OK + EXIT + b"\n", OK + EXIT[:-1], OK.replace(b"GUARD", b"GU\rARD") + EXIT,
+                    OK + EXIT.replace(b"=0", b"=\r0"), OK + EXIT + b"\x00", b"REBILI_XT_RC=4\n" + OK + EXIT):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.probe(V4 + V6_ABSENT + raw)[0], ["push", "fence"])
+        self.assertEqual(self.probe(WARNING * 180 + V4 + V6_ABSENT + OK + EXIT)[0], ["push", "fence"])
+        self.assertEqual(self.probe(guest_rc=1)[0], ["push", "fence"])
+        _, err = self.probe(V4 + b"REBILI_XT_RC=4\n" + BAD, guest_rc=1)
+        self.assertIn(b"REBILI_XT_RC=4", err)
+        self.assertIn(BAD, err)
+
+    def test_actual_guest_payload_proves_ipv6_switch(self):
+        # Execute the actual guest body with the existing firewall stand-ins.
+        # Only the /proc directory path is replaced in the isolated fixture;
+        # production has no environment override for kernel IPv6 presence.
+        payload = (ROOT / "scripts/ci-isolate-emulator.sh").read_text().split(
+            "<<'GUEST'\n", 1)[1].split("\nGUEST\n", 1)[0]
+        standins = (ROOT / "scripts/test-ci-isolate-emulator.sh").read_text().split(
+            "<<'MOCK'\n", 1)[1].split("\nMOCK\n", 1)[0]
+        self.assertEqual(payload.count("/proc/sys/net/ipv6"), 1)
+        for ipv6 in (False, True):
+            for fixture_port in ("0", "18726"):
+                with self.subTest(ipv6=ipv6, fixture_port=fixture_port), tempfile.TemporaryDirectory() as d:
+                    root = Path(d)
+                    kernel = root / "ipv6"
+                    if ipv6:
+                        kernel.mkdir()
+                    env = dict(PATH=os.defpath, TEST_TMP=d, CASE="offline", ARG=fixture_port)
+                    guest = subprocess.run(["/bin/sh", "-c", standins + "\n" +
+                        payload.replace("/proc/sys/net/ipv6", str(kernel)), "fixture", fixture_port],
+                        cwd=root, env=env, capture_output=True, timeout=5)
+                    self.assertEqual(guest.returncode, 0, guest.stderr)
+                    expected = V4 + (V6 if ipv6 else V6_ABSENT) + OK + EXIT
+                    self.assertEqual(guest.stdout + EXIT, expected)
+                    self.assertEqual(guest.stderr, b"")
+                    calls = (root / "calls").read_text()
+                    self.assertEqual("ip6tables -N REBILI_QA_OUT" in calls, ipv6)
+                    self.assertEqual("iptables -A REBILI_QA_OUT -p tcp -d 10.0.2.2 --dport 18726 -j ACCEPT" in calls,
+                                     fixture_port == "18726")
+                    self.assertEqual(self.probe(expected, dash=fixture_port == "18726", accepted=True)[0],
+                                     ["push", "fence"])
+
+    def test_private_directory_receipt_before_push(self):
+        for raw in (b"", DIR + DIR, DIR + b"PRIVATE_PAYLOAD\n", DIR.replace(b"DIR", b"D\rIR"), DIR + EXIT):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.probe(directory=raw)[0], [])
+        self.assertEqual(self.probe(dir_rc=1)[0], [])
+        self.assertEqual(self.probe(dir_err=b"PRIVATE_PAYLOAD\n")[0], [])
 
 
 if __name__ == '__main__':
