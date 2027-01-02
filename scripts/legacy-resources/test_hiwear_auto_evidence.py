@@ -322,7 +322,33 @@ run_suite "$1" "$2"
                     raw.replace("recommend","menu"),raw.replace("score=79,9 late=0","score=990,30 late=1")):
             self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(bad,suite,"21"))
         self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(raw,suite,"28"))
-        self.assertNotIn("originBracket=",hiwear_auto_failure_diagnostic(raw.replace("round recommend","square recommend"),"hiwear-auto-square","21"))
+        square=raw.replace("round recommend","square recommend")
+        self.assertIn(suffix,hiwear_auto_failure_diagnostic(square,"hiwear-auto-square","21"))
+        self.assertNotIn(suffix,hiwear_auto_failure_diagnostic(square.replace("480,800","240,240"),"hiwear-auto-square","21"))
+        with self.assertRaises(ValueError):verify_result(square,"21","hiwear-auto-square","180")
+
+        digest="a"*64
+        receipt=(f"INSTRUMENTATION_STATUS: stream=\nHIWEAR_AUTO square-180 menu w=480 h=800 physicalDpi=160 dpi=288 "
+                 f"native=0 logical=0 window=110 x=70 y=400 strokes=0 title={digest} first={'b'*64} "
+                 f"touch={'c'*64} after={'d'*64} titleInk=64,240,142,257 touchInk=63,391,118,410 "
+                 "requests=2 warningAck=0 warningProbes=0\nINSTRUMENTATION_STATUS_CODE: 0\n")
+        anchor=" menuOrigin=110,"+digest+";"+geometry+";"+geometry
+        paired=receipt+square.replace(suffix,suffix+anchor)
+        diag=lambda raw,api="21":hiwear_auto_failure_diagnostic(raw,"hiwear-auto-square",api)
+        self.assertIn(suffix+anchor,diag(paired))
+        with self.assertRaises(ValueError):verify_result(paired,"21","hiwear-auto-square","180")
+        for bad in (paired.replace(receipt,""),receipt+paired,paired.replace("title="+digest,"title="+"0"*64),
+                    paired.replace("window=110 x=","window=109 x="),paired.replace("menuOrigin=110","menuOrigin=132"),
+                    paired.replace("INSTRUMENTATION_STATUS_CODE: 0","INSTRUMENTATION_STATUS_CODE: 1"),
+                    paired.replace(suffix,""),paired.replace(anchor,anchor+anchor),
+                    paired.replace(anchor,anchor.replace("73,259","PRIVATE",1)),
+                    paired.replace(anchor,anchor.replace(",407,565",",407,240",1)),
+                    paired.replace("late=0","late=1"),paired.replace("requests=2","requests=4"),
+                    paired.replace("window=132 area","window=133 area")):
+            self.assertNotIn("menuOrigin=",diag(bad))
+        for api in ("19","28"):
+            self.assertNotIn("menuOrigin=",diag(paired,api))
+        self.assertNotIn("menuOrigin=",hiwear_auto_failure_diagnostic(paired.replace("square","round"),suite,"21"))
 
     def test_only_fixed_geometry_in_exact_primary_failure_is_reported(self):
         badge=("HIWEAR_AUTO_BADGE round later physical=480,800 profile=480,728 origin=0,24 "

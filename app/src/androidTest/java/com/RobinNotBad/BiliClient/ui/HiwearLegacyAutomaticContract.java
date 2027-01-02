@@ -670,6 +670,7 @@ final class HiwearLegacyAutomaticContract {
             System.arraycopy(geometry,0,meta,8,21);
             return new RejectedTitle(meta,target.mask.clone(),pixels);
         }
+        int window(){return metadata[1];}
         void save(File files,String shape)throws Exception{
             File dir=new File(files,"hiwear-auto");
             File out=new File(dir,"hiwear-auto-"+shape+"-180-rejected.bin");
@@ -689,14 +690,31 @@ final class HiwearLegacyAutomaticContract {
     }
     // END REJECTED TITLE PAIR
     private OfflineFeedDeviceEvidence.EntryTarget acceptedMenu;
+    // Fixed-size references from the already-accepted Menu screenshot, not a new capture.
+    private int[] menuBefore,menuAfter;
+    private String menuTitleSha;
+    private int menuWindow=-1;
+    private boolean squareOriginCase(){
+        return Build.VERSION.SDK_INT==21&&!round&&physical.widthPixels==480&&physical.heightPixels==800;
+    }
+    private String menuOrigin(TitleProbe proof){
+        if(!squareOriginCase()||proof.originBracket.isEmpty()||proof.rejected==null
+                ||menuBefore==null||menuAfter==null||menuTitleSha==null
+                ||menuWindow<0||menuWindow==proof.rejected.window())return "";
+        try{return " menuOrigin="+menuWindow+","+menuTitleSha+";"+TitleProbe.numbers(menuBefore)
+                +";"+TitleProbe.numbers(menuAfter);}
+        catch(RuntimeException|OutOfMemoryError ignored){return "";}
+    }
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph){
         return realFrame(o,glyph,null);
     }
     private Bitmap realFrame(Owned o,OfflineFeedDeviceEvidence.EntryTarget glyph,TitleProbe proof){
-        // At most six bracket attempts after the already accepted API21
-        // round Menu. Reuse both existing owner reads around this screenshot.
+        // For API21 round keep the prior Recommend-only probe. For 480x800 API21
+        // square compare accepted Menu with rejected Recommend. At most six per
+        // title phase, only during the two existing same-owner reads.
         // The original score, ownership and title deadline remain authoritative.
-        TitleProbe origin=proof!=null&&acceptedMenu!=null&&round&&Build.VERSION.SDK_INT==21
+        TitleProbe origin=proof!=null&&Build.VERSION.SDK_INT==21
+                &&((acceptedMenu!=null&&round)||squareOriginCase())
                 &&proof.originAttempts<6?proof:null;
         if(origin!=null)origin.originAttempts++;
         if(proof!=null){proof.beforeOrigin=null;proof.afterOrigin=null;}
@@ -764,7 +782,13 @@ final class HiwearLegacyAutomaticContract {
                     try{
                         if(SystemClock.uptimeMillis()>=titleDeadline){titleProof.lateFrame();break;}
                         titleSha=save(phase,"title",shot);titleInk=rect(g.ink);
-                        if(Build.VERSION.SDK_INT==21&&"menu".equals(phase))acceptedMenu=g;
+                        if(Build.VERSION.SDK_INT==21&&"menu".equals(phase)){
+                            acceptedMenu=g;
+                            if(squareOriginCase()&&titleProof.beforeOrigin!=null&&titleProof.afterOrigin!=null){
+                                menuBefore=titleProof.beforeOrigin;menuAfter=titleProof.afterOrigin;
+                                menuWindow=o.window;menuTitleSha=titleSha;
+                            }
+                        }
                     }finally{shot.recycle();}
                     break;
                 }
@@ -785,7 +809,7 @@ final class HiwearLegacyAutomaticContract {
             }
             throw new AssertionError("HIWEAR_AUTO_TITLE "+shape+" "+phase
                 +" physical="+physical.widthPixels+","+physical.heightPixels+" "+titleProof.values()
-                +" warning="+warningAck+","+warningProbes+titleProof.control+titleProof.originBracket);
+                +" warning="+warningAck+","+warningProbes+titleProof.control+titleProof.originBracket+menuOrigin(titleProof));
         }
         step(phase+"-button");
         Owned fixed=owner[0];
