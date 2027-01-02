@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 from contextlib import redirect_stdout
 from io import StringIO
@@ -63,7 +64,8 @@ class StandardContracts(unittest.TestCase):
                     "favoriteSubscriptionCardScrollsAndOpens",
                     "watchLaterMenuOptionsAreReachable", "watchLaterMenuRetiresOnlyRemovedItem",
                     "crownPagingRespectsTheOwnedListAndInitialLoad",
-                    "notificationSettingsOptInViaActualTouch", "playerMoreSortViaActualSettingsAndDrag",
+                    "notificationSettingsOptInViaActualTouch", "settingsHomeLayoutUsesActualSearchAndTouch",
+                    "playerMoreSortViaActualSettingsAndDrag",
                     "settingsCrownAdjustsOnlyFocusedSoftwareGain",
                     "switchingEpisodeNeverWritesToPreviousCommentTarget",
                     "defaultGridRefreshesAccountOwnedBadges", "legacyMenuRefreshesAccountOwnedBadges")}
@@ -81,6 +83,54 @@ class StandardContracts(unittest.TestCase):
                                  lane in ("round-watch", "small-phone"))
                 self.assertEqual(PKG + "PrivateNicknameDeviceTest#longNicknameMovesWithoutEllipsisAndRebindResets" in required,
                                  lane == "round-watch")
+
+    def test_home_editor_must_execute_in_every_standard_report(self):
+        editor = PKG + "UiSmokeTest#settingsHomeLayoutUsesActualSearchAndTouch"
+        for lane in LANES:
+            with TemporaryDirectory() as tmp:
+                report = Path(tmp)
+                contract = materialize(device(lane), ENV, False, report / "policy.json")
+                policy = json.loads(contract.read_text(encoding="utf-8"))
+                self.assertIn(editor, policy["required_methods"])
+                self.assertNotIn(editor, policy["allowed_skips"])
+                for outcome in ("pass", "missing", "skipped"):
+                    with self.subTest(lane=lane, outcome=outcome):
+                        # Synthetic replay: satisfy every unrelated required method and include all
+                        # pre-existing permitted skips. Change only the new editor method's evidence.
+                        suite = ET.Element("testsuite")
+                        skipped = 0
+                        for method in policy["required_methods"] + list(policy["allowed_skips"]):
+                            if method == editor and outcome == "missing":
+                                continue
+                            cls, name = method.split("#")
+                            row = ET.SubElement(suite, "testcase", classname=cls, name=name, time="0.01")
+                            if method in policy["allowed_skips"] or (method == editor and outcome == "skipped"):
+                                ET.SubElement(row, "skipped")
+                                skipped += 1
+                        suite.set("tests", str(len(suite)))
+                        suite.set("failures", "0")
+                        suite.set("errors", "0")
+                        suite.set("skipped", str(skipped))
+                        ET.ElementTree(suite).write(report / "TEST-ui-smoke.xml", encoding="utf-8")
+                        proc = subprocess.run([sys.executable, "-B", str(UI / "make-report.py"),
+                                               "--report-dir", str(report), "--device-id", lane,
+                                               "--contract", str(contract)],
+                                              capture_output=True, text=True)
+                        status = json.loads((report / "status.json").read_text(encoding="utf-8"))
+                        self.assertTrue(status["counts_known"])
+                        self.assertEqual(status["executed"], len(suite) - skipped)
+                        if outcome == "pass":
+                            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                            self.assertEqual(status["result"], "PASS")
+                            self.assertTrue(status["evidence_valid"])
+                        else:
+                            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                            self.assertEqual(status["result"], "INFRA_FAILED")
+                            self.assertFalse(status["evidence_valid"])
+                            self.assertIn("methods not executed: " + editor, status["infra_reason"])
+                            if outcome == "skipped":
+                                self.assertIn("unapproved skips: " + editor, status["infra_reason"])
+                                self.assertIn(editor, status["skipped_methods"])
 
     def test_dynamic_compose_picker_is_required_in_standard_round_wear_only(self):
         picker = {PKG + "BuiltinImagePickerDeviceTest#returnsLocalSingleAndMultipleImagesWithoutASystemPicker",
