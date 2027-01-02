@@ -99,20 +99,21 @@ def _guest_out(value: str) -> str:
 
 
 class PlannerSourceBindingTests(unittest.TestCase):
-    def test_real_source_inventory_matches_21_classes_98_methods_41_required_1_skip(self):
+    def test_real_source_inventory_matches_21_classes_99_methods_42_required_1_skip(self):
         mono = discover_monolithic_inventory(ROOT)
         self.assertEqual(len(mono["classes"]), 21)
-        self.assertEqual(len(mono["expected_methods"]), 98)
-        self.assertEqual(len(mono["required_methods"]), 41)
+        self.assertEqual(len(mono["expected_methods"]), 99)
+        self.assertEqual(len(mono["required_methods"]), 42)
         self.assertEqual(len(mono["allowed_skips"]), 1)
+        self.assertIn("com.RobinNotBad.BiliClient.ui.UiSmokeTest#settingsHomeLayoutUsesActualSearchAndTouch", mono["required_methods"])
         self.assertIn("com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke", mono["allowed_skips"])
 
     def test_both_topologies_preserve_exact_100_percent_methods_gates_and_evidence(self):
         cand = make_candidate()
         recipe = "f" * 64
         expected_counts = {
-            "3shard": {"round-core": 64, "round-hiwear": 6, "round-media": 28},
-            "4shard": {"round-smoke": 34, "round-ui": 30, "round-hiwear": 6, "round-media": 28},
+            "3shard": {"round-core": 65, "round-hiwear": 6, "round-media": 28},
+            "4shard": {"round-smoke": 35, "round-ui": 30, "round-hiwear": 6, "round-media": 28},
         }
         for topo, counts in expected_counts.items():
             with self.subTest(topology=topo):
@@ -125,7 +126,7 @@ class PlannerSourceBindingTests(unittest.TestCase):
                     {lid: len(s["expected_methods"]) for lid, s in plan["shards"].items()},
                     counts,
                 )
-                self.assertEqual(sum(counts.values()), 98)
+                self.assertEqual(sum(counts.values()), 99)
                 for s in plan["shards"].values():
                     self.assertLess(s["timeout_seconds"], 1650)
                 grp = policy["shard_groups"][SHARD_GROUP_ID]
@@ -769,8 +770,8 @@ class DotCounterexamplesAndEndToEndTests(unittest.TestCase):
                 self.assertFalse(verdict["replace_existing_gate"])
                 grp = verdict["shard_groups"][SHARD_GROUP_ID]
                 self.assertEqual(grp["status"], "PASS")
-                self.assertEqual(grp["expected_total_methods"], 98)
-                self.assertEqual(grp["observed_total_methods"], 98)
+                self.assertEqual(grp["expected_total_methods"], 99)
+                self.assertEqual(grp["observed_total_methods"], 99)
                 self.assertEqual(grp["distinct_guests"], expected_shard_guests)
                 self.assertEqual(grp["distinct_apk_pairs"], 1)
                 self.assertEqual(grp["observed_skips"], ["com.RobinNotBad.BiliClient.ui.UiSmokeTest#rotationSmoke"])
@@ -799,7 +800,7 @@ class DotCounterexamplesAndEndToEndTests(unittest.TestCase):
                 self.assertEqual(cli_out["monolithic_vs_sharded"]["comparison"], "EQUIVALENT_PASS")
                 md = render_markdown_summary(res)
                 self.assertIn("EQUIVALENT_PASS", md)
-                self.assertIn("98/98", md)
+                self.assertIn("99/99", md)
 
     def test_pre_apk_infra_retry_pass_exhausted_and_same_guest_blocked(self):
         _, _, _, res_ok, art_ok, _ = self._run_scenario(
