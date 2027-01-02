@@ -462,6 +462,7 @@ public class MenuActivity extends BaseActivity {
     @Override
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
         if (wheelMenu != null && !wheelClosing
+                && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this)
                 && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) {
             int mode = normalizeCrownMode(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, CROWN_MODE_OFF));

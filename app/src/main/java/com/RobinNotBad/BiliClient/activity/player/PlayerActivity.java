@@ -8576,8 +8576,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)) {
             if (qookieLocked) return true;
-            //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
-            if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
+            //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）。
+            //与全局表冠适配开关一致：用户关闭表冠后不再滚动。
+            if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()
+                    && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this)) {
                 float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
                 if (axis != 0f && qookieHud.onCrownScroll(axis)) return true;
             }

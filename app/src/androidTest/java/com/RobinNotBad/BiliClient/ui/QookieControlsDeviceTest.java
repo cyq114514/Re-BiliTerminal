@@ -47,7 +47,7 @@ public class QookieControlsDeviceTest {
                     List<Target> targets = targets(hud);
                     if (step == 0) assertOpeningTargets(targets);
                     assertFalse("The menu may not lose every touch target during scroll", targets.isEmpty());
-                    assertTrue(hud.onCrownScroll(-0.125f));
+                    assertTrue(hud.onCrownScroll(0.125f));
                 }
                 hud.setLocked(true);
                 assertFalse(hud.isMoreOpened());
@@ -107,7 +107,7 @@ public class QookieControlsDeviceTest {
                     edgeTapped |= target.edge;
                     last = target;
                 }
-                scenario.onActivity(activity -> assertTrue(hud[0].onCrownScroll(-0.5f)));
+                scenario.onActivity(activity -> assertTrue(hud[0].onCrownScroll(0.5f)));
             }
             for (int i = 0; i < tested.length; i++) {
                 assertTrue("Scroll never exposed action " + DEFAULT_ACTIONS[i], tested[i]);

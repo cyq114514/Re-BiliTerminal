@@ -74,9 +74,10 @@ public class QookiePlayerStateTest {
         try {
             hud.setMoreOpened(true);
             // Explicitly selecting 70% scales raw pulses continuously, not rounded row steps.
+            // Crown direction: axis>0 moves More forward (same convention as RoundMorePage).
             float[] expected = {0.7f, 1.4f, 1.75f};
             int pulse = 0;
-            for (float axis : new float[]{-1f, -1f, -0.5f}) {
+            for (float axis : new float[]{1f, 1f, 0.5f}) {
                 MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
                 pointer.id = 0;
                 MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
