@@ -47,3 +47,5 @@ python3 -B scripts/ui_shards/cli.py shadow-compare \
 
 - 本模块当前处于本地实现与宿主故障注入阶段，**真实 GitHub Actions Android 模拟器上的分片执行、真实设备耗时、真实 HiWear/Clannad/Watch Later/OfflineFeed 设备产物采集与 10 轮同构稳定性对照均为 `NOT RUN`**；
 - 生产 `.github/workflows/ci.yml` 及原整套 `round-watch` 门禁保持完全不变。
+
+十轮真实试验的[冻结产物、独立消费、测量与阻塞清单](TEN_ROUND_PILOT.md)。旁路输入核对不接入现有门禁，匹配不代表已运行设备。
