@@ -58,10 +58,11 @@ public final class HiwearAccountVisualEvidence {
     // Last rejected same-owner registry pair; retain only existing samples.
     private PointerWindow manualFirstFocus,manualSecondFocus;
     private boolean enteredAccount;
+    private boolean refreshedStaleObserver;
     private int outgoingWindow=-1;
-    private String returnProbe;
+    private String returnProbe,returnContrast;
     private boolean onlyRegistry;
-    public void returnFailure(UiAutomation ui,Activity a,Activity retired,AssertionError original){
+    public void returnFailure(UiAutomation ui,Activity a,Activity retired,AssertionError original,String tag){
         if(!onlyRegistry||Build.VERSION.SDK_INT!=30||!enteredAccount||manualPin==null||failedCaptured||
                 !"tap-notice-attachment".equals(stage)||!"root-or-focus".equals(manualRejection)||
                 manualRegistryAccepted!=0||manualRegistryAttempts<=0||manualRegistryAttempts!=manualRegistryFailed||
@@ -72,7 +73,10 @@ public final class HiwearAccountVisualEvidence {
         if(frames.length==0||!getClass().getName().equals(frames[0].getClassName())||
                 !"awaitOwner".equals(frames[0].getMethodName()))return;
         returnProbe=HiwearReturnProbe.read(ui,a,manualPin.decor,manualPin.token,manualPin.window,
-                outgoingWindow,manualFirstFocus.geometry,manualSecondFocus.geometry,retired);
+                outgoingWindow,manualFirstFocus.geometry,manualSecondFocus.geometry,retired,tag);
+        if(HiwearReturnProbe.FULL_OVERLAP.equals(returnProbe))
+            returnContrast=HiwearReturnProbe.contrast(ui,a,manualPin.decor,manualPin.token,manualPin.window,
+                    outgoingWindow,manualFirstFocus.geometry,manualSecondFocus.geometry,retired,tag);
     }
     public void rememberOutgoingWindow(int id){outgoingWindow=id;}
     public void stage(String stage){
@@ -154,8 +158,11 @@ public final class HiwearAccountVisualEvidence {
                     String witness=returnIdentity(outgoingWindow,manualPin.window,dm.widthPixels,dm.heightPixels,
                             manualFirstFocus.geometry,manualSecondFocus.geometry);
                     if(witness!=null)note("manual-return-identity "+witness);
-                    if("square-100".equals(tag)&&"account-above".equals(witness)&&returnProbe!=null)
+                    if(HiwearReturnProbe.noticeProfile(tag)&&"account-above".equals(witness)&&returnProbe!=null){
                         note("manual-return-probe "+returnProbe);
+                        if(HiwearReturnProbe.FULL_OVERLAP.equals(returnProbe)&&returnContrast!=null)
+                            note("manual-return-contrast "+returnContrast);
+                    }
                 }
             }catch(Throwable unavailable){/* leave the original failure intact */}
         }
@@ -643,6 +650,23 @@ public final class HiwearAccountVisualEvidence {
             samples++;counts[lastOwnerProbe.ordinal()]++;
             if(id>=0&&last==id&&beforeManualDeadline(a,end))return id;
             last=id;
+            if(id<0&&!refreshedStaleObserver&&Build.VERSION.SDK_INT==30&&manualNoticeStage(a)
+                    &&enteredAccount&&manualPin!=null&&manualRegistryAccepted==0
+                    &&lastOwnerProbe==OwnerProbe.REGISTRY&&"root-or-focus".equals(manualRejection)
+                    &&"1,1,true,true,false".equals(manualFocusFields(manualFirstFocus))
+                    &&"1,1,true,true,false".equals(manualFocusFields(manualSecondFocus))){
+                // Only the retired account above the pinned announcement qualifies.
+                // A new subscription is never evidence of a visible owner.
+                android.util.DisplayMetrics dm=new android.util.DisplayMetrics();
+                a.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                if("account-above".equals(returnIdentity(outgoingWindow,manualPin.window,
+                        dm.widthPixels,dm.heightPixels,manualFirstFocus.geometry,manualSecondFocus.geometry))
+                        &&beforeManualDeadline(a,end)){
+                    refreshedStaleObserver=true;
+                    if(HiwearWindowObserver.refresh(runner.getUiAutomation()))
+                        ownerNote("API30 stale-observer refreshed once");
+                }
+            }
             if(decorWindow(a)<0&&Build.VERSION.SDK_INT==28)Api28DebugWarning.acknowledge(runner);
             SystemClock.sleep(90);
         }

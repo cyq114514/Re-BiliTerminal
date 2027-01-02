@@ -19,22 +19,237 @@ MEDIA = UI | {"player-media", "player-performance", "cache-resume", "live-routes
 APP = "app/src/main/java/com/RobinNotBad/BiliClient/"
 ACTIVITY = APP + "activity/"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
+GOVERNANCE_BASENAMES = frozenset({"agents.md", "contributing.md", "design.md", "codenames.md"})
+
+# Planning-only mapping of every scope to expected workflows, lanes, receipts and
+# automation status. Every entry carries execution_status="NOT_RUN" and never
+# represents an executed or passing test result.
+SCOPE_EVIDENCE = {
+    "repo-config-security": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "ci-scope-advisory.yml"],
+        "lanes": ["checks", "scope"],
+        "required_receipts": ["check-repo.sh", "validate-ci.sh", "check-tests.sh", "check-links.sh",
+                              "test_ci_stopgap_contract.py", "test_release_lookup.py"],
+    },
+    "debug-build": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml"],
+        "lanes": ["build"],
+        "required_receipts": ["Re-BiliTerminal-debug", "ci-debug-subject.json", "verify-ijk-package.py"],
+    },
+    "android-lint-api": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "UNAUTOMATED_MANUAL_REQUIRED",
+        "workflows": ["ci.yml"],
+        "lanes": ["unit-test (LegacyApiGuardTest only; lintDebug not executed)"],
+        "required_receipts": ["LegacyApiGuardTest", "lintDebug-report (not automated)"],
+    },
+    "jvm": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml"],
+        "lanes": ["unit-test"],
+        "required_receipts": ["unit-test-results", "TEST-*.xml"],
+    },
+    "site-checks": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_METADATA_ONLY",
+        "workflows": ["ci.yml"],
+        "lanes": ["checks (site scripts)", "manual/release deploy-site & pages-deploy"],
+        "required_receipts": ["check-links.sh", "scripts/site/assemble.sh", "node scripts/test-console.mjs (not wired on PR)"],
+    },
+    "content-browsing": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "recommend-card-layout.yml", "myspace-kitkat.yml", "kitkat-pull-refresh.yml"],
+        "lanes": ["round-watch", "small-phone", "recommend-api19-square", "recommend-api30-round", "myspace-kitkat"],
+        "required_receipts": ["ui-report-* (status.json + method-contract.json + TEST-ui-smoke.xml)",
+                              "recommend-cards-api*", "ci_pair binding"],
+    },
+    "social-reply": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "legacy-resource-compat.yml"],
+        "lanes": ["round-watch", "small-phone", "square-watch", "standard-phone", "legacy-api19/21/28"],
+        "required_receipts": ["ui-report-*", "legacy-resources terminal transcripts"],
+    },
+    "account-session": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "legacy-resource-compat.yml"],
+        "lanes": ["unit-test", "round-watch", "small-phone", "legacy-api19/21/28"],
+        "required_receipts": ["unit-test-results", "ui-report-*", "HiwearAccount/ProfileLogin receipts"],
+    },
+    "settings-migration": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["settings-acceptance.yml"],
+        "lanes": ["settings-19-legacy-square", "settings-21-phone", "settings-28-round", "settings-30-square"],
+        "required_receipts": ["settings-pair-binding.json", "settings-pair-apk-sha256.txt",
+                              "settings-evidence/results.txt", "settings-evidence/diff/summary.json"],
+    },
+    "watch-ui": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "watch-video-picker.yml", "legacy-resource-compat.yml"],
+        "lanes": ["round-watch", "square-watch", "watch-video-picker"],
+        "required_receipts": ["ui-report-round-watch-*", "ui-report-square-watch-*",
+                              "method-contract.json", "emulator-preflight-*.json"],
+    },
+    "visual-regression": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "visual-contract-selftest.yml", "settings-acceptance.yml", "recommend-card-layout.yml"],
+        "lanes": ["round-watch", "square-watch", "small-phone", "standard-phone", "visual-contract-selftest"],
+        "required_receipts": ["ui-report-* screenshots + status.json", "settings-evidence/diff/summary.json",
+                              "recommend-evidence/*"],
+    },
+    "player-media": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "indexed-dash-compat.yml", "short-video-legacy.yml", "animeko-playback-acceptance.yml"],
+        "lanes": ["round-watch", "small-phone", "indexed-dash-api19/21/28", "short-video-api19/21/28", "animeko"],
+        "required_receipts": ["DASH AU/CORE terminal receipts", "short-video pair + terminal transcripts",
+                              "verify-ijk-package.py", "ui-report-*"],
+    },
+    "cache-resume": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "indexed-dash-compat.yml", "short-video-legacy.yml"],
+        "lanes": ["cache-pilot (API26)", "indexed-dash-api19/21/28", "short-video-api19/21/28"],
+        "required_receipts": ["cache-pilot verdict (270MiB PREFIX_ONLY + normal-resume + dash-cache)",
+                              "ci-debug-subject.json"],
+    },
+    "live-routes": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "UNAUTOMATED_MANUAL_REQUIRED",
+        "workflows": ["ci.yml", "legacy-resource-compat.yml"],
+        "lanes": ["unit-test", "manual/device live-recovery-qa"],
+        "required_receipts": ["unit-test-results", "manual live relay/resync verification (not automated)"],
+    },
+    "bangumi-sources": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["animeko-playback-acceptance.yml", "ci.yml"],
+        "lanes": ["unit-test", "animeko-playback-acceptance"],
+        "required_receipts": ["unit-test-results", "animeko playback acceptance receipt"],
+    },
+    "compat-matrix": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "PLANNED_AUTOMATED_PARTIAL",
+        "workflows": ["ci.yml", "legacy-resource-compat.yml", "indexed-dash-compat.yml",
+                      "short-video-legacy.yml", "settings-acceptance.yml", "recommend-card-layout.yml"],
+        "lanes": ["round-watch (API30)", "square-watch (API30)", "small-phone (API26)",
+                  "standard-phone (API29)", "API19/21/28 legacy & DASH/short-video"],
+        "required_receipts": ["4-device ui-report-*", "emulator-preflight-*.json", "API19/21/28 transcripts"],
+    },
+    "player-performance": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "UNAUTOMATED_MANUAL_REQUIRED",
+        "workflows": ["ci.yml", "indexed-dash-compat.yml"],
+        "lanes": ["manual/device perf benchmark (shadow only)"],
+        "required_receipts": ["bounded startup/frame/audio-clock timings (manual review required)"],
+    },
+    "unsigned-release": {
+        "execution_status": "NOT_RUN",
+        "automation_status": "UNAUTOMATED_MANUAL_REQUIRED",
+        "workflows": ["ci.yml"],
+        "lanes": ["manual/RC unsigned assembleRelease + resource smoke (not run on ordinary PR)"],
+        "required_receipts": ["unsigned APK SHA256", "aapt2 tutorial resource smoke (>=6)",
+                              "verify-ijk-package.py armeabi-v7a"],
+    },
+}
+
+_MEDIA_PREFIXES = (
+    "ijkplayer-java/", APP + "service/dash/", ACTIVITY + "player/", ACTIVITY + "music/",
+    ACTIVITY + "video/shortvideo/", ACTIVITY + "video/local/", ACTIVITY + "live/",
+    APP + "util/audio/", "scripts/dash-core-qa/", "scripts/ijk-api19/", "scripts/live-recovery-qa/",
+)
+_MEDIA_FILES = {
+    APP + "service/DashPlaybackProxy.java", APP + "service/DashQueueTransfer.java",
+    APP + "service/AudioPlayerService.java", APP + "service/AudioAbLoop.java",
+    APP + "service/LatestAudioWork.java", APP + "api/PlayerApi.java",
+    APP + "api/ShortVideoFeedApi.java", APP + "util/IjkBackend.java",
+    APP + "util/RoundPlayerUi.java", APP + "util/AudioTrackPicker.java",
+    APP + "util/AudioProgressStore.java",
+}
+_CACHE_PREFIXES = (
+    APP + "helper/sql/", APP + "service/Download", APP + "service/AudioCache",
+    APP + "util/AudioCache", APP + "util/Download",
+)
+_CACHE_FILES = {
+    APP + "service/AuCachePolicy.java", APP + "helper/CustomGlideModule.java",
+    ACTIVITY + "DownloadActivity.java", APP + "util/CompletedDownload.java",
+    APP + "util/GlideImageCacheCleaner.java", APP + "util/GlideUtil.java",
+    APP + "util/ImageCacheBudget.java",
+}
+_SHARED_FILES = {
+    "settings.gradle", "settings.gradle.kts", "gradlew", "gradlew.bat", "gradle.properties",
+    "app/proguard-rules.pro", "app/src/main/AndroidManifest.xml",
+    "app/src/debug/AndroidManifest.xml", "app/src/androidTest/AndroidManifest.xml",
+    APP + "BiliTerminal.java", APP + "ErrorCatch.java",
+    ACTIVITY + "reply/ReplyFragment.java",
+}
+_SHARED_PREFIXES = (
+    "gradle/", "DanmakuFlameMaster/", "brotlij/", "app/src/main/res/",
+    "app/src/main/cpp/", "app/src/main/jniLibs/", "app/src/debug/", "app/libs/",
+    APP + "util/", APP + "ui/", APP + "adapter/", ACTIVITY + "base/",
+)
+
+
+def is_canonical_path(path):
+    """Accept only clean relative POSIX paths; fail closed on traversal or control chars."""
+    if not isinstance(path, str) or not path or len(path) > 4096:
+        return False
+    if path.startswith("/") or path.endswith("/") or "\\" in path:
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return False
+    parts = path.split("/")
+    return all(part and part not in {".", ".."} for part in parts)
+
+
+def is_governance_path(path):
+    """Governance/CI contract files always override directory and Markdown narrowing."""
+    if not is_canonical_path(path):
+        return False
+    lower = path.lower()
+    base = lower.rsplit("/", 1)[-1]
+    return (lower == "docs/ci-visual-contract.md"
+            or lower.startswith("docs/development/")
+            or base in GOVERNANCE_BASENAMES
+            or path.startswith((".github/", ".codebuddy/",
+                                "scripts/ci_scope/", "scripts/ci_verdict/",
+                                "scripts/ci_release_guard/")))
+
+
+def is_plain_doc_path(path):
+    """Ordinary Markdown only; governance and non-canonical paths are excluded."""
+    if not is_canonical_path(path) or is_governance_path(path):
+        return False
+    return (path.startswith("docs/") or path in {"readme.md", "README.md"}) and path.lower().endswith(".md")
 
 
 def path_scope(path):
+    if not is_canonical_path(path):
+        return "ambiguous-path", ALL
+    if is_governance_path(path):
+        return "ci-or-governance", ALL
     # Only narrow well-understood paths. Watch fixtures are not equivalent to devices.
     if path.startswith(("site/", "netlify/", "scripts/site/")) or path == "netlify.toml":
         return "site", {"site-checks"}
-    if path in {"AGENTS.md", "CONTRIBUTING.md"} or path.startswith((".github/", ".codebuddy/")):
-        return "ci-or-governance", ALL
-    if (path.startswith("docs/") or "/" not in path) and path.lower().endswith(".md"):
+    if is_plain_doc_path(path):
         return "documentation", set()
-    if path.startswith(("ijkplayer-java/", APP + "service/dash/", ACTIVITY + "player/",
-                        ACTIVITY + "music/", ACTIVITY + "video/shortvideo/",
-                        ACTIVITY + "live/", "scripts/dash-core-qa/", "scripts/ijk-api19/",
-                        "scripts/live-recovery-qa/")) or path in {
-                            APP + "service/DashPlaybackProxy.java", APP + "api/PlayerApi.java"}:
+    if (path.startswith(_MEDIA_PREFIXES) or path in _MEDIA_FILES
+            or path.startswith((APP + "util/Dash", APP + "util/Player", APP + "api/Audio"))):
         return "media", MEDIA
+    if path.startswith(_CACHE_PREFIXES) or path in _CACHE_FILES:
+        return "cache-download", ALL
+    if path in _SHARED_FILES:
+        return "shared", ALL
     if path.startswith((ACTIVITY + "reply/", ACTIVITY + "dynamic/", ACTIVITY + "message/")):
         return "social", UI | {"social-reply", "account-session", "content-browsing"}
     if path.startswith((APP + "source/", ACTIVITY + "source/", "scripts/animeko-qa/")):
@@ -44,11 +259,7 @@ def path_scope(path):
         return "settings-and-consumers", ALL
     if path.startswith((ACTIVITY + "search/", ACTIVITY + "article/")):
         return "content", UI | {"content-browsing", "social-reply"}
-    if path.startswith(("gradle/", "DanmakuFlameMaster/", "brotlij/", "app/src/main/res/",
-                        "app/src/main/cpp/", "app/libs/", APP + "util/", APP + "ui/",
-                        APP + "adapter/", ACTIVITY + "base/")) or path in {
-                            "settings.gradle", "gradlew", "gradle.properties",
-                            "app/src/main/AndroidManifest.xml"} or path.endswith(".gradle"):
+    if path.startswith(_SHARED_PREFIXES) or path.endswith((".gradle", ".gradle.kts")):
         return "shared", ALL
     # Includes unmapped tests, new modules, shared models/APIs and toolchain changes.
     return "unknown", ALL
@@ -65,6 +276,10 @@ def scope(paths):
         reasons.add("empty-diff")
         expected.update(ALL)
     return sorted(reasons), sorted(expected)
+
+
+def evidence_for(suites):
+    return {s: SCOPE_EVIDENCE[s] for s in suites}
 
 
 def git(*args):
@@ -168,6 +383,7 @@ def manifest(base, head, merge, paths):
         "changed_paths_count": len(paths),
         "selection_reasons": reasons,
         "planned_suites": [{"suite": s, "status": "NOT_RUN"} for s in suites],
+        "advisory_domain_evidence": evidence_for(suites),
     }
 
 

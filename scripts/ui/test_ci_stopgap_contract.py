@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPO = "cyq114514/Re-BiliTerminal"
-ORDINARY_JOBS = {"checks", "build", "unit-test", "ui-prepare", "ui-smoke", "cache-pilot"}
+ORDINARY_JOBS = {"checks", "build", "unit-test", "lint-report", "site-test", "ui-prepare", "ui-smoke", "cache-pilot"}
 EXPECTED_JOBS = ORDINARY_JOBS | {"release", "deploy-site", "pages-deploy"}
 PRIVILEGED_JOBS = {"release", "deploy-site", "pages-deploy"}
 SECRET_WORD_RE = re.compile(
@@ -368,9 +368,9 @@ def check_triggers(spec):
     pr = triggers.get("pull_request") if isinstance(triggers.get("pull_request"), dict) else {}
     if pr.get("branches") != ["main"]:
         problems.append("pull_request branches must be exactly main")
-    if pr.get("paths-ignore") != ["docs/**", "**.md", "site/**"]:
-        problems.append("pull_request paths-ignore changed")
-    if set(pr) != {"branches", "paths-ignore"}:
+    if "paths-ignore" in pr or "paths" in pr:
+        problems.append("PR paths must never suppress L1")
+    if set(pr) != {"branches"}:
         problems.append("unexpected pull_request trigger keys")
     dispatch = triggers.get("workflow_dispatch") if isinstance(triggers.get("workflow_dispatch"), dict) else {}
     inputs = dispatch.get("inputs") if isinstance(dispatch.get("inputs"), dict) else {}
@@ -532,10 +532,15 @@ def check_steps(spec):
                 opts = step.get("with") if isinstance(step.get("with"), dict) else {}
                 if str(opts.get("persist-credentials", "")).lower() != "false":
                     problems.append("checkout persists credentials in " + job_name)
-    # Release job structure.
+    # Release job structure & serial concurrency.
     release = jobs.get("release", {})
     if release.get("needs") != ["build", "checks", "unit-test"]:
         problems.append("release needs changed")
+    for serial_job in ("release", "deploy-site", "pages-deploy"):
+        conc = jobs.get(serial_job, {}).get("concurrency")
+        if (not isinstance(conc, dict) or not str(conc.get("group", "")).strip() or
+                str(conc.get("cancel-in-progress", "")).lower() != "false"):
+            problems.append("missing serial non-cancelling concurrency in " + serial_job)
     if "always()" in str(release.get("if", "")):
         problems.append("release if must not use always()")
     if "gh release view" in str(release):
@@ -574,7 +579,7 @@ def check_steps(spec):
     def named(needle, job="release"):
         return [s for s in steps(spec, job) if needle in str(s.get("name", ""))]
 
-    # Precheck: strict state lookup + real check-release invocation.
+    # Precheck: strict state & latest-release lookup + real check-release invocation.
     precheck = named("发版前置校验")
     if len(precheck) != 1:
         problems.append("release precheck step missing")
@@ -582,6 +587,12 @@ def check_steps(spec):
         run = str(precheck[0].get("run", ""))
         if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+release-state\s+"\$TAG"'):
             problems.append("precheck must run strict release-state lookup")
+        if not actual_command(run, r'python3\s+-B\s+scripts/release-lookup\.py\s+latest-release'):
+            problems.append("precheck must run strict latest-release lookup")
+        if re.search(r"releases/latest[^\n]*\|\|\s*true", run):
+            problems.append("precheck must not mask latest-release errors")
+        if "ALLOW_INITIAL_RELEASE" not in run:
+            problems.append("precheck must pass ALLOW_INITIAL_RELEASE explicitly")
         # The workflow invokes this script directly on a standalone line.
         # Match the entire command after assignments, never an argument or comment.
         if not any(ASSIGNMENT_RE.sub("", line) == "./scripts/check-release.sh"
@@ -597,8 +608,13 @@ def check_steps(spec):
         "校验正式包只包含新版 IJK": [(r"python3\s+scripts/ijk-api19/verify-ijk-package\.py\s+\"\$APK\"\s+armeabi-v7a", "ijk verify")],
         "校验 Release 签名与 versionCode": [
             (r'"\$APKSIGNER"\s+verify\s+--print-certs\s+"\$APK"', "apksigner verify"),
+            (r"8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75", "official cert pin"),
+            (r"package: name='com\.RobinNotBad\.BiliClient\.re'", "applicationId verify"),
+            (r"sdkVersion:'19'", "minSdk verify"),
+            (r"targetSdkVersion:'26'", "targetSdk verify"),
             (r'"\$AAPT2"\s+dump\s+badging\s+"\$APK"', "versionCode badging"),
             (r'\[\s+"\$APK_CODE"\s+=\s+"\$EXPECTED_CODE"\s+\]', "versionCode equality"),
+            (r'\[\s+"\$APK_VERSION_NAME"\s+=\s+"\$EXPECTED_VERSION_NAME"\s+\]', "versionName equality"),
         ],
         "release 资源冒烟（教程插图不可被裁）": [
             (r'"\$AAPT2"\s+dump\s+resources\s+"\$APK"', "resource dump"),
@@ -617,7 +633,7 @@ def check_steps(spec):
                 problems.append("missing real command: " + label)
         if has_masked_gate(run):
             problems.append("masked gate in " + name)
-    # Final release write step is fail-closed.
+    # Final release write step is fail-closed & atomic via Draft.
     attach = named("附加到 GitHub Release")
     if len(attach) != 1:
         problems.append("release attach step missing")
@@ -633,10 +649,16 @@ def check_steps(spec):
             problems.append("attach must verify tag SHA equals GITHUB_SHA")
         if not re.search(r'if \[ "\$STATE" != "absent" \]; then[\s\S]*?exit 1', run):
             problems.append("attach must reject non-absent state")
-        if not actual_command(run, r"gh release create\s+\"\$TAG\"\s+\"/tmp/\$NAME\".*--verify-tag"):
-            problems.append("attach must create with --verify-tag")
-        if not actual_command(run, r"gh release upload\s+\"\$TAG\"\s+update\.json"):
+        if not actual_command(run, r'if \[ "\$SHA256" != "\$VERIFIED_APK_SHA256" \]'):
+            problems.append("attach must verify APK SHA256 matches verified build")
+        if "VERSION_CODE:-0" in run or "// 0" in run:
+            problems.append("attach must not fall back versionCode to 0")
+        if not actual_command(run, r'gh release create\s+"\$TAG"\s+"/tmp/\$NAME".*--draft.*--verify-tag.*--target\s+"\$GITHUB_SHA"'):
+            problems.append("attach must create Draft with --verify-tag and --target")
+        if not actual_command(run, r'gh release upload\s+"\$TAG"\s+update\.json'):
             problems.append("attach must upload update.json without overwrite")
+        if not actual_command(run, r'gh release edit\s+"\$TAG".*--draft=false'):
+            problems.append("attach must publish Draft atomically with --draft=false")
         if actual_command(run, r"gh release upload\s+\"\$TAG\"\s+\"/tmp/\$NAME\"") or \
                 actual_command(run, r"gh release upload.*--clobber") or \
                 actual_command(run, r"gh release create.*--clobber") or \
@@ -651,8 +673,8 @@ def check_steps(spec):
         problems.append("cleanup step missing")
     else:
         run = str(cleanup[0].get("run", ""))
-        if not actual_command(run, r"rm -f -- local\.properties \"\$HOME/release\.jks\""):
-            problems.append("cleanup must remove local.properties and keystore")
+        if not actual_command(run, r"rm -f -- local\.properties update\.json \"\$HOME/release\.jks\""):
+            problems.append("cleanup must remove local.properties, update.json and keystore")
         if has_masked_gate(run):
             problems.append("cleanup masked")
     # Deploy jobs: real scripts + cadence.
@@ -736,6 +758,27 @@ class StopgapContractTests(unittest.TestCase):
         # independent real events and not a complete GitHub expression proof.
         self.assertEqual(2048, len(contexts))
 
+    def test_site_offline_only(self):
+        job = load()["jobs"]["site-test"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        self.assertEqual(["node --test scripts/test-site.mjs", "node scripts/test-console.mjs"],
+                         job["steps"][-1]["run"].splitlines())
+
+    def test_pr_lint_reports(self):
+        job = load()["jobs"]["lint-report"]
+        self.assertEqual("github.event_name == 'pull_request'", job["if"])
+        scan, summary, upload = job["steps"][-3:]
+        self.assertEqual("./gradlew :app:lintReportDebug --stacktrace", scan["run"])
+        self.assertNotIn("if", scan)
+        self.assertEqual("python3 scripts/ui/lint_report.py", summary["run"])
+        self.assertEqual("always()", summary["if"])
+        self.assertEqual("always()", upload["if"])
+        self.assertEqual("actions/upload-artifact", action_repo(upload["uses"]))
+        self.assertEqual("error", upload["with"]["if-no-files-found"])
+        for extension in ("xml", "html"):
+            self.assertIn("app/build/reports/lint-results-debug." + extension,
+                          upload["with"]["path"].splitlines())
+
     def test_precheck_requires_script_as_command(self):
         script = "./scripts/check-release.sh"
         for fake in ("printf '%s' " + script, "env echo " + script,
@@ -814,10 +857,10 @@ class StopgapContractTests(unittest.TestCase):
             step = next(x for x in spec["jobs"]["release"]["steps"]
                         if "scripts/check-release.sh" in str(x.get("run", "")))
             old_lines = ('TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" \\\n'
-                         '  PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" ./scripts/check-release.sh')
+                         '  PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" ALLOW_INITIAL_RELEASE="$ALLOW_INITIAL_RELEASE" ./scripts/check-release.sh')
             new_line = ('PREVIOUS_VERSION_CODE="$PREVIOUS_VERSION_CODE" '
                         'TAG="$TAG" VERSION_NAME="$VERSION_NAME" VERSION_CODE="$VERSION_CODE" '
-                        'echo ./scripts/check-release.sh')
+                        'ALLOW_INITIAL_RELEASE="$ALLOW_INITIAL_RELEASE" echo ./scripts/check-release.sh')
             self.assertIn(old_lines, str(step["run"]))
             step["run"] = str(step["run"]).replace(old_lines, new_line)
         mutations["assignment-prefixed echo check-release"] = assignment_echo_check_release
@@ -877,6 +920,14 @@ class StopgapContractTests(unittest.TestCase):
         def extra_pr_targets(spec):
             spec["on"]["pull_request"]["branches"] = ["main", "dev"]
         mutations["extra PR targets"] = extra_pr_targets
+
+        def omit_document_pr(spec):
+            spec["on"]["pull_request"]["paths-ignore"] = ["docs/**", "**.md", "site/**"]
+        mutations["omit documentation PRs"] = omit_document_pr
+
+        def restrict_to_app_paths(spec):
+            spec["on"]["pull_request"]["paths"] = ["app/**"]
+        mutations["limit L1 to app"] = restrict_to_app_paths
 
         def extra_push_targets(spec):
             spec["on"]["push"]["branches"] = ["main", "release"]
@@ -956,7 +1007,66 @@ class StopgapContractTests(unittest.TestCase):
             spec["jobs"]["test-apk"] = {"runs-on": "ubuntu-latest", "steps": []}
         mutations["reintroduce test-apk"] = reintroduce_test_apk
 
-        self.assertEqual(40, len(mutations))
+        def remove_latest_lookup(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "发版前置校验" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace(
+                "python3 -B scripts/release-lookup.py latest-release",
+                "gh api repos/$GITHUB_REPOSITORY/releases/latest || true")
+        mutations["fail-open latest-release lookup"] = remove_latest_lookup
+
+        def remove_draft_atomic(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace("--draft ", "")
+        mutations["non-atomic public release create"] = remove_draft_atomic
+
+        def remove_target_sha(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace('--target "$GITHUB_SHA"', "")
+        mutations["missing --target SHA on release create"] = remove_target_sha
+
+        def remove_atomic_publish(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace("--draft=false", "--draft=true")
+        mutations["missing atomic --draft=false publish"] = remove_atomic_publish
+
+        def reintroduce_zero_fallback(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]) + "\nVERSION_CODE=${VERSION_CODE:-0}\n"
+        mutations["reintroduce versionCode:-0 fallback"] = reintroduce_zero_fallback
+
+        def remove_cert_pin(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "校验 Release 签名与 versionCode" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace(
+                "8557d314271ee37733ea69000fd7136ec5e4470d1985e02ad454f05678ae9e75", "0" * 64)
+        mutations["remove official cert pin"] = remove_cert_pin
+
+        def remove_apk_sha_recheck(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "附加到 GitHub Release" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace('"$SHA256" != "$VERIFIED_APK_SHA256"', "false")
+        mutations["remove verified APK SHA256 check"] = remove_apk_sha_recheck
+
+        def remove_release_serial_concurrency(spec):
+            spec["jobs"]["release"].pop("concurrency", None)
+        mutations["remove release serial concurrency"] = remove_release_serial_concurrency
+
+        def cancel_release_concurrency(spec):
+            spec["jobs"]["release"]["concurrency"]["cancel-in-progress"] = "true"
+        mutations["cancel-in-progress on release concurrency"] = cancel_release_concurrency
+
+        def remove_update_json_cleanup(spec):
+            step = next(x for x in spec["jobs"]["release"]["steps"]
+                        if "清理临时凭据" in str(x.get("name", "")))
+            step["run"] = str(step["run"]).replace(" update.json ", " ")
+        mutations["omit update.json from cleanup"] = remove_update_json_cleanup
+
+        self.assertEqual(52, len(mutations))
         for name, mutate in mutations.items():
             spec = load()
             mutate(spec)

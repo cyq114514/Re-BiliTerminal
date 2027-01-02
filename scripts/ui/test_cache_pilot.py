@@ -45,10 +45,108 @@ class CachePilotTests(unittest.TestCase):
             try:
                 os.chdir(tmp)
                 self.assertEqual("SELECTED", pilot.route(env))
+                self.assertEqual(("SELECTED", base, "EXACT_EVENT"), pilot.verify_selection(dict(env,
+                    DECISION="SELECTED", PLANNED_ACTUAL_BASE_SHA=base, PLANNED_IDENTITY="EXACT_EVENT")))
                 self.assertEqual("UNVERIFIABLE", pilot.route(dict(env, BASE_SHA=head)))
                 self.assertEqual("UNVERIFIABLE", pilot.route(dict(env, GITHUB_SHA="bad")))
                 for event in ("push", "schedule", "workflow_dispatch", "pull_request_target"):
                     self.assertEqual("NOT_APPLICABLE", pilot.route(dict(env, GITHUB_EVENT_NAME=event)))
+            finally:
+                os.chdir(previous)
+
+    def test_verified_stale_main_base_is_additive_and_consumer_revalidates(self):
+        # Real synthetic git objects, including a topic based on the earlier main.
+        # Only the remote fetch/first-parent evidence is substituted in host tests.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+                                                "user.email=fixture@invalid.test", *args], cwd=root,
+                                               stderr=subprocess.DEVNULL, text=True).strip()
+            git("init", "-q", "-b", "main")
+            (root / "README.md").write_text("base\n")
+            git("add", "."); git("commit", "-qm", "base"); old = git("rev-parse", "HEAD")
+            git("switch", "-qc", "topic")
+            (root / "README.md").write_text("doc change\n")
+            git("commit", "-qam", "head"); head = git("rev-parse", "HEAD")
+            git("switch", "main")
+            (root / "main-only").write_text("advance main\n")
+            git("add", "."); git("commit", "-qm", "new main"); actual = git("rev-parse", "HEAD")
+            git("merge", "--no-ff", "-m", "synthetic", head); merge = git("rev-parse", "HEAD")
+            git("remote", "add", "origin", "https://github.com/fixture/repo")
+            env = dict(GITHUB_EVENT_NAME="pull_request", BASE_SHA=old, HEAD_SHA=head, GITHUB_SHA=merge,
+                       GITHUB_REF="refs/pull/42/merge", GITHUB_SERVER_URL="https://github.com",
+                       GITHUB_REPOSITORY="fixture/repo")
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                exact = dict(env, BASE_SHA=actual)
+                with mock.patch.object(pilot, "main_history", side_effect=AssertionError("exact route fetched main")):
+                    self.assertEqual(("NOT_SELECTED", actual, "EXACT_EVENT"), pilot.selection(exact))
+                planned = dict(env, DECISION="SELECTED", PLANNED_ACTUAL_BASE_SHA=actual,
+                               PLANNED_IDENTITY="VERIFIED_STALE_BASE")
+                with mock.patch.object(pilot, "main_history", return_value=[actual, old]) as history:
+                    self.assertEqual(("SELECTED", actual, "VERIFIED_STALE_BASE"), pilot.selection(env))
+                    self.assertEqual(("SELECTED", actual, "VERIFIED_STALE_BASE"), pilot.verify_selection(planned))
+                    self.assertEqual(2, history.call_count)
+                    for bad in (dict(planned, PLANNED_ACTUAL_BASE_SHA=old), dict(planned, DECISION="NOT_SELECTED"),
+                                dict(planned, PLANNED_IDENTITY="EXACT_EVENT")):
+                        with self.assertRaises(ValueError):
+                            pilot.verify_selection(bad)
+                # Unproven/suspicious drift, reversed history, missing older base, failed fetch.
+                for chain in ([], [actual], [old], [old, actual], [actual, old, actual]):
+                    with mock.patch.object(pilot, "main_history", return_value=chain):
+                        self.assertEqual("UNVERIFIABLE", pilot.route(env))
+                with mock.patch.object(pilot, "main_history", side_effect=subprocess.TimeoutExpired("git", 20)):
+                    self.assertEqual("UNVERIFIABLE", pilot.route(env))
+                    with self.assertRaises(ValueError):
+                        pilot.verify_selection(planned)
+                with mock.patch.object(pilot, "main_history", return_value=[actual, old]):
+                    for bad in (dict(env, BASE_SHA="b" * 40), dict(env, BASE_SHA=head),
+                                dict(env, GITHUB_SHA=actual), dict(env, HEAD_SHA=actual),
+                                dict(env, GITHUB_REF="refs/heads/main"), dict(env, GITHUB_REPOSITORY="other/repo")):
+                        self.assertEqual("UNVERIFIABLE", pilot.route(bad))
+                    git("remote", "set-url", "origin", "https://example.invalid/fixture/repo")
+                    self.assertEqual("UNVERIFIABLE", pilot.route(env))
+                    git("remote", "set-url", "origin", "https://github.com/fixture/repo")
+                    # Actual ordered second parent must equal the event head, not merely contain it.
+                    tree = git("rev-parse", "HEAD^{tree}")
+                    reversed_merge = git("commit-tree", tree, "-p", head, "-p", actual, "-m", "bad order")
+                    git("checkout", "--detach", reversed_merge)
+                    self.assertEqual("UNVERIFIABLE", pilot.route(dict(env, GITHUB_SHA=reversed_merge)))
+                    git("checkout", "--detach", merge)
+                # Exact GitHub checkout depth 2 contains both direct parents
+                # but not necessarily the earlier event base. It still needs
+                # bounded first-parent proof; failing to fetch must stay red.
+                with tempfile.TemporaryDirectory() as shallow:
+                    subprocess.check_call(["git", "clone", "-q", "--depth=2", "--branch=main",
+                                           root.as_uri(), shallow], stderr=subprocess.DEVNULL)
+                    subprocess.check_call(["git", "remote", "set-url", "origin", "https://github.com/fixture/repo"],
+                                          cwd=shallow, stderr=subprocess.DEVNULL)
+                    os.chdir(shallow)
+                    try:
+                        self.assertEqual(actual, pilot.ordered_base(env))
+                        missing = subprocess.run(["git", "cat-file", "-e", old + "^{commit}"],
+                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        self.assertNotEqual(0, missing.returncode)
+                        with mock.patch.object(pilot, "main_history", return_value=[actual, old]):
+                            self.assertEqual(("SELECTED", actual, "VERIFIED_STALE_BASE"), pilot.verify_selection(planned))
+                        with mock.patch.object(pilot, "main_history", return_value=[]):
+                            self.assertEqual("UNVERIFIABLE", pilot.route(env))
+                    finally:
+                        os.chdir(root)
+                receipt = dict(env, SELECTION_OUTCOME="success", SELECTION_ACTUAL_BASE_SHA=actual,
+                               SELECTION_IDENTITY="VERIFIED_STALE_BASE")
+                measured = pilot.verified_selection_subject(receipt)
+                self.assertEqual(actual, measured["actual_base_sha"])
+                self.assertEqual(old, measured["event_base_sha"])
+                self.assertEqual(merge, measured["merge_sha"])
+                self.assertFalse(measured["merge_authorized"])
+                for bad in (dict(receipt, SELECTION_OUTCOME="failure"), dict(receipt, SELECTION_ACTUAL_BASE_SHA=old),
+                            dict(receipt, GITHUB_EVENT_NAME="push"),
+                            dict(receipt, SELECTION_IDENTITY="EXACT_EVENT"), dict(receipt, GITHUB_SHA=actual)):
+                    with self.assertRaises(ValueError):
+                        pilot.verified_selection_subject(bad)
             finally:
                 os.chdir(previous)
 
@@ -85,7 +183,8 @@ class CachePilotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pilot.verified(json.loads(baseline.stdout))
 
-    def test_terminal_positive_and_fail_closed_output(self):
+    @mock.patch.object(pilot, "verified_selection_subject", return_value={"identity": "EXACT_EVENT"})
+    def test_terminal_positive_and_fail_closed_output(self, _selection):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = {key:"2" * 40 for key in ("BASE_SHA","HEAD_SHA","GITHUB_SHA")}
@@ -116,6 +215,11 @@ class CachePilotTests(unittest.TestCase):
             self.assertEqual(list(pilot.NORMAL_RESUME),got["verified_normal_resume"])
             self.assertEqual([pilot.METHOD], got["executed_methods"])
             self.assertEqual("PREFIX_ONLY",got["scenarios"]["long-270MiB"])
+            with mock.patch.object(pilot, "verified_selection_subject", side_effect=ValueError("unverified subject")):
+                refused = evidence(1)
+                self.assertNotIn("verified_selection", refused)
+                self.assertNotIn("verified_build", refused)
+                self.assertIsNone(refused["executed_methods"])
             for invalid in ({k:v for k,v in positive.items() if k!="verified_normal_resume"},
                             dict(positive, verified_normal_resume=["long-default","short-default"]),
                             dict(positive, verified_normal_resume=["long-default","short-default","short-default"]),
@@ -134,7 +238,8 @@ class CachePilotTests(unittest.TestCase):
                 env["EMULATOR_OUTCOME"]=outcome
                 self.assertNotEqual("PASS",evidence(1)["status"])
 
-    def test_no_prevalidation_receipt_fields_reach_any_pilot_artifact(self):
+    @mock.patch.object(pilot, "verified_selection_subject", return_value={"identity": "EXACT_EVENT"})
+    def test_no_prevalidation_receipt_fields_reach_any_pilot_artifact(self, _selection):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sha = subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip()
@@ -163,7 +268,8 @@ class CachePilotTests(unittest.TestCase):
             self.assertEqual(1, pilot.report(env, root/"report"))
             self.assertNotIn("verified_build",json.loads((root/"report/evidence.json").read_text()))
 
-    def test_preflight_cache_report_uses_only_exact_redacted_run_receipt(self):
+    @mock.patch.object(pilot, "verified_selection_subject", return_value={"identity": "EXACT_EVENT"})
+    def test_preflight_cache_report_uses_only_exact_redacted_run_receipt(self, _selection):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
             preflight=root/"preflight";preflight.mkdir()
@@ -209,5 +315,9 @@ class CachePilotTests(unittest.TestCase):
         upload = block.split("- name: Upload bounded cache evidence", 1)[1]
         self.assertIn("path: ${{ steps.report.outputs.artifact }}", upload)
         self.assertIn("mktemp -d", block)
+        self.assertIn("fetch-depth: 2", block)
+        self.assertIn("python3 -B scripts/ui/cache_pilot.py verify-selection", block)
+        self.assertIn("SELECTION_OUTCOME: ${{ steps.verify-selection.outcome }}", block)
+        self.assertIn("PLANNED_ACTUAL_BASE_SHA: ${{ needs.ui-prepare.outputs.cache_pilot_actual_base }}", block)
         self.assertNotIn("cache-apk/ci-debug-subject.json", upload)
         self.assertNotIn("cache-apk/", upload)

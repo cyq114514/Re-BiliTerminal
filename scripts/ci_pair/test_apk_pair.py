@@ -57,19 +57,20 @@ def mutate(value, *changes):
     return value
 
 
-def environment(event="pull_request"):
+def environment(event="pull_request", profile=PROFILE):
+    api, shape = sorted(profile["lanes"])[0]
     env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": pair.core.REPO,
            "GITHUB_REPOSITORY_ID": str(pair.core.REPO_ID), "GITHUB_RUN_ID": "1001",
-           "GITHUB_JOB": "settings", "PAIR_RESULT": "success", "PAIR_PRODUCER_ATTEMPT": "1",
+           "GITHUB_JOB": profile["consumer"], "PAIR_RESULT": "success", "PAIR_PRODUCER_ATTEMPT": "1",
            "PAIR_ARTIFACT_ID": "2001", "PAIR_ARTIFACT_DIGEST": D, "PAIR_SUBJECT_SHA256": D,
-           "PAIR_API": "19", "PAIR_SHAPE": "legacy-square", "GITHUB_RUN_ATTEMPT": "2",
+           "PAIR_API": api, "PAIR_SHAPE": shape, "GITHUB_RUN_ATTEMPT": "2",
            "GITHUB_SHA": M}
     refs = {"pull_request": ("refs/pull/335/merge",) * 2,
             "push": ("refs/heads/feature/settings-reglass",) * 2,
             "workflow_dispatch": ("refs/heads/main",) * 2}
     env["GITHUB_EVENT_NAME"] = event
     env["GITHUB_REF"] = refs[event][0]
-    env["GITHUB_WORKFLOW_REF"] = REF + "@" + refs[event][1]
+    env["GITHUB_WORKFLOW_REF"] = pair.core.REPO + "/" + profile["workflow"] + "@" + refs[event][1]
     return env
 
 
@@ -112,7 +113,7 @@ def producer_env(root, **changes):
 
 def synthetic_repo(root):
     """Both source trees with exactly the files whose hashes the recipes bind."""
-    for name in pair.CANDIDATE_INPUTS + (WF,):
+    for name in pair.CANDIDATE_INPUTS + tuple(pair.PROFILES):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("synthetic candidate input " + name + "\n")
@@ -142,10 +143,10 @@ def apk_record(name, content):
             "packaged": {k: {"count": 1, "sha256": D} for k in ("resources", "native", "dex")}}
 
 
-def subject(s, r, base, apks, attempt="1"):
-    return {"schema": 1, "mechanism": pair.MECHANISM, "profile": PROFILE["key"],
+def subject(s, r, base, apks, attempt="1", profile=PROFILE):
+    return {"schema": 1, "mechanism": pair.MECHANISM, "profile": profile["key"],
             "source": s, "baseline": base, "recipe": r, "producer_attempt": attempt,
-            "toolchain": {role: toolchain() for role in PROFILE["roles"]},
+            "toolchain": {role: toolchain() for role in profile["roles"]},
             "signer": {"certificate_sha256": D}, "apks": apks}
 
 
@@ -363,39 +364,48 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(b["artifact_id"], "2001")
 
     def test_producer_failure_wrong_lane_and_future_attempt_are_rejected(self):
-        controls = {"PAIR_RESULT": "skipped", "PAIR_RESULT": "failure", "PAIR_RESULT": "",
-                    "PAIR_ARTIFACT_ID": "", "PAIR_ARTIFACT_ID": "1,2", "PAIR_ARTIFACT_ID": "02001",
-                    "PAIR_ARTIFACT_ID": str(2 ** 53), "PAIR_ARTIFACT_DIGEST": "sha256:" + D,
-                    "PAIR_SUBJECT_SHA256": "", "PAIR_PRODUCER_ATTEMPT": "3",
-                    "GITHUB_RUN_ATTEMPT": "0", "GITHUB_JOB": "pair", "GITHUB_RUN_ID": "0",
-                    "PAIR_API": "30", "PAIR_SHAPE": "round", "PAIR_API": "28", "PAIR_SHAPE": "square",
-                    "PAIR_API": 19, "PAIR_SHAPE": None}
-        for field, value in controls.items():
+        controls = [
+            ("PAIR_RESULT", "skipped"), ("PAIR_RESULT", "failure"), ("PAIR_RESULT", ""),
+            ("PAIR_ARTIFACT_ID", ""), ("PAIR_ARTIFACT_ID", "1,2"), ("PAIR_ARTIFACT_ID", "02001"),
+            ("PAIR_ARTIFACT_ID", str(2 ** 53)), ("PAIR_ARTIFACT_DIGEST", "sha256:" + D),
+            ("PAIR_SUBJECT_SHA256", ""), ("PAIR_PRODUCER_ATTEMPT", "3"),
+            ("GITHUB_RUN_ATTEMPT", "0"), ("GITHUB_JOB", "pair"), ("GITHUB_RUN_ID", "0"),
+            ("PAIR_API", "30"), ("PAIR_SHAPE", "round"), ("PAIR_API", "28"), ("PAIR_SHAPE", "square"),
+            ("PAIR_API", 19), ("PAIR_SHAPE", None),
+        ]
+        for field, value in controls:
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 pair.binding(dict(environment(), **{field: value}), PROFILE)
+        for api, shape in (("30", "round"), ("28", "square"), ("19", "square"), ("21", "legacy-square")):
+            with self.subTest(lane=(api, shape)), self.assertRaises(ValueError):
+                pair.binding(dict(environment(), PAIR_API=api, PAIR_SHAPE=shape), PROFILE)
 
 
-def metadata(s=None, b=None):
-    s = s or source()[0]
-    b = b or pair.binding(environment(), PROFILE)
+def service_metadata(s, b, profile):
     time = lambda sec: "2026-12-31T01:01:%02dZ" % sec
-    artifact = {"id": 2001, "name": b["artifact_name"], "digest": "sha256:" + D,
+    rid = int(s["run"])
+    artifact = {"id": int(b["artifact_id"]), "name": b["artifact_name"], "digest": "sha256:" + D,
                 "expired": False, "size_in_bytes": 5000, "created_at": time(30),
-                "workflow_run": {"id": 1001, "repository_id": pair.core.REPO_ID,
+                "workflow_run": {"id": rid, "repository_id": pair.core.REPO_ID,
                                  "head_repository_id": s["head_repo_id"], "head_sha": s["head"]}}
-    workflow = {"id": 1001, "path": WF, "name": PROFILE["workflow_name"], "event": s["event"],
-                "run_attempt": 2, "head_sha": s["head"], "repository": {"id": pair.core.REPO_ID},
-                "head_repository": {"id": s["head_repo_id"]}}
+    workflow = {"id": rid, "path": profile["workflow"], "name": profile["workflow_name"],
+                "event": s["event"], "run_attempt": int(b["device_attempt"]), "head_sha": s["head"],
+                "repository": {"id": pair.core.REPO_ID}, "head_repository": {"id": s["head_repo_id"]}}
     jobs = {"total_count": 2, "jobs": [
-        {"id": 3002, "name": "settings", "run_id": 1001, "run_attempt": 1},
-        {"id": 3001, "name": PROFILE["producer"], "run_id": 1001, "run_attempt": 1,
-         "workflow_name": PROFILE["workflow_name"], "head_sha": s["head"], "status": "completed",
+        {"id": 3002, "name": profile["consumer"], "run_id": rid, "run_attempt": 1},
+        {"id": 3001, "name": profile["producer"], "run_id": rid,
+         "run_attempt": int(b["producer_attempt"]),
+         "workflow_name": profile["workflow_name"], "head_sha": s["head"], "status": "completed",
          "conclusion": "success", "started_at": time(10), "completed_at": time(40),
          "steps": [{"name": "Build", "status": "completed", "conclusion": "failure", "started_at": time(11),
                     "completed_at": time(12)},
-                   {"name": PROFILE["upload_step"], "status": "completed", "conclusion": "success",
+                   {"name": profile["upload_step"], "status": "completed", "conclusion": "success",
                     "started_at": time(20), "completed_at": time(31)}]}]}
     return s, b, artifact, workflow, jobs
+
+
+def metadata(s=None, b=None):
+    return service_metadata(s or source()[0], b or pair.binding(environment(), PROFILE), PROFILE)
 
 
 class ServiceTests(unittest.TestCase):
@@ -482,6 +492,45 @@ class ArchiveTests(unittest.TestCase):
         receipt = dict(b, artifact_digest=pair.core.bytes_hash(raw))
         self.assertEqual(pair.verify_subject(out, s, r, BASE, receipt, PROFILE), data)
 
+    def test_stale_lineage_subject_rejects_relabeling_and_missing_proof(self):
+        actual_base = "f" * 40
+        checkout = {"commit": M, "tree": T, "parents": [actual_base, H]}
+        lineage = {"identity": "VERIFIED_STALE_BASE", "event_base": B,
+                   "actual_base": actual_base, "event_head": H, "tested_merge": M,
+                   "merge_authorized": False}
+        with mock.patch.object(pair, "verified_stale", return_value=lineage) as proof:
+            producer = source(actual=checkout)[0]
+            consumer = source(actual=checkout)[0]
+            self.assertEqual(proof.call_count, 2)
+        self.assertEqual(producer, consumer)
+        self.assertEqual((producer["lineage"], producer["parents"]), (lineage, [actual_base, H]))
+        self.assertNotIn("lineage", source()[0])
+        with mock.patch.object(pair, "verified_stale", side_effect=ValueError("proof missing")):
+            with self.assertRaises(ValueError):
+                source(actual=checkout)
+        folder = self.root / "stale-set"
+        s, r, data, _, env = create_set(folder, s=producer)
+        self.assertEqual(pair.verify_subject(folder, consumer, r, BASE, pair.binding(env, PROFILE), PROFILE), data)
+        self.assertEqual(data["baseline"], BASE)
+        bads = [
+            mutate(data, (("source", "lineage", "event_base"), actual_base)),
+            mutate(data, (("source", "lineage", "actual_base"), B)),
+            mutate(data, (("source", "lineage", "merge_authorized"), True)),
+            mutate(data, (("source", "lineage", "tested_merge"), H)),
+            mutate(data, (("source", "parents"), [B, H])),
+            mutate(data, (("baseline", "commit"), actual_base)),
+            mutate(data, (("source",), source()[0])),
+        ]
+        missing = copy.deepcopy(data)
+        del missing["source"]["lineage"]
+        bads.append(missing)
+        for bad in bads:
+            raw = pair.core.canonical(bad)
+            (folder / "subject.json").write_bytes(raw)
+            binding = pair.binding(dict(env, PAIR_SUBJECT_SHA256=pair.core.bytes_hash(raw)), PROFILE)
+            with self.subTest(source=bad["source"]), self.assertRaises(ValueError):
+                pair.verify_subject(folder, consumer, r, BASE, binding, PROFILE)
+
     def test_missing_duplicate_extra_unsafe_or_tampered_members(self):
         s, r, data, apks, env = create_set(self.root / "set")
         folder = self.root / "set"
@@ -501,6 +550,8 @@ class ArchiveTests(unittest.TestCase):
                                           pair.core.file_hash(z), pair.members(PROFILE))
             self.assertFalse((self.root / ("v%d" % index)).exists())
         for label, name in (("traversal", "../escape.apk"), ("nested", "sub/subject.json"),
+                            ("nested-settings-artifact-dir", "settings-debug-apks-1/subject.json"),
+                            ("nested-recommend-artifact-dir", "recommend-debug-apks-1/subject.json"),
                             ("short-video member", "app-debug.apk"), ("extra", "extra.txt")):
             index += 1
             z = self.root / ("v%d.zip" % index)
@@ -511,6 +562,21 @@ class ArchiveTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaises(ValueError):
                 pair.core.archive_members(z, self.root / ("v%d" % index), z.stat().st_size,
                                           pair.core.file_hash(z), pair.members(PROFILE))
+            self.assertFalse((self.root / ("v%d" % index)).exists())
+        # All members wrapped in an artifact-named subdirectory (as download-artifact
+        # with merge-multiple: false produces) must fail closed before extraction.
+        for label, prefix, prof in (
+                ("all-nested-settings", "settings-debug-apks-1/", PROFILE),
+                ("all-nested-recommend", "recommend-debug-apks-1/", RECOMMEND)):
+            index += 1
+            z = self.root / ("v%d.zip" % index)
+            with zipfile.ZipFile(z, "w") as archive:
+                for member in sorted(pair.members(prof)):
+                    archive.write(folder / member, prefix + member)
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                pair.core.archive_members(z, self.root / ("v%d" % index), z.stat().st_size,
+                                          pair.core.file_hash(z), pair.members(prof))
+            self.assertFalse((self.root / ("v%d" % index)).exists())
         z = self.root / "tampered.zip"
         raw = bytearray(archive_of(folder, z))
         raw[-1] ^= 1
@@ -1166,7 +1232,7 @@ print("CLI_DOWNLOAD_OK")
 '''
 
 
-def cli_control(mode):
+def cli_control(mode, profile=PROFILE):
     """The actual module entry (`main` → download) against real Git and a synthetic service.
 
     Only the pinned baseline commit constant is replaced by the synthetic
@@ -1180,17 +1246,22 @@ def cli_control(mode):
         return subprocess.check_output(["git", "-C", str(where), *args], stderr=subprocess.PIPE).decode().strip()
     git(repo, "init", "-q")
     synthetic_repo(repo)
-    (repo / ".gitignore").write_text("settings-baseline/\n")
-    nested = repo / BASE["checkout"]
-    git(nested, "init", "-q")
-    for where in (repo, nested):
+    (repo / ".gitignore").write_text(BASE["checkout"] + "/\n")
+    for where in (repo,):
         git(where, "config", "user.name", "Synthetic")
         git(where, "config", "user.email", "synthetic@example.invalid")
-    git(nested, "add", "-A")
-    git(nested, "commit", "-qm", "baseline")
-    pinned = git(nested, "rev-parse", "HEAD")
+    pinned = ""
+    if profile["baseline"] is not None:
+        nested = repo / profile["baseline"]["checkout"]
+        git(nested, "init", "-q")
+        git(nested, "config", "user.name", "Synthetic")
+        git(nested, "config", "user.email", "synthetic@example.invalid")
+        git(nested, "add", "-A")
+        git(nested, "commit", "-qm", "baseline")
+        pinned = git(nested, "rev-parse", "HEAD")
     script = repo / "scripts/ci_pair/apk_pair.py"
     script.write_bytes(Path(pair.__file__).resolve().read_bytes())
+    script.with_name("pr_lineage.py").write_bytes(Path(pair.__file__).resolve().with_name("pr_lineage.py").read_bytes())
     (repo / pair.CORE).write_bytes(Path(pair.core.__file__).resolve().read_bytes())
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "base")
@@ -1206,25 +1277,27 @@ def cli_control(mode):
                                                           (("pull_request", "head", "sha"), head))))
     temp = root / "runner-temp"
     temp.mkdir()
-    env = dict(environment(), GITHUB_SHA=merge, GITHUB_EVENT_PATH=str(root / "event.json"),
-               RUNNER_TEMP=str(temp), GH_TOKEN="SYNTHETIC_TEST_TOKEN")
-    with mock.patch.dict(PROFILE["baseline"], commit=pinned):
-        s, r, base_id = pair.source(repo, env, PROFILE), pair.recipes(repo, PROFILE), pair.baseline(repo, PROFILE)
+    env = dict(environment("pull_request", profile), GITHUB_SHA=merge,
+               GITHUB_EVENT_PATH=str(root / "event.json"), RUNNER_TEMP=str(temp), GH_TOKEN="SYNTHETIC_TEST_TOKEN")
+    patched = mock.patch.dict(profile["baseline"], commit=pinned) if profile["baseline"] is not None else         mock.patch.object(pair, "PROFILES", {profile["workflow"]: profile})
+    with patched:
+        s, r, base_id = (pair.source(repo, env, profile), pair.recipes(repo, profile),
+                         pair.baseline(repo, profile))
     source_set = root / "source-set"
     source_set.mkdir()
     apks = {}
-    for role in PROFILE["apks"]:
-        for name in PROFILE["apks"][role]:
+    for role in profile["apks"]:
+        for name in profile["apks"][role]:
             content = ("synthetic apk " + name).encode()
             (source_set / name).write_bytes(content)
             apks[name] = apk_record(name, content)
-    raw = pair.core.canonical(subject(s, r, base_id, apks))
+    raw = pair.core.canonical(subject(s, r, base_id, apks, profile=profile))
     (source_set / "subject.json").write_bytes(raw)
     env["PAIR_SUBJECT_SHA256"] = pair.core.bytes_hash(raw)
-    archive = archive_of(source_set, root / "archive.zip")
+    archive = archive_of(source_set, root / "archive.zip", sorted(pair.members(profile)))
     env["PAIR_ARTIFACT_DIGEST"] = pair.core.bytes_hash(archive)
-    b = pair.binding(env, PROFILE)
-    _, _, art, w, jobs = metadata(s, b)
+    b = pair.binding(env, profile)
+    _, _, art, w, jobs = service_metadata(s, b, profile)
     art.update(digest="sha256:" + b["artifact_digest"], size_in_bytes=len(archive))
     responses = root / "responses.json"
     responses.write_text(json.dumps({"/actions/artifacts/2001": art, "/actions/runs/1001": w,
@@ -1247,6 +1320,16 @@ class CliControl(unittest.TestCase):
         self.assertTrue((root / "storage-touched").exists())
         for secret in ("SYNTHETIC_TEST_TOKEN", "sig="):
             self.assertNotIn(secret, out)
+
+    def test_real_download_entry_for_the_single_source_profile(self):
+        code, out, temp, root = cli_control("ok", RECOMMEND)
+        self.assertEqual(code, 0, out)
+        self.assertIn("CLI_DOWNLOAD_OK", out)
+        self.assertEqual(sorted(p.name for p in (temp / pair.PAIR_DIR).iterdir()),
+                         sorted(pair.members(RECOMMEND)))
+        service = json.loads((temp / "recommend-cards-pair-service.json").read_text())
+        self.assertEqual((service["artifact_name"], service["producer_job_id"]),
+                         ("recommend-debug-apks-1", 3001))
 
     def test_tampered_or_malformed_storage_answers_are_red_without_secrets(self):
         for mode in ("tampered", "malformed"):
@@ -1280,54 +1363,99 @@ class CliControl(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
 
 
-DEVICE_TAIL = "      - name: Enable KVM\n"
-EVIDENCE = "      - name: Collect only offline settings screens and stage results\n"
-# SHA256 of the 81 device-side lines (KVM, API 28 AVD, emulator-runner, screenshot
-# compare) as they are on main 970cfea11202c7262b4a63624ab09cc4a5665085.
-DEVICE_TAIL_SHA256 = "09b9d64b69bdd26ed08888d532766b65e7b693034a4526e764afd144a9b5e1bb"
-EVIDENCE_PATHS = ["settings-evidence/*.png", "settings-evidence/results.txt",
-                  "settings-evidence/emulator-preflight-*.json", "settings-evidence/diff/",
-                  "${{ runner.temp }}/settings-pair-binding.json",
-                  "${{ runner.temp }}/settings-pair-apk-sha256.txt"]
-BASELINE_BUILD = '          (cd settings-baseline && CI_PAIR_ROLE=baseline ./gradlew -I "$observer" :app:assembleDebug)\n'
-CANDIDATE_BUILD = ('          CI_PAIR_ROLE=candidate ./gradlew -I "$observer" -PkitkatWatchUiTest '
-                   ':app:assembleDebug :app:assembleDebugAndroidTest\n')
+
+RECOMMEND = pair.PROFILES[".github/workflows/recommend-card-layout.yml"]
+HOST_CONTROLS = "          python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py'\n"
+PREFLIGHT = "          python3 -B scripts/ci_pair/apk_pair.py preflight\n"
+PREPARE_SDK = "          bash scripts/ci-prepare-sdk.sh\n"
+PREPARE_HOME = "          python3 -B scripts/ci_pair/apk_pair.py prepare-debug-home\n"
+SUBJECT_BUILD = "          python3 -B scripts/ci_pair/apk_pair.py build\n"
+SIGNER = "          python3 -B scripts/ci_pair/apk_pair.py signer %s\n"
+# Each profile's Gradle builds and signer steps, in producer order.
+SETTINGS_BUILDS = (
+    '          (cd settings-baseline && CI_PAIR_ROLE=baseline ./gradlew -I "$observer" :app:assembleDebug)\n',
+    SIGNER % "baseline",
+    '          CI_PAIR_ROLE=candidate ./gradlew -I "$observer" -PkitkatWatchUiTest '
+    ":app:assembleDebug :app:assembleDebugAndroidTest\n",
+    SIGNER % "candidate",
+)
+RECOMMEND_BUILDS = (
+    "          CI_PAIR_ROLE=candidate ./gradlew -I "
+    '"$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle" -PkitkatWatchUiTest '
+    ":app:assembleDebug :app:assembleDebugAndroidTest\n",
+    SIGNER % "candidate",
+)
+# `device_sha256` pins the device-side lines exactly as they are on main
+# 970cfea11202c7262b4a63624ab09cc4a5665085: Settings keeps KVM, the bounded
+# API 28 AVD, emulator-runner and the screenshot compare (81 lines);
+# Recommendation keeps hosted KVM and emulator-runner (16 lines).
+SPECS = {
+    "settings": {
+        "profile": PROFILE, "pinned": PIN, "flow": SETTINGS_BUILDS,
+        "lane": {"timeout": "timeout-minutes: 48",
+                 "name": "name: Settings API ${{ matrix.api }} ${{ matrix.shape }}"},
+        "device": "      - name: Enable KVM\n",
+        "evidence": "      - name: Collect only offline settings screens and stage results\n",
+        "device_sha256": "09b9d64b69bdd26ed08888d532766b65e7b693034a4526e764afd144a9b5e1bb",
+        "evidence_paths": [
+            "settings-evidence/*.png", "settings-evidence/results.txt",
+            "settings-evidence/emulator-preflight-*.json", "settings-evidence/diff/",
+            "${{ runner.temp }}/settings-pair-binding.json",
+            "${{ runner.temp }}/settings-pair-apk-sha256.txt"],
+    },
+    "recommend": {
+        "profile": RECOMMEND, "pinned": None, "flow": RECOMMEND_BUILDS,
+        "lane": {"timeout": "timeout-minutes: 42", "name": None},
+        "device": "      - name: Enable hosted KVM\n",
+        "evidence": "      - uses: actions/upload-artifact@v4\n",
+        "device_sha256": "0c7146296cf1ad6ae0e43876e509b344612f71e98296bf5393b2fa221287170b",
+        "evidence_paths": [
+            "recommend-evidence/", "${{ runner.temp }}/recommend-cards-pair-binding.json",
+            "${{ runner.temp }}/recommend-cards-pair-apk-sha256.txt"],
+    },
+}
 
 
-def contract_problems(text, observer=None):
+def contract_problems(text, observer, spec):
     problems = []
     def need(ok, message):
         if not ok:
             problems.append(message)
-    if text.count("\n  settings:\n") != 1:
-        return ["settings job missing or ambiguous"]
-    producer, consumer = text.split("\n  settings:\n")
-    need(re.findall(r"(?m)^  ([a-z][a-z-]*):\n", text.split("\njobs:\n", 1)[1]) == ["pair", "settings"],
-         "jobs")
+    profile, pinned, flow = spec["profile"], spec["pinned"], list(spec["flow"])
+    consumer_name = profile["consumer"]
+    marker = "\n  " + consumer_name + ":\n"
+    if text.count(marker) != 1:
+        return [consumer_name + " job missing or ambiguous"]
+    producer, consumer = text.split(marker)
+    need(re.findall(r"(?m)^  ([a-z][a-z-]*):\n", text.split("\njobs:\n", 1)[1])
+         == [profile["producer"], consumer_name], "jobs")
     # The service binding finds the producer by the Jobs API `name`, which is the
     # display name: it must stay the job id that GITHUB_JOB also reports.
-    job_head = text.split("\n  pair:\n", 1)[1].split("    runs-on:", 1)[0] if "\n  pair:\n" in text else "name:"
+    job_head = text.split("\n  " + profile["producer"] + ":\n", 1)[1].split("    runs-on:", 1)[0] \
+        if "\n  " + profile["producer"] + ":\n" in text else "name:"
     need("name:" not in job_head, "producer job must keep its id as display name")
-    need(producer.count(BASELINE_BUILD) == 1 and producer.count(CANDIDATE_BUILD) == 1
-         and producer.count("./gradlew") == 2, "exactly one baseline and one candidate build")
+    need(all(producer.count(line) == 1 for line in flow)
+         and producer.count("./gradlew") == len([line for line in flow if "./gradlew" in line]),
+         "exactly the declared builds and signer steps")
     need(producer.count("cache: gradle") == 1, "producer Gradle cache")
-    order = ["python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py'\n",
-             "scripts/ci_pair/apk_pair.py preflight\n", "bash scripts/ci-prepare-sdk.sh\n",
-             "python3 -B scripts/ci_pair/apk_pair.py prepare-debug-home\n", BASELINE_BUILD,
-             "python3 -B scripts/ci_pair/apk_pair.py signer baseline\n", CANDIDATE_BUILD,
-             "python3 -B scripts/ci_pair/apk_pair.py signer candidate\n",
-             "python3 -B scripts/ci_pair/apk_pair.py build\n", "- name: " + PROFILE["upload_step"] + "\n"]
+    order = [HOST_CONTROLS, PREFLIGHT, PREPARE_SDK, PREPARE_HOME] + flow + [
+        SUBJECT_BUILD, "- name: " + profile["upload_step"] + "\n"]
     positions = [producer.find(part) for part in order]
     need(all(p >= 0 for p in positions) and positions == sorted(positions), "producer step order")
     need(producer.count('export ANDROID_USER_HOME="$RUNNER_TEMP/%s"\n' % pair.HOME) == 1
          and "CI_PAIR_TOOLCHAIN_DIR" in producer, "producer disposable debug home")
-    need("python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py'" in producer, "producer host controls")
-    need(producer.count("ref: " + PIN + "\n") == 1 and consumer.count("ref: " + PIN + "\n") == 1,
-         "both checkouts pin the baseline commit")
-    need("actions: read" not in producer and "GH_TOKEN" not in producer, "producer stays read-only without token use")
+    if pinned is None:
+        need("ref:" not in producer and "ref:" not in consumer,
+             "a single-source profile must not check out another ref")
+    else:
+        need(producer.count("ref: " + pinned + "\n") == 1 and consumer.count("ref: " + pinned + "\n") == 1,
+             "both checkouts pin the baseline commit")
+    need("actions: read" not in producer and "GH_TOKEN" not in producer,
+         "producer stays read-only without token use")
     need("timeout-minutes: 30" in producer, "producer timeout")
-    upload = producer[producer.find("- name: " + PROFILE["upload_step"]):] if PROFILE["upload_step"] in producer else ""
-    for needle in ("name: " + PROFILE["artifact"] + "${{ steps.build_pair.outputs.producer_attempt }}",
+    upload = producer[producer.find("- name: " + profile["upload_step"]):] \
+        if profile["upload_step"] in producer else ""
+    for needle in ("name: " + profile["artifact"] + "${{ steps.build_pair.outputs.producer_attempt }}",
                    "path: ${{ runner.temp }}/" + pair.PAIR_DIR + "/", "overwrite: false",
                    "if-no-files-found: error", "retention-days: 3", "id: upload_pair"):
         need(needle in upload, "upload " + needle)
@@ -1338,7 +1466,8 @@ def contract_problems(text, observer=None):
         need(producer.count(output + "\n") == 1, "output " + output)
     need("    needs: pair\n" in consumer and "    if: ${{ !cancelled() }}\n" in consumer,
          "consumer must run (and fail) unless cancelled")
-    need("    permissions:\n      contents: read\n      actions: read\n" in consumer, "consumer read permissions")
+    need("    permissions:\n      contents: read\n      actions: read\n" in consumer,
+         "consumer read permissions")
     for line in ("PAIR_RESULT: ${{ needs.pair.result }}",
                  "PAIR_PRODUCER_ATTEMPT: ${{ needs.pair.outputs.producer_attempt }}",
                  "PAIR_SUBJECT_SHA256: ${{ needs.pair.outputs.subject_sha256 }}",
@@ -1346,34 +1475,40 @@ def contract_problems(text, observer=None):
                  "PAIR_ARTIFACT_DIGEST: ${{ needs.pair.outputs.artifact_digest }}",
                  "PAIR_API: ${{ matrix.api }}", "PAIR_SHAPE: ${{ matrix.shape }}"):
         need(consumer.count("      " + line + "\n") == 1, "binding " + line)
-    need("    steps:\n      - name: Require successful pair producer\n        run: test \"$PAIR_RESULT\" = success\n"
-         in consumer, "consumer must require a successful producer first")
+    need("    steps:\n      - name: Require successful pair producer\n"
+         '        run: test "$PAIR_RESULT" = success\n' in consumer,
+         "consumer must require a successful producer first")
     steps = ['run: test "$PAIR_RESULT" = success', "uses: actions/checkout@v4",
              "run: python3 -B scripts/ci_pair/apk_pair.py preflight-consumer",
              "GH_TOKEN: ${{ github.token }}\n        run: python3 -B scripts/ci_pair/apk_pair.py download",
-             "run: python3 -B scripts/ci_pair/apk_pair.py stage", DEVICE_TAIL]
+             "run: python3 -B scripts/ci_pair/apk_pair.py stage", spec["device"]]
     positions = [consumer.find(part) for part in steps]
     need(all(p >= 0 for p in positions) and positions == sorted(positions), "consumer step order")
     for forbidden in ("./gradlew", "cache: gradle", "ANDROID_USER_HOME", "CI_PAIR_ROLE", "continue-on-error",
                       "download-artifact@", "ci-prepare-sdk"):
         need(forbidden not in consumer, "consumer must not " + forbidden)
-    lanes = set(re.findall(r"- \{api: (\d+), target: [^,]+, profile: '?[^,']+'?, shape: ([a-z-]+), ram: \d+M\}", consumer))
-    need(lanes == set(PROFILE["lanes"]) and len(re.findall(r"- \{api: \d+,", consumer)) == len(PROFILE["lanes"]),
-         "lanes")
-    need("fail-fast: false" in consumer and "timeout-minutes: 48" in consumer
-         and "name: Settings API ${{ matrix.api }} ${{ matrix.shape }}" in consumer, "lane settings")
-    tail = consumer[consumer.find(DEVICE_TAIL):consumer.find(EVIDENCE)] if DEVICE_TAIL in consumer and EVIDENCE in consumer else ""
-    need(pair.core.bytes_hash(tail.encode()) == DEVICE_TAIL_SHA256, "device steps differ from the pinned original")
-    evidence = consumer[consumer.find(EVIDENCE):]
+    lanes = set(re.findall(r"- \{api: (\d+), target: [^,]+, profile: '?[^,']+'?, shape: ([a-z-]+)(?:, ram: \d+M)?\}",
+                           consumer))
+    need(lanes == set(profile["lanes"])
+         and len(re.findall(r"- \{api: \d+,", consumer)) == len(profile["lanes"]), "lanes")
+    need("fail-fast: false" in consumer and spec["lane"]["timeout"] in consumer
+         and (spec["lane"]["name"] is None or spec["lane"]["name"] in consumer), "lane settings")
+    tail = consumer[consumer.find(spec["device"]):consumer.find(spec["evidence"])] \
+        if spec["device"] in consumer and spec["evidence"] in consumer else ""
+    need(pair.core.bytes_hash(tail.encode()) == spec["device_sha256"],
+         "device steps differ from the pinned original")
+    evidence = consumer[consumer.find(spec["evidence"]):]
     paths = re.search(r"          path: \|\n((?:            .*\n)+)", evidence)
-    need(paths is not None and paths.group(1).splitlines() == ["            " + p for p in EVIDENCE_PATHS],
+    need(paths is not None and paths[1].splitlines() == ["            " + p for p in spec["evidence_paths"]],
          "evidence upload paths")
     need("if-no-files-found: warn" in evidence and "retention-days: 7" in evidence, "evidence retention")
     need(text.count("GH_TOKEN:") == 1, "token use")
-    need(re.search(r"(?m)^name: " + re.escape(PROFILE["workflow_name"]) + "$", text) is not None, "workflow name")
+    need(re.search(r"(?m)^name: " + re.escape(profile["workflow_name"]) + "$", text) is not None, "workflow name")
     triggers = text.split("\njobs:\n")[0]
-    for name in PROFILE["events"]:
+    for name in profile["events"]:
         need(re.search(r"(?m)^  " + name + r":", triggers) is not None, "trigger " + name)
+    for path_filter in ("      - 'scripts/ci_pair/**'\n", "      - 'scripts/short-video-ci/pair.py'\n"):
+        need(path_filter in triggers, "pull_request path filter " + path_filter.strip())
     if observer is not None:
         for needle in ("android.buildTypes.getByName('debug').signingConfig",
                        "selected.storeFile?.absoluteFile != expected.absoluteFile",
@@ -1383,82 +1518,161 @@ def contract_problems(text, observer=None):
                        "key_mtime_ms: presentBefore ? Files.getLastModifiedTime(key).toMillis() : null",
                        "role + '-debug-signer.json'", "role + '.json'"):
             need(needle in observer, "observer " + needle)
-        need("storePassword" not in observer and "keyPassword" not in observer, "observer never reads passwords")
+        need("storePassword" not in observer and "keyPassword" not in observer,
+             "observer never reads passwords")
     return problems
 
 
-class WorkflowContract(unittest.TestCase):
+def settings_mutations(text):
+    def drop(needle):
+        assert needle in text, needle
+        return text.replace(needle, "", 1)
+    def swap(old, new):
+        assert old in text, old
+        return text.replace(old, new, 1)
+    def in_consumer(old, new):
+        producer, consumer = text.split("\n  settings:\n")
+        assert old in consumer, old
+        return producer + "\n  settings:\n" + consumer.replace(old, new, 1)
+    return [
+        ("consumer rebuilds", lambda: swap("      - name: Enable KVM\n",
+                                           "      - run: ./gradlew :app:assembleDebug\n      - name: Enable KVM\n")),
+        ("consumer caches Gradle", lambda: swap(
+            "      - name: Validate successful same-run artifact binding\n",
+            "      - uses: actions/setup-java@v4\n        with:\n          cache: gradle\n"
+            "      - name: Validate successful same-run artifact binding\n")),
+        ("producer display name hides its id", lambda: swap(
+            "  pair:\n    runs-on: ubuntu-latest\n", "  pair:\n    name: Build pair\n    runs-on: ubuntu-latest\n")),
+        ("no producer dependency", lambda: drop("    needs: pair\n")),
+        ("skipped lanes turn green", lambda: drop("    if: ${{ !cancelled() }}\n")),
+        ("no producer result gate", lambda: drop(
+            '      - name: Require successful pair producer\n        run: test "$PAIR_RESULT" = success\n')),
+        ("dropped API30 lane", lambda: drop(
+            "          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}\n")),
+        ("lane shape changed", lambda: swap("shape: square, ram: 1536M}", "shape: round, ram: 1536M}")),
+        ("lane shape bound to a literal", lambda: swap("PAIR_SHAPE: ${{ matrix.shape }}", "PAIR_SHAPE: legacy-square")),
+        ("lane bound to another API", lambda: swap("PAIR_API: ${{ matrix.api }}", "PAIR_API: 28")),
+        ("name-based artifact download", lambda: swap(
+            "        run: python3 -B scripts/ci_pair/apk_pair.py download", "        run: echo skip")),
+        ("consumer cannot read the artifact", lambda: swap("      actions: read\n    runs-on", "    runs-on")),
+        ("producer gets read scope", lambda: swap(
+            "    outputs:\n      producer_attempt",
+            "    permissions:\n      actions: read\n    outputs:\n      producer_attempt")),
+        ("baseline moved in the consumer", lambda: in_consumer("ref: " + PIN + "\n", "ref: " + H + "\n")),
+        ("upload step renamed", lambda: swap("- name: " + PROFILE["upload_step"], "- name: Upload pair")),
+        ("upload overwrites", lambda: swap("overwrite: false", "overwrite: true")),
+        ("candidate signer step dropped", lambda: drop(SIGNER % "candidate")),
+        ("baseline built after the candidate", lambda: drop(SETTINGS_BUILDS[0] + SIGNER % "baseline")),
+        ("token used in the producer", lambda: swap(
+            '          observer="$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle"\n',
+            '          observer="$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle"\n          echo "$GH_TOKEN"\n')),
+        ("host controls skipped", lambda: drop(HOST_CONTROLS)),
+        ("continue-on-error", lambda: swap(
+            "        run: python3 -B scripts/ci_pair/apk_pair.py stage\n",
+            "        continue-on-error: true\n        run: python3 -B scripts/ci_pair/apk_pair.py stage\n")),
+        ("device step edited", lambda: swap("-no-snapshot -camera-back none", "-snapshot -camera-back none")),
+        ("producer baseline checkout dropped", lambda: drop("          ref: " + PIN + "\n")),
+        ("evidence path dropped", lambda: drop("            settings-evidence/diff/\n")),
+        ("push trigger removed", lambda: drop("  push:\n    branches: [feature/settings-reglass]\n")),
+        ("ci_pair trigger path dropped", lambda: drop("      - 'scripts/ci_pair/**'\n")),
+        ("shared core trigger path dropped", lambda: drop("      - 'scripts/short-video-ci/pair.py'\n")),
+    ]
+
+
+def recommend_mutations(text):
+    def drop(needle):
+        assert needle in text, needle
+        return text.replace(needle, "", 1)
+    def swap(old, new):
+        assert old in text, old
+        return text.replace(old, new, 1)
+    return [
+        ("consumer rebuilds", lambda: swap(
+            "      - name: Enable hosted KVM\n",
+            "      - run: ./gradlew :app:assembleDebug\n      - name: Enable hosted KVM\n")),
+        ("producer display name hides its id", lambda: swap(
+            "  pair:\n    runs-on: ubuntu-latest\n", "  pair:\n    name: Build pair\n    runs-on: ubuntu-latest\n")),
+        ("no producer dependency", lambda: drop("    needs: pair\n")),
+        ("skipped lanes turn green", lambda: drop("    if: ${{ !cancelled() }}\n")),
+        ("no producer result gate", lambda: drop(
+            '      - name: Require successful pair producer\n        run: test "$PAIR_RESULT" = success\n')),
+        ("dropped API30 lane", lambda: drop(
+            "          - {api: 30, target: android-wear, profile: wearos_small_round, shape: round}\n")),
+        ("lane shape changed", lambda: swap("shape: square}", "shape: round}")),
+        ("lane bound to a literal", lambda: swap("PAIR_API: ${{ matrix.api }}", "PAIR_API: 19")),
+        ("name-based artifact download", lambda: swap(
+            "        run: python3 -B scripts/ci_pair/apk_pair.py download", "        run: echo skip")),
+        ("consumer cannot read the artifact", lambda: swap("      actions: read\n    runs-on", "    runs-on")),
+        ("producer gets read scope", lambda: swap(
+            "    outputs:\n      producer_attempt",
+            "    permissions:\n      actions: read\n    outputs:\n      producer_attempt")),
+        ("upload step renamed", lambda: swap("- name: " + RECOMMEND["upload_step"], "- name: Upload pair")),
+        ("upload overwrites", lambda: swap("overwrite: false", "overwrite: true")),
+        ("signer step dropped", lambda: drop(SIGNER % "candidate")),
+        ("second ref smuggled into the producer", lambda: swap(
+            "      - uses: actions/setup-java@v4\n",
+            "      - uses: actions/checkout@v4\n        with:\n          ref: " + PIN
+            + "\n          path: other\n      - uses: actions/setup-java@v4\n")),
+        ("host controls skipped", lambda: drop(HOST_CONTROLS)),
+        ("continue-on-error", lambda: swap(
+            "        run: python3 -B scripts/ci_pair/apk_pair.py stage\n",
+            "        continue-on-error: true\n        run: python3 -B scripts/ci_pair/apk_pair.py stage\n")),
+        ("device step edited", lambda: swap("-no-snapshot -camera-back none", "-snapshot -camera-back none")),
+        ("emulator script pinned to one lane", lambda: swap(
+            "bash scripts/ui/recommend-cards.sh ${{ matrix.api }} ${{ matrix.shape }}",
+            "bash scripts/ui/recommend-cards.sh 19 square")),
+        ("evidence path dropped", lambda: drop("            ${{ runner.temp }}/recommend-cards-pair-binding.json\n")),
+        ("dispatch trigger removed", lambda: drop("  workflow_dispatch:\n")),
+        ("ci_pair trigger path dropped", lambda: drop("      - 'scripts/ci_pair/**'\n")),
+        ("shared core trigger path dropped", lambda: drop("      - 'scripts/short-video-ci/pair.py'\n")),
+    ]
+
+
+class ContractChecks:
+    """Collected through each concrete workflow class below, never on its own."""
+    SPEC = None
+
     def setUp(self):
-        self.text = (pair.ROOT / WF).read_text()
+        self.text = (pair.ROOT / self.spec["profile"]["workflow"]).read_text()
         self.observer = (pair.ROOT / pair.OBSERVER).read_text()
 
-    def test_producer_and_four_independent_device_lanes(self):
-        self.assertEqual(contract_problems(self.text, self.observer), [])
-        self.assertEqual(pair.core.REPO, "cyq114514/Re-BiliTerminal")
+    @property
+    def spec(self):
+        return SPECS[self.SPEC]
+
+    def check(self, text=None, observer=None):
+        return contract_problems(text or self.text, self.observer if observer is None else observer, self.spec)
+
+    def test_producer_and_independent_device_lanes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_observer_must_verify_the_selected_disposable_signer(self):
+        for old, new in (("selected.storeFile?.absoluteFile != expected.absoluteFile", "false"),
+                         ("def alias = selected?.keyAlias", "def p = selected?.storePassword"),
+                         ("key_absent_before_build: !presentBefore", "key_absent_before_build: true"),
+                         ("role + '-debug-signer.json'", "'debug-signer.json'"),
+                         ("role + '.json'", "'toolchain.json'")):
+            with self.subTest(old=old):
+                self.assertNotEqual(self.check(observer=self.observer.replace(old, new, 1)), [])
+        self.assertEqual(self.check(), [])
+
+
+class SettingsContract(ContractChecks, unittest.TestCase):
+    SPEC = "settings"
 
     def test_negative_controls(self):
-        def drop(text, needle):
-            self.assertIn(needle, text)
-            return text.replace(needle, "", 1)
-        def in_consumer(text, old, new):
-            producer, consumer = text.split("\n  settings:\n")
-            self.assertIn(old, consumer)
-            return producer + "\n  settings:\n" + consumer.replace(old, new, 1)
-        def swap(text, old, new, count=1):
-            self.assertIn(old, text)
-            return text.replace(old, new, count)
-        mutations = [
-            ("consumer rebuilds", lambda t: swap(t, "      - name: Enable KVM\n",
-                                                 "      - run: ./gradlew :app:assembleDebug\n      - name: Enable KVM\n")),
-            ("consumer caches Gradle", lambda t: swap(t, "      - name: Validate successful same-run artifact binding\n",
-                                                       "      - uses: actions/setup-java@v4\n        with:\n          cache: gradle\n      - name: Validate successful same-run artifact binding\n")),
-            ("producer display name hides its id", lambda t: swap(
-                t, "  pair:\n    runs-on: ubuntu-latest\n", "  pair:\n    name: Build pair\n    runs-on: ubuntu-latest\n")),
-            ("no producer dependency", lambda t: drop(t, "    needs: pair\n")),
-            ("skipped lanes turn green", lambda t: drop(t, "    if: ${{ !cancelled() }}\n")),
-            ("no producer result gate", lambda t: drop(t, '      - name: Require successful pair producer\n        run: test "$PAIR_RESULT" = success\n')),
-            ("dropped API30 lane", lambda t: drop(t, "          - {api: 30, target: android-wear, profile: wearos_square, shape: square, ram: 1536M}\n")),
-            ("lane shape changed", lambda t: swap(t, "shape: square, ram: 1536M}", "shape: round, ram: 1536M}")),
-            ("lane shape bound to a literal", lambda t: swap(t, "PAIR_SHAPE: ${{ matrix.shape }}", "PAIR_SHAPE: legacy-square")),
-            ("lane bound to another API", lambda t: swap(t, "PAIR_API: ${{ matrix.api }}", "PAIR_API: 28")),
-            ("name-based artifact download", lambda t: swap(t, "        run: python3 -B scripts/ci_pair/apk_pair.py download",
-                                                             "        run: echo skip")),
-            ("consumer cannot read the artifact", lambda t: swap(t, "      actions: read\n    runs-on", "    runs-on")),
-            ("producer gets read scope", lambda t: swap(t, "    outputs:\n      producer_attempt", "    permissions:\n      actions: read\n    outputs:\n      producer_attempt")),
-            ("baseline moved in the consumer", lambda t: in_consumer(t, "ref: " + PIN + "\n", "ref: " + H + "\n")),
-            ("upload step renamed", lambda t: swap(t, "- name: " + PROFILE["upload_step"], "- name: Upload pair")),
-            ("upload overwrites", lambda t: swap(t, "overwrite: false", "overwrite: true")),
-            ("candidate signer step dropped", lambda t: drop(t, "          python3 -B scripts/ci_pair/apk_pair.py signer candidate\n")),
-            ("baseline built after the candidate", lambda t: swap(t, BASELINE_BUILD + "          python3 -B scripts/ci_pair/apk_pair.py signer baseline\n", "")),
-            ("token used in the producer", lambda t: swap(t, '          observer="$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle"\n',
-                                                           '          observer="$GITHUB_WORKSPACE/scripts/ci_pair/observe-recipe.gradle"\n          echo "$GH_TOKEN"\n')),
-            ("host controls skipped", lambda t: drop(t, "          python3 -B -m unittest discover -s scripts/ci_pair -p 'test_*.py'\n")),
-            ("continue-on-error", lambda t: swap(t, "        run: python3 -B scripts/ci_pair/apk_pair.py stage\n",
-                                                 "        continue-on-error: true\n        run: python3 -B scripts/ci_pair/apk_pair.py stage\n")),
-            ("device step edited", lambda t: swap(t, "-no-snapshot -camera-back none", "-snapshot -camera-back none")),
-            ("producer baseline checkout dropped", lambda t: drop(t, "          ref: " + PIN + "\n")),
-            ("evidence path dropped", lambda t: drop(t, "            settings-evidence/diff/\n")),
-            ("push trigger removed", lambda t: drop(t, "  push:\n    branches: [feature/settings-reglass]\n")),
-        ]
-        for label, mutate_text in mutations:
+        for label, mutate_text in settings_mutations(self.text):
             with self.subTest(label=label):
-                self.assertNotEqual(contract_problems(mutate_text(self.text), self.observer), [])
-        for label, old, new in (("observer ignores the selected signer", "selected.storeFile?.absoluteFile != expected.absoluteFile", "false"),
-                                ("observer reads passwords", "def alias = selected?.keyAlias", "def p = selected?.storePassword"),
-                                ("observer hides an existing key", "key_absent_before_build: !presentBefore", "key_absent_before_build: true"),
-                                ("observer writes one receipt for both roles", "role + '-debug-signer.json'", "'debug-signer.json'")):
-            with self.subTest(label=label):
-                self.assertNotEqual(contract_problems(self.text, swap(self.observer, old, new)), [])
-        self.assertEqual(contract_problems(self.text, self.observer), [])
+                mutated = mutate_text()
+                self.assertNotEqual(mutated, self.text)
+                self.assertNotEqual(self.check(mutated), [])
+        self.assertEqual(self.check(), [])
 
-    def test_profile_matches_the_workflow_it_serves(self):
+    def test_profile_matches_the_workflow_and_the_untouched_harness(self):
         text = self.text
-        self.assertIn("  " + PROFILE["producer"] + ":\n", text)
-        self.assertIn("  " + PROFILE["consumer"] + ":\n", text)
         self.assertEqual(text.count("- name: " + PROFILE["upload_step"] + "\n"), 1)
         self.assertIn("name: " + PROFILE["artifact"] + "${{ steps.build_pair.outputs.producer_attempt }}", text)
         self.assertIn(pair.OBSERVER + '"', text)
-        self.assertIn("settings-evidence", text)
         for path in pair.CANDIDATE_INPUTS + (WF,):
             self.assertTrue((pair.ROOT / path).is_file(), path)
         self.assertEqual(PROFILE["staging"]["baseline-app-debug.apk"], "settings-baseline/" + pair.APP_APK)
@@ -1468,7 +1682,150 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn('install_apk "settings-baseline/$apk/debug/app-debug.apk"\n', harness)
         self.assertIn('install_apk "$apk/androidTest/debug/app-debug-androidTest.apk"\n', harness)
         self.assertIn('install_apk -r "$apk/debug/app-debug.apk"\n', harness)
-        self.assertIn("git -C settings-baseline rev-parse HEAD", (pair.ROOT / "scripts/ui/settings-acceptance.sh").read_text())
+        self.assertIn("git -C settings-baseline rev-parse HEAD", harness)
+
+
+class RecommendContract(ContractChecks, unittest.TestCase):
+    SPEC = "recommend"
+
+    def test_negative_controls(self):
+        for label, mutate_text in recommend_mutations(self.text):
+            with self.subTest(label=label):
+                mutated = mutate_text()
+                self.assertNotEqual(mutated, self.text)
+                self.assertNotEqual(self.check(mutated), [])
+        self.assertEqual(self.check(), [])
+
+    def test_profile_matches_the_workflow_and_the_untouched_harness(self):
+        text = self.text
+        self.assertEqual(text.count("- name: " + RECOMMEND["upload_step"] + "\n"), 1)
+        self.assertIn("name: " + RECOMMEND["artifact"] + "${{ steps.build_pair.outputs.producer_attempt }}", text)
+        self.assertNotIn("settings-baseline", text)
+        for path in pair.CANDIDATE_INPUTS + (RECOMMEND["workflow"],):
+            self.assertTrue((pair.ROOT / path).is_file(), path)
+        harness = (pair.ROOT / "scripts/ui/recommend-cards.sh").read_text()
+        self.assertIn("a install -t app/build/outputs/apk/debug/app-debug.apk | grep -F Success\n", harness)
+        self.assertIn("a install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep -F Success\n",
+                      harness)
+
+
+def recommend_identity(event_name="pull_request"):
+    env = environment(event_name, RECOMMEND)
+    with mock.patch.object(pair, "commit", return_value={"commit": M, "tree": T, "parents": [B, H]}):
+        s = pair.source(SCRATCH, event_env(event(event_name), env), RECOMMEND)
+    return s, env
+
+
+class RecommendProfileTests(unittest.TestCase):
+    def test_single_source_profile_members_lanes_and_events(self):
+        self.assertIs(pair.select(environment("pull_request", RECOMMEND)), RECOMMEND)
+        self.assertIs(pair.select(environment("workflow_dispatch", RECOMMEND)), RECOMMEND)
+        self.assertEqual(pair.members(RECOMMEND),
+                         {"subject.json", "candidate-app-debug.apk", "candidate-app-debug-androidTest.apk"})
+        self.assertEqual((RECOMMEND["roles"], RECOMMEND["baseline"]), (("candidate",), None))
+        self.assertIsNone(pair.baseline(SCRATCH, RECOMMEND))
+        with self.assertRaises(ValueError):  # push is not a trigger of this workflow
+            recommend_identity("push")
+        s, _ = recommend_identity("workflow_dispatch")
+        self.assertEqual((s["event"], s["head"], s["commit"]), ("workflow_dispatch", M, M))
+        # A profile cannot be driven from another workflow's run.
+        with mock.patch.object(pair, "commit", return_value={"commit": M, "tree": T, "parents": [B, H]}), \
+                self.assertRaises(ValueError):
+            pair.source(SCRATCH, event_env(event(), environment("pull_request")), RECOMMEND)
+
+    def test_binding_follows_the_lanes_and_artifact_of_this_workflow(self):
+        for api, shape in sorted(RECOMMEND["lanes"]):
+            b = pair.binding(dict(environment("pull_request", RECOMMEND), PAIR_API=api, PAIR_SHAPE=shape), RECOMMEND)
+            self.assertEqual((b["artifact_name"], b["api"], b["shape"]), ("recommend-debug-apks-1", api, shape))
+        for api, shape in (("30", "square"), ("19", "round"), ("28", "round"), ("19", "legacy-square")):
+            with self.subTest(lane=(api, shape)), self.assertRaises(ValueError):
+                pair.binding(dict(environment("pull_request", RECOMMEND), PAIR_API=api, PAIR_SHAPE=shape), RECOMMEND)
+        with self.assertRaises(ValueError):  # the Settings consumer is not this profile's consumer
+            pair.binding(dict(environment("pull_request", RECOMMEND), GITHUB_JOB="settings"), RECOMMEND)
+        with self.assertRaises(ValueError):  # and a Recommendation lane is not a Settings lane
+            pair.binding(dict(environment(), PAIR_API="19", PAIR_SHAPE="square"), PROFILE)
+
+    def test_single_source_subject_and_service_binding(self):
+        root = SCRATCH / ("recommend-%d" % next(COUNTER))
+        repo = root / "repo"
+        repo.mkdir(parents=True)
+        synthetic_repo(repo)
+        s, env = recommend_identity()
+        r = pair.recipes(repo, RECOMMEND)
+        self.assertEqual(set(r), {"candidate"})
+        folder = root / "set"
+        folder.mkdir()
+        apks = {}
+        for name in pair.members(RECOMMEND) - {"subject.json"}:
+            content = ("synthetic recommend " + name).encode()
+            (folder / name).write_bytes(content)
+            apks[name] = apk_record(name, content)
+        data = subject(s, r, None, apks, profile=RECOMMEND)
+        raw = pair.core.canonical(data)
+        (folder / "subject.json").write_bytes(raw)
+        bound = lambda: pair.binding(dict(env, PAIR_SUBJECT_SHA256=pair.core.bytes_hash(
+            (folder / "subject.json").read_bytes())), RECOMMEND)
+        self.assertIsNone(data["baseline"])
+        self.assertEqual(pair.verify_subject(folder, s, r, None, bound(), RECOMMEND), data)
+        args = service_metadata(s, bound(), RECOMMEND)
+        service = pair.service_binding(*args[:2], RECOMMEND, *args[2:])
+        self.assertEqual((service["producer_job_id"], service["artifact_name"]), (3001, "recommend-debug-apks-1"))
+        other = service_metadata(source()[0], pair.binding(environment(), PROFILE), PROFILE)
+        with self.assertRaises(ValueError):  # Settings metadata cannot stand in for it
+            pair.service_binding(s, bound(), RECOMMEND, *other[2:])
+        for label, changes in (
+                ("baseline tree", (("baseline",), BASE)),
+                ("baseline recipe", (("recipe",), dict(r, baseline={"variant": "debug"}))),
+                ("baseline toolchain", (("toolchain",), {"candidate": toolchain(), "baseline": toolchain()})),
+                ("baseline record", (("apks",), dict(apks, **{"baseline-app-debug.apk": apks["candidate-app-debug.apk"]}))),
+                ("settings profile", (("profile",), "settings")),
+                ("candidate under the baseline role", (("apks", "candidate-app-debug.apk", "role"), "baseline"))):
+            (folder / "subject.json").write_bytes(pair.core.canonical(mutate(data, changes)))
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                pair.verify_subject(folder, s, r, None, bound(), RECOMMEND)
+        (folder / "subject.json").write_bytes(raw)
+        # The candidate identity is workflow-independent; the profile key above
+        # is what keeps a set from serving another workflow.
+        self.assertEqual(s, source()[0])
+        with self.assertRaises(ValueError):
+            pair.verify_subject(folder, mutate(s, (("commit",), H)), r, None, bound(), RECOMMEND)
+        self.assertEqual(pair.verify_subject(folder, s, r, None, bound(), RECOMMEND), data)
+
+    def test_stage_places_both_apks_at_the_original_install_paths(self):
+        repo = SCRATCH / ("recommend-stage-%d" % next(COUNTER))
+        repo.mkdir()
+        synthetic_repo(repo)
+        s, env = recommend_identity()
+        r = pair.recipes(repo, RECOMMEND)
+        folder = repo.parent / "set"
+        folder.mkdir()
+        apks = {}
+        for name in pair.members(RECOMMEND) - {"subject.json"}:
+            content = ("synthetic recommend " + name).encode()
+            (folder / name).write_bytes(content)
+            apks[name] = apk_record(name, content)
+        raw = pair.core.canonical(subject(s, r, None, apks, profile=RECOMMEND))
+        (folder / "subject.json").write_bytes(raw)
+        env.update(PAIR_SUBJECT_SHA256=pair.core.bytes_hash(raw), PAIR_API="30", PAIR_SHAPE="round")
+        b = pair.binding(env, RECOMMEND)
+        (repo.parent / "recommend-cards-pair-service.json").write_bytes(
+            pair.core.canonical(dict(b, producer_job_id=3001, archive_size=5000)))
+        with mock.patch.object(pair.core, "sdk_root"), \
+                mock.patch.object(pair, "inspect_set", return_value=apks), mock.patch.object(pair, "check_native"), \
+                mock.patch.object(pair, "source", return_value=s), mock.patch.object(pair, "recipes", return_value=r), \
+                mock.patch.object(pair, "baseline", return_value=None), mock.patch("builtins.print") as printed:
+            pair.do_stage(repo, env, RECOMMEND, s, r, None, folder)
+        printed.assert_called_once_with(
+            "CI_PAIR_VERIFIED profile=recommend lane=30/round producer_attempt=1 archive=verified members=verified",
+            flush=True)
+        self.assertEqual((repo.parent / "recommend-cards-pair-apk-sha256.txt").read_text().splitlines(), [
+            "%s  %s" % (apks["candidate-app-debug-androidTest.apk"]["sha256"], pair.TEST_APK),
+            "%s  %s" % (apks["candidate-app-debug.apk"]["sha256"], pair.APP_APK)])
+        # Both APKs are staged with the bytes the subject recorded.
+        self.assertEqual(pair.core.file_hash(repo / pair.APP_APK),
+                         apks["candidate-app-debug.apk"]["sha256"])
+        self.assertEqual(pair.core.file_hash(repo / pair.TEST_APK),
+                         apks["candidate-app-debug-androidTest.apk"]["sha256"])
 
 
 if __name__ == "__main__":

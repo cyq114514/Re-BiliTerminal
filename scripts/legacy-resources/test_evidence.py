@@ -2,6 +2,8 @@ import tempfile
 import re
 import unittest
 import json
+from unittest import mock
+import evidence
 from pathlib import Path
 from evidence import (screenshot, subject, verify_result, verify_native_seek, verify_watch_images, terminal_diagnostic, verify_rotary_screenshots,
                       canonical_subject, producer_outputs, producer_binding, verify_pair, verify_hiwear_files,
@@ -14,7 +16,7 @@ class LegacyEvidence(unittest.TestCase):
         suite = "watch-later-options-round"
         fail = "INSTRUMENTATION_RESULT: stream=FAIL: java.lang.AssertionError: SECRET"
         frame = " at com.RobinNotBad.BiliClient.ui.WatchLaterMenuContract.options(WatchLaterMenuContract.java:381)"
-        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:144)"
+        runner = " at com.RobinNotBad.BiliClient.ui.KitkatWatchUiDeviceTest.onStart(KitkatWatchUiDeviceTest.java:148)"
         chain = [frame, frame.replace("options", "run").replace(":381", ":182"), runner]
         terminal = "INSTRUMENTATION_CODE: 0"
         prefix = self.watch_transcript(shape="round").splitlines()[:6]
@@ -29,8 +31,11 @@ class LegacyEvidence(unittest.TestCase):
                     [fail, frame.replace(":381", ":100000")] + lines[-3:],
                     [fail, frame + " SECRET"] + lines[-3:],
                     [fail, frame.replace("options", "unknown")] + lines[-3:],
-                    lines[:-2] + [runner.replace(":144", ":138"), terminal],
-                    lines[:-2] + [runner.replace(":144", ":140"), terminal]):
+                    lines[:-2] + [runner.replace(":148", ":138"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":140"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":144"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":147"), terminal],
+                    lines[:-2] + [runner.replace(":148", ":222"), terminal]):
             self.assertNotIn("options:", terminal_diagnostic(bad, suite, "180"))
         self.assertNotIn("options:", terminal_diagnostic(lines, suite, "100"))
         self.assertNotIn("WatchLaterMenuContract", terminal_diagnostic(lines, "hiwear-account"))
@@ -77,7 +82,13 @@ class LegacyEvidence(unittest.TestCase):
         self.assertIn("known status snackbar covers list scroll", "\n".join(
             source[numbers["scroll_snackbar_wait"]-1:numbers["scroll_snackbar_wait"]+4]))
         self.assertEqual("}", source[numbers["options_end"] - 2].strip())
-        self.assertIn('watchLaterSuite.contains("-removal-")).run();', runner[numbers["runner_options"] - 1])
+        expected='Integer.parseInt(watchLaterScale), watchLaterSuite.contains("-removal-")).run();'
+        self.assertEqual([n for n,line in enumerate(runner,1) if line.strip()==expected],
+                         [numbers["runner_options"]])
+        self.assertEqual('new WatchLaterMenuContract(this, watchLaterSuite.endsWith("-round"),',
+                         runner[numbers["runner_options"] - 2].strip())
+        expected_result="""result.putString("stream", "PASS " + watchLaterSuite.replace('-', ' ') + " SDK " + Build.VERSION.SDK_INT);"""
+        self.assertEqual(expected_result, runner[numbers["runner_options"]].strip())
 
     def test_watch_later_current_pre_and_post_up_timeout_call_sites(self):
         suite = "watch-later-options-round"
@@ -87,7 +98,7 @@ class LegacyEvidence(unittest.TestCase):
         def frame(method, line, owner="WatchLaterMenuContract"):
             return f" at com.RobinNotBad.BiliClient.ui.{owner}.{method}({owner}.java:{line})"
         final = [frame("options", 386), frame("run", 182),
-                 frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
+                 frame("onStart", 148, "KitkatWatchUiDeviceTest"), end]
         before = progress + [failure, frame("await", 1792), frame("physicalLongPress", 750),
                              frame("openRow", 618)] + final
         after = progress + [failure, frame("await", 1792), frame("awaitDialog", 796),
@@ -102,8 +113,11 @@ class LegacyEvidence(unittest.TestCase):
             for invalid in (raw.replace(":1792)", ":1729)"), raw.replace(":1792)", ":1770)"),
                             raw.replace(":1792)", ":1780)"),
                             raw.replace(":386)", ":380)"), raw.replace(":386)", ":385)"),
-                            raw.replace(":144)", ":138)"),
-                            raw.replace(":144)", ":140)"),
+                            raw.replace(":148)", ":138)"),
+                            raw.replace(":148)", ":140)"),
+                            raw.replace(":148)", ":144)"),
+                            raw.replace(":148)", ":147)"),
+                            raw.replace(":148)", ":222)"),
                             raw.replace(":750)", ":740)").replace(":796)", ":733)"),
                             raw.replace(":618)", ":619)") if lines is before else raw.replace(":619)", ":618)"),
                             "\n".join(lines[:9] + lines[12:])):
@@ -122,7 +136,7 @@ class LegacyEvidence(unittest.TestCase):
         cut = next(i for i, line in enumerate(ordinary) if line.endswith("-options ordinary"))
         ordinary = ordinary[:cut] + [failure, frame("await", 1792), frame("awaitDialog", 796),
                     frame("options", 409), frame("run", 182),
-                    frame("onStart", 144, "KitkatWatchUiDeviceTest"), end]
+                    frame("onStart", 148, "KitkatWatchUiDeviceTest"), end]
         self.assertIn("last=stage:cancel", terminal_diagnostic(ordinary, suite, "100"))
 
     def test_watch_later_opening_timeout_requires_actual_frames_and_preceding_receipt(self):
@@ -134,7 +148,7 @@ class LegacyEvidence(unittest.TestCase):
         def check_timeout(progress, calls, scale, accepted):
             lines = progress + [failure, frame("await",1792)] + [
                 frame(method,line) for method,line in calls] + [
-                frame("run",182), frame("onStart",144,"KitkatWatchUiDeviceTest"), end]
+                frame("run",182), frame("onStart",148,"KitkatWatchUiDeviceTest"), end]
             actual = terminal_diagnostic(lines, suite, scale)
             if accepted:
                 self.assertTrue(actual.startswith("runner-fail frames=await:1792,"), actual)
@@ -1323,6 +1337,51 @@ class LegacyEvidence(unittest.TestCase):
                    PAIR_ARTIFACT_ID="12345", PAIR_ARTIFACT_DIGEST="e"*64)
         return env, event, raw, data
 
+    def test_stale_pair_lineage_must_be_reproved_and_not_relabelled(self):
+        import copy
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            env, event, raw, exact = self.pair_fixture(folder)
+            self.assertNotIn("lineage", exact)
+            newer = "f" * 40
+            stale_raw = raw.replace("parent " + "c" * 40, "parent " + newer)
+            lineage = {"identity": "VERIFIED_STALE_BASE", "event_base": "c" * 40,
+                       "actual_base": newer, "event_head": "b" * 40,
+                       "tested_merge": "a" * 40, "merge_authorized": False}
+            with mock.patch.object(evidence, "verified_stale", return_value=lineage) as proof:
+                producer = subject(folder, env, event, "a" * 40, stale_raw)
+                record = canonical_subject(producer)
+                (folder/"subject.json").write_bytes(record)
+                env.update(PAIR_SUBJECT_SHA256=hashlib.sha256(record).hexdigest())
+                consumer, handoff = verify_pair(folder, env, event, "a" * 40, stale_raw)
+                self.assertEqual(producer, consumer)
+                self.assertEqual((producer["base"], producer["lineage"]), (newer, lineage))
+                self.assertEqual((handoff["base"], handoff["lineage"]), (newer, lineage))
+                self.assertEqual(proof.call_count, 2)
+            with mock.patch.object(evidence, "verified_stale", side_effect=ValueError("proof missing")):
+                with self.assertRaises(ValueError):
+                    verify_pair(folder, env, event, "a" * 40, stale_raw)
+            # A maliciously recomputed subject digest cannot relabel either
+            # base/head/merge or promote tested evidence to authorization.
+            bads = [exact]
+            for key, value in (("event_base", newer), ("actual_base", "c"*40),
+                               ("tested_merge", "b"*40), ("merge_authorized", True)):
+                bad = copy.deepcopy(producer)
+                bad["lineage"][key] = value
+                bads.append(bad)
+            missing = copy.deepcopy(producer)
+            del missing["lineage"]
+            bads.append(missing)
+            bads.append(dict(producer, base="c"*40))
+            with mock.patch.object(evidence, "verified_stale", return_value=lineage):
+                for bad in bads:
+                    record = canonical_subject(bad)
+                    (folder/"subject.json").write_bytes(record)
+                    with self.subTest(bad=bad), self.assertRaises(ValueError):
+                        verify_pair(folder, dict(env, PAIR_SUBJECT_SHA256=hashlib.sha256(record).hexdigest()),
+                                    event, "a"*40, stale_raw)
+
     def test_legacy_pair_first_attempt_and_partial_retry_share_exact_successful_producer(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -1428,6 +1487,7 @@ class LegacyEvidence(unittest.TestCase):
                 run = subprocess.run([sys.executable, "-B", str(script), *args], cwd=root, env=current,
                                      capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode == 0, expect_success, run.stderr)
+            cli(["preflight"], env)
             cli(["build", "pair"], env)
             values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
             record = (pair/"subject.json").read_bytes()
@@ -1447,6 +1507,21 @@ class LegacyEvidence(unittest.TestCase):
             cli(["producer"], missing, False)
             cli(["verify", "pair", "bad.json"], dict(retry, GITHUB_RUN_ID="9"), False)
             self.assertFalse((root/"bad.json").exists())
+            # The ordinary exact event path must refuse local graph rewrites
+            # as well, even when replacement headers themselves look valid.
+            replacement = git("commit-tree", tree, "-p", base, "-p", head, "-m", "replacement")
+            git("replace", merge, replacement)
+            cli(["preflight"], env, False)
+            cli(["verify", "pair", "bad-replacement.json"], retry, False)
+            self.assertFalse((root/"bad-replacement.json").exists())
+            git("replace", "-d", merge)  # fixture teardown only
+            graft = root/".git/info/grafts"
+            graft.write_text(merge + " " + head + "\n")
+            cli(["preflight"], env, False)
+            cli(["verify", "pair", "bad-graft.json"], retry, False)
+            self.assertFalse((root/"bad-graft.json").exists())
+            self.assertEqual(graft.read_text(), merge + " " + head + "\n")
+            graft.unlink()
             git("update-ref", "refs/heads/fixture", head)
             cli(["verify", "pair", "bad-checkout.json"], retry, False)
             self.assertFalse((root/"bad-checkout.json").exists())

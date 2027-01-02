@@ -838,6 +838,41 @@ class DebugSignerControls(unittest.TestCase):
                 call.assert_not_called()
 
 class WorkflowContract(unittest.TestCase):
+    def assert_exact_device_tail(self, tail):
+        # Independently lock the complete new tail, the single approved API19
+        # acknowledgement extension, and the reconstructed pre-extension
+        # device gate. Changing the complete fingerprint alone must not
+        # silently accept a removed or weakened pre-existing proof.
+        line = '          cmp "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"\n'
+        self.assertEqual(tail.count(line),1)
+        normalized = tail.replace(line,"",1)
+        self.assertEqual(pair.bytes_hash(normalized.encode()),
+                         "3dfeb179b2aa694660fbe712bd8d0503ba0c545ff8ab53a0375d6b2f3393e8c9")
+        self.assert_original_device_tail(normalized)
+
+    def assert_original_device_tail(self, normalized):
+        setup = ('            acore_args=()\n'
+                 '            if [[ "$TEST_API" == 19 ]]; then acore_args=(-e offline-acore-ack fenced-api19-entry); fi\n')
+        arg = ' "${acore_args[@]}"'
+        begin = '            # Separate first observed foreign crash frame, never a replacement\n'
+        end = '            # Both shape jobs and the final API21 aggregation use the same strict\n'
+        self.assertEqual(normalized.count(setup),1)
+        self.assertEqual(normalized.count(arg),1)
+        self.assertEqual(normalized.count(begin),1)
+        self.assertEqual(normalized.count(end),1)
+        first,last=normalized.index(begin),normalized.index(end)
+        self.assertLess(first,last)
+        extension=normalized[first:last]
+        self.assertEqual(pair.bytes_hash(extension.encode()),
+                         "dcab5bbab4ff67104e70272e9eb94d5a183de77c575fd4ffced0dbe87f6df08d")
+        # Remove only the independently fingerprinted extension and the
+        # literal scoped argument/setup. The original fixture, terminal,
+        # privacy, hidden/cover proof, API21 aggregation and three guest
+        # commands must still match their original full-byte contract.
+        old=normalized.replace(extension,"",1).replace(setup,"",1).replace(arg,"",1)
+        self.assertEqual(pair.bytes_hash(old.encode()),
+                         "e5700964fcdfacec076f206afac8f112598d80819c1119688dac8d8463172c1f")
+
     def test_exact_old_device_gate_and_three_independent_lanes(self):
         text=(pair.ROOT/pair.WORKFLOW).read_text()
         producer, consumer = text.split("\n  first-frame:\n")
@@ -866,12 +901,8 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("Files.exists(expected.toPath(), LinkOption.NOFOLLOW_LINKS)",observer)
         self.assertNotIn("storePassword",observer)
         self.assertNotIn("keyPassword",observer)
-        # The only change after the original fixture step is the pre-install
-        # comparison against the verified producer's exact APK member hashes.
         tail=consumer[consumer.index("      - name: Prepare anonymous local fixture\n"):]
-        line='          cmp "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"\n'
-        self.assertEqual(tail.count(line),1)
-        self.assertEqual(pair.bytes_hash(tail.replace(line,"").encode()),"e5700964fcdfacec076f206afac8f112598d80819c1119688dac8d8463172c1f")
+        self.assert_exact_device_tail(tail)
         # Exact old inventory snippet from 02c3ae43: one build step expanded
         # once per old matrix row. The original complete tail is pinned above.
         import re
@@ -884,6 +915,41 @@ class WorkflowContract(unittest.TestCase):
         count = old_inventory.count(":app:assembleDebug :app:assembleDebugAndroidTest")
         self.assertEqual(len(rows)*count,3)
         self.assertEqual(producer.count(":app:assembleDebug :app:assembleDebugAndroidTest"),1)
+
+    def test_device_tail_rejects_old_gate_or_acore_scope_drift(self):
+        text=(pair.ROOT/pair.WORKFLOW).read_text()
+        tail=text[text.index("      - name: Prepare anonymous local fixture\n"):]
+        mutations=(
+            ('acore_args=(-e offline-acore-ack fenced-api19-entry)',
+             'acore_args=(-e offline-acore-ack any-guest)'),
+            ('if [[ "$TEST_API" == 19 ]]; then acore_args=', 'if [[ "$TEST_API" != 19 ]]; then acore_args='),
+            (' "${acore_args[@]}"', ''),
+            ('verify_offline_acore_receipt.py "$out" "$TEST_API" "$terminal_pass" "$acore_png"; then failed=1',
+             'verify_offline_acore_receipt.py "$out" "$TEST_API" "$terminal_pass" "$acore_png"; then failed=0'),
+            ('elif [[ "$presence" != RB_ACORE_FILE=0 ]]; then failed=1',
+             'elif [[ "$presence" != RB_ACORE_FILE=0 ]]; then failed=0'),
+            ('verify_short_hidden_receipts.py "$out"; then failed=1',
+             'verify_short_hidden_receipts.py "$out"; then failed=0'),
+            ('offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=$?',
+             'offline_log_finish "$RUNNER_TEMP/short-result-offline-$shape-path-audit.json" || audit=0'),
+            ('timeout 180 adb shell am instrument -w -r -e suite offline-cache-feed',
+             'timeout 181 adb shell am instrument -w -r -e suite offline-cache-feed'),
+            ('test "$failed" = 0', 'true'),
+            ('cmp "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"',
+             'echo "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"'),
+        )
+        pair_binding='          cmp "$RUNNER_TEMP/short-result-pair-apk-sha256.txt" "$prefix-apk-sha256.txt"\n'
+        for old,new in mutations:
+            with self.subTest(old=old):
+                self.assertIn(old,tail)
+                changed=tail.replace(old,new,1)
+                with self.assertRaises(AssertionError):
+                    self.assert_exact_device_tail(changed)
+                # Re-check the original gate independently even if someone
+                # re-pins the complete-new-tail hash without auditing the old.
+                if pair_binding in changed:
+                    with self.assertRaises(AssertionError):
+                        self.assert_original_device_tail(changed.replace(pair_binding,"",1))
 
 if __name__ == "__main__":
     unittest.main()

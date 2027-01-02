@@ -156,6 +156,11 @@ def sort_recreate_primary(key, trace):
     state = (f"sort recreation scale={scale} destroyed={destroyed} detached={detached} sameDecor={same}"
              f" correctOwner={correct} nextDefined={str(following >= 0).lower()}"
              f" reusedId={str(following == old).lower()}")
+    empty_sample = re.search(
+        r" \[sort-empty-v1 polls=([1-9][0-9]{0,2}) hits=([1-9][0-9]{0,2}) streak=(0|[1-9][0-9]{0,2})"
+        rf" resumed=({flag}) decorRecheck=({flag}) secondEmpty=({flag})\]$", tail)
+    if empty_sample:
+        tail = tail[:empty_sample.start()]
     visibility = None
     if " sortVisibility=" in tail:
         if tail.count(" sortVisibility=") != 1:
@@ -167,13 +172,13 @@ def sort_recreate_primary(key, trace):
         if (not witness or (witness[1] == "unknown") != (witness[2] == "unknown")):
             return ""
     if tail in ("", " "):
-        return state + " registrySample=false" if visibility is None else ""
+        return state + " registrySample=false" if visibility is None and not empty_sample else ""
 
     layer = (rf" \[({number})/({number}) layer={number} active=({flag}) focus=({flag}) "
              rf"bounds=Rect\(({number}), ({number}) - ({number}), ({number})\)\]")
     root = rf" windowRoot=(?P<rootId>{number}) fresh=(?P<fresh>{flag}) samePackage=(?P<samePkg>{flag}) rootVisible=(?P<visible>{flag})"
     observed = re.fullmatch(
-        rf" expected=(?:Audio|Music)PlayerMoreSortActivity decor=(?P<decor>{number}) retired=(?P<retired>{number}) "
+        rf" expected=(?P<target>Audio|Music)PlayerMoreSortActivity decor=(?P<decor>{number}) retired=(?P<retired>{number}) "
         rf"count=(?P<count>{count}) active=(?P<active>{count}) focused=(?P<focused>{count}) exact=(?P<exact>{count}) "
         rf"oldPresent=(?P<oldPresent>{flag})(?P<layers>(?:{layer})*)"
         rf"(?:{root})?(?: retiredRootAbsent=(?P<absent>{flag}))?", tail)
@@ -217,6 +222,17 @@ def sort_recreate_primary(key, trace):
         if not 0 <= root_id < 2147483647 or (fields["absent"] is not None and root_id != following):
             return ""
         state += " rootIdMatches=" + str(root_id == following).lower()
+    if empty_sample:
+        polls, hits, streak = map(int, empty_sample.groups()[:3])
+        stable = empty_sample.groups()[3:] == ("true",)*3
+        # The original loop sleeps 65 ms per rejection within 7000 ms.
+        if not (visibility is None and detached == "true" and same == "false" and following != old
+                and total == active == focused == exact == 1 and fields["oldPresent"] == "false"
+                and root_sample and root_id == following and empty[following]
+                and fields["fresh"] == fields["samePkg"] == "true" and fields["visible"] == "false"
+                and streak <= hits <= polls <= 108 and (streak > 0) == stable):
+            return ""
+        state += " target="+fields["target"].lower()+empty_sample[0]
     if visibility is not None:
         # Only the exact previous single-window high-scale recreation failure
         # can cite this post-failure observation. Never output IDs or raw text.
@@ -320,7 +336,7 @@ def offline_reach_primary(key, node, trace):
                  "at org.junit.Assert.assertTrue(Assert.java:42)"]
     caller = [frame(cls, "run", "OfflineFeedDeviceEvidence.EntryTarget target="
                     "OfflineFeedDeviceEvidence.reach(inst,listing,(frame,name)->saveProof(ctx,frame,name));"),
-              frame(cls, method, "run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false);")]
+              frame(cls, method, "run(inst, ScreenProfile.isRoundUi(inst.getTargetContext()), false, false);")]
     frames = [x.lstrip(" \t") for x in lines[1:]]
 
     def stage(label, inner, statement):

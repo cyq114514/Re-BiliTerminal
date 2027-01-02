@@ -22,7 +22,9 @@ tag 推送时同一 workflow 再跑 `release`。它保证了「能编译、能�
 checks     规范与环境检查        只读脚本，不编译
 build      Debug 编译            产物 app-debug.apk
 unit-test  JVM 单元测试           JUnit XML + HTML 报告
-ui-prepare 生成 UI 设备矩阵        PR 2 台 / main 2 台 / 定时或手动 4 台
+lint-report 仅 PR 的 Debug lint 报告（非严格检查）
+site-test  仅 PR 的下载页与控制台离线检查
+ui-prepare 生成 UI 设备矩阵        PR 按候选选择 / main 2 台 / 定时或手动 4 台
 ui-smoke   多屏幕 UI 冒烟          AVD + 安装 APK + UiSmokeTest + 截图/日志/报告
 cache-pilot 部分 PR 的离线缓存试点
 release    仅可信仓库 v* tag 创建型 push   既有发布链（未迁入独立签名控制器）
@@ -37,6 +39,8 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 | `checks` | 全部触发 | 15m | `check-env.sh`、`check-repo.sh`、`check-links.sh`、`validate-ci.sh`、`check-tests.sh` | 规范/链接/CI 配置/测试不变量被破坏 |
 | `build` | 全部触发 | 30m | `./gradlew :app:assembleDebug --stacktrace` | 编译失败（环境或代码） |
 | `unit-test` | 全部触发 | 25m | `./gradlew :app:testDebugUnitTest --stacktrace`；汇总 XML；上传报告 | 测试失败（真实代码缺陷或测试代码缺陷） |
+| `lint-report` | PR | 25m | `:app:lintReportDebug`、汇总、上传 XML 与 HTML | 扫描或报告处理失败。发现问题在 Summary 中单列 |
+| `site-test` | PR | 5m | `node --test scripts/test-site.mjs`、`node scripts/test-console.mjs` | 下载链接、快照提示或控制台离线断言失败 |
 | `ui-prepare` | 非 tag | 5m | 按事件生成 AVD 矩阵（PR 圆屏+小屏；main 标准+方屏；schedule/dispatch 全部） | 矩阵脚本/事件分支错误 |
 | `ui-smoke` | 矩阵非空 | 40m/设备 | 独占 runner+AVD；安装 build artifact；执行 `UiSmokeTest`；上传截图/Logcat/XML/HTML/差异 | UI 失败或模拟器基础设施失败（报告区分） |
 | `release` | 仅可信仓库 `v*` tag 的创建型 `push`（排除手动 tag dispatch/强制更新/删除） | 45m | 前置校验（tag/versionCode/secrets）→ 签名注入 → `assembleRelease` → 签名+versionCode 校验 → 资源冒烟 → GitHub Release → `update.json` | 发布链失败；任一日常 job 失败或 tag 条件不符会阻止发布；同 tag 已有 Release 直接失败 |
@@ -50,7 +54,8 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 - `push` → `main`：完整日常 CI。
 - `push` → tag `v*`：日常 CI + 既有发布链；只有可信仓库的创建型 tag push 能满足 `release`/部署 job 的源码级条件（这不是真实权限执法）。
-- `pull_request` → `main`：当变更全部匹配 `docs/**`、`**.md` 或 `site/**` 时，当前 `ci.yml` 不启动。这是路径过滤，不是风险判定：`site/**` 包含可执行的官网 JavaScript、CSS 和页面，需要针对变更另验站点行为；主 CI 未跑不等于官网通过。
+- `pull_request` → `main` 的 opened、reopened、synchronize 对所有路径运行规范、Debug、JVM 与 lint 报告。纯 Markdown 只有通过同仓、单提交、双亲与树、文件类型及白名单等检查，且未申请手表回归时，才对原先被过滤的变更标记 UI `NOT_REQUIRED`。这不代表设备通过。站点及未知文档不能使用该例外，站点离线检查对所有 PR 运行，不覆盖真实浏览器、代理及部署。普通代码保留原设备路由。Ready 和转 Draft 额外触发的是 advisory，不能替代真实检查。
+- `check-tests.sh` 在正常调用下对全部 workflow YAML 中 job/step 非字面量 false 的 continue-on-error 或无法验证配置返回失败，不需要额外参数。JVM 和设备测试中的 Ignore 文本命中仍为告警，需人工复核。
 - `schedule`（周日 18:00 UTC）：完整 4 设备 UI 矩阵；独立 concurrency group，不被 main push 取消。
 - `workflow_dispatch`：手动启动 `CI` 只做无凭据回归（`ui_devices` 筛 UI 设备），**不再包含签名测试包 `test-apk`**；tag dispatch 不进入 `release`。`deploy_netlify`/`deploy_pages` 仅允许可信 `main` 上的手动部署（保留紧急刷新文案能力）。
 - 同 tag 补发/回滚：旧 `workflow_dispatch` tag 重发路径已排除；同 tag 已有 Release 时 `release` 直接失败；**暂无受支持的补发/回滚入口**，待独立授权控制器与受保护 Environment 迁移后再启用。
@@ -79,8 +84,9 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 ### 2.4 专项工作流在同一 run 内复用 Debug APK
 
 部分专项的多个设备 Job 原本各自重复构建同一份 Debug APK。`KitKat short-video playback`
-（`short-video-legacy.yml`，PR #341）与 `Settings upgrade and watch UI`
-（`settings-acceptance.yml`）改为由一个 `pair` Job 构建一次并上传，设备 Job 按
+（`short-video-legacy.yml`，PR #341）、`Settings upgrade and watch UI`
+（`settings-acceptance.yml`）与 `Recommendation card layout on small screens`
+（`recommend-card-layout.yml`）改为由一个 `pair` Job 构建一次并上传，设备 Job 按
 **不可变 artifact ID** 下载，在打开 ZIP 之前核对 GitHub 的 run / producer attempt / Job /
 上传步骤与归档摘要，再逐项复核 APK 的角色、来源提交、配方、工具链、签名者与版本，通过后
 才放回原安装路径。producer 失败时设备 Job 必须失败，不会变成 skipped 的绿灯；没有跨 run
@@ -148,14 +154,14 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 - `release` 依赖 `[build, checks, unit-test]`：任一日常 job 失败，发布不执行。
 - 发版前置校验 `scripts/check-release.sh`（任一 FAIL 即中止）：
   - tag 必须严格等于 `v<versionName>`（历史 `-fix`/`fix` tag 白名单放行，base 版本仍需一致）；
-  - 新 tag 的 `versionCode` 必须大于当前最新 Release；
-  - 同 tag 已有 Release 时直接失败：旧同 tag 静默补发路径已停用，补发需独立授权控制器（尚未提供）；
+  - 新 tag 的 `versionCode` 必须大于当前最新 Release；`latest-release` 与前版 `versionCode` 查询严格 fail-closed，仅当 `latest-release` 明确返回可信 404（`none`）并传入 `ALLOW_INITIAL_RELEASE=true` 时允许首个 Release 跳过递增校验；
+  - 同 tag 已有 Release 或草稿 Release（`exists`/`draft_exists`）时直接失败：旧同 tag 静默补发路径已停用，补发需独立授权控制器（尚未提供）；
   - 签名 4 个 secrets 必须齐全，正式 tag **禁止 unsigned 发布**。
-- 构建后额外硬校验：`apksigner verify` 必须通过，且 APK `versionCode` 与 `build.gradle` 一致；release 资源冒烟（教程插图 ≥6）保留；**不再上传原始签名 APK artifact**（仅附加到 GitHub Release）；`release` job 不保存 Gradle 缓存，并以 `always()` 清理 `local.properties`、`$HOME/release.jks` 与 `/tmp` 临时 APK。
-- **同 tag 拒绝在写入端同样 fail-closed**：`scripts/release-lookup.py` 仅把可信 JSON 404 视为不存在，403/429/5xx/超时/畸形响应/重复键/NaN 一律失败；显式拒绝所有重定向（300/301/302/303/305/306/307/308），请求前校验 canonical `https://api.github.com/repos/cyq114514/Re-BiliTerminal/...` 路径、响应 URL 必须与请求一致，tag ref/annotated tag 身份及 SHA 类型与精确 40 位格式严格绑定；`发版前置校验` 与 `附加到 GitHub Release` 都拒绝非 `absent`；真正创建前再次核验 `GITHUB_REPOSITORY`、`ref`、`git rev-parse HEAD == GITHUB_SHA` 与远端 `tag-commit == GITHUB_SHA`，拒绝 unsigned APK，使用 `gh release create --verify-tag`，无任何 `--clobber`/覆盖上传分支，`update.json` 上传不带覆盖；中途失败会留下部分 Release 并需人工清理（非原子发布仍为未解决阻塞，由第二阶段控制器处理）。
+- 构建后额外硬校验：断言产物目录恰好 1 个 APK，以 SHA-256 贯穿验签→资源冒烟→上传；`apksigner verify` 固定校验官方证书 SHA-256 指纹，核对 `applicationId=com.RobinNotBad.BiliClient.re`、`minSdk=19`、`targetSdk=26`、APK `versionCode` 与 `versionName` 均与 `app/build.gradle` 一致；release 资源冒烟（教程插图 ≥6）保留；**不再上传原始签名 APK artifact**（仅附加到 GitHub Release）；`release` job 不保存 Gradle 缓存，并以 `always()` 清理 `local.properties`、`update.json`、`$HOME/release.jks` 与 `/tmp` 临时 APK。
+- **同 tag 拒绝与 Draft 原子发布均 fail-closed**：`scripts/release-lookup.py` 仅把可信 JSON 404 且分页扫描 `/releases` 无同 tag 草稿视为 `absent`，403/429/5xx/超时/畸形响应/重复键/NaN/分页截断一律失败；显式拒绝所有重定向（300/301/302/303/305/306/307/308），请求前校验 canonical `https://api.github.com/repos/cyq114514/Re-BiliTerminal/...` 路径、响应 URL 必须与请求一致，tag ref/annotated tag 身份及 SHA 类型与精确 40 位格式严格绑定；`发版前置校验` 与 `附加到 GitHub Release` 都拒绝非 `absent`；真正创建前再次核验 `GITHUB_REPOSITORY`、`ref`、`git rev-parse HEAD == GITHUB_SHA`、远端 `tag-commit == GITHUB_SHA` 与已验签 APK SHA-256，拒绝 unsigned APK 与 `versionCode:-0` 回退；采用 **Draft 原子发布**（`gh release create --draft --verify-tag --target "$GITHUB_SHA"` → 生成并校验 `update.json` → 无覆盖上传 `update.json` 并写入元数据注释 → 核验草稿资产清单与字节大小一致 → `gh release edit --draft=false` 原子公开），避免中途失败对外暴露半成品 Release；`release`/`deploy-site`/`pages-deploy` 配置串行非取消 `concurrency` 防止跨 tag 并发竞态。
 - 8 个 secrets（签名 4 键 + `BGM_RB_SECRET`（新通道 `/rbp` enroll 密钥）+ `BGM_PROXY_AUTH`（旧通道降级）+ `DANDAN_APP_ID/SECRET`）仅由 tag `release` job 使用；普通 `checks`/`build`/`unit-test`/`ui-smoke`/`cache-pilot` 不需要它们。手动 `test-apk` 已移除。
-- `versionCode` 优先从已构建 APK 的 `aapt2 dump badging` 读取；`update.json` 生成/上传逻辑未改；签名缺失直接失败。
-- **未解决迁移阻塞（不得当作已授权生产发布控制）**：当前 `release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 回归证据、仍用 `gh release` 多步写入（非原子发布）；受保护 Environment、Ruleset、secrets 迁移与独立签名/发布/部署控制器设计见 [../audit/ci-2.1-stopgap-and-controller-20261231.md](../audit/ci-2.1-stopgap-and-controller-20261231.md)，需维护者明确批准后另行实施。
+- `versionCode` 严格取自已验签 APK 的 `aapt2 dump badging`（拒绝回退为 0）；`update.json` 校验字段一致后上传；签名缺失直接失败。
+- **未解决迁移阻塞（不得当作已授权生产发布控制）**：当前 `release` 仍在 Gradle 构建阶段持有 keystore/签名 secrets、未强制同 SHA 完整 RC 回归证据；受保护 Environment、Ruleset、secrets 迁移与独立签名/发布/部署控制器设计见 [../audit/ci-2.1-stopgap-and-controller-20261231.md](../audit/ci-2.1-stopgap-and-controller-20261231.md)，需维护者明确批准后另行实施。
 - **不要**在普通测试 job 里执行发布动作，也不要把 release secrets 提升到 workflow 级 `env`。
 
 > 关于 `BuildConfig` 里的静态凭据：`DANDAN_APP_ID`/`DANDAN_APP_SECRET`/`BGM_PROXY_AUTH`/`BGM_RB_SECRET` 都会打进 APK，
@@ -212,7 +218,7 @@ pages-deploy  tag 创建型 push 的 Release 成功 / main 手动勾选 deploy_p
 
 ## 7. 当前局限
 
-- **不跑 lint**：仓库未配置 `lint {}`，AGP 默认 lint 对 minSdk 19 历史代码噪音大；未纳入门禁（评估记录见 `testing.md` §6）。
+- **PR lint 仅报告**。AGP 的 `:app:lintReportDebug` 执行 Debug 分析并生成报告。查看 Summary 和 `android-lint-debug`（14 天）。作业成功仅证明报告生成与汇总完成，不能证明严格 `:app:lintDebug` 通过。无新增 baseline，发布依赖不变。
 - **不跑 release 编译**（日常）：Release（R8 + `shrinkResources` + 签名）仍只在 tag 发布时验证，本地无法等价复现。
 - **UI 冒烟只跑 JVM/模拟器可覆盖的页面骨架**：IJKPlayer/Surface/Service/真实播放链路仍靠真机回归（见 §4 与 `ui-testing.md`）。
 - **Docker/自托管 runner**：未使用；全部 job 使用 GitHub 托管 `ubuntu-latest`，不要求用户电脑/手机在线。

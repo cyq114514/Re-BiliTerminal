@@ -171,12 +171,12 @@ def account_summary(data, tag):
                                                                 rb"manual-return-identity (account-above|other-layout)", ids[0])
                                             if kind:
                                                 summary.append(f"HiWear return registry {tag} {kind[1].decode('ascii')}")
-                                                if tag == "square-100" and kind[1] == b"account-above":
-                                                    summary.extend(return_probe(lines, position+5))
+                                                if tag in {"square-100", "round-180"} and kind[1] == b"account-above":
+                                                    summary.extend(return_probe(lines, position+5, tag))
     return True, summary
 
 
-def return_probe(lines, index):
+def return_probe(lines, index, tag):
     rows = [x for x in lines if b"manual-return-probe" in x]
     if len(rows) != 1 or lines[index:index+1] != rows:
         return []
@@ -187,7 +187,22 @@ def return_probe(lines, index):
     if (not match or b"registryOverlap=false registryRemainder=false" in match[1]
             or (match["detached"] == b"unknown") != (match["token"] == b"unknown")):
         return []
-    return ["HiWear return probe square-100 " + match[1].decode("ascii")]
+    result = [f"HiWear return probe {tag} " + match[1].decode("ascii")]
+    if match[1] != (b"local=true refreshed=false registryOverlap=true registryRemainder=false "
+                    b"retiredLifecycle=true retiredDetached=true retiredTokenNull=true"):
+        return result
+    # Only this exact retained red and contiguous categorical contrast.
+    # No raw dumps, window IDs, titles, or arbitrary shell text are accepted.
+    contrasts = [x for x in lines if b"manual-return-contrast" in x]
+    if len(contrasts) == 1 and lines[index+1:index+2] == contrasts:
+        contrast = re.fullmatch(
+            rb"[0-9]{1,12} tap-notice-attachment manual-return-contrast "
+            rb"(unknown|server=(?:unknown|old-not-listed|old-listed) "
+            rb"wms=(?:unknown|primary-old-not-listed|primary-old-visible|primary-old-nonvisible|primary-old-mixed))",
+            contrasts[0])
+        if contrast:
+            result.append(f"HiWear return contrast {tag} " + contrast[1].decode("ascii"))
+    return result
 
 
 def manual_focus_summary(line):

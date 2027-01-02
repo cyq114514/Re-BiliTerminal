@@ -5,6 +5,11 @@ on:
     paths:
       - 'app/src/androidTest/java/com/RobinNotBad/BiliClient/ui/FailureWindowWitness.java'
       - 'scripts/ui/focus_failure_evidence.py'
+      - 'scripts/ui/myspace_focus_diagnostic.py'
+      - 'scripts/legacy-resources/qookie-focus-diagnostic.py'
+      - 'scripts/dash-core-qa/kitkat-au-guest.py'
+      - 'scripts/ui/test_myspace_focus_diagnostic.py'
+      - 'app/src/androidTest/java/**/MySpaceFocusContrast.java'
       - 'scripts/ui/test_focus_failure_evidence.py'
       - 'scripts/ci-isolate-emulator.sh'
       - 'scripts/ci_emulator/**'

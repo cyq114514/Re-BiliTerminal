@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest import mock
 import urllib.request
@@ -103,19 +104,101 @@ def route(routes):
     return responder
 
 
+def list_path(page=1):
+    return "/repos/%s/releases?per_page=100&page=%d" % (REPO, page)
+
+
 def body_json(data):
     return json.dumps(data)
 
 
 class ReleaseLookupSecurityTests(unittest.TestCase):
-    def test_trusted_404_is_absent(self):
-        lookup, handler = make_lookup(lambda *_: (404, {}, body_json(
-            {"message": "Not Found", "documentation_url": "x"})))
+    def test_trusted_404_with_empty_release_list_is_absent(self):
+        lookup, handler = make_lookup(route({
+            "/repos/%s/releases/tags/%s" % (REPO, TAG):
+                (404, {}, body_json({"message": "Not Found", "documentation_url": "x"})),
+            list_path(1):
+                (200, {}, body_json([{"tag_name": "v1.6.0", "draft": False}, {"tag_name": None, "draft": True}])),
+        }))
         self.assertEqual("absent", lookup.release_state(TAG))
-        self.assertEqual(1, len(handler.requests))
+        self.assertEqual(2, len(handler.requests))
         url, headers = handler.requests[0]
         self.assertEqual(LOOKUP.TRUSTED_API_URL + "/repos/%s/releases/tags/%s" % (REPO, TAG), url)
         self.assertEqual("Bearer fake-token", headers.get("Authorization"))
+        list_url, list_headers = handler.requests[1]
+        self.assertEqual(LOOKUP.TRUSTED_API_URL + list_path(1), list_url)
+        self.assertEqual("Bearer fake-token", list_headers.get("Authorization"))
+
+    def test_draft_release_hidden_from_tag_endpoint_is_detected(self):
+        page1 = [{"tag_name": "v1.0.%d" % i, "draft": False} for i in range(100)]
+        page2 = [{"tag_name": TAG, "draft": True}]
+        lookup, handler = make_lookup(route({
+            "/repos/%s/releases/tags/%s" % (REPO, TAG):
+                (404, {}, body_json({"message": "Not Found", "status": "404"})),
+            list_path(1): (200, {}, body_json(page1)),
+            list_path(2): (200, {}, body_json(page2)),
+        }))
+        self.assertEqual("draft_exists", lookup.release_state(TAG))
+        self.assertEqual(3, len(handler.requests))
+
+    def test_draft_scan_faults_and_truncation_fail_closed(self):
+        for list_resp in (
+            (403, {}, b'{"message":"rate limit"}'),
+            (429, {}, b'{"message":"too many"}'),
+            (500, {}, b'{}'),
+            (302, {"Location": "https://synthetic.invalid/x"}, b'{}'),
+            (200, {}, b'{"not":"a list"}'),
+            (200, {}, b'[{"tag_name":"v1.6.0"}]'),
+            (200, {}, b'[{"tag_name":123,"draft":false}]'),
+            TimeoutError("t"),
+        ):
+            with self.subTest(list_resp=list_resp):
+                lookup, _ = make_lookup(route({
+                    "/repos/%s/releases/tags/%s" % (REPO, TAG):
+                        (404, {}, body_json({"message": "Not Found"})),
+                    list_path(1): list_resp,
+                }))
+                with self.assertRaises(LOOKUP.LookupError):
+                    lookup.release_state(TAG)
+        # 10 full pages without reaching the end cannot prove no draft exists.
+        full_page = (200, {}, body_json([{"tag_name": "v1.0.%d" % i, "draft": False} for i in range(100)]))
+        routes = {"/repos/%s/releases/tags/%s" % (REPO, TAG): (404, {}, body_json({"message": "Not Found"}))}
+        for page in range(1, LOOKUP.MAX_RELEASE_PAGES + 1):
+            routes[list_path(page)] = full_page
+        lookup, _ = make_lookup(route(routes))
+        with self.assertRaisesRegex(LOOKUP.LookupError, "release_list_truncated"):
+            lookup.release_state(TAG)
+
+    def test_latest_release_strict_success_none_and_fail_closed(self):
+        latest_path = "/repos/%s/releases/latest" % REPO
+        lookup, handler = make_lookup(route({
+            latest_path: (200, {}, body_json({"tag_name": TAG, "draft": False})),
+        }))
+        self.assertEqual(TAG, lookup.latest_release())
+        self.assertEqual(1, len(handler.requests))
+
+        lookup_none, _ = make_lookup(route({
+            latest_path: (404, {}, body_json({"message": "Not Found", "status": "404"})),
+        }))
+        self.assertEqual("none", lookup_none.latest_release())
+
+        bad_cases = [
+            (200, {}, body_json({"tag_name": TAG, "draft": True})),
+            (200, {}, body_json({"tag_name": "main", "draft": False})),
+            (200, {}, body_json({"tag_name": TAG})),
+            (200, {}, b"[]"),
+            (404, {}, b'{"message":"Not Found","status":"403"}'),
+            (403, {}, b'{"message":"rate limit"}'),
+            (429, {}, b'{"message":"rate limit"}'),
+            (500, {}, b'{}'),
+            (302, {"Location": "https://synthetic.invalid/latest"}, b'{}'),
+            TimeoutError("t"),
+        ]
+        for case in bad_cases:
+            with self.subTest(case=case):
+                lookup_bad, _ = make_lookup(route({latest_path: case}))
+                with self.assertRaises(LOOKUP.LookupError):
+                    lookup_bad.latest_release()
 
     def test_redirects_301_302_303_307_308_never_issue_second_request(self):
         for status in (300, 301, 302, 303, 307, 308):
@@ -172,10 +255,16 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
             body = body_json(data).encode()
             for length in (str(len(body) + 1), str(LOOKUP.MAX_BODY + 1), "-1", "bad"):
                 with self.subTest(status=status, length=length):
-                    lookup, _ = make_lookup(lambda *_: (status, {"Content-Length": length}, body))
+                    lookup, _ = make_lookup(route({
+                        "/repos/%s/releases/tags/%s" % (REPO, TAG): (status, {"Content-Length": length}, body),
+                        list_path(1): (200, {}, b"[]"),
+                    }))
                     with self.assertRaises(LOOKUP.LookupError):
                         lookup.release_state(TAG)
-            lookup, _ = make_lookup(lambda *_: (status, {"Content-Length": str(len(body))}, body))
+            lookup, _ = make_lookup(route({
+                "/repos/%s/releases/tags/%s" % (REPO, TAG): (status, {"Content-Length": str(len(body))}, body),
+                list_path(1): (200, {}, b"[]"),
+            }))
             self.assertEqual(expected, lookup.release_state(TAG))
 
     def test_http_errors_and_transport_timeouts_fail_closed(self):
@@ -207,7 +296,7 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
         self.assertEqual("exists", lookup.release_state(TAG))
         draft = route({"/repos/%s/releases/tags/%s" % (REPO, TAG):
                        (200, {}, body_json({"tag_name": TAG, "draft": True}))})
-        self.assertEqual("exists", make_lookup(draft)[0].release_state(TAG))
+        self.assertEqual("draft_exists", make_lookup(draft)[0].release_state(TAG))
         for data in (
             {"tag_name": "v9.9.9", "draft": False},
             {"tag_name": TAG, "draft": "false"},
@@ -315,6 +404,44 @@ class ReleaseLookupSecurityTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO}, clear=True):
             with mock.patch("sys.stderr"):
                 self.assertEqual(1, LOOKUP.main(["release-state", TAG]))
+                self.assertEqual(1, LOOKUP.main(["latest-release"]))
+
+    def test_check_release_script_requires_previous_code_or_explicit_initial(self):
+        script = str(ROOT / "scripts" / "check-release.sh")
+        base_env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "TAG": "v1.6.2",
+            "VERSION_NAME": "1.6.2",
+            "VERSION_CODE": "20261222",
+            "KEYSTORE_B64": "x",
+            "KEY_PASSWORD": "x",
+            "ALIAS_NAME": "x",
+            "ALIAS_PASSWORD": "x",
+        }
+        # Empty PREVIOUS_VERSION_CODE without ALLOW_INITIAL_RELEASE=true must fail closed.
+        res = subprocess.run(["bash", script], env=dict(base_env, PREVIOUS_VERSION_CODE=""),
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(1, res.returncode)
+        # Non-increasing or zero PREVIOUS_VERSION_CODE must fail closed.
+        for bad_prev in ("20261222", "20261223", "0", "abc"):
+            res = subprocess.run(["bash", script], env=dict(base_env, PREVIOUS_VERSION_CODE=bad_prev),
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(1, res.returncode, bad_prev)
+        # Zero VERSION_CODE must fail closed even on initial release.
+        res = subprocess.run(["bash", script], env=dict(base_env, VERSION_CODE="0",
+                                                        PREVIOUS_VERSION_CODE="",
+                                                        ALLOW_INITIAL_RELEASE="true"),
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(1, res.returncode)
+        # Strictly increasing PREVIOUS_VERSION_CODE succeeds.
+        res = subprocess.run(["bash", script], env=dict(base_env, PREVIOUS_VERSION_CODE="20261221"),
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(0, res.returncode, res.stderr)
+        # Explicit initial release succeeds when PREVIOUS_VERSION_CODE is empty.
+        res = subprocess.run(["bash", script], env=dict(base_env, PREVIOUS_VERSION_CODE="",
+                                                        ALLOW_INITIAL_RELEASE="true"),
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(0, res.returncode, res.stderr)
 
 
 if __name__ == "__main__":
