@@ -140,6 +140,12 @@ for shape in square round; do
         adb logcat -c
         if [[ -n ${DASH_STATE:-} ]]; then touch "$DASH_STATE/animation"; fi
         echo "AU_HOST animation enter api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())')" | tee "$out/animation-host.txt" || echo "AU_HOST enter diagnostic unavailable"
+        # API28 only: retain the existing fixed CoverTrace samples before logcat
+        # rotates. This disposable read-only observer has no part in the verdict.
+        cover_trace_fd=''
+        if [[ "$api" == 28 ]]; then
+            exec {cover_trace_fd}> >(python3 -B "$script/live_cover_trace.py" "$out/cover-launch-live.txt" 2>/dev/null) || cover_trace_fd=''
+        fi
         # Keep the timer, adb and both pipe readers in the supervisor's group.
         # Flush complete status lines even if the last writer never closes.
         if timeout --foreground -k 5s "${cover_timeout}s" adb shell am instrument -w -r -e musicFixture round -e musicAnimations 1 -e expectedSdk "$api" -e fixtureBytes "$au_bytes" \
@@ -149,6 +155,7 @@ for shape in square round; do
             animation_rc=("${PIPESTATUS[@]}")
             au_failed=1
         fi
+        if [[ -n "$cover_trace_fd" ]]; then exec {cover_trace_fd}>&- || :; fi
         echo "AU_HOST animation returned api=$api mono_ns=$(python3 -c 'import time; print(time.monotonic_ns())') pipe=${animation_rc[*]}" | tee -a "$out/animation-host.txt" || echo "AU_HOST return diagnostic unavailable"
         adb shell settings put global animator_duration_scale 0.0
         if [[ -n ${DASH_STATE:-} ]]; then rm "$DASH_STATE/restore"; fi
