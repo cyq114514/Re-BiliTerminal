@@ -2391,13 +2391,14 @@ final class AudioGainDeviceChecks {
             Intent launch=new Intent(ctx,AudioPlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             CoverTrace trace=CoverTrace.begin(launch,lease);
             try {
+                if(trace!=null)trace.observe(inst,launch);
                 auAnimationPhase(inst,AuAnimationPhase.COVER_START_ACTIVITY_ENTER,trace);
                 CoverTrace.mark(trace,"CALL");
                 player=(AudioPlayerActivity)inst.startActivitySync(launch);
                 CoverTrace.mark(trace,"RETURN");
                 auAnimationPhase(inst,AuAnimationPhase.COVER_START_ACTIVITY_RETURNED,trace);
             }finally{
-                if(trace!=null)trace.done.countDown();
+                if(trace!=null)trace.close();
             }
             requireWatchViewport(player);
             auAnimationPhase(inst,AuAnimationPhase.WATCH_VIEWPORT_RETURNED);
@@ -2576,6 +2577,17 @@ final class AudioGainDeviceChecks {
         final String ids;
         final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
         volatile String edge="BOUND";
+        volatile CoverLaunchWitness28 witness;
+
+        void observe(Instrumentation inst,Intent intent) {
+            try { witness=CoverLaunchWitness28.attach(inst.getTargetContext(),intent); }
+            catch(RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+        }
+        void close() {
+            done.countDown();
+            try { if(witness!=null)witness.close(); }
+            catch(RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+        }
 
         CoverTrace(Intent intent,CoverOwnerState lease) {
             super("AU-cover-observer");
@@ -2595,11 +2607,11 @@ final class AudioGainDeviceChecks {
         static void mark(CoverTrace trace,String edge) {
             if(trace==null)return;
             trace.edge=edge;
-            try {trace.write(edge,SystemClock.elapsedRealtime(),"NA","NA");}
+            try {trace.write(edge,SystemClock.elapsedRealtime(),"NA","NA","");}
             catch(RuntimeException | LinkageError | OutOfMemoryError ignored){}
         }
-        void write(String at,long mono,String worker,String ui) {
-            String row="launch="+at+" mono="+mono+ids+" runner="+worker+" main="+ui;
+        void write(String at,long mono,String worker,String ui,String observation) {
+            String row="launch="+at+" mono="+mono+ids+" runner="+worker+" main="+ui+observation;
             android.util.Log.i("AU-Phase",row); // Existing host cutoff recovery.
             android.util.Log.i("AU-QA",row);    // Existing normal animation log.
         }
@@ -2627,8 +2639,17 @@ final class AudioGainDeviceChecks {
                     String at=edge;
                     long mono=SystemClock.elapsedRealtime();
                     String worker=classify(runner.getStackTrace()),ui=classify(main.getStackTrace());
+                    String observation="";
+                    if("CALL".equals(at)){
+                        try { observation=CoverLaunchWitness28.snapshot(witness); }
+                        catch(RuntimeException | LinkageError | OutOfMemoryError ignored) {
+                            observation=" life=UNAVAILABLE idle=UNAVAILABLE";
+                        }
+                    }
+                    // Check after every observation, including lifecycle/queue:
+                    // a launch that returned/threw while sampling must not supply CALL evidence.
                     if(done.getCount()==0)return;
-                    if(at.equals(edge))write(at,mono,worker,ui);
+                    if(at.equals(edge))write(at,mono,worker,ui,observation);
                 }
             }catch(InterruptedException | RuntimeException | LinkageError | OutOfMemoryError ignored){}
         }
