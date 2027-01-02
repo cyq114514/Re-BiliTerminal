@@ -29,6 +29,10 @@ from urllib import error
 import xml.etree.ElementTree as ET
 import zipfile
 
+# Also support the exact-file import used by the host CLI entry tests.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pr_lineage import clean_graph, verified_stale
+
 ROOT = Path(__file__).resolve().parents[2]
 CORE = "scripts/short-video-ci/pair.py"
 OBSERVER = "scripts/ci_pair/observe-recipe.gradle"
@@ -54,7 +58,8 @@ CANDIDATE_INPUTS = (
     "scripts/ijk-api19/verify-ijk-package.py", "scripts/ijk-api19/prebuilt/armeabi-v7a/SHA256SUMS",
     "scripts/ijk-api19/prebuilt/x86/SHA256SUMS", "scripts/ci-prepare-sdk.sh",
     "scripts/ci_pair/apk_pair.py", "scripts/ci_pair/observe-recipe.gradle",
-    "scripts/ci_pair/test_apk_pair.py", CORE,
+    "scripts/ci_pair/test_apk_pair.py", "scripts/ci_pair/pr_lineage.py",
+    "scripts/ci_pair/test_pr_lineage.py", CORE,
 )
 # The pinned baseline tree brings its own Gradle files. Its APK is still
 # checked by the candidate checkout's scripts, which the candidate recipe binds.
@@ -159,16 +164,18 @@ def recipes(root, profile):
 
 def commit(root):
     """Exact HEAD commit, tree header and ordered parent headers of a clean checkout."""
+    clean_graph(root)
     require(not os.path.lexists(root / "local.properties"), "local.properties prohibited")
-    require(core.run(["git", "status", "--porcelain", "--untracked-files=no"], root) == b"",
+    require(core.run(["git", "--no-replace-objects", "status", "--porcelain", "--untracked-files=no"], root) == b"",
             "checkout has tracked modifications")
-    sha = core.run(["git", "rev-parse", "HEAD"], root).decode("ascii").strip()
-    raw = core.run(["git", "cat-file", "commit", "HEAD"], root).split(b"\n\n", 1)[0].splitlines()
+    sha = core.run(["git", "--no-replace-objects", "rev-parse", "HEAD"], root).decode("ascii").strip()
+    raw = core.run(["git", "--no-replace-objects", "cat-file", "commit", "HEAD"], root).split(b"\n\n", 1)[0].splitlines()
     trees = [line[5:].decode("ascii") for line in raw if line.startswith(b"tree ")]
     parents = [line[7:].decode("ascii") for line in raw if line.startswith(b"parent ")]
     require(len(trees) == 1, "invalid raw commit tree header")
     for obj in (sha, trees[0], *parents):
         core.sha1(obj)
+    clean_graph(root)
     return {"commit": sha, "tree": trees[0], "parents": parents}
 
 
@@ -207,10 +214,18 @@ def source(root, env, profile):
         ordered = [pr["base"]["sha"], pr["head"]["sha"]]
         # checkout@v4 is depth=1. Pretty %P obeys Git's shallow graft and may
         # hide both parents; inspect the immutable commit object's headers.
-        require(env.get("GITHUB_SHA") == actual["commit"] and actual["parents"] == ordered,
+        require(env.get("GITHUB_SHA") == actual["commit"] and len(actual["parents"]) == 2
+                and actual["parents"][1] == ordered[1] and len(set(actual["parents"])) == 2,
                 "checkout is not the exact ordered PR merge")
-        for obj in ordered:
+        for obj in (*ordered, *actual["parents"]):
             core.sha1(obj)
+        if actual["parents"][0] != ordered[0]:
+            # A verified stale event can test this exact actual merge, but
+            # cannot impersonate its original event base or authorize merging.
+            try:
+                s["lineage"] = verified_stale(root, env, event, actual["commit"], actual["tree"], actual["parents"])
+            except ValueError:
+                raise PairError("unverified stale PR merge identity") from None
         s.update(pr=number, head_repo_id=head_id, ref=env["GITHUB_REF"], head=ordered[1])
     else:
         ref = env.get("GITHUB_REF") or ""

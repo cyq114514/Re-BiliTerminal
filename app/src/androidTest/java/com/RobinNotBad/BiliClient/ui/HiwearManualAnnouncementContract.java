@@ -507,23 +507,26 @@ final class HiwearManualAnnouncementContract {
         throw new AssertionError("fixture activity did not retire: " + activity.getClass().getSimpleName());
     }
 
-    private int decorWindow(Activity activity) {
+    private int decorWindow(Activity activity,HiwearPaintTiming.Span timing) {
         int[] local={-1};
-        onMain(() -> {
+        onMain(HiwearPaintTiming.measured(timing,() -> {
             View decor=activity.getWindow().getDecorView();
             if(!activity.hasWindowFocus() || activity.isDestroyed() || activity.isFinishing()
                     || !decor.isAttachedToWindow() || !decor.isShown()) return;
             android.view.accessibility.AccessibilityNodeInfo node=decor.createAccessibilityNodeInfo();
             if(node!=null) try {local[0]=node.getWindowId();} finally {node.recycle();}
-        });
+        }));
         return local[0];
     }
     private int ownedWindow(Activity activity) {
+        return ownedWindow(activity,null);
+    }
+    private int ownedWindow(Activity activity,HiwearPaintTiming.Span timing) {
         // UiAutomation's active-root/window identity is unreliable on Wear and old APIs
         // (including API 28, where it can report an unrelated/transient root). The
         // Activity's own focused, attached, shown decor is the authoritative owner;
         // actual compositor pixels and glyph masks are still verified separately.
-        return decorWindow(activity);
+        return decorWindow(activity,timing);
     }
     @androidx.annotation.RequiresApi(21)
     private static final class Api21 {
@@ -668,10 +671,11 @@ final class HiwearManualAnnouncementContract {
         event(time,MotionEvent.ACTION_UP,x,to);
         SystemClock.sleep(100);
     }
-    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a,TextView text,String marker) {
-        return markerGlyph(a, text, marker, null);
-    }
     private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a, TextView text, String marker, Rect diagnosticInk) {
+        return markerGlyph(a,text,marker,diagnosticInk,null);
+    }
+    private static OfflineFeedDeviceEvidence.EntryTarget markerGlyph(Activity a, TextView text, String marker,
+            Rect diagnosticInk, HiwearPaintTiming.Glyph timing) {
         if(marker==null)return OfflineFeedDeviceEvidence.completeTextGlyph(a,text);
         android.text.Layout layout=text.getLayout();
         if(layout==null)return null;
@@ -703,9 +707,12 @@ final class HiwearManualAnnouncementContract {
         try{
             android.graphics.Canvas canvas=new android.graphics.Canvas(mask);
             canvas.translate(margin+text.getCompoundPaddingLeft()-text.getScrollX(),-layout.getLineTop(first));
+            if(timing!=null){timing.area=width*height;timing.draw.begin();}
             layout.draw(canvas);
+            if(timing!=null){timing.draw.end();timing.pixels.begin();}
             int[] alpha=new int[width*height];
             mask.getPixels(alpha,0,width,0,0,width,height);
+            if(timing!=null){timing.pixels.end();timing.scan.begin();}
             Rect ink=new Rect();
             int complete=0;
             for(int y=0;y<height;y++)for(int x=0;x<width;x++){
@@ -721,17 +728,23 @@ final class HiwearManualAnnouncementContract {
                 ink.union(px,py,px+1,py+1);complete++;
             }
             if(complete<8||ink.isEmpty()||!OfflineFeedDeviceEvidence.inside(a,ink.centerX(),ink.centerY()))return null;
+            if(timing!=null){timing.strong=complete;timing.scan.end();timing.crop.begin();}
             Rect crop=new Rect(ink);crop.inset(-2,-2);
             if(!crop.intersect(left,top,left+width,top+height)||!crop.intersect(shown))return null;
             int[] pixels=new int[crop.width()*crop.height()];
             for(int y=0;y<crop.height();y++)for(int x=0;x<crop.width();x++)
                 pixels[y*crop.width()+x]=alpha[(crop.top-top+y)*width+crop.left-left+x];
+            if(timing!=null)timing.crop.end();
             return new OfflineFeedDeviceEvidence.EntryTarget(shown,shown,ink,crop,pixels);
         }finally{mask.recycle();}
     }
     private OfflineFeedDeviceEvidence.EntryTarget glyph(Activity a,TextView text,String marker) {
+        return glyph(a,text,marker,null);
+    }
+    private OfflineFeedDeviceEvidence.EntryTarget glyph(Activity a,TextView text,String marker,HiwearPaintTiming.Glyph timing) {
         OfflineFeedDeviceEvidence.EntryTarget[] result={null};
-        onMain(()->result[0]=markerGlyph(a,text,marker));
+        onMain(HiwearPaintTiming.measured(timing==null?null:timing.main,
+                ()->result[0]=markerGlyph(a,text,marker,null,timing)));
         return result[0];
     }
     private int targetCenter(TextView text,String marker){
@@ -762,22 +775,30 @@ final class HiwearManualAnnouncementContract {
         double[] priorScore=null;
         int priorWindow=-1;
         int polls=0,owners=0,targets=0,frames=0,stable=0,qualified=0;
+        boolean timed=HEAD.equals(marker)&&"round-180".equals(caseTag),acceptedPair=false;
+        HiwearPaintTiming first=null,t=null;
         try{
             while(SystemClock.uptimeMillis()<until){
                 polls++;
-                int id=ownedWindow(a);
+                if(timed){t=new HiwearPaintTiming(polls);if(first==null)first=t;}
+                int id=ownedWindow(a,t==null?null:t.ownerBefore);
                 if(id>=0)owners++;
-                OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker);
+                OfflineFeedDeviceEvidence.EntryTarget target=id<0?null:glyph(a,text,marker,t==null?null:t.before);
                 if(target!=null)targets++;
                 markerPaintDiagnostic="decor="+id+" target="+(target==null?"none":target.ink.toShortString());
                 if(target!=null){
-                    Bitmap frame=OfflineFeedDeviceEvidence.capture(runner,a);
+                    if(t!=null)t.capture.begin();
+                    Bitmap frame;
+                    try{frame=OfflineFeedDeviceEvidence.capture(runner,a,t);}
+                    finally{if(t!=null)t.capture.end();}
                     if(frame!=null){
                         boolean retain=false;
                         try{
-                            OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker);
+                            OfflineFeedDeviceEvidence.EntryTarget latest=glyph(a,text,marker,t==null?null:t.after);
+                            if(t!=null)t.score.begin();
                             double[] score=target.score(frame);
-                            int after=ownedWindow(a);
+                            if(t!=null)t.score.end();
+                            int after=ownedWindow(a,t==null?null:t.ownerAfter);
                             frames++;
                             boolean same=target.same(latest)&&after==id;
                             if(same)stable++;
@@ -788,6 +809,8 @@ final class HiwearManualAnnouncementContract {
                                     " previousSame="+target.same(previous)+" previousDecor="+priorWindow;
                             if(good&&priorWindow==id&&target.same(previous)&&priorScore!=null&&previousFrame!=null){
                                 Painted accepted=new Painted(a,id,target,previousFrame,frame,priorScore,score);
+                                if(t!=null)t.poll.end();
+                                acceptedPair=true;
                                 previousFrame=null;retain=true;return accepted;
                             }
                             if(previousFrame!=null)previousFrame.recycle();
@@ -803,11 +826,17 @@ final class HiwearManualAnnouncementContract {
                     if(previousFrame!=null)previousFrame.recycle();
                     previousFrame=null;previous=null;priorScore=null;priorWindow=-1;
                 }
+                if(t!=null){t.poll.end();t.sleep.begin();}
                 SystemClock.sleep(90);
+                if(t!=null)t.sleep.end();
             }
             throw new AssertionError("no two real stable complete glyph frames"+
                     (HEAD.equals(marker)?" loaded "+polls+","+owners+","+targets+","+frames+","+stable+","+qualified:""));
-        }finally{if(previousFrame!=null)previousFrame.recycle();}
+        }finally{
+            if(previousFrame!=null)previousFrame.recycle();
+            if(first!=null)first.report(polls,qualified,acceptedPair);
+            if(t!=null&&t!=first)t.report(polls,qualified,acceptedPair);
+        }
     }
     // A visible Layout alone is not a safe stopping point near a curved edge.
     // Use the first physical stroke to bring a low title towards the widest

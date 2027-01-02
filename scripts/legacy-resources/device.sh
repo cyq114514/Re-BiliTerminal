@@ -182,6 +182,21 @@ qookie_shots() {
 cleanup() {
     rc=$?
     trap - EXIT
+    # Before the first APK, no app-owned diagnostic is available. Preserve the
+    # original failed boot probe and bounded, fixed host-log hints before kill.
+    # Never upload the raw emulator log (paths/proxy text may be sensitive).
+    if (( rc != 0 )) && [[ ${legacy_phase:-} == boot && -z ${app:-} ]]; then
+        local boot_tmp=legacy-evidence/.boot-diagnostic.tmp
+        if timeout --kill-after=1 5 python3 -B scripts/legacy-resources/boot_diag.py \
+            "$RUNNER_TEMP/legacy-emulator.log" "${boot_reason:-UNVERIFIED}" \
+            "$(( SECONDS - ${start:-SECONDS} ))" "${boot_probe_status[*]-}" \
+            >"$boot_tmp" && mv -- "$boot_tmp" legacy-evidence/boot-diagnostic.json; then
+            :
+        else
+            rm -f -- "$boot_tmp" || :
+            printf '%s\n' 'LEGACY_BOOT_DIAGNOSTIC_UNAVAILABLE; original failure retained' >&2
+        fi
+    fi
     # Only optional diagnostics share this hard wall-clock budget; the actual
     # suites, their mandatory receipts and restoration stay in the parent.
     collect_optional() {
@@ -363,9 +378,23 @@ cleanup() {
 wear_ime_pending=0
 trap cleanup EXIT
 start=$SECONDS
+boot_reason=UNVERIFIED
+boot_probe_status=()
 until timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -Fxq 1; do
-    kill -0 "$pid"; (( SECONDS - start < 540 )); sleep 3
+    # Capture the exact original probe statuses before evaluating either gate.
+    boot_probe_status=("${PIPESTATUS[@]}")
+    if ! kill -0 "$pid"; then
+        boot_reason=PID_CHECK_FAILED
+        false
+    fi
+    if (( SECONDS - start >= 540 )); then
+        boot_reason=BOOT_DEADLINE
+        false
+    fi
+    sleep 3
 done
+boot_probe_status=(0 0 0)
+boot_reason=IDENTITY_UNVERIFIED
 [[ $(adb get-serialno) == "$ANDROID_SERIAL" && $(adb shell getprop ro.build.version.sdk | tr -d '\r') == "$API" ]]
 # Fails closed before either APK is installed; checks QEMU, empty target and both IP families.
 phase isolation

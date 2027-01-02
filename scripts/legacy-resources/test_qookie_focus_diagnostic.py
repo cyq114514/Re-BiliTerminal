@@ -48,6 +48,45 @@ class QookieFocusDiagnosticTest(unittest.TestCase):
             with self.subTest(text=text[:100]):
                 with self.assertRaises(ValueError):D.raw_failure(text)
 
+    def test_same_sample_framework_receipt_is_diagnostic_only(self):
+        later="mCurrentFocus=Window{ab123 u0 Application Error: android.process.acore}"
+        old=D.classify(D.raw_failure(failed()),later,None)
+        self.assertEqual(old["in_runner_framework_dialog"],"UNKNOWN")
+        self.assertEqual(old["in_runner_actual_window_owner_uid"],"UNKNOWN")
+        self.assertTrue(old["post_instrumentation_acore_dialog"])
+        suffix=" frameworkDialog=ACORE_CRASH_NODES frameworkPackageUid=SYSTEM_1000 actualWindowOwnerUid=UNKNOWN"
+        new=BODY+suffix
+        witness=D.raw_failure(failed(new))
+        result=D.classify(witness,None,None)
+        self.assertEqual(result["in_runner_framework_dialog"],"ACORE_CRASH_NODES")
+        self.assertEqual(result["in_runner_framework_package_uid"],"SYSTEM_1000")
+        self.assertEqual(result["in_runner_actual_window_owner_uid"],"UNKNOWN")
+        self.assertIsNone(result["acore_runtime_between_markers"])
+        for bad in (new.replace("focusCategory=ANDROID_SYSTEM","focusCategory=FOREIGN_OTHER"),
+                    new.replace("activeRootFresh=true","activeRootFresh=false"),
+                    new.replace("activeRootVisible=true","activeRootVisible=false"),
+                    new.replace("activeRootDefined=true","activeRootDefined=false"),
+                    new.replace("rootBoundsKnown=true","rootBoundsKnown=false"),
+                    new.replace("actualWindowOwnerUid=UNKNOWN","actualWindowOwnerUid=1000"),
+                    new.replace("frameworkDialog=ACORE_CRASH_NODES","frameworkDialog=UNKNOWN"),
+                    new.replace("frameworkPackageUid=SYSTEM_1000","frameworkPackageUid=2000")):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):D.raw_failure(failed(bad))
+        unknown=BODY+" frameworkDialog=UNKNOWN frameworkPackageUid=UNKNOWN actualWindowOwnerUid=UNKNOWN"
+        self.assertEqual(D.raw_failure(failed(unknown))["dialog"],"UNKNOWN")
+        self.assertEqual(D.raw_failure(failed(new.replace("SYSTEM_1000","UNKNOWN")))["package_uid"],"UNKNOWN")
+
+    def test_duplicate_framework_fields_in_prefix_are_ambiguous(self):
+        suffix=" frameworkDialog=ACORE_CRASH_NODES frameworkPackageUid=SYSTEM_1000 actualWindowOwnerUid=UNKNOWN"
+        for field in ("frameworkDialog=UNKNOWN", "frameworkPackageUid=UNKNOWN",
+                      "actualWindowOwnerUid=UNKNOWN", "frameworkDialog=ACORE_CRASH_NODES"):
+            bad=BODY.replace("preDrawCalls=100","preDrawCalls=100 "+field)+suffix
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):D.raw_failure(failed(bad))
+        # A legacy receipt must have *none* of the new fields, not a hidden partial occurrence.
+        with self.assertRaises(ValueError):
+            D.raw_failure(failed(BODY.replace("preDrawCalls=100","preDrawCalls=100 frameworkDialog=ACORE_CRASH_NODES")))
+
     def test_failure_envelope_order_and_contradictory_terminal(self):
         original=failed()
         status=D.RAW_PREFIX+BODY+"\n"

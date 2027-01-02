@@ -5,7 +5,7 @@
 
 ## 模块职责
 
-- [`plan.py`](plan.py)：源码绑定整类分片规划器。独立声明 `round-watch` API 30 整套真值（21 类 / 10 项后置门禁 / 14 项必需原始证据，含 `guest_identity`），扫描真实 `app/src/androidTest/java/` 源码与 [`round-watch-api30.json`](../ui/contracts/round-watch-api30.json)（98 个 `@Test` 方法、41 个必测方法、1 个合法跳过 `UiSmokeTest#rotationSmoke`），提供 `3shard`（64 / 6 / 28）与 `4shard`（34 / 30 / 6 / 28）整类不拆类拓扑并输出 `#371` v2 `policy.json` 与分片级 `method-contract.json`。
+- [`plan.py`](plan.py)：源码绑定整类分片规划器。独立声明 `round-watch` API 30 整套真值（21 类 / 10 项后置门禁 / 14 项必需原始证据，含 `guest_identity`），扫描真实 `app/src/androidTest/java/` 源码与 [`round-watch-api30.json`](../ui/contracts/round-watch-api30.json)（99 个 `@Test` 方法、42 个必测方法、1 个合法跳过 `UiSmokeTest#rotationSmoke`），提供 `3shard`（65 / 6 / 28）与 `4shard`（35 / 30 / 6 / 28）整类不拆类拓扑并输出 `#371` v2 `policy.json` 与分片级 `method-contract.json`。
 - [`safe_io.py`](safe_io.py)：受约束根目录逐层 `openat` + `O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC` 安全读取器与完整 ISO BMFF MP4 容器解析/生成器（含 `mdhd`/`minf`/`vmhd`/`dinf`/`stbl`/`stsd`/`stts`/`stsc`/`stsz`/`stco` 与可解码 384×384 Baseline JPEG 帧）。拒绝父目录/叶节点软链接、路径穿越、硬链接（`st_nlink != 1`）、非普通文件、超限文件及写入竞态，并将已验真的内存字节封存进私有临时快照供既有权威校验器读取，消除 TOCTOU 窗口。
 - [`executor.py`](executor.py)：独立分片执行适配器。
   - Guest 生命周期身份（`derive_guest_identity`）**仅绑定真实内核 `boot_id` UUID**（不混入可选 `host_process_id`、`lane`、`execution`、`preflight_sha256` 或裸 `serial`），每次执行落盘 `schema=2` 的原始 `guest-identity.json`（含 `evidence_origin`、`REBILI_GUEST_EXIT=0` 退出见证及全生命周期检查点），缺失或非法时 fail-closed；
@@ -47,3 +47,5 @@ python3 -B scripts/ui_shards/cli.py shadow-compare \
 
 - 本模块当前处于本地实现与宿主故障注入阶段，**真实 GitHub Actions Android 模拟器上的分片执行、真实设备耗时、真实 HiWear/Clannad/Watch Later/OfflineFeed 设备产物采集与 10 轮同构稳定性对照均为 `NOT RUN`**；
 - 生产 `.github/workflows/ci.yml` 及原整套 `round-watch` 门禁保持完全不变。
+
+十轮真实试验的[冻结产物、独立消费、测量与阻塞清单](TEN_ROUND_PILOT.md)。旁路输入核对不接入现有门禁，匹配不代表已运行设备。
