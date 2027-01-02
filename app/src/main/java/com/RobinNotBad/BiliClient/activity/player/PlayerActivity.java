@@ -1157,6 +1157,8 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         if (isLocalAudioFile) {
             isAudioOnlyMode = true;
         }
+        View liveResync = findViewById(R.id.live_reconnect_btn);
+        if (liveResync != null && isAudioOnlyMode) liveResync.setVisibility(View.GONE);
         //initUI 在读取这几个默认值之前就跑过了，监听/听视频模式下 ±N 秒按钮要按最终状态再刷一次
         updateSeekButtons();
         img_loading.setImageResource(R.drawable.loading_tv_shaking);
@@ -2523,12 +2525,29 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         }
         //可竖向滚动，行多时不溢出
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(box);
-        Dialog d = new AdaptiveDialog.Builder(this)
-                .setTitle("视频详细信息（长按复制每项）")
-                .setView(scroll)
-                .setPositiveButton("关闭", null)
-                .show();
+        AdaptiveDialog.Builder info = new AdaptiveDialog.Builder(this)
+                .setTitle("视频详细信息（长按复制每项）");
+        boolean offersResync = canManuallyResyncLive();
+        if (offersResync) {
+            // AdaptiveDialog already scrolls its content; avoid a nested ScrollView in
+            // the height-constrained live confirmation (especially a zoomed round watch).
+            LiveManualResync.Request request = liveManualResync.begin(ijkPlayer, retirementGeneration);
+            info.fitWatchConfirmationBeforeDetails().setView(box)
+                    .setMessage("音画不同步？可尝试重连。")
+                    .setNegativeButton("重连直播", (dialog, which) ->
+                            openLiveResyncFromInfo(request, dialog))
+                    .setPositiveButton("关闭", (dialog, which) -> liveManualResync.cancel(request))
+                    .setOnCancelListener(dialog -> liveManualResync.cancel(request))
+                    .setOnDismissListener(dialog -> {
+                        if (liveResyncInfoDialog == dialog) liveResyncInfoDialog = null;
+                        liveManualResync.cancel(request);
+                    });
+        } else {
+            scroll.addView(box);
+            info.setView(scroll).setPositiveButton("关闭", null);
+        }
+        Dialog d = info.show();
+        if (offersResync) liveResyncInfoDialog = d;
         autohideReset();
         return d;
     }
@@ -2935,6 +2954,7 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
      * 不必再单独调 stop（少一次 native join，阻塞面减半）。*/
     private void retirePlayer() {
         retirementGeneration++;
+        liveManualResync.invalidate();
         seekGuard.reset();
         hideBatteryAudioOffer();
         batteryAudioSeekPlayer = null;
@@ -3344,6 +3364,78 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         showcon();
     }
 
+    private Dialog liveResyncDialog, liveResyncInfoDialog;
+    private final LiveManualResync liveManualResync = new LiveManualResync();
+
+    private boolean canManuallyResyncLive() {
+        return LiveManualResync.supports(isLiveMode, isOnlineVideo, isThirdPartyPlayback) && !isAudioOnlyMode
+                && !destroyed && !isFinishing() && !inBackground && ijkPlayer != null
+                && isPrepared && isPlaying && !userPaused && !playerError
+                && !liveReconnectPending && !liveReconnectDeferred
+                && !awaitingPlaybackSurface && hasPlaybackSurface();
+    }
+
+    private void showLiveResyncDialog() {
+        if (liveResyncDialog != null && liveResyncDialog.isShowing()) return;
+        if (!canManuallyResyncLive()) {
+            MsgUtil.showMsg("请在直播播放中重连");
+            return;
+        }
+        LiveManualResync.Request request = liveManualResync.begin(ijkPlayer, retirementGeneration);
+        liveResyncDialog = new AdaptiveDialog.Builder(this).fitWatchConfirmation()
+                .setTitle("重新连接直播")
+                .setMessage("短暂中断播放，尝试恢复音画同步。仍有偏差时可能需要更换线路。")
+                .setNegativeButton("取消", (dialog, which) -> liveManualResync.cancel(request))
+                .setPositiveButton("重连", (dialog, which) ->
+                        confirmLiveResync(request, dialog, liveResyncDialog))
+                .setOnCancelListener(dialog -> liveManualResync.cancel(request))
+                .setOnDismissListener(dialog -> {
+                    if (liveResyncDialog == dialog) liveResyncDialog = null;
+                    if (qookieOpenDialog == dialog) qookieOpenDialog = null;
+                    liveManualResync.cancel(request);
+                }).show();
+    }
+
+    /** The detail action only opens a new, compact confirmation, never reconnects.
+     * Consume the info request before dismissing it: a queued stale info tap
+     * cannot open a second modal or authorize a different native player. */
+    private void openLiveResyncFromInfo(LiveManualResync.Request request, DialogInterface caller) {
+        Dialog info = liveResyncInfoDialog;
+        if (!claimLiveResyncRequest(request, caller, info)) return;
+        liveResyncInfoDialog = null;
+        if (qookieOpenDialog == info) qookieOpenDialog = null;
+        info.dismiss();
+        showLiveResyncDialog();
+        if (liveResyncDialog != null && liveResyncDialog.isShowing())
+            qookieOpenDialog = liveResyncDialog;
+    }
+
+    private boolean claimLiveResyncRequest(LiveManualResync.Request request,
+                                           DialogInterface caller, Dialog expected) {
+        // Android posts dismiss/cancel listeners. A queued click before either
+        // listener runs must not authorize a closed or superseded modal.
+        boolean owned = LiveManualResync.matchesShownDialog(caller, expected,
+                expected != null && expected.isShowing());
+        if (!liveManualResync.claim(request, ijkPlayer, retirementGeneration,
+                owned && canManuallyResyncLive())) {
+            if (owned && !destroyed && !isFinishing() && !inBackground)
+                MsgUtil.showMsg("直播状态已变化，请重新打开重连");
+            return false;
+        }
+        return true;
+    }
+
+    private void confirmLiveResync(LiveManualResync.Request request,
+                                   DialogInterface caller, Dialog expected) {
+        if (!claimLiveResyncRequest(request, caller, expected)) return;
+        // Keep the working route and relay choice. Do not reset retry budgets, seek,
+        // or change playback settings; the existing reconnect owns all native teardown.
+        Logu.i("live-sync", "user_requested_same_route_reconnect");
+        if (menu_opened) setQuickMenuOpened(false);
+        reconnectLiveAfterBackground();
+        autohideReset();
+    }
+
     private void reconnectLiveAfterBackground() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             IjkMediaPlayer expected = ijkPlayer;
@@ -3372,9 +3464,10 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         loading_text0.setText("正在重连直播");
         loading_text1.setText("");
         anim_loading.start();
+        final long retirement = retirementGeneration;
         runAfterPlayerReleased(() -> {
             liveReconnectPending = false;
-            if (destroyed || isFinishing()) return;
+            if (destroyed || isFinishing() || retirement != retirementGeneration || ijkPlayer != null) return;
             if (inBackground || !hasPlaybackSurface()) {
                 liveReconnectDeferred = true;
                 return;
@@ -6787,6 +6880,17 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
         super.onPause();
         Logu.v("onPause");
         inBackground = true;
+        liveManualResync.invalidate();
+        if (liveResyncDialog != null) {
+            if (qookieOpenDialog == liveResyncDialog) qookieOpenDialog = null;
+            liveResyncDialog.dismiss();
+        }
+        Dialog oldLiveInfo = liveResyncInfoDialog;
+        liveResyncInfoDialog = null;
+        if (oldLiveInfo != null) {
+            if (qookieOpenDialog == oldLiveInfo) qookieOpenDialog = null;
+            oldLiveInfo.dismiss();
+        }
         if (isLiveMode) closeLiveDanmaku();
         midstreamWatchdog.resetObservation();
         hideBatteryAudioOffer();
@@ -8144,6 +8248,11 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
             interactionBacktrackButton.setOnClickListener(view -> rewindInteractionChoice());
 
         findViewById(R.id.jump_time_btn).setOnClickListener(view -> showJumpTimeDialog());
+        View liveResync = findViewById(R.id.live_reconnect_btn);
+        if (liveResync != null && LiveManualResync.supports(isLiveMode, isOnlineVideo, isThirdPartyPlayback)) {
+            liveResync.setVisibility(View.VISIBLE);
+            liveResync.setOnClickListener(view -> showLiveResyncDialog());
+        }
         findViewById(R.id.sleep_timer_btn).setOnClickListener(view -> showSleepTimerDialog());
         View castButton = findViewById(R.id.cast_btn);
         if (castButton != null) castButton.setOnClickListener(view -> showCastDevices());
@@ -8576,10 +8685,14 @@ public class PlayerActivity extends Activity implements IjkMediaPlayer.OnPrepare
     public boolean onGenericMotionEvent(MotionEvent event) {
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)) {
             if (qookieLocked) return true;
-            //qookie 更多菜单展开时：表冠优先滚动右侧更多列表，绝不缩放视频（用户要求）
+            // qookie 更多菜单展开时独占表冠：全局关闭时不滚动，也绝不透传到独立的视频缩放。
+            // 保持更多列表原方向与连续灵敏度；仅关闭更多列表后才允许独立缩放设置生效。
             if (qookie_layout && qookieHud != null && qookieHud.isMoreOpened()) {
-                float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
-                if (axis != 0f && qookieHud.onCrownScroll(axis)) return true;
+                if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this)) {
+                    float axis = com.RobinNotBad.BiliClient.util.RotaryScrollHelper.rotaryAxisValue(event);
+                    if (axis != 0f) qookieHud.onCrownScroll(axis);
+                }
+                return true;
             }
         }
         if (com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(event)
