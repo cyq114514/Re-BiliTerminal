@@ -541,7 +541,39 @@ if [[ "$CLANNAD_RECORD" == true ]]; then
             failure=ffprobe-missing
         elif ! timeout -k 2 20 ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$output" >"$output.json"; then
             failure=ffprobe-failed
-        elif ! python3 -B -c 'import json,sys; d=json.load(open(sys.argv[1])); streams=d["streams"]; assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15' "$output.json"; then
+        elif ! python3 -B - "$output.json" "$theme" <<'PY_METADATA'
+import json, math, sys
+
+# Keep the acceptance predicate unchanged. The fixed diagnostic distinguishes
+# a rejected predicate term without exposing the JSON or claiming a cause.
+try:
+    d=json.load(open(sys.argv[1]))
+    streams=d["streams"]
+    assert len(streams)==1 and min(streams[0]["width"],streams[0]["height"])>0 and 1<=float(d["format"]["duration"])<=15
+except AssertionError:
+    reason="UNKNOWN"
+    try:
+        if len(streams)!=1:
+            reason="STREAM_COUNT"
+        elif not min(streams[0]["width"],streams[0]["height"])>0:
+            reason="DIMENSIONS"
+        else:
+            duration=float(d["format"]["duration"])
+            if not math.isfinite(duration):
+                reason="DURATION_NONFINITE"
+            elif duration<1:
+                reason="DURATION_LT_1"
+            elif duration>15:
+                reason="DURATION_GT_15"
+    except Exception:
+        pass
+    print("CLANNAD_METADATA_V1 theme="+sys.argv[2]+" reason="+reason, file=sys.stderr)
+    sys.exit(1)
+except Exception:
+    print("CLANNAD_METADATA_V1 theme="+sys.argv[2]+" reason=SCHEMA_OR_VALUE", file=sys.stderr)
+    sys.exit(1)
+PY_METADATA
+        then
             failure=invalid-metadata
         fi
         if [[ -z "$failure" ]]; then
