@@ -39,6 +39,9 @@ public class DownloadStorageSettingsActivity extends RefreshListActivity {
                                 + "下次安全缓存维护时生效，不立即清理；正在播放、读取或预取的缓存可能暂时超出上限。",
                         String.valueOf(com.RobinNotBad.BiliClient.util.AudioCacheBudget.DEFAULT_INDEX),
                         com.RobinNotBad.BiliClient.util.AudioCacheBudget.labels()));
+                add(new SettingSection("switch", "自动清理过期缓存", SharedPreferencesUtil.CACHE_AUTO_CLEAN,
+                        "默认关闭。开启后每次启动后台清理过期的歌词、第三方弹幕、播放页弹幕、导入视频临时文件和旧更新包；"
+                                + "不删除图片/音频缓存，也不动账号、设置与下载内容", "false"));
                 add(new SettingSection("switch", "普通 MP4 断点续传", SharedPreferencesUtil.DOWNLOAD_MP4_RESUME,
                         "普通单文件视频（含分 P）。中断后点击任务重试；不能核验文件时会重下。删除任务会清理暂存，默认开启。", "true"));
                 add(new SettingSection("switch", "禁止视频在相册中显示", "save_ban_gallery",
