@@ -463,6 +463,12 @@ public class MenuActivity extends BaseActivity {
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent ev) {
         if (wheelMenu != null && !wheelClosing
                 && com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryScroll(ev)) {
+            // The open wheel owns crown input even when adaptation is disabled.
+            // Do not hand it to the hidden ordinary menu or the system dispatcher.
+            if (!com.RobinNotBad.BiliClient.util.RotaryScrollHelper.isRotaryEnabled(this)) {
+                lastWheelCrownMs = 0L;
+                return true;
+            }
             int mode = normalizeCrownMode(SharedPreferencesUtil.getInt(
                     SharedPreferencesUtil.QOOKIE_MENU_CROWN_MODE, CROWN_MODE_OFF));
             if (mode != CROWN_MODE_OFF) {
