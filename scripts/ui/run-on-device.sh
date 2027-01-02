@@ -421,11 +421,25 @@ timeout 1650 adb shell am instrument -w -r \
 INSTRUMENT_ELAPSED=$((SECONDS - INSTRUMENT_START))
 if (( INSTRUMENT_EXIT != 0 )) && [[ "$API26_OBSERVE" == true ]]; then
     hints=UNKNOWN
-    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok && -n "$API26_BOUNDARY" ]]; then
-        hints=$(timeout -k 1 2 python3 -B scripts/ui/api26_guest.py "${OFFLINE_LOG_RAW:-}" \
-            "${OFFLINE_CAPTURE_ID:-}" "$API26_BOUNDARY" 2>/dev/null) || hints=UNKNOWN
+    scan_state=NOT_READY
+    if [[ "${OFFLINE_CAPTURE_STATUS:-}" == ok ]]; then
+        scan_state=NO_BOUNDARY
+        if [[ -n "$API26_BOUNDARY" ]]; then
+            # Same single bounded read: separate scan validity from the hints.
+            # Even COMPLETE does not establish the guest identity or cause.
+            if scan=$(timeout -k 1 2 python3 -B scripts/ui/api26_guest.py --scan-state "${OFFLINE_LOG_RAW:-}" \
+                "${OFFLINE_CAPTURE_ID:-}" "$API26_BOUNDARY" 2>/dev/null); then
+                read -r hints scan_state <<< "$scan" || { hints=UNKNOWN; scan_state=EXEC_ERROR; }
+                case "$scan_state" in
+                    COMPLETE|INVALID_BINDING|SIZE_LIMIT|INVALID_RANGE|INCOMPLETE_DATA|INVALID_MARKER|SNAPSHOT_CHANGED|READ_ERROR) ;;
+                    *) hints=UNKNOWN; scan_state=EXEC_ERROR ;;
+                esac
+            else
+                scan_state=EXEC_ERROR
+            fi
+        fi
     fi
-    stage "API26 rc=$INSTRUMENT_EXIT elapsed_s=$INSTRUMENT_ELAPSED untimed_log_hints=${hints:-UNKNOWN} same_guest=UNKNOWN cause=UNKNOWN" || :
+    stage "API26 rc=$INSTRUMENT_EXIT elapsed_s=$INSTRUMENT_ELAPSED untimed_log_hints=${hints:-UNKNOWN} same_guest=UNKNOWN cause=UNKNOWN scan_state=$scan_state" || :
 fi
 # The cold-start snapshot predates instrumentation. Sample the current guest
 # before IME cleanup can change focus. Diagnostic failure must not replace rc.
