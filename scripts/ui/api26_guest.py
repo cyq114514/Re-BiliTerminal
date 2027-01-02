@@ -38,28 +38,35 @@ def _bounded_window(buf, end, limit):
     return window
 
 
-def hints(path, session, boundary):
+def scan(path, session, boundary):
+    # States describe this bounded private-file scan only. COMPLETE plus
+    # UNKNOWN means no recognized hint in the inspected window, not that a
+    # reboot or a fault has been disproved (the reader may have disconnected).
+    # Never export paths, exceptions, file sizes, offsets or raw log lines.
     if not re.fullmatch("[A-Za-z0-9]{6}", session) or not re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+", boundary):
-        return UNKNOWN
+        return UNKNOWN, "INVALID_BINDING"
     device, inode, offset = map(int, boundary.split(":"))
     # Require one stable, complete bounded file. Never infer uniqueness
     # from separate head/tail slices of a live or truncated stream.
     limit = 32 * 1024 * 1024
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         before = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(before.st_mode) or (before.st_dev, before.st_ino) != (device, inode)
-                or not 0 < offset < before.st_size <= limit):
-            return UNKNOWN
+        if not stat.S_ISREG(before.st_mode) or (before.st_dev, before.st_ino) != (device, inode):
+            return UNKNOWN, "INVALID_BINDING"
+        if before.st_size > limit:
+            return UNKNOWN, "SIZE_LIMIT"
+        if not 0 < offset < before.st_size:
+            return UNKNOWN, "INVALID_RANGE"
         data = stream.read(before.st_size)
         if len(data) != before.st_size or not data.endswith(b"\n"):
-            return UNKNOWN
+            return UNKNOWN, "INCOMPLETE_DATA"
         marker = b"RB_OFFLINE_CAPTURE_READY"
         if data.count(marker) != 1:
-            return UNKNOWN
+            return UNKNOWN, "INVALID_MARKER"
         ready = re.search(rb"(?m)^I/RBOfflineHarness *\( *[1-9]\d{0,6}\): " + marker +
                           b":" + session.encode() + rb"\r?\n", data)
         if not ready or ready.end() > offset:
-            return UNKNOWN
+            return UNKNOWN, "INVALID_MARKER"
         start = max(offset, len(data) - 524288)
         tail = data[start:]
         if data[start-1:start] != b"\n":
@@ -79,12 +86,24 @@ def hints(path, session, boundary):
         for after in (os.fstat(stream.fileno()), os.stat(path, follow_symlinks=False)):
             if (not os.path.samestat(before, after) or before.st_size != after.st_size
                     or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
-                return UNKNOWN
-    return ",".join(boot_hits + fault_hits) or UNKNOWN
+                return UNKNOWN, "SNAPSHOT_CHANGED"
+    return ",".join(boot_hits + fault_hits) or UNKNOWN, "COMPLETE"
+
+
+def hints(path, session, boundary):
+    return scan(path, session, boundary)[0]
 
 
 if __name__ == "__main__":
+    args = sys.argv[1:]
+    with_state = args[:1] == ["--scan-state"]
+    if with_state:
+        args = args[1:]
     try:
-        print(hints(*sys.argv[1:]))
+        result, state = scan(*args)
     except (OSError, ValueError):
-        print(UNKNOWN)
+        result, state = UNKNOWN, "READ_ERROR"
+    if with_state:
+        print(result, state)
+    else:
+        print(result)

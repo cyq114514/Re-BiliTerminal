@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -65,6 +66,52 @@ class GuestLogTest(unittest.TestCase):
             path.write_bytes(READY + INIT*2)
             with patch.object(guest.os, "fstat", side_effect=[first, path.stat()]):
                 self.assertEqual(guest.hints(path, SESSION, boundary(path)), "UNKNOWN")
+
+    def test_scan_states_distinguish_complete_no_hint_from_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"brief"
+            for data, expected in (
+                (READY + BOOT_PIPE_HEARTBEAT, ("UNKNOWN", "COMPLETE")),
+                (READY + SIGNALS, (BOOT_HINTS, "COMPLETE")),
+                (READY, ("UNKNOWN", "INVALID_RANGE")),
+                (READY + INIT + b"private-partial", ("UNKNOWN", "INCOMPLETE_DATA")),
+                (READY * 2 + INIT, ("UNKNOWN", "INVALID_MARKER")),
+                (READY.replace(b"abc123", b"stale1") + INIT, ("UNKNOWN", "INVALID_MARKER")),
+            ):
+                path.write_bytes(data)
+                self.assertEqual(guest.scan(path, SESSION, boundary(path)), expected)
+                self.assertEqual(guest.hints(path, SESSION, boundary(path)), expected[0])
+            path.write_bytes(READY + INIT)
+            self.assertEqual(guest.scan(path, "bad", boundary(path)), ("UNKNOWN", "INVALID_BINDING"))
+            self.assertEqual(guest.scan(path, SESSION, "bad"), ("UNKNOWN", "INVALID_BINDING"))
+            # File replacement and size-limit cases must not claim a complete scan.
+            prior = boundary(path)
+            path.rename(Path(tmp)/"old")
+            path.write_bytes(READY + INIT)
+            self.assertEqual(guest.scan(path, SESSION, prior), ("UNKNOWN", "INVALID_BINDING"))
+            with path.open("ab") as stream:
+                stream.truncate(32*1024*1024+1)
+            self.assertEqual(guest.scan(path, SESSION, boundary(path)), ("UNKNOWN", "SIZE_LIMIT"))
+            path.write_bytes(READY + INIT)
+            prior = path.stat()
+            path.write_bytes(READY + INIT*2)
+            with patch.object(guest.os, "fstat", side_effect=[prior, path.stat()]):
+                self.assertEqual(guest.scan(path, SESSION, boundary(path)), ("UNKNOWN", "SNAPSHOT_CHANGED"))
+
+    def test_cli_scan_state_is_opt_in_and_never_prints_raw_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"private-path"
+            path.write_bytes(READY + INIT)
+            args = [str(path), SESSION, boundary(path)]
+            cmd = [sys.executable, "-B", guest.__file__]
+            for options, expected in (([], "init4\n"), (["--scan-state"], "init4 COMPLETE\n")):
+                proc = subprocess.run(cmd + options + args, text=True, capture_output=True, check=True)
+                self.assertEqual(proc.stdout, expected)
+                self.assertEqual(proc.stderr, "")
+            path.unlink()
+            proc = subprocess.run(cmd + ["--scan-state"] + args, text=True, capture_output=True, check=True)
+            self.assertEqual(proc.stdout, "UNKNOWN READ_ERROR\n")
+            self.assertEqual(proc.stderr, "")
 
     def test_periodic_boot_pipe_is_never_a_boot_hint_or_reset_boundary(self):
         # Verified against passing API26 run 53179696960: boot-pipe emits
@@ -150,12 +197,12 @@ class GuestLogTest(unittest.TestCase):
 @unittest.skipUnless(sys.platform.startswith("linux") and all(shutil.which(cmd) for cmd in
                      ("bash", "stat", "timeout")), "hosted Linux runner tools required")
 class GuestRunnerTest(unittest.TestCase):
-    def run_lane(self, mode="255", status="ok", late=False, api="26", serial="emulator-5554"):
+    def run_lane(self, mode="255", status="ok", late=False, api="26", serial="emulator-5554", suffix_data=SIGNALS):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"brief"
             path.write_bytes(b"prefix\n" if late else READY)
             suffix = Path(tmp)/"suffix"
-            suffix.write_bytes((READY if late else b"") + SIGNALS)
+            suffix.write_bytes((READY if late else b"") + suffix_data)
             prefix = standard.PREFIX + """
 UI_DEVICE_ID=small-phone
 UI_API=$LANE
@@ -184,7 +231,7 @@ OFFLINE_CAPTURE_STATUS=$CAPTURE
             self.assertNotIn("ordinary continuation", events)
             self.assertIn(f"API26 rc={expected} elapsed_s=", proc.stdout)
             self.assertIn("untimed_log_hints=audit1,init4,vold,qemu_props "
-                          "same_guest=UNKNOWN cause=UNKNOWN", proc.stdout)
+                          "same_guest=UNKNOWN cause=UNKNOWN scan_state=COMPLETE", proc.stdout)
 
     def test_failed_unknown_and_late_ready(self):
         for status, late in (("clear", True), ("ready", True), ("ready", False), ("", False),
@@ -192,6 +239,22 @@ OFFLINE_CAPTURE_STATUS=$CAPTURE
             proc, _ = self.run_lane(status=status, late=late)
             self.assertEqual(proc.returncode, 255)
             self.assertIn("untimed_log_hints=UNKNOWN", proc.stdout)
+
+    def test_no_hint_and_partial_scan_remain_same_nonzero_failure(self):
+        for suffix_data, scan_state in (
+            (BOOT_PIPE_HEARTBEAT, "COMPLETE"),
+            (b"private-partial", "INCOMPLETE_DATA"),
+            (b"", "INVALID_RANGE"),
+        ):
+            proc, _ = self.run_lane(suffix_data=suffix_data)
+            self.assertEqual(proc.returncode, 255)
+            self.assertIn("untimed_log_hints=UNKNOWN same_guest=UNKNOWN cause=UNKNOWN "
+                          f"scan_state={scan_state}", proc.stdout)
+            self.assertNotIn("private-partial", proc.stdout + proc.stderr)
+        proc, _ = self.run_lane(status="ready")
+        self.assertIn("scan_state=NOT_READY", proc.stdout)
+        proc, _ = self.run_lane(serial="emulator-5556")
+        self.assertIn("scan_state=NO_BOUNDARY", proc.stdout)
 
     def test_wrong_scope_and_success(self):
         proc, _ = self.run_lane(serial="emulator-5556")
