@@ -96,6 +96,53 @@ public class QookiePlayerStateTest {
         }
     }
 
+    private boolean crown(float axis) {
+        MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+        pointer.id = 0;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.setAxisValue(MotionEvent.AXIS_SCROLL, axis);
+        MotionEvent event = MotionEvent.obtain(0, 1, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{pointer}, new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_ROTARY_ENCODER, 0);
+        try { return player.onGenericMotionEvent(event); }
+        finally { event.recycle(); }
+    }
+
+    @Test public void disabledCrownWithMoreOpenCannotScrollOrZoomButClosedMoreCanZoom() {
+        SharedPreferences prefs = SharedPreferencesUtil.getSharedPreferences();
+        String rotary = "ui_rotatory_enable", zoom = "ui_rotatory_video_zoom";
+        String step = "ui_rotatory_video_zoom_step";
+        boolean hadRotary = prefs.contains(rotary), oldRotary = prefs.getBoolean(rotary, true);
+        boolean hadZoom = prefs.contains(zoom), oldZoom = prefs.getBoolean(zoom, false);
+        boolean hadStep = prefs.contains(step);
+        float oldStep = prefs.getFloat(step, 0f);
+        prefs.edit().putBoolean(rotary, false).putBoolean(zoom, true).putFloat(step, 1.1f).commit();
+        RelativeLayout video = new RelativeLayout(player);
+        video.layout(0, 0, 100, 100);
+        video.setScaleX(1.5f);
+        video.setScaleY(1.5f);
+        setField(player, "layout_video", video);
+        try {
+            hud.setMoreOpened(true);
+            float initial = getField(hud, "moreScroll");
+            assertTrue("open More owns recognized rotary even when disabled", crown(-1f));
+            assertTrue("reverse pulse also cannot leak to independent zoom", crown(1f));
+            assertEquals(initial, (float) getField(hud, "moreScroll"), 0f);
+            assertEquals(1.5f, video.getScaleX(), 0f);
+            assertEquals(1.5f, video.getScaleY(), 0f);
+            hud.setMoreOpened(false);
+            assertTrue("More closed preserves independently enabled video zoom", crown(1f));
+            assertEquals(1.65f, video.getScaleX(), 0.001f);
+            assertEquals(1.65f, video.getScaleY(), 0.001f);
+        } finally {
+            SharedPreferences.Editor restore = prefs.edit();
+            if (hadRotary) restore.putBoolean(rotary, oldRotary); else restore.remove(rotary);
+            if (hadZoom) restore.putBoolean(zoom, oldZoom); else restore.remove(zoom);
+            if (hadStep) restore.putFloat(step, oldStep); else restore.remove(step);
+            restore.commit();
+        }
+    }
+
     @Test public void qualityDoesNotRequireRectangularButton() {
         setField(player, "isOnlineVideo", true);
         setField(player, "qnStrList", new String[]{"720P", "1080P"});

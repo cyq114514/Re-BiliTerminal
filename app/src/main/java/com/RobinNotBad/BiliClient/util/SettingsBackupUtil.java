@@ -208,6 +208,12 @@ public final class SettingsBackupUtil {
                     continue;
                 }
                 Object v = root.get(key);
+                if (SharedPreferencesUtil.SETTINGS_HOME_LAYOUT.equals(key)) {
+                    if (!SettingsHomeOrder.validBackup(v)) { skipped++; continue; }
+                    ed.putString(key, (String) v);
+                    count++;
+                    continue;
+                }
                 // The two menu orders are strings regardless of a stale type hint.
                 if (SharedPreferencesUtil.PLAYER_AUDIO_MORE_ORDER.equals(key)
                         || SharedPreferencesUtil.PLAYER_MUSIC_MORE_ORDER.equals(key)) {
@@ -320,7 +326,7 @@ public final class SettingsBackupUtil {
             "dev_catgirl_apikey", "dev_download_old", "dev_jsonerr_detailed", "dev_logd",
             "dev_logi", "dev_logv", "dev_player_rotate_software", "dev_recyclererr_detailed",
             "dev_test_link", "developer", "diag_readback", "dialog_cancel_on_touch_outside",
-            "myspace_menu_sections", "composer_quick_phrases",
+            SharedPreferencesUtil.SETTINGS_HOME_LAYOUT, "myspace_menu_sections", "composer_quick_phrases",
             "disclaimer_shown", "dpi", "dynamic_update_baseline", "dynamic_update_check_enable",
             "dynamic_update_num", "egg_seen_count", "episode_progress_cleared_v6", "fav_notice",
             "fav_single", "first_play", "first_videoinfo", "follow_group_mode",
