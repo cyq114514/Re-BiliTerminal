@@ -622,6 +622,7 @@ public final class PlayerMoreSortTouch {
         final android.os.IBinder token;
         final Rect bounds;
         SortRetirementPolicy.Navigation navigation;
+        boolean requestedScale100; // diagnostic-only; never changes retirement policy
         SortWindow(Activity a,int window){
             activity=a;decor=a.getWindow().getDecorView();id=window;token=decor.getWindowToken();bounds=visible(a,decor);
         }
@@ -825,7 +826,8 @@ public final class PlayerMoreSortTouch {
             AssertionError failure = new AssertionError(missing.getMessage()+" "+detail+visibility,missing);
             if(samples!=null&&visibility.startsWith(" [sort-empty-v1 "))try {
                 SortRecreationBracket.capture(inst,samples.previous,old.activity,old.decor,
-                        samples.previousId,pages.resumed,deadline);
+                        samples.previousId,pages.resumed,deadline,
+                        old.requestedScale100&&samples.streak>=2&&samples.resumed&&samples.decor&&samples.secondEmpty);
             }catch(Throwable unavailable){/* The original rejection always wins. */}
             throw failure;
         }
@@ -996,6 +998,7 @@ public final class PlayerMoreSortTouch {
                     try(HiwearWindowObserver observer=watch30
                             ?HiwearWindowObserver.open(inst.getUiAutomation()):null){
                         SortWindow beforeWindow=captureSortWindow(inst,sorting);
+                        beforeWindow.requestedScale100=scale==1.0f;
                         inst.runOnMainSync(sorting::recreate);
                         awaitSortRetired(inst,beforeWindow,null,pages);
                         recreated=pages.await(inst,type(target),sorting);

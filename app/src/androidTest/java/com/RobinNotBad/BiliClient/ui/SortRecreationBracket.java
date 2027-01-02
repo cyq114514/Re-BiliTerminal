@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.RobinNotBad.BiliClient.BuildConfig;
+import com.RobinNotBad.BiliClient.activity.settings.AudioPlayerMoreSortActivity;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -35,26 +36,30 @@ final class SortRecreationBracket {
     private final int expected;
     private final AtomicReference<Activity> resumed;
     private final long start, deadline;
+    private final boolean square;
     private View decor;
     private IBinder token;
     private volatile String stage="initial";
 
     private SortRecreationBracket(Activity host, Activity old, View oldDecor, int expected,
-                                  AtomicReference<Activity> resumed, long start, long deadline) {
+                                  AtomicReference<Activity> resumed, long start, long deadline, boolean square) {
         this.host=host; this.old=old; this.oldDecor=oldDecor; this.expected=expected;
-        this.resumed=resumed; this.start=start; this.deadline=deadline;
+        this.resumed=resumed; this.start=start; this.deadline=deadline; this.square=square;
     }
 
     static void capture(Instrumentation inst, Activity host, Activity old, View oldDecor,
-                        int expected, AtomicReference<Activity> resumed, long deadline) {
-        if(Build.VERSION.SDK_INT!=30 || !BuildConfig.DEBUG ||
-                !"round-v1".equals(InstrumentationRegistry.getArguments().getString("sortRepro")))return;
+                        int expected, AtomicReference<Activity> resumed, long deadline, boolean strongEmpty) {
+        if(Build.VERSION.SDK_INT!=30 || !BuildConfig.DEBUG)return;
+        String mode=InstrumentationRegistry.getArguments().getString("sortRepro");
+        boolean square="square-v1".equals(mode);
+        if(!"round-v1".equals(mode)&&!square)return;
+        if(square&&(!strongEmpty||!(host instanceof AudioPlayerMoreSortActivity)))return;
         long start=SystemClock.uptimeMillis();
         if(start<deadline || host==null || old==host || host.getClass()!=old.getClass()
                 || expected<0 || expected==Integer.MAX_VALUE || !PKG.equals(host.getPackageName())
                 || !PKG.equals(old.getPackageName())
                 || !("goldfish".equals(Build.HARDWARE)||"ranchu".equals(Build.HARDWARE)))return;
-        SortRecreationBracket probe=new SortRecreationBracket(host,old,oldDecor,expected,resumed,start,deadline);
+        SortRecreationBracket probe=new SortRecreationBracket(host,old,oldDecor,expected,resumed,start,deadline,square);
         FutureTask<byte[]> task=new FutureTask<>(()->probe.read(inst.getUiAutomation()));
         Thread thread=new Thread(task,"sort-post-failure");
         thread.setDaemon(true);
@@ -64,9 +69,24 @@ final class SortRecreationBracket {
             byte[] png=task.get(probe.remaining(),TimeUnit.MILLISECONDS);
             probe.remaining();
             File dir=inst.getTargetContext().getFilesDir();
-            try(FileOutputStream out=new FileOutputStream(new File(dir,"sort-post.png"))){out.write(png);}
-            try(FileOutputStream out=new FileOutputStream(new File(dir,"sort-post.txt"))){
-                out.write(probe.receipt.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if(square){
+                File shot=new File(dir,"sort-square-post.png"), text=new File(dir,"sort-square-post.txt");
+                boolean complete=false;
+                try{
+                    need(!shot.exists()&&!text.exists());
+                    try(FileOutputStream out=new FileOutputStream(shot)){out.write(png);}
+                    probe.remaining();
+                    try(FileOutputStream out=new FileOutputStream(text)){
+                        out.write(probe.receipt.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    probe.remaining();
+                    complete=true;
+                } finally {if(!complete){shot.delete();text.delete();}}
+            } else {
+                try(FileOutputStream out=new FileOutputStream(new File(dir,"sort-post.png"))){out.write(png);}
+                try(FileOutputStream out=new FileOutputStream(new File(dir,"sort-post.txt"))){
+                    out.write(probe.receipt.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
             }
         } catch(InterruptedException interrupted){
             Thread.currentThread().interrupt();
@@ -139,8 +159,15 @@ final class SortRecreationBracket {
 
     private String receipt;
     private byte[] read(UiAutomation ui)throws Exception{
-        need(host.getResources().getConfiguration().isScreenRound()
+        need(host.getResources().getConfiguration().isScreenRound()!=square
                 &&host.getPackageManager().hasSystemFeature("android.hardware.type.watch"));
+        if(square){
+            android.util.DisplayMetrics physical=new android.util.DisplayMetrics();
+            host.getWindowManager().getDefaultDisplay().getRealMetrics(physical);
+            need(physical.widthPixels==360&&physical.heightPixels==360&&physical.densityDpi==320
+                    &&host.getResources().getConfiguration().densityDpi==320
+                    &&host.getResources().getDisplayMetrics().densityDpi==320);
+        }
         stage="registryBefore";String pre=windows(ui);
         stage="decorBefore";String before=local();
         remaining();
@@ -153,11 +180,12 @@ final class SortRecreationBracket {
             stage="decorAfter";String after=local();
             stage="registryAfter";String post=windows(ui);
             stage="encode";long end=SystemClock.uptimeMillis();
-            need(frame.getWidth()==384&&frame.getHeight()==384);
+            int size=square?360:384;
+            need(frame.getWidth()==size&&frame.getHeight()==size);
             ByteArrayOutputStream data=new ByteArrayOutputStream();
             need(frame.compress(Bitmap.CompressFormat.PNG,100,data));
             remaining();
-            receipt="SORT_POST_V1 afterFailure=true target="+host.getClass().getSimpleName()
+            receipt=(square?"SORT_POST_SQUARE_V1 afterFailure=true scale=100 ":"SORT_POST_V1 afterFailure=true ")+"target="+host.getClass().getSimpleName()
                     +" oldActivity="+System.identityHashCode(old)+" nextActivity="+System.identityHashCode(host)
                     +" nextId="+expected+" deadlineMs="+deadline+" probeStartMs="+start+" requestMs="+requested
                     +" returnedMs="+returned+" bracketEndMs="+end+" delayFromDeadlineMs="+(requested-deadline)

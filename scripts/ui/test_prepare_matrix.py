@@ -112,7 +112,7 @@ class PrepareMatrixTest(unittest.TestCase):
             git("config", "user.name", "Test")
             git("commit", "--allow-empty", "-qm", "main [watch-regression]")
             git("checkout", "-qb", "topic")
-            git("commit", "--allow-empty", "-qm", "topic [watch-regression]")
+            git("commit", "--allow-empty", "-qm", "topic [watch-regression] [square-sort-post]")
             git_head = git("rev-parse", "HEAD")
             git("checkout", "-q", "main")
             git("merge", "--no-ff", "-qm", "merge", "topic")
@@ -120,6 +120,15 @@ class PrepareMatrixTest(unittest.TestCase):
             def matrix(ref="42/merge", sha=checked_out):
                 return self.run_matrix(event="pull_request", ref=ref, sha=sha, cwd=repo)
             self.assertEqual(PR + ["square-watch"], matrix())
+            def optin(ref="refs/pull/42/merge", sha=checked_out, event="pull_request"):
+                env=dict(os.environ,GITHUB_EVENT_NAME=event,GITHUB_REF=ref,GITHUB_SHA=sha)
+                return subprocess.run([sys.executable,str(SCRIPT),"--check-square-sort-post"],
+                    cwd=repo,env=env,capture_output=True).returncode
+            self.assertEqual(0,optin())
+            self.assertEqual(1,optin(ref="refs/pull/42/head"))
+            self.assertEqual(1,optin(sha=COMMIT))
+            self.assertEqual(1,optin(event="push"))
+
             self.assertEqual(PR + ["square-watch"], matrix(ref="refs/pull/42/merge"))
             self.assertEqual(PR, matrix(ref="42/head"))
             self.assertEqual(PR, matrix(sha=COMMIT))
@@ -129,6 +138,7 @@ class PrepareMatrixTest(unittest.TestCase):
             git("checkout", "-q", "main")
             git("merge", "--no-ff", "-qm", "merge [watch-regression]", "-")
             self.assertEqual(PR, matrix(sha=git("rev-parse", "HEAD")))
+            self.assertEqual(1,optin(sha=git("rev-parse", "HEAD")))
 
     def test_production_matrix_step_routes_exact_event_ids(self):
         import yaml  # same dependency as the repository workflow validator

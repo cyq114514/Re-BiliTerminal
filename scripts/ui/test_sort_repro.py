@@ -64,6 +64,70 @@ class SortRepro(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 check()
 
+    def test_square_receipt_requires_exact_failed_case_and_owner_bounds(self):
+        import xml.etree.ElementTree as ET
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)
+            xml=ET.Element("testsuite")
+            case=ET.SubElement(xml,"testcase",classname=repro.CLASS,name=repro.METHOD)
+            fail=ET.SubElement(case,"failure")
+            text=("java.lang.AssertionError: known previous sort Activity/window did not fully retire "
+                  "old=179 destroyed=true detached=true sameActualDecor=false oldActivity=57771291 nextActivity=102281132 "
+                  "correctOwner=true nextId=180 expected=AudioPlayerMoreSortActivity "
+                  "[sort-empty-v1 polls=105 hits=104 streak=104 resumed=true decorRecheck=true secondEmpty=true]")
+            fail.text=text
+            path=out/"case.xml"
+            ET.ElementTree(xml).write(path)
+            head=("SORT_POST_SQUARE_V1 afterFailure=true scale=100 target=AudioPlayerMoreSortActivity "
+                  "oldActivity=57771291 nextActivity=102281132 nextId=180 deadlineMs=7000 "
+                  "probeStartMs=7004 requestMs=7020 returnedMs=7025 bracketEndMs=7030 delayFromDeadlineMs=20\n")
+            def line(prefix,local,registry):
+                return (f"{prefix} localMs={local} resumed=true focused=true oldDestroyed=true oldDetached=true "
+                        "shown=true size=360x360 laidOut=true global=[0,0][360,360] node=[0,0][360,360] "
+                        "layoutPending=false localVisible=trueregistryMs="+str(registry)+" "
+                        "singleOwner=true active=true focusedWindow=true fresh=true window=[0,0][0,0] "
+                        "root=[0,0][0,0] rootVisible=false\n")
+            receipt=head+line("before",7010,7008)+line("after",7026,7029)
+            def png(size):
+                def chunk(k,p):
+                    return struct.pack(">I",len(p))+k+p+struct.pack(">I",zlib.crc32(k+p))
+                return (b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",size,size,8,2,0,0,0))
+                        +chunk(b"IDAT",zlib.compress(bytes(size*(size*3+1))))+chunk(b"IEND",b""))
+            (out/"post.png").write_bytes(png(360))
+            (out/"post.txt").write_text(receipt)
+            repro.check_square_post(path,out)
+            for bad in (receipt.replace("nextId=180","nextId=179"),
+                        receipt.replace("scale=100","scale=180"),
+                        receipt.replace("registryMs=7008","registryMs=7021"),
+                        receipt.replace("fresh=true","fresh=false"),
+                        receipt.replace("singleOwner=true","singleOwner=false"),
+                        receipt.replace("bracketEndMs=7030","bracketEndMs=8504"),
+                        receipt+"extra\n"):
+                (out/"post.txt").write_text(bad)
+                with self.assertRaises(ValueError): repro.check_square_post(path,out)
+            (out/"post.txt").write_text(receipt)
+            for bad in (text.replace("AudioPlayerMoreSortActivity","MusicPlayerMoreSortActivity"),
+                        text.replace("correctOwner=true","correctOwner=false"),
+                        text.replace("streak=104","streak=0"),
+                        text.replace("secondEmpty=true","secondEmpty=false")):
+                fail.text=bad
+                ET.ElementTree(xml).write(path)
+                with self.assertRaises(ValueError): repro.check_square_post(path,out)
+            fail.text=text
+            ET.ElementTree(xml).write(path)
+            (out/"post.png").write_bytes(png(384))
+            with self.assertRaises(ValueError): repro.check_square_post(path,out)
+            (out/"post.png").write_bytes(png(360))
+            case.remove(fail)
+            ET.ElementTree(xml).write(path)
+            with self.assertRaises(ValueError): repro.check_square_post(path,out)
+
+    def test_square_probe_is_bound_to_requested_scale_not_just_actual_metrics(self):
+        source=JAVA.with_name("PlayerMoreSortTouch.java").read_text()
+        self.assertIn("beforeWindow.requestedScale100=scale==1.0f;",source)
+        self.assertIn("old.requestedScale100&&samples.streak>=2&&samples.resumed&&samples.decor&&samples.secondEmpty",source)
+        self.assertIn("awaitSortRetired(inst,beforeWindow,null,pages);",source)
+
     def test_real_bracket(self):
         code = JAVA.read_text().split('final class SortRecreationBracket', 1)[1]
         with tempfile.TemporaryDirectory() as d:
@@ -80,13 +144,14 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 class Probe {
  static String mode;
+ static boolean square;
  static int shots, now;
- static class android {static class util {static class Log {static void w(String t,String m){}}}}
+ static class android {static class util {static class Log {static void w(String t,String m){}} static class DisplayMetrics {int widthPixels=360,heightPixels=360,densityDpi=320;}}}
  static class Build {static String HARDWARE="ranchu";static class VERSION {static int SDK_INT=30;}}
  static class BuildConfig {static boolean DEBUG=true;}
  static class InstrumentationRegistry {
     static InstrumentationRegistry getArguments(){return new InstrumentationRegistry();}
-    String getString(String k){return mode.equals("disabled")?null:"round-v1";}
+    String getString(String k){return mode.equals("disabled")?null:square?"square-v1":"round-v1";}
  }
  static class SystemClock {static long uptimeMillis(){return now;}}
  static class Handler {
@@ -118,7 +183,7 @@ class Probe {
  }
  static class Bitmap {
     static class CompressFormat {static int PNG=0;}
-    int getWidth(){return 384;}int getHeight(){return 384;}
+    int getWidth(){return square&&!mode.equals("size")?360:384;}int getHeight(){return getWidth();}
     boolean compress(int fmt,int q,ByteArrayOutputStream out){out.write(1);return true;}
     void recycle(){}
  }
@@ -148,7 +213,7 @@ class Probe {
     IBinder getWindowToken(){return token!=null&&shots>0&&mode.equals("swap")?new IBinder():token;}
     AccessibilityNodeInfo createAccessibilityNodeInfo(){return new AccessibilityNodeInfo();}
     boolean getGlobalVisibleRect(Rect r){return true;}
-    int getWidth(){return 384;}int getHeight(){return 384;}
+    int getWidth(){return square&&!mode.equals("size")?360:384;}int getHeight(){return getWidth();}
     boolean isLayoutRequested(){return false;}boolean isLaidOut(){return true;}
  }
  static class Activity implements LifecycleOwner {
@@ -159,7 +224,11 @@ class Probe {
     public Lifecycle getLifecycle(){return new Lifecycle(isDestroyed());}
     Activity getWindow(){return this;} View peekDecorView(){return v;}
     Activity getResources(){return this;} Activity getConfiguration(){return this;}
-    boolean isScreenRound(){return true;} Activity getPackageManager(){return this;}
+    boolean isScreenRound(){return !square||mode.equals("shape");} Activity getPackageManager(){return this;}
+    int densityDpi=mode.equals("scale")?576:320;
+    Activity getWindowManager(){return this;} Activity getDefaultDisplay(){return this;}
+    void getRealMetrics(android.util.DisplayMetrics d){if(mode.equals("physical"))d.widthPixels=384;}
+    Activity getDisplayMetrics(){return this;}
     boolean hasSystemFeature(String s){return true;}
     String getPackageName(){return SortRecreationBracket.PKG;}
  }
@@ -167,7 +236,7 @@ class Probe {
     mode=which;shots=0;now=7004;
     Activity old=new Activity(),host=new Activity();old.v.token=null;
     SortRecreationBracket.capture(new Instrumentation(),host,old,old.v,154,
-        new AtomicReference<>(mode.equals("owner")?old:host),7000);
+        new AtomicReference<>(mode.equals("owner")?old:host),7000,true);
     Path png=Path.of("sort-post.png"),txt=Path.of("sort-post.txt");
     if(shots!=calls||Files.exists(png)!=publish||Files.exists(txt)!=publish)throw new AssertionError(mode);
     if(publish){
@@ -176,9 +245,30 @@ class Probe {
            ||!data.contains("rootVisible=false")||!data.contains("rootVisible=true"))throw new AssertionError(data);
     }
  }
+ static class AudioPlayerMoreSortActivity extends Activity {}
+ static void runSquare(String which,int calls,boolean publish)throws Exception{
+    mode=which;square=true;shots=0;now=mode.equals("early")?6999:7004;
+    Activity old=mode.equals("music")?new Activity():new AudioPlayerMoreSortActivity();
+    Activity host=mode.equals("music")?new Activity():new AudioPlayerMoreSortActivity();
+    old.v.token=null;
+    BuildConfig.DEBUG=!mode.equals("nodebug");
+    SortRecreationBracket.capture(new Instrumentation(),host,old,old.v,154,
+        new AtomicReference<>(mode.equals("owner")?old:host),7000,!mode.equals("weak")&&!mode.equals("requested180"));
+    BuildConfig.DEBUG=true;
+    Path png=Path.of("sort-square-post.png"),txt=Path.of("sort-square-post.txt");
+    if(shots!=calls||Files.exists(png)!=publish||Files.exists(txt)!=publish)throw new AssertionError(mode);
+    if(publish){
+        if(!Files.readString(txt).startsWith("SORT_POST_SQUARE_V1 afterFailure=true scale=100 target=AudioPlayerMoreSortActivity"))
+            throw new AssertionError(mode);
+        Files.delete(png);Files.delete(txt);
+    }
+ }
  public static void main(String[] args)throws Exception{
     for(String m:List.of("disabled","overlay","owner","stale"))run(m,0,false);
     for(String m:List.of("focus","swap","late"))run(m,1,false);
     run("valid",1,true);
+    for(String m:List.of("disabled","overlay","owner","stale","shape","scale","physical","weak","requested180","music","early","nodebug"))runSquare(m,0,false);
+    for(String m:List.of("focus","swap","late","size"))runSquare(m,1,false);
+    runSquare("valid",1,true);
  }
 """

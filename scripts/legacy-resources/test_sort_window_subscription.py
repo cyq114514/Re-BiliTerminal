@@ -45,12 +45,15 @@ class SortSubscriptionTest(unittest.TestCase):
                     final UiAutomation ui=new UiAutomation();
                     final SortCheck inst=this,ctx=this,pages=this;
                     final int target=1;
+                    float scale=1.0f;
                     boolean watch,fail,continuous,retirement,awaited;
                     final AssertionError primary=new AssertionError("retired window still present");
                     class Activity {
                         void recreate(){continuous=(ui.flags&64)!=0;ui.flags|=8;}
                     }
-                    class SortWindow {}
+                    class SortWindow {
+                        boolean requestedScale100;
+                    }
                     int createdCount(int t){return 1;}
                     int type(int t){return t;}
                     UiAutomation getUiAutomation(){return ui;}

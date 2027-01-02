@@ -27,8 +27,8 @@ def prefs(version):
     return seed
 
 
-def check_shot(data):
-    header = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', 384, 384)
+def check_shot(data, size=384):
+    header = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', size, size)
     if not data.startswith(header) or not data.endswith(b'IEND\xaeB\x60\x82'):
         raise ValueError('missing or wrong-sized PNG evidence')
     offset, pixels = 8, False
@@ -41,6 +41,59 @@ def check_shot(data):
         pixels |= chunk.startswith(b'IDAT') and n > 0
     if not pixels:
         raise ValueError('no image payload')
+
+
+def square_failure_owner(xml):
+    import xml.etree.ElementTree as ET
+    root = ET.parse(xml).getroot()
+    cases = [case for case in root.iter("testcase")
+             if case.get("classname")==CLASS and case.get("name")==METHOD]
+    if len(cases)!=1 or len(cases[0].findall("failure"))!=1:
+        raise ValueError("missing exact sort failure")
+    failure = cases[0].find("failure").text or ""
+    line = failure.splitlines()[0] if failure else ""
+    owner = re.search(r"^java\.lang\.AssertionError: known previous sort Activity/window did not fully retire "
+                      r"old=(\d+) destroyed=true detached=true sameActualDecor=false oldActivity=(\d+) nextActivity=(\d+) "
+                      r"correctOwner=true nextId=(\d+) expected=AudioPlayerMoreSortActivity ",line)
+    streak = re.search(r" \[sort-empty-v1 polls=(\d+) hits=(\d+) streak=(\d+) "
+                       r"resumed=true decorRecheck=true secondEmpty=true\]$",line)
+    if not owner or not streak or not int(streak[1])>=int(streak[2])>=int(streak[3])>=2:
+        raise ValueError("wrong failure signature")
+    return owner.group(2,3,4)
+
+
+def check_square_post(xml, directory):
+    owner = square_failure_owner(xml)
+    receipt = (directory/"post.txt").read_bytes()
+    if not 0<len(receipt)<=4096:
+        raise ValueError("invalid receipt size")
+    lines=receipt.decode("ascii").splitlines()
+    header = re.fullmatch(r"SORT_POST_SQUARE_V1 afterFailure=true scale=100 target=AudioPlayerMoreSortActivity "
+                          r"oldActivity=(\d+) nextActivity=(\d+) nextId=(\d+) deadlineMs=(\d+) "
+                          r"probeStartMs=(\d+) requestMs=(\d+) returnedMs=(\d+) bracketEndMs=(\d+) delayFromDeadlineMs=(\d+)",
+                          lines[0] if lines else "")
+    if not header or header.group(1,2,3)!=owner:
+        raise ValueError("receipt does not bind failed owners")
+    deadline,start,request,returned,end,delay=map(int,header.group(4,5,6,7,8,9))
+    if len(lines)!=3 or not deadline<=start<=request<=returned<=end<start+1500 or delay!=request-deadline:
+        raise ValueError("invalid receipt timing")
+    rect = r"\[-?\d+,-?\d+\]\[-?\d+,-?\d+\]"
+    pattern = (r"localMs=(\d+) resumed=true focused=true oldDestroyed=true oldDetached=true shown=(?:true|false)"
+               r" size=\d+x\d+ laidOut=(?:true|false) global="+rect+r" node="+rect
+               +r" layoutPending=(?:true|false) localVisible=(?:true|false)registryMs=(\d+) "
+               r"singleOwner=true active=true focusedWindow=true fresh=true window="+rect+r" root="+rect
+               +r" rootVisible=(?:true|false)")
+    before=re.fullmatch("before "+pattern, lines[1])
+    after=re.fullmatch("after "+pattern, lines[2])
+    if not before or not after:
+        raise ValueError("missing bracket identity")
+    local_pre,registry_pre,local_post,registry_post=map(int,(*before.groups(),*after.groups()))
+    if not start<=registry_pre<=local_pre<=request<=returned<=local_post<=registry_post<=end:
+        raise ValueError("wrong observation bracket")
+    frame = (directory/"post.png").read_bytes()
+    if not 0<len(frame)<=2*1024*1024:
+        raise ValueError("invalid screenshot size")
+    check_shot(frame,360)
 
 
 def verify(out):
@@ -84,6 +137,10 @@ if __name__ == '__main__':
         print(prefs(sys.argv[2]))
     elif sys.argv[1] == 'check-shot':
         check_shot(Path(sys.argv[2]).read_bytes())
+    elif sys.argv[1] == 'check-square-failure':
+        square_failure_owner(Path(sys.argv[2]))
+    elif sys.argv[1] == 'check-square-post':
+        check_square_post(Path(sys.argv[2]), Path(sys.argv[3]))
     elif sys.argv[1] == 'verify':
         verify(Path(sys.argv[2]))
         print('NOT_REPRODUCED in one isolated invocation only. Full Standard still required.')

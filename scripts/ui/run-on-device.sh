@@ -205,6 +205,45 @@ if [[ -n "$METHOD_CONTRACT" && "$UI_DEVICE_ID" == round-watch && "$UI_API" == 30
     TEST_CLASSES+=(HiwearProfileLoginDeviceTest)
 fi
 TEST_ARGS=(-e p2_fixture 1)
+# Optional evidence only on the explicitly opted-in exact Standard square PR lane.
+# The guest's fresh install/pm clear above removes any previous receipt.
+SORT_SQUARE_POST=false
+if [[ -n "$METHOD_CONTRACT" && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
+      "${GITHUB_JOB:-}" == ui-smoke && "${GITHUB_REPOSITORY:-}" == cyq114514/Re-BiliTerminal &&
+      "${GITHUB_EVENT_NAME:-}" == pull_request && "$UI_DEVICE_ID" == square-watch &&
+      "$UI_API" == 30 && "$UI_ROUND" == 0 && "$UI_SHAPE" == square &&
+      "$UI_AVD" == square-watch && "$UI_PROFILE" == wearos_square &&
+      "$PKG" == com.RobinNotBad.BiliClient.re.test && "${ANDROID_SERIAL:-}" == emulator-5554 &&
+      "${CI_EXPECTED_SERIAL:-}" == emulator-5554 && "${CI_EXPECTED_ABI:-}" == x86 &&
+      "${CI_EXPECTED_API:-}" == 30 ]] &&
+      grep -Fxq 'wm_size=Physical size: 360x360' "$REPORT/device-info.txt" &&
+      grep -Fxq 'wm_density=Physical density: 320' "$REPORT/device-info.txt" &&
+      ! grep -Eq '^Override (size|density):' "$REPORT/device-info.txt" &&
+      python3 -B scripts/ui/prepare-matrix.py --check-square-sort-post &&
+      rm -f -- "$REPORT/sort-square-post.txt" "$REPORT/sort-square-post.png"; then
+    SORT_SQUARE_POST=true
+    TEST_ARGS+=(-e sortRepro square-v1)
+fi
+collect_square_sort_post() {
+    # Some AndroidJUnitRunner assertion failures return process rc=0.
+    # Only the exact failed XML case authorizes any private-file retrieval.
+    if [[ "$SORT_SQUARE_POST" == true ]] &&
+       python3 -B scripts/ui/sort_repro.py check-square-failure "$REPORT/TEST-ui-smoke.xml" 2>/dev/null; then
+        local post_tmp
+        if post_tmp=$(mktemp -d); then
+            if timeout -k 1 4 adb exec-out run-as "$PKG" cat files/sort-square-post.txt > "$post_tmp/post.txt" &&
+               timeout -k 1 4 adb exec-out run-as "$PKG" cat files/sort-square-post.png > "$post_tmp/post.png" &&
+               python3 -B scripts/ui/sort_repro.py check-square-post "$REPORT/TEST-ui-smoke.xml" "$post_tmp" 2>/dev/null; then
+                if ! { cp "$post_tmp/post.png" "$REPORT/sort-square-post.png" &&
+                       cp "$post_tmp/post.txt" "$REPORT/sort-square-post.txt"; }; then
+                    rm -f -- "$REPORT/sort-square-post.png" "$REPORT/sort-square-post.txt" || :
+                fi
+            fi
+            rm -rf -- "$post_tmp" || :
+        fi
+    fi
+    return 0
+}
 # Native screenrecord is evidence for the new codename, not a simulated
 # animation. The hosted disposable watch profiles have no real account/data.
 CLANNAD_RECORD=false
@@ -468,6 +507,7 @@ if (( ORIGINAL_FAILURE != 0 )); then
             timeout -k 2 8 adb pull "/sdcard/Android/data/$PKG/files/ui-report/TEST-ui-smoke.xml" \
                 "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || :
         fi
+        if [[ "${SORT_SQUARE_POST:-false}" == true ]]; then collect_square_sort_post; fi
         python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :
         python3 -B scripts/ui/standard_failure_summary.py "$REPORT/TEST-ui-smoke.xml" "$TEST_CSV" >&2 || :
         # An interrupted runner may have no complete XML. Emit only an exact
@@ -649,6 +689,7 @@ else
     adb pull "/sdcard/Android/data/$PKG/files/ui-report/TEST-ui-smoke.xml" \
         "$REPORT/TEST-ui-smoke.xml" >> "$REPORT/ui-report-pull-error.txt" 2>&1 || true
 fi
+if [[ "${SORT_SQUARE_POST:-false}" == true ]]; then collect_square_sort_post; fi
 # Derive specific HiWear locations from the original unique failed JUnit
 # method, with exact source bindings. Never print arbitrary stack messages.
 python3 -B scripts/ui/hiwear_failure_summary.py junit "$REPORT/TEST-ui-smoke.xml" >&2 || :

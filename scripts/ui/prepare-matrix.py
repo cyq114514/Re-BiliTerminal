@@ -63,7 +63,7 @@ def is_watch_regression_push(event, ref):
     return isinstance(message, str) and "[watch-regression]" in message.split()
 
 
-def watch_regression_pr_status(event, ref):
+def watch_regression_pr_status(event, ref, additional_marker=None):
     """True/False for a verified head message, None for missing/unknown evidence."""
     if event != "pull_request" or not isinstance(ref, str):
         return None
@@ -87,7 +87,7 @@ def watch_regression_pr_status(event, ref):
         return None
     if not message.strip():
         return None
-    return "[watch-regression]" in message.split()
+    return "[watch-regression]" in message.split() and (additional_marker is None or additional_marker in message.split())
 
 
 def is_watch_regression_pr(event, ref):
@@ -248,6 +248,9 @@ def ui_docs_scope(env, watch_status):
 
 
 # Device test scripts can use the same gate without writing workflow outputs.
+if sys.argv[1:] == ["--check-square-sort-post"]:
+    raise SystemExit(0 if watch_regression_pr_status(os.environ.get("GITHUB_EVENT_NAME"),
+        os.environ.get("GITHUB_REF"), "[square-sort-post]") is True else 1)
 if sys.argv[1:] == ["--check-watch-regression"]:
     raise SystemExit(0 if is_watch_regression_push(
         os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) or is_watch_regression_pr(
