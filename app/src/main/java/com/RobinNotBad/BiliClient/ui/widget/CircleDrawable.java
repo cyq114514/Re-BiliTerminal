@@ -13,7 +13,6 @@ import android.graphics.drawable.Drawable;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.graphics.drawable.TintAwareDrawable;
 
 /**
  * 永远是正圆的 Drawable。
@@ -21,9 +20,9 @@ import androidx.core.graphics.drawable.TintAwareDrawable;
  * <p>XML {@code <shape android:shape="oval">} 会按当前 bounds 拉伸：SeekBar 滑块在部分
  * ROM/版本上拿到的 bounds 不是正方形，圆点就被压成椭圆；{@code GradientDrawable} 的
  * {@code setCornerRadius} 同样会随宽高比失真。这里在 draw 时取 bounds 的最短边作直径，
- * 无论宿主给什么矩形 bounds 都只画正圆，并实现 tint 接口让 thumbTint / 主题色继续生效。
+ * 无论宿主给什么矩形 bounds 都只画正圆，保留平台 tint 方法。API 19/20 的兼容着色需使用 DrawableCompat.wrap 的返回值。
  */
-public final class CircleDrawable extends Drawable implements TintAwareDrawable {
+public final class CircleDrawable extends Drawable {
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int intrinsicWidth;

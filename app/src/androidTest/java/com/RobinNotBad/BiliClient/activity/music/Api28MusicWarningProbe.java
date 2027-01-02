@@ -26,7 +26,7 @@ import java.util.Set;
 
 /** Inert Activity substitution in the isolated API28 round fixture process ONLY.
  * No hidden API invocation, settings/permission changes, media warm-up or business UI. */
-@androidx.annotation.RequiresApi(28)
+@androidx.test.filters.SdkSuppress(minSdkVersion = 28)
 public final class Api28MusicWarningProbe {
     public static final String EXTRA="com.RobinNotBad.BiliClient.test.API28_MUSIC_WARNING_PROBE";
     private static final String MARKER="RE-BILI CI PROBE";
